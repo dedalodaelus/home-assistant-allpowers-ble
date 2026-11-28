@@ -28,24 +28,21 @@ No vendor cloud or device-side ESPHome component is required.
 
 | Model | HW version | Firmware | Route | Qualification | Write commands |
 |---|---|---|---|---|:---:|
-| R600 | 0.3 | 0.2 | Local adapter | 🥇 Gold (1) | ✅ |
-| R600 | 0.3 | 0.2 | Active proxy | 🥇 Gold (1) | ✅ |
-| VOLIX P1800 | 0.3 | 0xF1 (2) | — | Unqualified | ✅ |
+| R600 | 0.3 | 0.2 | Local adapter | 🥇 Gold | ✅ |
+| R600 | 0.3 | 0.2 | Active proxy | 🥇 Gold | ✅ |
+| VOLIX P1800 | 0.3 | 0xF1 (1) | — | Unqualified | ✅ |
 | AP S500 | — | — | — | Unsupported | ❌ |
 | AP S700 V2 | — | — | — | Unsupported | ❌ |
-| Other models / revisions | — | — | — | Experimental (3) | ❌ |
-
-✅ Write commands available · ❌ Write commands unavailable
+| Other models / revisions | — | — | — | Experimental (2) | ❌ |
 
 **Notes**
 
-1. Operator-attested Gold qualification, excluding the experimental car-charger control (disabled by default).
-2. Firmware reported in [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), without route-specific HIL qualification.
-3. Experimental read-only support requires a successful active GATT and protocol probe.
+1. Firmware reported in [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), without route-specific HIL qualification.
+2. Experimental read-only support requires a successful active GATT and protocol probe.
 
 Qualification applies only to the exact model, hardware version, firmware and observed BLE route. Write availability depends on the recognized profile and runtime safety checks, not the qualification tier. Unlisted firmware and routes remain unqualified. A dash indicates unrecorded or inapplicable information. These are project-specific hardware support tiers, not Home Assistant Integration Quality Scale ratings.
 
-See the [full compatibility matrix and hardware support tiers](docs/compatibility.md#write-authorization-and-hardware-support-tiers).
+Gold qualification is operator-attested. See the [full compatibility matrix and hardware support tiers](docs/compatibility.md#write-authorization-and-hardware-support-tiers) for scope and exclusions.
 
 Contributors can start with the
 [HIL evidence contributor quickstart](docs/hil-contributor-quickstart.md),

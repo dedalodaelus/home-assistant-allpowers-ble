@@ -29,24 +29,21 @@ No requiere nube del fabricante ni un componente ESPHome en la estación.
 
 | Modelo | Versión HW | Firmware | Ruta | Cualificación | Comandos de escritura |
 |---|---|---|---|---|:---:|
-| R600 | 0.3 | 0.2 | Adaptador local | 🥇 Gold (1) | ✅ |
-| R600 | 0.3 | 0.2 | Proxy activo | 🥇 Gold (1) | ✅ |
-| VOLIX P1800 | 0.3 | 0xF1 (2) | — | Sin cualificar | ✅ |
+| R600 | 0.3 | 0.2 | Adaptador local | 🥇 Gold | ✅ |
+| R600 | 0.3 | 0.2 | Proxy activo | 🥇 Gold | ✅ |
+| VOLIX P1800 | 0.3 | 0xF1 (1) | — | Sin cualificar | ✅ |
 | AP S500 | — | — | — | No compatible | ❌ |
 | AP S700 V2 | — | — | — | No compatible | ❌ |
-| Otros modelos / revisiones | — | — | — | Experimental (3) | ❌ |
-
-✅ Comandos de escritura disponibles · ❌ Comandos de escritura no disponibles
+| Otros modelos / revisiones | — | — | — | Experimental (2) | ❌ |
 
 **Notas**
 
-1. Cualificación Gold atestiguada por el operador, excluido el control experimental del cargador de coche (desactivado por defecto).
-2. Firmware reportado en la [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), sin cualificación HIL para una ruta concreta.
-3. El soporte experimental de solo lectura requiere superar una prueba activa GATT y de protocolo.
+1. Firmware reportado en la [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), sin cualificación HIL para una ruta concreta.
+2. El soporte experimental de solo lectura requiere superar una prueba activa GATT y de protocolo.
 
 La cualificación se limita al modelo, versión de hardware, firmware y ruta BLE observada exactos. La disponibilidad de escritura depende del perfil reconocido y de las comprobaciones de seguridad en tiempo de ejecución, no del nivel de cualificación. Los firmwares y rutas no indicados siguen sin cualificar. Un guion indica información no registrada o no aplicable. Estos niveles de soporte de hardware son propios del proyecto, no calificaciones de Home Assistant Integration Quality Scale.
 
-Consulta la [matriz completa de compatibilidad y los niveles de soporte de hardware](docs/compatibility.md#write-authorization-and-hardware-support-tiers).
+La cualificación Gold está atestiguada por el operador. Consulta la [matriz completa de compatibilidad y los niveles de soporte de hardware](docs/compatibility.md#write-authorization-and-hardware-support-tiers) para conocer su alcance y exclusiones.
 
 Los colaboradores pueden iniciar una sesión HIL guiada con
 `python -m scripts.hil onboard`. El asistente se detiene antes de exportar si
