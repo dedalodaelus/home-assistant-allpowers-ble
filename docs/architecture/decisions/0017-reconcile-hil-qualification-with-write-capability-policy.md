@@ -9,27 +9,43 @@
 
 ## Context
 
-ADR 0008 made full hardware-in-the-loop (HIL) validation a prerequisite before a
-profile gains write capabilities. The current runtime already grants the R600
-hardware 0.3 code profile to canonical R600 and VOLIX P1800 identities. The HIL
-matrix has no scoped runs for either profile and retains pending route, scenario,
-and write-capability results. A software `verified` classification establishes
+When this ADR was recorded on 2026-11-11, ADR 0008 made full
+hardware-in-the-loop (HIL) validation a prerequisite before a profile gains
+write capabilities. At that time the runtime granted the R600 hardware 0.3 code
+profile to canonical R600 and VOLIX P1800 identities. The HIL matrix had no
+scoped runs for either profile and retained pending route, scenario, and
+write-capability results. A software `verified` classification establishes
 identity/revision matching; it does not establish physical qualification.
 
-The current capability inventory is:
+The capability inventory at the time this ADR was recorded was:
 
-| Profile | Current runtime capabilities | Physical evidence and user impact |
+| Profile | Runtime capabilities at record date | Physical evidence and user impact |
 |---|---|---|
 | Canonical R600, hardware 0.3 / raw `0x03` | Output controls and settings controls enabled; settings keepalive supported; experimental car-charger switch is separately opt-in and off by default. | Required routes, scenarios, and all write-capability results remain pending in the matrix. Existing users have writable controls. |
 | Canonical VOLIX P1800, hardware 0.3 / raw `0x03` | Same R600 code profile and capability flags. | PR #183 reports one physical unit on firmware `0xF1`; it does not identify an observed BLE route or enumerate writes/scenarios. Matrix results remain pending. Existing users have writable controls. |
 | Other revisions, unresolved identities, and identity conflicts | Telemetry only; no production write capabilities. | No new profile or write authorization is approved by this decision. |
 
-These are current code and evidence facts. The continued write access for the two
-shipped profiles is a narrow transitional compatibility allowance, not a physical
+This table records the code and evidence state on the ADR's recorded date; it is
+not a current qualification inventory. The shipped profiles' write access was,
+and remains, a narrow transitional compatibility allowance, not a physical
 qualification result or evidence that every control, firmware, or route is safe.
 Removing those existing controls is not part of this policy change; changing
 runtime eligibility requires a separately reviewed implementation and migration
 plan. Evidence collection and tier computation remain owned by #206 and #266–#269.
+
+### 2026-11-28 evidence and assurance clarification
+
+Following [#349](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/349),
+scoped Bronze, Silver, and Gold physical evidence may use either explicit
+`operator_attested` or `independently_reviewed` assurance. The current
+[compatibility guide](../../compatibility.md#write-authorization-and-hardware-support-tiers)
+and [qualification matrix](../../../tests/hil/qualification_matrix.json) record
+R600 hardware 0.3 / firmware 0.2 Gold on the observed `local_adapter` and
+`active_proxy` routes with `operator_attested` assurance. The experimental
+`car_charger` control is excluded, unverified, and was safely disabled during
+qualification. VOLIX P1800 remains unqualified because it has no scoped run.
+This update records evidence and review policy; it does not change runtime
+write authorization or this ADR's per-control safety requirements.
 
 ## Decision
 
@@ -62,7 +78,7 @@ are independent decisions:
    freshness, semantic, transaction, or bit-preservation checks, or authorize
    arbitrary raw GATT writes. Contributor consent never unlocks an unknown opcode,
    absent feature, identity conflict, or unsafe command.
-4. **HIL support tier.** Independently classify evidence coverage: Bronze means
+4. **HIL support tier.** Classify evidence coverage separately: Bronze means
    evidence-backed read-only support; Silver means physically verified applicable
    basic output controls; Gold means verified declared settings/functions and
    recovery. Platinum is an optional tier; earning it requires Gold plus a
@@ -83,14 +99,14 @@ production write and HIL candidate action:
 5. no pending or ambiguous transaction may make the source unsafe to reuse.
 
 The shipped R600 0.3 and VOLIX P1800 0.3 production profiles retain their current
-capabilities under the transitional compatibility allowance while targeted,
-control-by-control physical review is outstanding. This does not approve new
-controls or firmware/route generalization. The VOLIX firmware `0xF1` report applies
-only to the reported unit; it does not qualify every control, firmware, or route.
-The qualification matrix remains unchanged and pending until evidence is captured
-and independently reviewed. Do not infer physical qualification from CI, packet
-structure, successful telemetry, captured frames without physical outcomes, or
-support-tier labels.
+capabilities under the transitional compatibility allowance. This does not
+approve new controls or firmware/route generalization. The VOLIX firmware `0xF1`
+report applies only to the reported unit; it does not qualify every control,
+firmware, or route. Scoped physical PASS results require captured evidence and a
+review record with explicit `operator_attested` or `independently_reviewed`
+assurance. Do not infer physical qualification from CI, packet structure,
+successful telemetry, captured frames without physical outcomes, or support-tier
+labels.
 
 ADR 0012 remains in force: unknown or unverified production controls are read-only,
 and opt-in remains required for the existing experimental car-charger control.
@@ -158,8 +174,9 @@ controls.
   unsupported revisions and identity conflicts.
 - HIL candidate-grant lifecycle and enforcement are implemented and tested only
   in #275, coordinated with #266 and #267; #270 and #274 consume that boundary.
-- Qualification matrix results remain pending until scoped physical evidence is
-  independently reviewed under #206/#232.
+- Accept scoped physical evidence only when reviewed under #206/#232 with
+  explicit `operator_attested` or `independently_reviewed` assurance. Missing or
+  incomplete evidence remains pending or inconclusive.
 - The default HIL validator is not physical qualification. The strict matrix gate
   applies to the release policy and support-tier claims that require it; it is not
   a prerequisite for each individual operation's production authorization.

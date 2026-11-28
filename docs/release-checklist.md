@@ -118,9 +118,12 @@ does not enable or weaken the stable HIL gate.
   physical evidence and runtime safety requirements. A support tier never grants
   write access; the complete matrix and 24-hour soak are separate release/support
   evidence gates.
-- Import reviewed public guided-run evidence with
+- Import verified public guided-run evidence with
   `python -m scripts.hil import <zip> --dry-run`, inspect the proposed profile,
   scope, evidence paths, and limitations, then use `--apply` to write it.
+- Keep the original ZIP and hashed report immutable. Import is not physical
+  review; apply an explicit review record only after inspecting the imported
+  evidence.
 - Keep imported results inconclusive until the supporting physical evidence
   has been reviewed and the applicable review record with explicit
   `operator_attested` or `independently_reviewed` assurance has been applied.
