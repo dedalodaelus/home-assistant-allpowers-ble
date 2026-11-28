@@ -28,7 +28,8 @@ No vendor cloud or device-side ESPHome component is required.
 
 | Model/profile | Status |
 |---|---|
-| Canonical R600 and VOLIX P1800 with hardware revision `0.3` (`0x03`) | Recognized code profiles; physical HIL qualification pending |
+| Canonical R600, hardware revision `0.3` (`0x03`) | Recognized code profile; HIL Gold for firmware `0.2` on observed `local_adapter` and `active_proxy` routes (`operator_attested`). Gold excludes `car_charger`, which was safely disabled during qualification and remains unverified; see [scope details](docs/compatibility.md#write-authorization-and-hardware-support-tiers). |
+| Canonical VOLIX P1800, hardware revision `0.3` (`0x03`) | Recognized code profile; physical HIL unqualified (no exact firmware and observed route in the matrix) |
 | Broad or unknown identities, including `AP S*` candidates | Experimental, read-only after active protocol probe |
 | AP S500 / AP S700 V2 | Rejected: different protocol revision |
 
@@ -47,10 +48,10 @@ which follows `python -m scripts.hil onboard` from acquisition through reviewed
 PR handoff.
 The wizard stops before export when required results, route, build, or evidence
 are missing. A successful run remains unqualified until physical observations
-are reviewed with explicit operator-attested or independently-reviewed
-provenance. The guided handoff offers self-attestation by the operator or a
-separate independent reviewer; a second person is not required for
-operator-attestation. The ZIP remains a pre-review evidence snapshot, and
+are reviewed with explicit `operator_attested` or `independently_reviewed`
+provenance. The guided handoff offers operator attestation or review by a
+different person; a second person is not required for operator attestation.
+The ZIP remains a pre-review evidence snapshot, and
 neither route changes runtime write authorization. See the
 [HIL CLI guide](docs/hil-cli.md).
 
@@ -94,9 +95,10 @@ adapter or active proxy.
 Writes require fresh same-session snapshots and verified capabilities.
 Experimental profiles are read-only. A matching notification shows observed
 convergence but cannot prove command causality; the protocol has no transaction
-ID. Physical HIL qualification remains pending for the recognized profiles. Review
-the [full safety model](docs/user-guide.md#safety-model)
-before enabling controls or automations.
+ID. R600's scoped HIL tiers do not qualify another firmware, route, or profile,
+and do not grant write authorization. Review the
+[full safety model](docs/user-guide.md#safety-model) before enabling controls or
+automations.
 
 ## Documentation & support
 

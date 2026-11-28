@@ -160,18 +160,19 @@ evidence, regression tests, fresh pre/post observations, preservation checks, an
 transaction/reconnect safety checks. The complete HIL matrix, both routes, and a
 24-hour soak are not prerequisites for each individual control.
 
-Canonical R600 and VOLIX P1800 hardware revision 0.3 currently retain their
-existing write-capable code profiles under a narrow transitional compatibility
-allowance. Neither profile has independently reviewed scoped runs recorded in
-the matrix (`runs: []`); required route, scenario, and write-capability results
-remain pending. #227 reports guided R600 `active_proxy` AC on/off and ECO-timeout
-pilot runs, which remain unqualified pending review. For VOLIX P1800, PR #183
-reports one unit on firmware `0xF1` without an identified route or per-control
-results. This does not qualify every control, firmware, or route. No matrix values
-are changed by the policy decision, and pending results must not be described as
-physical qualification. The allowance does not approve new controls or a firmware
-allowlist. Follow-up evidence and implementation are tracked by #206, #227, #248,
-#266–#269, #273, and #275.
+Canonical R600 and VOLIX P1800 hardware revision 0.3 retain their existing
+write-capable code profiles under a narrow transitional compatibility allowance.
+The tier evaluator reports R600 Gold for firmware `0.2` on observed
+`local_adapter` and `active_proxy` routes, each with `operator_attested`
+assurance. The R600 `car_charger` feature remains excluded/unverified and safely
+disabled; Platinum remains unqualified. These results do not transfer to other
+firmware, routes, or profiles and do not grant write authorization. The VOLIX
+P1800 matrix has no exact firmware/route production run, so its physical HIL
+qualification remains unqualified; PR #183 reports one unit on firmware `0xF1`
+without an identified route or per-control results. Existing profile permissions
+remain under the transitional allowance; this status does not approve new
+controls or a firmware allowlist. Follow-up evidence and implementation are
+tracked by #206, #227, #248, #266–#269, #273, and #275.
 
 Bronze is evidence-backed read-only support; Silver is physically verified
 applicable basic output controls; Gold is verified declared settings/functions

@@ -95,13 +95,23 @@ sha256sum --check dist/allpowers_ble.zip.sha256
 
 ## Hardware
 
+The current qualification matrix uses schema v3. Its completed two-route R600
+Gold campaign (#353) is scoped to hardware revision `0.3`, firmware `0.2`, and
+observed `local_adapter` and `active_proxy` routes, with `operator_attested`
+assurance. The exact run records and build provenance are in the
+[qualification matrix](../tests/hil/qualification_matrix.json). This scoped
+campaign does not establish the broader no-scope
+`python scripts/validate_hil_qualification.py --require-pass` release gate;
+evaluate that gate separately before claiming it passes. This checklist update
+does not enable or weaken the stable HIL gate.
+
 - Re-test discovery and setup.
 - Re-test status refresh and stale availability.
 - Re-test AC, DC, and light preservation.
 - Re-test settings preservation when settings changed.
 - Re-test reconnect, Home Assistant restart, and proxy route change.
 - Run without unexplained protocol or watchdog errors for a representative period.
-- Keep a v2 revision record for every verified hardware revision and separate run
+- Keep a schema-v3 revision record for every verified hardware revision and separate run
   records for each firmware and observed route. Do not share results across
   firmware versions or routes.
 - Review new or newly enabled production controls against ADR 0017's per-control
@@ -111,8 +121,10 @@ sha256sum --check dist/allpowers_ble.zip.sha256
 - Import reviewed public guided-run evidence with
   `python -m scripts.hil import <zip> --dry-run`, inspect the proposed profile,
   scope, evidence paths, and limitations, then use `--apply` to write it.
-- Keep results inconclusive when the archive does not include independent
-  physical evidence. Store sanitized imported evidence under
+- Keep imported results inconclusive until the supporting physical evidence
+  has been reviewed and the applicable review record with explicit
+  `operator_attested` or `independently_reviewed` assurance has been applied.
+  Store sanitized imported evidence under
   `tests/hil/fixtures/<revision-id>/`.
 - Run `python scripts/validate_hil_qualification.py` before opening the release PR.
 - For stable promotion where HIL is mandatory, enforce the gate with

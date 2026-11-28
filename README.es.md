@@ -29,7 +29,8 @@ No requiere nube del fabricante ni un componente ESPHome en la estación.
 
 | Modelo/perfil | Estado |
 |---|---|
-| R600 y VOLIX P1800 canónicos con revisión `0.3` (`0x03`) | Perfiles reconocidos por código; cualificación HIL física pendiente |
+| R600 canónico, revisión `0.3` (`0x03`) | Perfil reconocido por código; HIL Gold para firmware `0.2` en las rutas observadas `local_adapter` y `active_proxy`, con assurance `operator_attested`. Gold excluye `car_charger`, que se mantuvo desactivado de forma segura durante la cualificación y sigue sin verificar; consulta el [alcance](docs/compatibility.md#write-authorization-and-hardware-support-tiers). |
+| VOLIX P1800 canónico, revisión `0.3` (`0x03`) | Perfil reconocido por código; cualificación HIL física sin calificar (la matriz no contiene firmware y ruta observada exactos) |
 | Identidades amplias o desconocidas, incluidos candidatos `AP S*` | Experimental, solo lectura tras prueba activa del protocolo |
 | AP S500 / AP S700 V2 | Rechazados: revisión de protocolo diferente |
 
@@ -46,12 +47,12 @@ escrituras. Consulta [compatibilidad y niveles de soporte](docs/compatibility.md
 Los colaboradores pueden iniciar una sesión HIL guiada con
 `python -m scripts.hil onboard`. El asistente se detiene antes de exportar si
 faltan resultados, ruta, build o evidencias requeridas. Una ejecución correcta
-sigue sin cualificar hasta que se revisen las observaciones físicas con una
-procedencia explícita de autoatestación del operador o revisión independiente;
-el flujo ofrece ambas rutas y no exige una segunda persona para la
-autoatestación. El ZIP conserva una instantánea de evidencias previa a la
-revisión y ninguna ruta cambia la autorización de escritura en tiempo de
-ejecución. Consulta la [guía de la CLI HIL](docs/hil-cli.md#contributor-quickstart).
+sigue sin cualificar hasta que las observaciones físicas se validen con una
+procedencia explícita `operator_attested` o `independently_reviewed`. El flujo
+ofrece ambas rutas y no exige una segunda persona para la autoatestación. El ZIP
+conserva una instantánea de evidencias previa a la revisión y ninguna ruta
+cambia la autorización de escritura en tiempo de ejecución. Consulta la
+[guía de la CLI HIL](docs/hil-cli.md#contributor-quickstart).
 
 ## Requisitos e instalación
 
@@ -94,8 +95,10 @@ o proxy activo disponible.
 Las escrituras requieren instantáneas recientes de la misma sesión y capacidades
 verificadas. Los perfiles experimentales son de solo lectura. Una notificación
 coincidente muestra convergencia observada, pero no demuestra causalidad: el
-protocolo no tiene ID de transacción. La cualificación HIL física sigue pendiente
-para los perfiles reconocidos. Revisa el [modelo de seguridad completo](docs/user-guide.es.md#seguridad-de-las-escrituras)
+protocolo no tiene ID de transacción. La cualificación HIL acotada del R600 no
+califica otro firmware, ruta o perfil ni concede autorización de escritura.
+Revisa el
+[modelo de seguridad completo](docs/user-guide.es.md#seguridad-de-las-escrituras)
 antes de activar controles o automatizaciones.
 
 ## Documentación y soporte
