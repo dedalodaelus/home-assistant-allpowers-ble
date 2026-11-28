@@ -120,9 +120,11 @@ For verified write-capable profiles, also:
   firmware and observed route. Never copy a PASS or `not_applicable` result across
   scopes. Matrix/tier qualification is distinct from authorizing one individual
   production control;
-- run `python scripts/validate_hil_qualification.py --require-pass` before
-  requesting stable promotion. Add `--max-age-days N` only for a requested
-  freshness audit.
+- run `python scripts/validate_hil_qualification.py --require-pass` for a
+  release when policy requires the no-scope strict release gate. This gate is
+  separate from an individual scoped tier result or production control and is
+  not a prerequisite for qualifying either. Add `--max-age-days N` only for a
+  requested freshness audit.
 
 ## 9. Classify hardware evidence
 
@@ -133,8 +135,9 @@ claimed control with its scoped outcome. A confirmed absent feature is not
 applicable, while unknown or untested claims stay unqualified. One observed route
 is sufficient for a scoped tier result. Use
 `python -m scripts.hil tiers --matrix tests/hil/qualification_matrix.json` after
-independent evidence review; software simulations, operator consent, and imported
-archives alone do not qualify a tier. See the
+physical evidence review with explicit `operator_attested` or
+`independently_reviewed` assurance; software simulations, operator consent, and
+imported archives alone do not qualify a tier. See the
 [compatibility guide](compatibility.md#write-authorization-and-hardware-support-tiers)
 and [HIL qualification runbook](hil-qualification.md#calculated-hardware-support-tiers).
 

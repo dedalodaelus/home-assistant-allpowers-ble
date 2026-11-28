@@ -26,21 +26,26 @@ No vendor cloud or device-side ESPHome component is required.
 
 ## Compatibility
 
-| Model/profile | Status |
-|---|---|
-| Canonical R600, hardware revision `0.3` (`0x03`) | Recognized code profile; HIL Gold for firmware `0.2` on observed `local_adapter` and `active_proxy` routes (`operator_attested`). Gold excludes `car_charger`, which was safely disabled during qualification and remains unverified; see [scope details](docs/compatibility.md#write-authorization-and-hardware-support-tiers). |
-| Canonical VOLIX P1800, hardware revision `0.3` (`0x03`) | Recognized code profile; physical HIL unqualified (no exact firmware and observed route in the matrix) |
-| Broad or unknown identities, including `AP S*` candidates | Experimental, read-only after active protocol probe |
-| AP S500 / AP S700 V2 | Rejected: different protocol revision |
+| Model | HW version | Firmware | Route | Qualification | Write commands |
+|---|---|---|---|---|:---:|
+| R600 | 0.3 | 0.2 | Local adapter | 🥇 Gold (1) | ✅ |
+| R600 | 0.3 | 0.2 | Active proxy | 🥇 Gold (1) | ✅ |
+| VOLIX P1800 | 0.3 | 0xF1 (2) | — | Unqualified | ✅ |
+| AP S500 | — | — | — | Unsupported | ❌ |
+| AP S700 V2 | — | — | — | Unsupported | ❌ |
+| Other models / revisions | — | — | — | Experimental (3) | ❌ |
 
-Code-profile recognition does not mean hardware qualification. Unknown candidates
-stay read-only; rejected models remain rejected. See the [full compatibility matrix](docs/compatibility.md).
+✅ Write commands available · ❌ Write commands unavailable
 
+**Notes**
 
-Project-specific hardware support tiers summarize reviewed physical evidence per
-model, hardware revision, firmware, and observed BLE route. They are not Home
-Assistant Integration Quality Scale ratings and do not authorize writes. See
-[compatibility and support tiers](docs/compatibility.md#write-authorization-and-hardware-support-tiers).
+1. Operator-attested Gold qualification, excluding the experimental car-charger control (disabled by default).
+2. Firmware reported in [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), without route-specific HIL qualification.
+3. Experimental read-only support requires a successful active GATT and protocol probe.
+
+Qualification applies only to the exact model, hardware version, firmware and observed BLE route. Write availability depends on the recognized profile and runtime safety checks, not the qualification tier. Unlisted firmware and routes remain unqualified. A dash indicates unrecorded or inapplicable information. These are project-specific hardware support tiers, not Home Assistant Integration Quality Scale ratings.
+
+See the [full compatibility matrix and hardware support tiers](docs/compatibility.md#write-authorization-and-hardware-support-tiers).
 
 Contributors can start with the
 [HIL evidence contributor quickstart](docs/hil-contributor-quickstart.md),
