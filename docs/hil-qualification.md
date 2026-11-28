@@ -238,7 +238,8 @@ Use the route that was actually connected and observed. Each feature result is
 scoped independently; evidence from one route cannot qualify another route.
 
 For each observed route, create a separate guided run and export its public ZIP
-using the steps in the [archive handoff example](#complete-archive-handoff-example).
+using the steps in the
+[local archive review and PR handoff](#local-archive-review-and-pr-handoff).
 The ZIP records available route/capture metadata but omits raw frame payloads.
 It is an importable review record, not a physical qualification result.
 

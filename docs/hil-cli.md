@@ -134,10 +134,10 @@ python -m scripts.hil export hil-results/<UTC-time>_<run-id>
 `public/report.md`. Review the report and the export preview. In a terminal,
 type `EXPORT` when prompted; in automation, use
 `export <run-directory> --non-interactive --confirm-export` only after review.
-The archive `hil-evidence.zip` contains `public/` files only. Attach it
-manually to the issue or PR; there is no automatic posting. Unknown frame
-payloads and uncorrelated trace data are omitted. A step result or complete
-capture does not establish physical HIL qualification, and the generated
+The archive `hil-evidence.zip` contains `public/` files only. Sharing it is
+optional and manual after privacy review; there is no automatic posting.
+Unknown frame payloads and uncorrelated trace data are omitted. A step result or
+complete capture does not establish physical HIL qualification, and the generated
 qualification status remains inconclusive where evidence is insufficient.
 Guided-tier archives also carry verified, allowlisted child checkpoints, GATT
 event/frame metadata, and operator-observation summaries in
@@ -194,7 +194,7 @@ Archives without verified model or hardware metadata are kept under an
 unattributed revision identifier. Missing capture timestamps or firmware remain
 unknown and cannot satisfy strict qualification.
 
-For independent review, inspect the imported `tier-execution.json` and its
+For physical evidence review, inspect the imported `tier-execution.json` and its
 referenced artifacts in `tier-artifacts.json`. Record only physically reviewed
 claims in the schema-v3 qualification matrix, including the reviewer, timestamp,
 evidence digest map, and scope-bound capture rows required by the

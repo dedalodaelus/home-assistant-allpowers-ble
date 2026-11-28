@@ -121,9 +121,10 @@ does not enable or weaken the stable HIL gate.
 - Import reviewed public guided-run evidence with
   `python -m scripts.hil import <zip> --dry-run`, inspect the proposed profile,
   scope, evidence paths, and limitations, then use `--apply` to write it.
-- Keep results inconclusive when the archive lacks physical evidence or an
-  explicit `operator_attested` or `independently_reviewed` review record. Store
-  sanitized imported evidence under
+- Keep imported results inconclusive until the supporting physical evidence
+  has been reviewed and the applicable review record with explicit
+  `operator_attested` or `independently_reviewed` assurance has been applied.
+  Store sanitized imported evidence under
   `tests/hil/fixtures/<revision-id>/`.
 - Run `python scripts/validate_hil_qualification.py` before opening the release PR.
 - For stable promotion where HIL is mandatory, enforce the gate with
