@@ -29,9 +29,10 @@ The repository distinguishes three runtime code-profile levels:
 Physical HIL qualification is tracked separately in
 [`tests/hil/qualification_matrix.json`](../tests/hil/qualification_matrix.json).
 Schema v3 keeps results scoped to a model/hardware revision, firmware, observed
-route, and run. Only linked, independently reviewed physical evidence can
-support a `pass`; default matrix validation checks structure, privacy, and
-review records, not physical qualification. The strict per-feature command
+route, and run. A `pass` requires linked physical evidence with explicit
+`operator_attested` or `independently_reviewed` assurance; default matrix
+validation checks structure, privacy, and review records, not physical
+qualification. The strict per-feature command
 qualifies one exact revision, firmware, observed route, and capability. The
 broader `--require-pass` gate checks every reported firmware and every route
 with eligible runs; it does not require both supported routes when only one has
@@ -109,22 +110,21 @@ and [ADR 0012](architecture/decisions/0012-keep-unverified-controls-read-only-or
 
 | Profile | Current code permissions | Evidence status and compatibility impact |
 |---|---|---|
-| Canonical R600, hardware 0.3 / raw `0x03` | Output and settings controls enabled; settings keepalive supported; experimental car-charger control is separately opt-in and defaults off. | No independently reviewed scoped runs are recorded in the matrix (`runs: []`). #227 reports guided `active_proxy` AC on/off and ECO-timeout pilot runs; these remain unqualified and pending review. Other routes, scenarios, and matrix write capabilities remain pending. Existing controls remain enabled under a documented transitional allowance while targeted review is outstanding. |
-| Canonical VOLIX P1800, hardware 0.3 / raw `0x03` | Same R600 profile permissions. | PR #183 reports one unit on firmware `0xF1`, without observed route or per-control results. All scoped routes, scenarios, and write capabilities remain pending. Current access remains transitional; the report does not qualify every control, firmware, or route. |
+| Canonical R600, hardware 0.3 / raw `0x03` | Output and settings controls enabled; settings keepalive supported; experimental car-charger control is separately opt-in and defaults off. | The tier evaluator reports Gold for firmware `0.2` on observed `local_adapter` and `active_proxy` routes, with `operator_attested` assurance. `car_charger` remains excluded/unverified and safely disabled; Platinum remains unqualified. Other firmware and routes are not covered. Existing controls remain enabled under the documented transitional allowance; these tiers do not grant writes. |
+| Canonical VOLIX P1800, hardware 0.3 / raw `0x03` | Same R600 profile permissions. | PR #183 reports one unit on firmware `0xF1`, without observed route or per-control results. The matrix has no exact firmware/route production run, so this profile remains unqualified for physical HIL. Current access remains transitional; the report does not qualify any control, firmware, or route. |
 
-This allowance describes current shipped behavior; it is not a HIL PASS, does not
-qualify the profiles physically, and does not approve additional write
-capabilities. Runtime authorization still applies the five safety gates in ADR
-0008/0017. The matrix stays unchanged until independently reviewed evidence
-supports a scoped result. Follow-up: #206, #227, #248, #266–#269, #273, and #275.
+This allowance describes current shipped behavior; it does not approve
+additional write capabilities. Runtime authorization still applies the five
+safety gates in ADR 0008/0017. HIL tiers summarize scoped evidence and do not
+change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, and #275.
 
 ## Current matrix
 
 | Model or advertised family | Level | Setup behavior |
 |---|---|---|
-| Canonical R600 identity recognized by the integration with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; HIL pending | Accepted after active probe with writable controls enabled. Output writes are rejected if status includes unknown output-related bits; settings writes are rejected when semantic safety checks fail. |
+| Canonical R600 identity recognized by the integration with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; HIL Gold for firmware `0.2` on `local_adapter` and `active_proxy` (`operator_attested`) | Accepted after active probe with writable controls enabled. Output writes are rejected if status includes unknown output-related bits; settings writes are rejected when semantic safety checks fail. The scoped tiers do not qualify another firmware/route or authorize writes. |
 | R600 discovery candidate with an unrecognized identity (for example, `R6000` or `AP R1500`) | Experimental | A discovery-prefix match is not canonical identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
-| Canonical VOLIX P1800 identity with verified revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; HIL pending | Accepted after active probe using the R600 protocol profile and the same runtime write safety checks. PR #183 reports one physical unit with firmware `0xF1`; route-specific and full HIL qualification remain pending. |
+| Canonical VOLIX P1800 identity with verified revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Accepted after active probe using the R600 protocol profile and the same runtime write safety checks. PR #183 reports one physical unit with firmware `0xF1`, but no observed route or per-control results. |
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
 | AP S500 | Rejected | Aborted as a known different protocol family. |

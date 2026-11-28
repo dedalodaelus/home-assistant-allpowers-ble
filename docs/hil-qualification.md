@@ -76,14 +76,17 @@ require recurring 30-day HIL campaigns; reviewers can request a finite age
 threshold for a focused release or reliability audit.
 
 The runtime `verified` classification is a software model/revision decision, not a
-claim that physical qualification is complete. Track that separately in the
-qualification matrix, and leave routes, scenarios, or write capabilities pending
-until their required evidence is captured. The R600 pilot reported in #227
-includes guided `active_proxy` AC on/off and ECO-timeout runs; these have not been
-independently reviewed or entered as scoped matrix runs and do not qualify these
-controls. The current VOLIX P1800 report covers one unit running firmware `0xF1`;
-it does not identify a Bluetooth route or establish results for the required
-scenario and write-capability set.
+claim that every physical scope is qualified. Track qualification separately in
+the matrix and keep unsupported firmware, routes, scenarios, and capabilities
+pending or unqualified. At the current `devel` tip, the tier evaluator reports
+R600 Gold for hardware revision `0.3`, firmware `0.2`, on the observed
+`local_adapter` and `active_proxy` routes; each tier has `operator_attested`
+assurance. The Gold result excludes the unverified `car_charger` feature, which
+is safely disabled, and does not meet Platinum's uninterrupted-soak requirement.
+The VOLIX P1800 report covers one unit on firmware `0xF1` but does not identify
+an observed route or establish scoped physical results; VOLIX remains
+unqualified. Re-run the tier evaluator on the current matrix before documenting
+later changes to these scopes.
 
 The full matrix supports hardware support-tier and release-gate decisions. It is
 not an all-or-nothing prerequisite for each individual production write. One
@@ -115,10 +118,12 @@ stable support qualification.
 The `onboard` orchestration gates the actual guided result, route, build, fresh
 telemetry, physical observation, correlated status trace, and each applicable
 Silver/Gold acquisition step before it offers privacy-safe report/export. The
-minimum-output requirement stays pending for independent review and is resolved
-by the matrix validator and tier evaluator. The imported ZIP remains
-inconclusive until the Bronze reviewer and, for Silver/Gold, the matching
-higher-tier reviewer apply supported claims. The handoff re-evaluates the
+minimum-output requirement stays pending until the applicable evidence review
+is applied and is resolved by the matrix validator and tier evaluator. Bronze
+and higher-tier evidence can use `operator_attested` or
+`independently_reviewed` assurance; the latter requires a different reviewer.
+The imported ZIP remains inconclusive until the Bronze and, for Silver/Gold,
+matching higher-tier claims are applied. The handoff re-evaluates the
 imported run in isolation so an older run in the same scope cannot complete a
 new inconclusive acquisition. Only after schema-v3 validation and the existing
 tier evaluator report the requested exact scope does `onboard` generate
