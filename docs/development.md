@@ -15,6 +15,95 @@ pre-commit install
 The custom integration itself does not install a separate protocol package. At
 runtime it uses the Bleak and retry connector versions supplied by Home Assistant.
 
+## Coordinated test-stack upgrades
+
+Dependabot excludes every package in the managed `requirements_test.txt` block
+from independent routine updates, while tooling outside the block remains
+eligible. Repository validation checks that the ignore list matches the managed
+pins, so adding or removing an HA component dependency requires a reviewed policy
+update too. The block is generated from the selected Home Assistant release's
+`bluetooth`, `esphome`, and `usb` component manifests, plus a separately selected
+pytest fixture. It contains only these components' direct requirements; Home
+Assistant core and transitive dependencies remain resolver-managed.
+
+The current baseline is HA `2026.10.4` and fixture `0.13.375`. The BLE/ESPHome
+and USB pins match the HA manifests (`bleak-esphome==4.0.0`,
+`aioesphomeapi==46.6.0`, and `serialx==1.11.0`). This exact stack resolves and
+passes the real-HA lifecycle and proxy-route tests, so no version-specific
+exceptions are currently needed.
+
+To deliberately select another HA release, first choose and resolve a compatible
+`pytest-homeassistant-custom-component` version. Install both selections, then
+generate the component pins and resolve the full test requirements:
+
+```bash
+HA_VERSION=2026.x.y
+FIXTURE_VERSION=x.y.z
+uv pip install --python "$(command -v python)" \
+  "homeassistant==$HA_VERSION" \
+  "pytest-homeassistant-custom-component==$FIXTURE_VERSION"
+python scripts/sync_ha_test_deps.py \
+  --sync \
+  --ha-version "$HA_VERSION" \
+  --fixture-version "$FIXTURE_VERSION"
+uv pip install --python "$(command -v python)" -r requirements_test.txt
+uv pip check --python "$(command -v python)"
+python scripts/sync_ha_test_deps.py --check
+USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant
+```
+
+Review the generated diff against those exact installed manifests, then run the
+ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
+versions: CI installs those pins, then `--check` confirms the installed versions
+and every managed direct requirement match the installed HA manifests before
+running `uv pip check`. Version values are not duplicated in the workflow or
+check command. Never infer fixture compatibility
+from recency alone: upgrade mode requires an explicit `--fixture-version`, and
+the resolved install plus real-HA suite validates that choice. If an HA manifest
+pin cannot support required tests, stop and document a minimal HA-version-specific
+exception with a resolved install and relevant real-HA coverage before changing
+the synchronizer. Other pip dependencies, including independent test and
+static-analysis tools, remain eligible for routine updates.
+
+## Proposed Home Assistant releases
+
+Dependabot checks `requirements/ha-candidate/requirements.txt` monthly and may
+open an informational PR against `devel` for **Home Assistant only**. The
+`ha-version-proposal` label and `build(ha-proposal)` title identify these
+notifications. This file is advisory: `requirements_test.txt` remains the
+selected environment baseline. CI rejects a proposal whose candidate pin differs
+from the selected baseline, so an informational PR cannot be merged as an
+upgrade. Review the release and choose a compatible
+`pytest-homeassistant-custom-component` version before selecting anything.
+
+Dependabot reads its authoritative configuration from default branch `main`.
+The matching `devel` configuration keeps local policy validation and development
+behavior aligned, but changing only `devel` does not activate the proposals. The
+small Dependabot configuration change must reach `main` separately; do not
+promote other `devel` changes just to activate it. The existing root pip update
+entry continues to ignore every HA-managed stack pin, leaving independent tools
+and security updates enabled.
+
+To prepare a coordinated upgrade, use **Actions → Prepare coordinated Home
+Assistant upgrade → Run workflow** on `main`, entering both the explicit HA and
+fixture versions. The workflow checks out trusted `devel` code, creates an
+isolated Python 3.14 environment, resolves the requested HA and fixture normally,
+reuses `scripts/sync_ha_test_deps.py`, synchronizes the managed pins and advisory
+baseline, then runs `uv pip check`, the drift and repository checks, pre-commit,
+fake HA/BLE tests, and real HA lifecycle tests. Resolver or test failures stop
+before the branch or PR is updated. It creates or refreshes one
+`automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
+PR. Review its diff and CI before merging. After the coordinated upgrade merges,
+close any obsolete informational proposal.
+
+The dispatch workflow must first be present on default branch `main` to appear in
+the Actions UI. Its code runs from trusted `devel` and does not execute a
+Dependabot PR. It requests only contents and pull-request write permissions for
+the final branch/PR step. GitHub may require a maintainer to approve workflows
+created by `GITHUB_TOKEN`; do not merge the upgrade PR until its normal CI has
+actually run and passed. Preparing the branch successfully is not a substitute
+for those PR checks.
+
 ## Fast unit suite
 
 The normal unit suite installs lightweight API-shaped Home Assistant and BLE stubs
@@ -85,6 +174,11 @@ This checks the announced 2026.12 reload/listener restriction on the currently
 available Core APIs; it is not certification against an unreleased 2026.12 build.
 Run the same gating lane against a Core release containing enforcement when
 available before claiming that version is tested.
+
+The optional [read-only HIL preflight CLI](hil-cli.md) uses a separate
+`requirements_hil.txt` and never changes Home Assistant or sends BLE commands.
+It supports HA Container and remote API deployments but cannot prove the exact
+runtime commit or BLE connection route on its own.
 
 For step-by-step real hardware execution and evidence capture, follow
 `docs/hil-qualification.md`.
@@ -170,6 +264,72 @@ A release is valid only when:
 - the ZIP has `manifest.json` at archive root;
 - the checksum file matches the published ZIP digest;
 - compatibility claims match tested hardware.
+
+### Preparing a `devel` to `main` promotion
+
+From the default `main` branch, run **Actions → Promote devel to main → Run
+workflow**. The workflow checks ancestry and release metadata, then creates or
+reuses one draft PR. It does not merge, push, tag, or publish. The repository
+setting **Allow GitHub Actions to create and approve pull requests** must be
+enabled. Because the PR uses `GITHUB_TOKEN`, GitHub may require someone with
+write access to select **Approve workflows to run** before CI begins. The
+existing Merge gate checks promotion metadata again at the PR revisions before
+the PR can pass.
+
+The workflow file must first reach the default `main` branch before GitHub makes
+it available to `workflow_dispatch`. A reviewed synchronization/bootstrap may
+be needed when `main` and `devel` have diverged or their release metadata does
+not agree; resolve that separately before attempting promotion. Do not use this
+workflow to synchronize the branches.
+
+### Returning production changes from `main` to `devel`
+
+The separate **Sync main to devel** workflow runs on pushes to `main` and may
+also be dispatched from default `main` to recover a missed event. It fetches
+both current remote branch tips and checks commit ancestry. If `main` is not
+already an ancestor of `devel`, it creates or reuses one same-repository PR with
+head `main` and base `devel`. Its summary lists actual main-only commits and
+observed refs; it does not report test results. GitHub updates the PR as `main`
+advances. The workflow never pushes, merges, approves, changes release metadata,
+or resolves conflicts.
+
+Enable **Allow GitHub Actions to create and approve pull requests**. PR checks
+created with `GITHUB_TOKEN` may remain approval-required until a maintainer
+with write access selects **Approve workflows to run**. A workflow run does not
+prove release publication or HACS upload.
+
+Merge permanent-branch PRs with merge commits to preserve ancestry in both
+directions. Review the proposed merge and the required checks on the actual PR.
+GitHub may block a direct sync PR when branch protection requires its `main`
+head to include concurrent `devel` commits, when the merge conflicts, or when
+linear history is required. Do not update the `main` head from `devel`, relax
+protection, or resolve conflicts automatically. Stop for a maintainer-reviewed
+recovery that preserves both histories and Release Please metadata. For
+ancestry-only divergence with identical trees, the workflow attempts a
+reviewable PR and reports if GitHub cannot create it; defer or ask the
+maintainer to define a reviewed recovery rather than treating equal files as
+synchronized.
+
+The current `devel` ruleset permits squash merges only, so this workflow is not
+ready for deployment until a maintainer approves an ancestry-preserving merge
+policy and a procedure for revalidating against the current base. The Merge gate
+requires each check's Actions workflow run to carry an immutable display title
+that records workflow/job identity, PR number, repository, base/head SHAs, the
+tested `github.sha` merge revision. The gate reads the latest `run_attempt` from
+Actions, fetches jobs for that exact attempt, and matches the required job's
+check-run ID to the check being evaluated. It does not infer a rerun attempt
+from the immutable display title, which can retain the original run name.
+PR association fields are mutable and are not accepted as proof.
+A base update alone may not trigger every required workflow. If `devel` advances,
+a maintainer must close and reopen the PR to trigger fresh `reopened` runs, then
+verify every required check links to a successful run whose display title
+records the current revisions, and confirm the Merge gate completed for that
+merge revision. This remains manual guidance; branch protection does not enforce
+current-base revalidation.
+
+The workflow file must reach default `main` before push events or manual
+dispatches can invoke it. First deployment and live trigger/check behavior remain
+unverified until that reviewed deployment occurs.
 
 ## Manual Home Assistant development
 

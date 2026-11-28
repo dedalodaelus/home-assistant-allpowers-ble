@@ -15,13 +15,26 @@ marked as `Blocked` with an issue reference, or `N/A` with an explicit rationale
 
 | Criterion | How it is measured | Evidence | Status | Blocking issues |
 |---|---|---|---|---|
-| IQS-01 custom integration scope is explicit | `README.md` and roadmap state this is a community custom integration and not Home Assistant Core certification | [README project status](../README.md#project-status), [Roadmap quality flow](roadmap.md#release-and-quality-flow) | Done | None |
+| IQS-01 custom integration scope is explicit | The landing page and roadmap state this is a community custom integration and not Home Assistant Core certification | [Roadmap quality flow](roadmap.md#release-and-quality-flow) | Done | None |
 | IQS-02 rule-by-rule quality contract is maintained | This section exists with measurable criteria, evidence links, and explicit status per criterion | [Quality contract](#10-readiness-contract), [Repository validator](../scripts/validate_repository.py) | Done | None |
 | IQS-03 lifecycle, reconfigure, and repairs behavior is regression-tested | CI executes lifecycle, config-flow, and repairs tests and enforces coverage thresholds | [Lifecycle tests](../tests/homeassistant/test_lifecycle_runtime.py), [Config flow tests](../tests/test_config_flow.py), [Repairs tests](../tests/test_repairs.py), [CI workflow](../.github/workflows/ci.yml) | Done | None |
 | IQS-04 diagnostics redaction and repository safety checks are enforced | Diagnostics tests and repository checks verify redaction, required files, metadata, and static-analysis contracts | [Diagnostics tests](../tests/test_diagnostics.py), [Repository validator](../scripts/validate_repository.py) | Done | None |
 | IQS-05 HIL qualification status and evidence scope are tracked for every verified code profile | Matrix records routes, scenarios, write capabilities, evidence scope, and pending results without implying completion | [Qualification matrix](../tests/hil/qualification_matrix.json), [HIL runbook](hil-qualification.md), [HIL validator](../scripts/validate_hil_qualification.py) | Done | None |
 | IQS-06 stable promotion is blocked until release blockers are cleared | Stable milestone close requires zero open `release-blocker` issues and all criteria marked `Done` or justified `N/A` | [Release checklist](release-checklist.md), [Merge gate workflow](../.github/workflows/merge-gate.yml), [Issue #55](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/55) | Done | None |
-| IQS-07 Home Assistant Core maintainership requirement | Not applicable to this repository because it is intentionally distributed as a custom integration through HACS/manual install | [README project status](../README.md#project-status), [Roadmap quality flow](roadmap.md#release-and-quality-flow) | N/A | Not applicable by scope |
+| IQS-07 Home Assistant Core maintainership requirement | Not applicable to this repository because it is intentionally distributed as a custom integration through HACS/manual install | [Roadmap quality flow](roadmap.md#release-and-quality-flow) | N/A | Not applicable by scope |
+
+## Project hardware support tiers
+
+Bronze, Silver, Gold, and Platinum are internal evidence classifications, not
+Home Assistant Integration Quality Scale ratings or runtime permissions. The
+HIL evaluator computes a result for each exact model, hardware revision,
+firmware, and observed route from reviewed evidence; it reports `unqualified`
+when the requirements are unmet. One route is sufficient for that scoped result.
+Confirmed absent features are not applicable, while unknown or untested claimed
+features do not count as absent. Platinum requires a reviewed, uninterrupted
+86,400-second read-only soak in addition to Gold. See the
+[compatibility guide](compatibility.md#write-authorization-and-hardware-support-tiers)
+and [HIL runbook](hil-qualification.md).
 
 ## Stable release review cadence
 
@@ -116,6 +129,9 @@ The operational procedure for collecting real-device evidence is documented in
 For stable promotions that require HIL evidence, maintainers can enforce the
 `HIL qualification (opt-in)` check by enabling
 `REQUIRE_HIL_STABLE_GATE=true` in repository variables.
+The strict gate validates reviewed, scoped evidence without an automatic age
+limit. Reviewers can request `--max-age-days N` for a focused freshness audit;
+routine `devel` to `main` promotions do not require recurring 30-day HIL runs.
 
 ## Deterministic sequence regression fixtures
 
@@ -134,14 +150,36 @@ Critical sequence scenarios include:
 - independent clients for separate config entries.
 
 Automated tests cannot prove radio behavior or command safety on an untested
-hardware revision. Software code-profile classification and physical HIL
-qualification are separate. On `devel`, R600 and canonical VOLIX P1800 hardware
-revision 0.3 receive write-capable code profiles while the required route,
-scenario, and write-capability results in the matrix remain pending. This is an
-unresolved conformance gap with accepted [ADR 0008](architecture/decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md),
-whose fitness functions require HIL validation before a profile gains write
-capabilities. No exception is accepted by this documentation. Proposed [ADR
-0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md)
-tracks the policy resolution; until a decision is accepted, ADR 0008 remains
-unchanged and authoritative. Do not describe pending profiles as physically
-HIL-qualified.
+hardware revision. Software code-profile classification, per-control production
+authorization, attended HIL candidate testing, and physical support-tier
+qualification are separate. Accepted [ADR 0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md)
+supersedes [ADR 0008](architecture/decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md)
+while retaining its five runtime safety gates. Before adding or newly enabling an
+individual production control, require operation-specific reviewed physical
+evidence, regression tests, fresh pre/post observations, preservation checks, and
+transaction/reconnect safety checks. The complete HIL matrix, both routes, and a
+24-hour soak are not prerequisites for each individual control.
+
+Canonical R600 and VOLIX P1800 hardware revision 0.3 retain their existing
+write-capable code profiles under a narrow transitional compatibility allowance.
+The tier evaluator reports R600 Gold for firmware `0.2` on observed
+`local_adapter` and `active_proxy` routes, each with `operator_attested`
+assurance. The R600 `car_charger` feature remains excluded/unverified and safely
+disabled; Platinum remains unqualified. These results do not transfer to other
+firmware, routes, or profiles and do not grant write authorization. The VOLIX
+P1800 matrix has no exact firmware/route production run, so its physical HIL
+qualification remains unqualified; PR #183 reports one unit on firmware `0xF1`
+without an identified route or per-control results. Existing profile permissions
+remain under the transitional allowance; this status does not approve new
+controls or a firmware allowlist. Follow-up evidence and implementation are
+tracked by #206, #227, #248, #266–#269, #273, and #275.
+
+Bronze is evidence-backed read-only support; Silver is physically verified
+applicable basic output controls; Gold is verified declared settings/functions
+and recovery. Platinum is an optional tier; earning it requires Gold plus a
+verified, uninterrupted 86,400-second soak. The soak is not required for Bronze
+or Gold, or for authorizing an individual control. These tiers classify support
+evidence and never grant writes. First-time
+experiments require a separately reviewed candidate and the temporary, attended,
+single-use HIL-only authorization implemented under #275; they never expose
+normal Home Assistant write controls.

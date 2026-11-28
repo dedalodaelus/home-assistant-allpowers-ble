@@ -19,7 +19,12 @@ class FakeBleakError(Exception):
 
 
 class FakeCharacteristic:
-    """Synthetic GATT characteristic."""
+    """Synthetic GATT characteristic with configurable properties."""
+
+    def __init__(
+        self, properties: tuple[str, ...] = ("write-without-response",)
+    ) -> None:
+        self.properties = list(properties)
 
 
 class FakeDevice:
@@ -32,6 +37,7 @@ class FakeClient:
     def __init__(self) -> None:
         self.is_connected = True
         self.writes: list[bytes] = []
+        self.write_responses: list[bool] = []
         self.disconnect_calls = 0
         self.raise_on_write: Exception | None = None
         self.services: Any = None
@@ -44,10 +50,11 @@ class FakeClient:
         *,
         response: bool,
     ) -> None:
-        del characteristic, response
+        del characteristic
         if self.raise_on_write is not None:
             raise self.raise_on_write
         self.writes.append(bytes(data))
+        self.write_responses.append(response)
 
     async def disconnect(self) -> None:
         self.disconnect_calls += 1
@@ -654,6 +661,8 @@ def install() -> None:
     """Install all dependency stubs into ``sys.modules``."""
     bleak = ModuleType("bleak")
     bleak.BleakClient = FakeClient
+    bleak_exc = ModuleType("bleak.exc")
+    bleak_exc.BleakError = FakeBleakError
     backends = ModuleType("bleak.backends")
     characteristic = ModuleType("bleak.backends.characteristic")
     characteristic.BleakGATTCharacteristic = FakeCharacteristic
@@ -676,6 +685,12 @@ def install() -> None:
     bluetooth.async_register_callback = _async_register_callback
     bluetooth.async_request_active_scan = _async_request_active_scan
     components.bluetooth = bluetooth
+
+    websocket_api = ModuleType("homeassistant.components.websocket_api")
+    websocket_api.websocket_command = lambda schema: lambda fn: fn
+    websocket_api.async_response = lambda fn: fn
+    websocket_api.async_register_command = lambda hass, fn: None
+    components.websocket_api = websocket_api
 
     bluetooth_match = ModuleType("homeassistant.components.bluetooth.match")
     bluetooth_match.ADDRESS = "address"
@@ -841,6 +856,7 @@ def install() -> None:
     sys.modules.update(
         {
             "bleak": bleak,
+            "bleak.exc": bleak_exc,
             "bleak.backends": backends,
             "bleak.backends.characteristic": characteristic,
             "bleak.backends.device": device,
@@ -848,6 +864,7 @@ def install() -> None:
             "homeassistant": homeassistant,
             "homeassistant.components": components,
             "homeassistant.components.bluetooth": bluetooth,
+            "homeassistant.components.websocket_api": websocket_api,
             "homeassistant.components.bluetooth.match": bluetooth_match,
             "homeassistant.components.diagnostics": diagnostics,
             "homeassistant.components.sensor": sensor,

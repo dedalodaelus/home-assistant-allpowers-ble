@@ -1,5 +1,7 @@
 name: HIL qualification
 
+run-name: evidence w=hil j=qualification pr=${{ github.event.pull_request.number }} r=${{ github.repository }} b=${{ github.event.pull_request.base.sha }} h=${{ github.event.pull_request.head.sha }} s=${{ github.sha }}
+
 on:
   pull_request:
     branches:
@@ -12,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       require_pass:
-        description: "Require pass/na in every lane and scenario"
+        description: "Require reviewed scoped passes for every firmware, route, scenario, and capability"
         type: boolean
         required: false
         default: false
@@ -20,7 +22,7 @@ on:
         description: "Maximum evidence age in days when require_pass is true"
         type: string
         required: false
-        default: "30"
+        default: ""
 
 permissions: {}
 
@@ -46,16 +48,26 @@ jobs:
           python-version: "3.14"
 
       - name: Validate HIL evidence and matrix
+        env:
+          HIL_REQUIRE_PASS: ${{ inputs.require_pass }}
+          HIL_MAX_AGE_DAYS: ${{ inputs.max_age_days }}
         run: |
           set -euo pipefail
           ARGS=(scripts/validate_hil_qualification.py)
 
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            if [[ "${{ inputs.require_pass }}" == "true" ]]; then
-              ARGS+=(--require-pass --max-age-days "${{ inputs.max_age_days }}")
+            if [[ "$HIL_REQUIRE_PASS" == "true" ]]; then
+              ARGS+=(--require-pass)
+              if [[ -n "$HIL_MAX_AGE_DAYS" ]]; then
+                if ! [[ "$HIL_MAX_AGE_DAYS" =~ ^[0-9]+$ ]]; then
+                  echo "max_age_days must be a non-negative integer" >&2
+                  exit 2
+                fi
+                ARGS+=(--max-age-days "$HIL_MAX_AGE_DAYS")
+              fi
             fi
           elif [[ "${{ vars.REQUIRE_HIL_STABLE_GATE }}" == "true" ]]; then
-            ARGS+=(--require-pass --max-age-days 30)
+            ARGS+=(--require-pass)
           fi
 
           python "${ARGS[@]}"

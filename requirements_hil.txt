@@ -1,0 +1,2 @@
+# Standalone CLI transport dependency; never installed by HACS.
+websockets>=17.4,<18

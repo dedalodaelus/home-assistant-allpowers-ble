@@ -77,6 +77,23 @@ def _connected_client(options: ConnectionOptions | None = None):
     return client, fake
 
 
+def test_output_freshness_uses_the_execution_clock_domain() -> None:
+    client, _fake = _connected_client()
+    client._status = _status()
+    client._options = replace(client._options, stale_timeout=1)
+    client._loop_time = lambda: 100.0
+
+    for timestamp in (100.0, 99.0):
+        client._status_monotonic = timestamp
+        client._settings_monotonic = timestamp
+        assert client._safe_output_snapshot() == (False, False, True)
+
+    client._status_monotonic = 98.999
+    client._settings_monotonic = 98.999
+    with pytest.raises(client_module.StateUnavailableError):
+        client._safe_output_snapshot()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "control", ["ac", "dc", "light", "eco", "work_mode", "eco_timeout", "car_charger"]
@@ -108,6 +125,500 @@ async def test_noop_confirmed_control_does_not_block_real_change(control: str) -
     else:
         await client.async_set_work_mode(WorkMode.FAST)
     assert len(fake.writes) == 1
+
+
+@pytest.mark.asyncio
+async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readback(
+    notification_builder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synthetic test policy exercises HIL TX without enabling production writes."""
+    from custom_components.allpowers_ble import hil_write
+    from custom_components.allpowers_ble.const import (
+        NOTIFY_UUID,
+        SERVICE_UUID,
+        WRITE_UUID,
+    )
+    from custom_components.allpowers_ble.model_support import (
+        ModelFeature,
+        PhysicalPresence,
+    )
+    from custom_components.allpowers_ble.route_attribution import ConnectedRoute
+    from custom_components.allpowers_ble.protocol import (
+        encode_output_control,
+        encode_status_request,
+    )
+
+    monkeypatch.setattr(
+        client_module,
+        "model_feature_capability",
+        lambda _support, _feature: SimpleNamespace(
+            hil_candidate_eligible=True,
+            physical_presence=PhysicalPresence.PRESENT,
+            production_authorized=False,
+        ),
+    )
+
+    client, fake = _connected_client()
+    client._status = _status()
+    client._status_monotonic = monotonic()
+    client._session_hardware_revision = ("test-hw", 1)
+    client._connected_route = (
+        1,
+        ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
+    )
+    support = SimpleNamespace(
+        model="SYNTHETIC TEST MODEL",
+        profile="synthetic-v1",
+        capabilities=SimpleNamespace(write_output_controls=False),
+    )
+    client._runtime_model_support = lambda: support
+
+    def validator(profile: str, status: object) -> bool:
+        return profile == "synthetic-v1" and isinstance(status, StatusData)
+
+    policy = hil_write.CandidatePolicy(
+        support.model,
+        "test-hw",
+        "1.1",
+        "synthetic-v1",
+        ModelFeature.DC_OUTPUT,
+        (SERVICE_UUID, WRITE_UUID, NOTIFY_UUID),
+        PhysicalPresence.PRESENT,
+        validator,
+    )
+    monkeypatch.setattr(
+        hil_write,
+        "CANDIDATE_POLICIES",
+        {(support.model, "test-hw", "1.1", ModelFeature.DC_OUTPUT): policy},
+    )
+    client._settings = _settings(firmware_version="1.1")
+    client._settings_monotonic = monotonic()
+    notification = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
+    original_write = fake.write_gatt_char
+
+    async def write_and_notify_on_poll(characteristic, data, *, response):
+        await original_write(characteristic, data, response=response)
+        if bytes(data) == encode_status_request():
+            client._notification_handler(FakeCharacteristic(), bytearray(notification))
+
+    monkeypatch.setattr(fake, "write_gatt_char", write_and_notify_on_poll)
+
+    def schedule_refresh():
+        asyncio.get_running_loop().create_task(client.async_request_status())
+
+    client._schedule_status_refresh = schedule_refresh
+    result = await client.async_hil_set_output(
+        ModelFeature.DC_OUTPUT,
+        True,
+        expected_generation=1,
+        semantic_validator=validator,
+        expected_model=support.model,
+        expected_hardware="test-hw",
+        expected_firmware="1.1",
+    )
+    assert result["outcome"] == "confirmed"
+    assert fake.writes == [
+        encode_output_control(dc=True, ac=False, light=True),
+        encode_status_request(),
+    ]
+    assert client._pending_output_transaction is None
+    with pytest.raises(client_module.StateUnavailableError):
+        await client.async_set_dc(False)
+
+
+@pytest.mark.asyncio
+async def test_hil_candidate_semantic_denial_has_zero_gatt_tx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble import hil_write
+    from custom_components.allpowers_ble.const import (
+        NOTIFY_UUID,
+        SERVICE_UUID,
+        WRITE_UUID,
+    )
+    from custom_components.allpowers_ble.model_support import (
+        ModelFeature,
+        PhysicalPresence,
+    )
+    from custom_components.allpowers_ble.route_attribution import ConnectedRoute
+
+    monkeypatch.setattr(
+        client_module,
+        "model_feature_capability",
+        lambda _support, _feature: SimpleNamespace(
+            hil_candidate_eligible=True,
+            physical_presence=PhysicalPresence.PRESENT,
+        ),
+    )
+
+    client, fake = _connected_client()
+    client._status = _status(raw_flags=0x91)
+    client._status_monotonic = monotonic()
+    client._session_hardware_revision = ("test-hw", 1)
+    client._connected_route = (
+        1,
+        ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
+    )
+    support = SimpleNamespace(
+        model="SYNTHETIC TEST MODEL",
+        profile="synthetic-v1",
+        capabilities=SimpleNamespace(write_output_controls=False),
+    )
+    client._runtime_model_support = lambda: support
+
+    def validator(_profile: str, status: object) -> bool:
+        return isinstance(status, StatusData) and status.raw_flags & ~0x11 == 0
+
+    policy = hil_write.CandidatePolicy(
+        support.model,
+        "test-hw",
+        "1.1",
+        "synthetic-v1",
+        ModelFeature.DC_OUTPUT,
+        (SERVICE_UUID, WRITE_UUID, NOTIFY_UUID),
+        PhysicalPresence.PRESENT,
+        validator,
+    )
+    monkeypatch.setattr(
+        hil_write,
+        "CANDIDATE_POLICIES",
+        {(support.model, "test-hw", "1.1", ModelFeature.DC_OUTPUT): policy},
+    )
+    client._settings = _settings(firmware_version="1.1")
+    client._settings_monotonic = monotonic()
+    with pytest.raises(client_module.StateUnavailableError):
+        await client.async_hil_set_output(
+            ModelFeature.DC_OUTPUT,
+            True,
+            expected_generation=1,
+            semantic_validator=validator,
+            expected_model=support.model,
+            expected_hardware="test-hw",
+            expected_firmware="1.1",
+        )
+    assert fake.writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "invalid_target",
+        "missing_policy",
+        "catalog_ineligible",
+        "no_status",
+        "unchanged",
+        "generation_shift",
+        "second_validation",
+        "pre_send_change",
+        "session_closed_before_send",
+        "disconnect",
+        "disconnect_after_send",
+        "late_matching",
+        "profile_change",
+        "contradictory",
+        "timeout",
+        "wait_timeout",
+        "wait_confirm",
+    ],
+)
+async def test_hil_executor_fails_closed_without_retry(
+    failure: str, notification_builder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from custom_components.allpowers_ble import hil_write
+    from custom_components.allpowers_ble.const import (
+        NOTIFY_UUID,
+        SERVICE_UUID,
+        WRITE_UUID,
+    )
+    from custom_components.allpowers_ble.model_support import (
+        ModelFeature,
+        PhysicalPresence,
+    )
+    from custom_components.allpowers_ble.route_attribution import ConnectedRoute
+
+    client, fake = _connected_client()
+    client._status = _status()
+    client._status_monotonic = monotonic()
+    client._session_hardware_revision = ("test-hw", 1)
+    client._connected_route = (1, ConnectedRoute("local_adapter", "bluez", "path"))
+    support = SimpleNamespace(model="SYNTHETIC TEST MODEL", profile="synthetic-v1")
+    client._runtime_model_support = lambda: support
+    client._settings = _settings(firmware_version="1.1")
+    client._settings_monotonic = monotonic()
+    if failure in {"late_matching", "timeout", "wait_timeout", "wait_confirm"}:
+        # Reproduce the old mixed-clock fixture deterministically: these
+        # timestamps are stale once the affected cases switch to time 100.0.
+        client._status_monotonic = 50.0
+        client._settings_monotonic = 50.0
+    validator_calls = 0
+
+    def validator(_profile: str, status: object) -> bool:
+        nonlocal validator_calls
+        validator_calls += 1
+        return isinstance(status, StatusData) and not (
+            failure == "second_validation" and validator_calls > 1
+        )
+
+    policy = hil_write.CandidatePolicy(
+        support.model,
+        "test-hw",
+        "1.1",
+        support.profile,
+        ModelFeature.DC_OUTPUT,
+        (SERVICE_UUID, WRITE_UUID, NOTIFY_UUID),
+        PhysicalPresence.PRESENT,
+        validator,
+    )
+    monkeypatch.setattr(
+        hil_write,
+        "CANDIDATE_POLICIES",
+        {(support.model, "test-hw", "1.1", ModelFeature.DC_OUTPUT): policy},
+    )
+    monkeypatch.setattr(
+        client_module,
+        "model_feature_capability",
+        lambda _support, _feature: SimpleNamespace(
+            hil_candidate_eligible=True,
+            physical_presence=PhysicalPresence.PRESENT,
+        ),
+    )
+    if failure == "catalog_ineligible":
+        monkeypatch.setattr(
+            client_module,
+            "model_feature_capability",
+            lambda _support, _feature: SimpleNamespace(
+                hil_candidate_eligible=False,
+                physical_presence=PhysicalPresence.PRESENT,
+            ),
+        )
+    if failure == "missing_policy":
+        monkeypatch.setattr(hil_write, "CANDIDATE_POLICIES", {})
+    if failure == "no_status":
+        client._status = None
+    if failure == "unchanged":
+        client._status = _status(dc_enabled=True)
+    if failure == "generation_shift":
+        original_snapshot = client._safe_output_snapshot
+
+        def shift_generation():
+            snapshot = original_snapshot()
+            client._active_session_generation = 2
+            return snapshot
+
+        monkeypatch.setattr(client, "_safe_output_snapshot", shift_generation)
+    if failure == "pre_send_change":
+
+        def mutate_before_send(**_kwargs):
+            client._status_version += 1
+            return b"synthetic"
+
+        monkeypatch.setattr(client_module, "encode_output_control", mutate_before_send)
+    if failure == "disconnect":
+        original_write = fake.write_gatt_char
+
+        async def disconnect_after_write(characteristic, data, *, response):
+            await original_write(characteristic, data, response=response)
+            fake.is_connected = False
+
+        monkeypatch.setattr(fake, "write_gatt_char", disconnect_after_write)
+    if failure == "disconnect_after_send":
+        original_transaction = client._write_transaction_unlocked
+
+        async def disconnect_after_transaction(frame, transaction):
+            await original_transaction(frame, transaction)
+            client._disconnect_event.set()
+
+        monkeypatch.setattr(
+            client, "_write_transaction_unlocked", disconnect_after_transaction
+        )
+    if failure == "late_matching":
+        packet = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
+        now = [100.0]
+        client._loop_time = lambda: now[0]
+        # Keep the freshness timestamps in the same clock domain as execution.
+        # The real monotonic clock may be either side of this synthetic value.
+        client._status_monotonic = client._loop_time()
+        client._settings_monotonic = client._loop_time()
+        client._options = replace(client._options, stale_timeout=1)
+        original_write = fake.write_gatt_char
+
+        async def write_late_confirmation(characteristic, data, *, response):
+            await original_write(characteristic, data, response=response)
+            now[0] = 102.0
+            client._notification_handler(FakeCharacteristic(), bytearray(packet))
+
+        monkeypatch.setattr(fake, "write_gatt_char", write_late_confirmation)
+    if failure == "profile_change":
+        packet = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
+        original_write = fake.write_gatt_char
+
+        async def write_after_profile_change(characteristic, data, *, response):
+            await original_write(characteristic, data, response=response)
+            support.model = "DIFFERENT SYNTHETIC MODEL"
+            client._notification_handler(FakeCharacteristic(), bytearray(packet))
+
+        monkeypatch.setattr(fake, "write_gatt_char", write_after_profile_change)
+    if failure == "contradictory":
+        notification = notification_builder(
+            0x01, bytes((0x10, 50, 0, 100, 0, 25, 0, 90))
+        )
+        original_write = fake.write_gatt_char
+
+        async def write_contradictory(characteristic, data, *, response):
+            await original_write(characteristic, data, response=response)
+            client._notification_handler(FakeCharacteristic(), bytearray(notification))
+
+        monkeypatch.setattr(fake, "write_gatt_char", write_contradictory)
+    if failure == "timeout":
+        client._loop_time = lambda: 100.0
+        client._status_monotonic = client._loop_time()
+        client._settings_monotonic = client._loop_time()
+        client._options = replace(client._options, stale_timeout=0)
+    if failure in {"wait_timeout", "wait_confirm"}:
+        client._loop_time = lambda: 100.0
+        client._status_monotonic = client._loop_time()
+        client._settings_monotonic = client._loop_time()
+        client._options = replace(client._options, stale_timeout=5)
+        if failure == "wait_timeout":
+
+            async def wait_timeout(_awaitable, _timeout):
+                _awaitable.close()
+                raise TimeoutError
+
+            monkeypatch.setattr(client_module.asyncio, "wait_for", wait_timeout)
+        else:
+
+            class ConfirmingEvent:
+                def clear(self):
+                    pass
+
+                async def wait(self):
+                    client._status = _status(dc_enabled=True)
+                    client._status_version += 1
+
+            client._hil_status_event = ConfirmingEvent()
+
+    feature = ModelFeature.DC_OUTPUT
+    target = 1 if failure == "invalid_target" else True
+    expected_exception = (
+        TimeoutError
+        if failure in {"timeout", "wait_timeout", "late_matching"}
+        else NotConnectedError
+        if failure in {"disconnect", "disconnect_after_send"}
+        else client_module.StateUnavailableError
+        if failure
+        in {
+            "invalid_target",
+            "missing_policy",
+            "catalog_ineligible",
+            "no_status",
+            "generation_shift",
+            "second_validation",
+            "pre_send_change",
+            "session_closed_before_send",
+            "contradictory",
+            "profile_change",
+            "disconnect_after_send",
+        }
+        else None
+    )
+    if expected_exception is None:
+        execution_options = {}
+        if failure in {"session_closed_before_send", "wait_confirm"}:
+            execution_options["execution_guard"] = lambda: (
+                failure != ("session_closed_before_send")
+            )
+        result = await client.async_hil_set_output(
+            feature,
+            target,
+            expected_generation=1,
+            semantic_validator=validator,
+            expected_model=support.model,
+            expected_hardware="test-hw",
+            expected_firmware="1.1",
+            **execution_options,
+        )
+        assert result["outcome"] == (
+            "confirmed" if failure == "wait_confirm" else "unchanged"
+        )
+        if failure == "unchanged":
+            assert result["confirmed"] is False
+    else:
+        execution_options = {}
+        if failure == "session_closed_before_send":
+            execution_options["execution_guard"] = lambda: False
+        with pytest.raises(expected_exception):
+            await client.async_hil_set_output(
+                feature,
+                target,
+                expected_generation=1,
+                semantic_validator=validator,
+                expected_model=support.model,
+                expected_hardware="test-hw",
+                expected_firmware="1.1",
+                **execution_options,
+            )
+    assert len(fake.writes) <= 1
+    if failure in {
+        "invalid_target",
+        "missing_policy",
+        "catalog_ineligible",
+        "no_status",
+        "generation_shift",
+        "second_validation",
+        "pre_send_change",
+        "session_closed_before_send",
+    }:
+        assert fake.writes == []
+    if failure in {
+        "disconnect_after_send",
+        "late_matching",
+        "timeout",
+        "wait_timeout",
+        "wait_confirm",
+    }:
+        assert len(fake.writes) == 1
+
+
+def test_hil_client_revokes_entry_grants() -> None:
+    from custom_components.allpowers_ble.hil_write import KEY, GrantStore
+
+    client, _fake = _connected_client()
+    client._config_entry_id = "entry-a"
+    grants = GrantStore()
+    grants.issue(
+        connection_id=1,
+        user_id="admin",
+        entry_id="entry-a",
+        identity="SYNTHETIC",
+        hardware="test-hw",
+        firmware="1.1",
+        generation=1,
+        feature="dc_output",
+        target=True,
+    )
+    client._hass = SimpleNamespace(data={KEY: grants})
+    client._revoke_hil_grants()
+    assert grants.grants == {}
+    client._hass = SimpleNamespace(data={})
+    client._revoke_hil_grants()
+
+
+def test_client_exposes_session_generation_and_pending_transaction_state() -> None:
+    client, _ = _connected_client()
+    assert client.active_session_generation == 1
+    assert client.has_pending_transaction is False
+    assert client._settings is not None
+
+    client._pending_settings_transaction = client_module.PendingSettingsTransaction(
+        session_generation=1,
+        source_version=0,
+        target=client._settings,
+        sent_monotonic=0,
+        confirm_deadline_monotonic=1,
+    )
+    assert client.has_pending_transaction is True
 
 
 @pytest.mark.asyncio
@@ -262,16 +773,23 @@ async def test_transaction_rejects_unconfirmed_dependent_write(group: str) -> No
     client._status_monotonic = now
     client._settings_monotonic = now
 
-    if group == "output":
-        await client.async_set_ac(True)
-        with pytest.raises(client_module.StateUnavailableError, match="confirmation"):
-            await client.async_set_dc(True)
-        assert client._status.ac_enabled is False
-    else:
-        await client.async_set_eco(True)
-        with pytest.raises(client_module.StateUnavailableError, match="confirmation"):
-            await client.async_set_work_mode(WorkMode.FAST)
-        assert client._settings.eco_enabled is False
+    try:
+        if group == "output":
+            await client.async_set_ac(True)
+            with pytest.raises(
+                client_module.StateUnavailableError, match="confirmation"
+            ):
+                await client.async_set_dc(True)
+            assert client._status.ac_enabled is False
+        else:
+            await client.async_set_eco(True)
+            with pytest.raises(
+                client_module.StateUnavailableError, match="confirmation"
+            ):
+                await client.async_set_work_mode(WorkMode.FAST)
+            assert client._settings.eco_enabled is False
+    finally:
+        assert len(fake.writes) == 1, "pending transaction caused an extra GATT write"
     assert len(fake.writes) == 1
 
 
@@ -281,11 +799,57 @@ async def test_transaction_keepalive_rejects_pending_settings() -> None:
     client._settings_monotonic = asyncio.get_running_loop().time()
     await client.async_set_eco(True)
 
-    with pytest.raises(client_module.StateUnavailableError, match="confirmation"):
-        await client.async_send_settings_keepalive()
+    try:
+        with pytest.raises(client_module.StateUnavailableError, match="confirmation"):
+            await client.async_send_settings_keepalive()
+    finally:
+        assert len(fake.writes) == 1, (
+            "keepalive replayed an unconfirmed settings target"
+        )
 
     assert len(fake.writes) == 1
     assert client._settings.eco_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_automatic_keepalive_does_not_replay_pending_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=10,
+        stale_timeout=120,
+        watchdog_timeout=180,
+        settings_stale_timeout=180,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client, fake = _connected_client(options)
+    now = 100.0
+    client._status = _status()
+    client._status_monotonic = now
+    client._settings_monotonic = now
+    client._connected_monotonic = now
+    client._last_packet_monotonic = now
+    client._last_status_request_monotonic = now
+    monkeypatch.setattr(client, "_loop_time", lambda: now)
+
+    await client.async_set_eco(True)
+    assert len(fake.writes) == 1
+
+    now += options.settings_keepalive_interval + 0.1
+    reconnects: list[str] = []
+
+    async def record_reconnect(reason: str) -> None:
+        reconnects.append(reason)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "async_reconnect", record_reconnect)
+    await client._maintenance_loop()
+
+    assert reconnects == ["Settings confirmation unavailable; renewing BLE session"]
+    assert len(fake.writes) == 1
+    assert fake.writes[0][7] == 0xA1
+    assert client._pending_settings_transaction is not None
 
 
 @pytest.mark.asyncio
@@ -466,6 +1030,64 @@ async def test_sequential_output_commands_use_confirmed_snapshot(
 
     assert fake.writes[0][7] == 0x22
     assert fake.writes[1][7] == 0x23
+
+
+@pytest.mark.asyncio
+async def test_mixed_feature_profile_guards_writes_and_preserves_sibling_bits(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+) -> None:
+    client, fake = _connected_client()
+    now = asyncio.get_running_loop().time()
+    client._status = _status(raw_flags=0x10)
+    client._status_monotonic = now
+    client._settings = _settings(raw_flags=0xA0)
+    client._settings_monotonic = now
+    original_capability = client_module.model_feature_capability
+    allowed = {
+        client_module.ModelFeature.AC_OUTPUT,
+        client_module.ModelFeature.ECO_MODE,
+    }
+
+    def mixed_capability(support, feature):
+        capability = original_capability(support, feature)
+        return replace(
+            capability,
+            production_authorized=feature in allowed,
+            physical_presence=client_module.PhysicalPresence.PRESENT,
+        )
+
+    monkeypatch.setattr(client_module, "model_feature_capability", mixed_capability)
+    with pytest.raises(client_module.StateUnavailableError):
+        await client.async_set_dc(False)  # Denied no-op must be checked before no-op.
+    with pytest.raises(client_module.StateUnavailableError):
+        await client.async_set_dc(True)
+    with pytest.raises(client_module.StateUnavailableError):
+        await client.async_set_work_mode(WorkMode.MUTE)
+    assert fake.writes == []
+
+    await client.async_set_ac(True)
+    assert fake.writes[-1][7] == 0x22  # Preserve the echoed light bit 0x20.
+    pending = client._pending_output_transaction
+    assert pending is not None
+    assert pending.phase is client_module.TransactionPhase.AWAITING_CONFIRMATION
+    output_confirmation = notification_builder(
+        0x01, bytes((0x12, 50, 0, 100, 0, 25, 0, 0x12))
+    )
+    client._notification_handler(FakeCharacteristic(), bytearray(output_confirmation))
+    assert client._pending_output_transaction is None
+    client._status = _status(ac_enabled=False, raw_flags=0x10)
+    client._status_monotonic = asyncio.get_running_loop().time()
+    await client.async_set_eco(True)
+    assert fake.writes[-1][7] == 0xA1  # Preserve unrelated settings bits.
+    pending = client._pending_settings_transaction
+    assert pending is not None
+    assert pending.phase is client_module.TransactionPhase.AWAITING_CONFIRMATION
+    settings_confirmation = notification_builder(
+        0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11))
+    )
+    client._notification_handler(FakeCharacteristic(), bytearray(settings_confirmation))
+    assert client._pending_settings_transaction is None
 
 
 @pytest.mark.asyncio
@@ -775,21 +1397,24 @@ async def test_write_commands_are_rejected_for_read_only_profiles() -> None:
     client._settings = _settings(hardware_version="1.0", raw_hardware_version=0x10)
     client._settings_monotonic = now
 
-    with pytest.raises(
-        client_module.StateUnavailableError,
-        match="Unsupported output command for active model profile",
-    ):
-        await client.async_set_ac(True)
-    with pytest.raises(
-        client_module.StateUnavailableError,
-        match="Unsupported settings command for active model profile",
-    ):
-        await client.async_set_eco(True)
-    with pytest.raises(
-        client_module.StateUnavailableError,
-        match="Unsupported settings keepalive command for active model profile",
-    ):
-        await client.async_send_settings_keepalive()
+    try:
+        with pytest.raises(
+            client_module.StateUnavailableError,
+            match="Unsupported output command for active model profile",
+        ):
+            await client.async_set_ac(True)
+        with pytest.raises(
+            client_module.StateUnavailableError,
+            match="Unsupported settings command for active model profile",
+        ):
+            await client.async_set_eco(True)
+        with pytest.raises(
+            client_module.StateUnavailableError,
+            match="Unsupported settings keepalive command for active model profile",
+        ):
+            await client.async_send_settings_keepalive()
+    finally:
+        assert fake.writes == [], "read-only profile attempted a GATT write"
 
     assert fake.writes == []
 
@@ -1881,24 +2506,63 @@ async def test_disconnect_client_updates_statistics() -> None:
     assert client.snapshot().last_disconnected_at is not None
 
 
+def _gatt_services(
+    notify: FakeCharacteristic | None,
+    write: FakeCharacteristic | None,
+    *,
+    present: bool = True,
+) -> SimpleNamespace:
+    """Model a GATT service with its own characteristics."""
+
+    service = SimpleNamespace(
+        get_characteristic=lambda uuid: {
+            client_module.NOTIFY_UUID: notify,
+            client_module.WRITE_UUID: write,
+        }.get(uuid)
+    )
+    return SimpleNamespace(
+        get_service=lambda uuid: (
+            service if present and uuid == client_module.SERVICE_UUID else None
+        ),
+        get_characteristic=lambda uuid: {
+            client_module.NOTIFY_UUID: notify,
+            client_module.WRITE_UUID: write,
+        }.get(uuid),
+    )
+
+
 def test_required_characteristics() -> None:
-    notify = FakeCharacteristic()
-    write = FakeCharacteristic()
-
-    class Services:
-        def get_service(self, uuid: str) -> object | None:
-            return object() if uuid == client_module.SERVICE_UUID else None
-
-        def get_characteristic(self, uuid: str) -> object | None:
-            return {
-                client_module.NOTIFY_UUID: notify,
-                client_module.WRITE_UUID: write,
-            }.get(uuid)
-
+    notify = FakeCharacteristic(("notify",))
+    write = FakeCharacteristic(("write-without-response",))
     fake = FakeClient()
-    fake.services = Services()
-
+    fake.services = _gatt_services(notify, write)
     assert client_module._required_characteristics(fake) == (notify, write)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("write_properties", "response"),
+    [
+        (("write",), True),
+        (("write-without-response",), False),
+        (("write", "write-without-response"), True),
+    ],
+)
+async def test_status_and_control_writes_use_supported_mode(
+    write_properties: tuple[str, ...],
+    response: bool,
+) -> None:
+    client, fake = _connected_client()
+    client._write_characteristic = FakeCharacteristic(write_properties)
+    client._status = _status()
+    now = asyncio.get_running_loop().time()
+    client._status_monotonic = now
+    client._settings_monotonic = now
+
+    await client.async_request_status()
+    await client.async_set_ac(True)
+
+    assert fake.write_responses == [response, response]
 
 
 def test_required_service_is_enforced() -> None:
@@ -1915,17 +2579,7 @@ def test_required_service_is_enforced() -> None:
 
 
 def test_required_characteristics_are_enforced() -> None:
-    class Services:
-        def get_service(self, uuid: str) -> object:
-            del uuid
-            return object()
-
-        def get_characteristic(self, uuid: str) -> None:
-            del uuid
-            return None
-
     fake = FakeClient()
-    fake.services = Services()
-
+    fake.services = _gatt_services(None, None)
     with pytest.raises(UnsupportedDeviceError, match="characteristics"):
         client_module._required_characteristics(fake)

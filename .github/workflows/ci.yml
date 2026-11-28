@@ -1,5 +1,7 @@
 name: CI
 
+run-name: evidence w=ci j=quality pr=${{ github.event.pull_request.number }} r=${{ github.repository }} b=${{ github.event.pull_request.base.sha }} h=${{ github.event.pull_request.head.sha }} s=${{ github.sha }}
+
 on:
   push:
     branches:
@@ -27,24 +29,52 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements_test.txt
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: requirements_test.txt
+          cache-suffix: py314
 
       - name: Install test dependencies
-        run: python -m pip install --requirement requirements_test.txt
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt
+
+      - name: Validate synchronized Home Assistant test stack
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python scripts/sync_ha_test_deps.py --check
+          python scripts/validate_ha_candidate.py
+          uv pip check --python "$(command -v python)"
 
       # Pre-commit contains autofix hooks and must finish before readers start.
       - name: Pre-commit hooks
         run: pre-commit run --all-files
 
+      # Repository validation rejects generated caches, so run it before tests
+      # create Python bytecode in the shared checkout.
+      - name: Validate repository
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
+
       # GitHub waits for every step in this group before continuing.
       # Keep this group at or below GitHub's ten-step parallel limit.
       - parallel:
-          - name: Ruff format
-            run: ruff format --check custom_components scripts tests
+          - name: Ruff format and lint
+            run: |
+              ruff format --check custom_components scripts tests
+              ruff check custom_components scripts tests
 
-          - name: Ruff lint
-            run: ruff check custom_components scripts tests
+          - name: Merge gate behavior tests
+            env:
+              USE_REAL_HOMEASSISTANT: "0"
+            run: >-
+              pytest tests/test_merge_gate.py
+              --basetemp=.pytest-tmp-merge-gate
+              -o cache_dir=.pytest_cache-merge-gate
 
           - name: Mypy
             run: mypy custom_components/allpowers_ble
@@ -64,6 +94,14 @@ jobs:
               --cov-branch
               --cov-report=term-missing
               --cov-report=xml:coverage.xml
+
+          - name: HIL transaction-safety completeness gate
+            env:
+              USE_REAL_HOMEASSISTANT: "0"
+              PYTHONDONTWRITEBYTECODE: "1"
+            run: >-
+              python -m scripts.hil run --suite transaction-safety --simulate
+              --output-root .pytest-tmp-transaction-safety --non-interactive
 
           - name: Config flow coverage gate
             env:
@@ -87,11 +125,27 @@ jobs:
               --basetemp=.pytest-tmp-homeassistant
               -o cache_dir=.pytest_cache-homeassistant
 
-          - name: Validate repository
-            run: python scripts/validate_repository.py
-
-          - name: Validate HIL qualification matrix
+          - name: Validate HIL schema v2 and metadata (offline)
             run: python scripts/validate_hil_qualification.py
+
+          - name: Smoke test standalone HIL installation
+            env:
+              PYTHONDONTWRITEBYTECODE: "1"
+            run: |
+              hil_venv="$RUNNER_TEMP/hil-cli-smoke"
+              uv venv --python "$(command -v python)" "$hil_venv"
+              uv pip install --python "$hil_venv/bin/python" -r requirements_hil.txt
+              "$hil_venv/bin/python" -m scripts.hil --help
+              "$hil_venv/bin/python" -m scripts.hil doctor --help
+              "$hil_venv/bin/python" -m scripts.hil onboard --help
+
+      - name: Remove generated Python caches
+        run: |
+          find . -type d -name __pycache__ -prune -exec rm -rf {} +
+          find . -type f -name '*.pyc' -delete
+
+      - name: Validate repository contents
+        run: python scripts/validate_repository.py
 
       - name: Upload coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

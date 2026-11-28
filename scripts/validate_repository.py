@@ -22,15 +22,33 @@ REQUIRED_REPOSITORY_FILES = {
     ".github/workflows/ci.yml",
     ".github/workflows/hacs.yml",
     ".github/workflows/hassfest.yml",
+    ".github/workflows/merge-gate.yml",
+    ".github/workflows/promote-devel.yml",
+    ".github/workflows/sync-main-to-devel.yml",
+    "scripts/merge_gate.py",
+    "tests/test_merge_gate.py",
+    ".github/workflows/prepare-ha-upgrade.yml",
     ".github/workflows/release.yml",
+    ".github/PULL_REQUEST_TEMPLATE/promotion.md",
     "CHANGELOG.md",
     "CONTRIBUTING.md",
+    "docs/user-guide.md",
+    "docs/user-guide.es.md",
     "LICENSE",
     "README.md",
     "SECURITY.md",
     "hacs.json",
     "pyproject.toml",
     "scripts/validate_release_metadata.py",
+    "scripts/sync_ha_test_deps.py",
+    "scripts/validate_ha_candidate.py",
+    "scripts/promote_devel.py",
+    "scripts/sync_main_to_devel.py",
+    "scripts/promotion_metadata.py",
+    "tests/test_promote_devel.py",
+    "tests/test_sync_main_to_devel.py",
+    "tests/test_sync_ha_test_deps.py",
+    "tests/test_validate_ha_candidate.py",
 }
 REQUIRED_INTEGRATION_FILES = {
     "__init__.py",
@@ -53,20 +71,38 @@ IGNORED_DIRS = {
     ".venv",
     "dist",
 }
-README_REQUIRED_HEADINGS = {
+REQUIRED_MARKDOWN_HEADINGS = {
     "README.md": {
-        "## Safety model",
-        "## Conservative automation examples",
-        "## Removal and recovery",
-        "## BLE trust boundary",
-        "## Project status",
+        "## Features",
+        "## Compatibility",
+        "## Requirements & installation",
+        "## Safety & limitations",
+        "## Documentation & support",
     },
     "README.es.md": {
-        "## Seguridad de las escrituras",
-        "## Ejemplos de automatización conservadora",
-        "## Retirada y recuperación",
+        "## Funciones",
+        "## Compatibilidad",
+        "## Requisitos e instalación",
+        "## Seguridad y limitaciones",
+        "## Documentación y soporte",
+    },
+    "docs/user-guide.md": {
+        "## Compatibility",
+        "## BLE trust boundary",
+        "## Entities",
+        "## Safety model",
+        "## Runtime options",
+        "## Reconfigure entry data",
+        "## Home Assistant Repairs",
+    },
+    "docs/user-guide.es.md": {
+        "## Compatibilidad",
         "## Límite de confianza BLE",
-        "## Estado del proyecto",
+        "## Entidades",
+        "## Seguridad de las escrituras",
+        "## Opciones",
+        "## Reconfiguración de la entrada",
+        "## Repairs de Home Assistant",
     },
 }
 MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
@@ -291,8 +327,8 @@ def validate_clean_tree(errors: list[str]) -> None:
 
 
 def validate_markdown_links_and_headings(errors: list[str]) -> None:
-    """Validate required README headings and local markdown links/fragments."""
-    for relative, required_headings in README_REQUIRED_HEADINGS.items():
+    """Validate required documentation headings and local links/fragments."""
+    for relative, required_headings in REQUIRED_MARKDOWN_HEADINGS.items():
         path = ROOT / relative
         if not path.is_file():
             errors.append(f"missing required README file: {relative}")
@@ -309,7 +345,7 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                 errors.append(f"{relative} missing required heading: {heading}")
 
     checked_files: dict[Path, set[str]] = {}
-    markdown_files = [ROOT / "README.md", ROOT / "README.es.md"]
+    markdown_files = [ROOT / relative for relative in REQUIRED_MARKDOWN_HEADINGS]
 
     for source in markdown_files:
         if not source.is_file():
@@ -337,7 +373,9 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                 fragment = link_path[1:] + (f"-{fragment}" if fragment else "")
                 link_path = ""
 
-            resolved = source if not link_path else (ROOT / link_path).resolve()
+            resolved = (
+                source if not link_path else (source.parent / link_path).resolve()
+            )
             if not resolved.is_file():
                 errors.append(
                     f"broken local markdown link in {source.relative_to(ROOT)}: {target}"
@@ -465,6 +503,11 @@ def validate_quality_readiness_contract(errors: list[str]) -> None:
 
 def validate_branch_workflow_contract(errors: list[str]) -> None:
     """Enforce repository branch workflow invariants used by CI/release."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    sys.dont_write_bytecode = True
+    from scripts.sync_ha_test_deps import validate_dependabot_ignores
+
     try:
         dependabot = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     except OSError as ex:
@@ -481,6 +524,26 @@ def validate_branch_workflow_contract(errors: list[str]) -> None:
                     "dependabot target-branch must be devel "
                     f"(entry {index} is {target!r})"
                 )
+        try:
+            requirements = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
+            errors.extend(validate_dependabot_ignores(requirements, dependabot))
+        except OSError as ex:
+            errors.append(f"failed reading requirements_test.txt: {ex}")
+
+    try:
+        from scripts.validate_ha_candidate import (
+            validate_candidate,
+            validate_proposal_update,
+        )
+
+        active = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
+        candidate = (ROOT / "requirements/ha-candidate/requirements.txt").read_text(
+            encoding="utf-8"
+        )
+        errors.extend(validate_candidate(active, candidate))
+        errors.extend(validate_proposal_update(dependabot))
+    except OSError as ex:
+        errors.append(f"failed reading HA candidate requirements: {ex}")
 
     try:
         release_workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(
@@ -507,6 +570,108 @@ def validate_branch_workflow_contract(errors: list[str]) -> None:
             errors.append(
                 "release workflow must upload checksum asset for allpowers_ble.zip"
             )
+
+    try:
+        promotion_workflow = (
+            ROOT / ".github" / "workflows" / "promote-devel.yml"
+        ).read_text(encoding="utf-8")
+    except OSError as ex:
+        errors.append(f"failed reading .github/workflows/promote-devel.yml: {ex}")
+        promotion_workflow = ""
+    if promotion_workflow:
+        for required in (
+            "workflow_dispatch:",
+            "github.ref == 'refs/heads/main'",
+            "contents: read",
+            "pull-requests: write",
+            "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+            "python3 -m scripts.promote_devel",
+        ):
+            if required not in promotion_workflow:
+                errors.append(f"promotion workflow must contain {required!r}")
+        for forbidden in (
+            "pull_request_target",
+            "create-github-app-token",
+            "PROMOTION_APP_",
+        ):
+            if forbidden in promotion_workflow:
+                errors.append(f"promotion workflow must not contain {forbidden!r}")
+
+    try:
+        sync_workflow = (
+            ROOT / ".github" / "workflows" / "sync-main-to-devel.yml"
+        ).read_text(encoding="utf-8")
+    except OSError as ex:
+        errors.append(f"failed reading .github/workflows/sync-main-to-devel.yml: {ex}")
+        sync_workflow = ""
+    if sync_workflow:
+        for required in (
+            "push:",
+            "workflow_dispatch:",
+            "github.ref == 'refs/heads/main'",
+            "contents: read",
+            "pull-requests: write",
+            "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+            "python3 -m scripts.sync_main_to_devel",
+            "cancel-in-progress: false",
+        ):
+            if required not in sync_workflow:
+                errors.append(f"main-to-devel sync workflow must contain {required!r}")
+        for forbidden in (
+            "pull_request_target",
+            "contents: write",
+            "create-github-app-token",
+            "gh pr merge",
+            "git push",
+            "git rebase",
+            "git cherry-pick",
+            "force-with-lease",
+        ):
+            if forbidden in sync_workflow:
+                errors.append(
+                    f"main-to-devel sync workflow must not contain {forbidden!r}"
+                )
+
+        try:
+            merge_gate = (ROOT / ".github" / "workflows" / "merge-gate.yml").read_text(
+                encoding="utf-8"
+            )
+        except OSError as ex:
+            errors.append(f"failed reading .github/workflows/merge-gate.yml: {ex}")
+            merge_gate = ""
+        for required in (
+            "name: Merge gate",
+            "name: Gate all required checks",
+            "timeout-minutes: 50",
+            "contents: read",
+            "checks: read",
+            "pull-requests: read",
+            "actions: read",
+            "${{ github.sha }}",
+            "persist-credentials: false",
+            "python -m scripts.merge_gate",
+            "actions/checkout@",
+            "actions/setup-python@",
+            "amannn/action-semantic-pull-request@",
+            "if: github.event.action == 'edited' && github.event.changes.title != null",
+        ):
+            if required not in merge_gate:
+                errors.append(f"Merge gate workflow must retain {required!r}")
+        if "actions/github-script" in merge_gate:
+            errors.append("Merge gate policy logic must remain in the Python module")
+        if "pull_request_target" in merge_gate or "contents: write" in merge_gate:
+            errors.append(
+                "Merge gate must retain its read-only pull_request trust boundary"
+            )
+        try:
+            ci_workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(
+                encoding="utf-8"
+            )
+        except OSError as ex:
+            errors.append(f"failed reading CI workflow for Merge gate tests: {ex}")
+            ci_workflow = ""
+        if "pytest tests/test_merge_gate.py" not in ci_workflow:
+            errors.append("CI must execute the Merge gate behavior tests")
 
 
 def _module_list(value: Any) -> list[str]:
