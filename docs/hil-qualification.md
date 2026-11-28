@@ -41,8 +41,8 @@ Experimental HIL authorization and unknown provenance cannot qualify production
 results. PASS evidence must bind route, firmware, run, session, timestamp, and
 verified build fingerprint, and carry an explicit `operator_attested` or
 `independently_reviewed` assurance record whose digest manifest matches every
-referenced evidence file. Malformed JSONL
-capture lines invalidate strict qualification. A ZIP import remains inconclusive.
+referenced evidence file. Malformed JSONL capture lines invalidate strict
+qualification. A ZIP import remains inconclusive until explicitly reviewed.
 The no-scope `--require-pass` command remains the broader release gate.
 
 The v1/v2 migration preserves prior outcomes verbatim as unqualified history.
@@ -283,7 +283,7 @@ capability key, use `direction: "write"`, and include a `requested_state` that
 matches the relevant field in the frame. The validator checks supported
 work-mode values and ECO timeouts while allowing preserved unknown settings
 flag bits. This binds the requested state to the frame, but does not prove a
-transition or physical effect: independent physical review remains authoritative
+transition or physical effect: explicit physical review remains authoritative
 for the specific capability result and must examine the cited evidence. A
 physically absent capability
 does not need a GATT capture: record `feature_presence: "absent"` with reviewed
@@ -291,8 +291,8 @@ physical evidence, and cite that evidence from the `not_applicable` capability
 result with a rationale. Changing the matrix timestamp cannot make an older
 capture current because the capture row retains its own timestamp. These checks
 bind a claim to a specific run and capture record. They do not cryptographically
-authenticate where a file came from; independent physical evidence review
-remains required.
+authenticate where a file came from; an explicit physical review remains
+authoritative for the specific capability result, using either accepted assurance.
 
 The offline validator checks the `A5 65` header, complete-frame XOR checksum,
 declared length, supported command, direction, and compatibility with the claimed
@@ -308,7 +308,7 @@ Capability writes must also carry a requested state that matches the relevant
 frame bit/value. Output writes may set only the documented AC/DC/light bits;
 settings writes may preserve unknown flag bits but cannot request reserved work
 mode 3 or an unsupported ECO timeout. These checks do not authenticate physical
-provenance or replace independent physical evidence review.
+provenance or replace a physical review with explicit assurance.
 
 Example row with a documented output-control write frame:
 
@@ -346,14 +346,15 @@ Recommended execution pattern:
 
 Add one run record per firmware and observed route in
 `tests/hil/qualification_matrix.json`. Prefer the archive importer for public
-guided-run evidence, then review the generated record and add only independently
-supported physical verdicts:
+guided-run evidence, then review the generated record and add only physical
+verdicts supported by the evidence and an explicit `operator_attested` or
+`independently_reviewed` assurance:
 
 - set `run_id`, `firmware_version`, and timezone-aware `captured_at`;
 - record the observed `route`, capture completeness, tool/integration versions,
   build verification, and sanitized evidence paths;
 - record each required scenario and write capability independently, with its
-  status and evidence links;
+  status, explicit review assurance, and evidence links;
 - leave statuses `inconclusive` when the ZIP lacks the physical observation,
   complete capture, or verified build needed to support a verdict;
 - keep revision `privacy_review` as `pass`.
@@ -380,10 +381,11 @@ The default command validates structure and privacy while allowing pending and
 inconclusive results. It does not qualify hardware. The scoped command above
 checks only the selected revision/firmware/route/feature result. It requires
 explicit production provenance, complete captures, verified matching build
-fingerprints, exact session-bound capture records, and independent physical
-review. N/A relies on reviewed physical-absence evidence and never on an
-invented GATT capture. The global `--require-pass` form remains available for a
-release-wide check of all recorded revisions and scopes.
+fingerprints, exact session-bound capture records, and a physical review with
+explicit `operator_attested` or `independently_reviewed` assurance. N/A relies
+on reviewed physical-absence evidence and never on an invented GATT capture.
+The global `--require-pass` form remains a separate release-wide check of all
+recorded revisions and scopes; a scoped tier result does not establish it.
 
 ## 6. Privacy and publication rules
 
@@ -407,18 +409,22 @@ For a qualification PR, include:
 For stable promotion that requires strict HIL gating, ensure repository variable
 REQUIRE_HIL_STABLE_GATE is true so CI enforces require-pass mode.
 
-## Complete archive handoff example
+## Local archive review and PR handoff
 
-The contributor creates and attaches a public ZIP from their run directory:
+Follow the [contributor quickstart](hil-contributor-quickstart.md) for the
+standard local export, verified import, explicit review, and allowlisted PR
+handoff. The contributor creates the public ZIP locally from the run directory:
 
 ```bash
 python -m scripts.hil report hil-results/<run-directory>
 python -m scripts.hil export hil-results/<run-directory>
 ```
 
-The ZIP is written to `hil-results/<run-directory>/hil-evidence.zip`. The
-contributor attaches that file to the qualification PR. After downloading it,
-the maintainer reviews the proposed profile, firmware, observed route, capture
+The ZIP is written to `hil-results/<run-directory>/hil-evidence.zip`. Use it
+locally for dry-run and apply import, then explicitly review the imported run
+with `operator_attested` or `independently_reviewed` assurance. Sharing the ZIP
+is optional and manual after privacy review; it is not a required or tracked PR
+artifact. Inspect the proposed profile, firmware, observed route, capture
 completeness, build provenance, guided step records, and evidence paths without
 changing repository files:
 
@@ -426,18 +432,22 @@ changing repository files:
 python -m scripts.hil import /path/to/hil-evidence.zip --dry-run
 ```
 
-If the archive and proposed paths are appropriate, the maintainer explicitly
-applies the import and validates the resulting matrix:
+After verifying the archive and proposed paths, explicitly apply the import and
+validate the resulting matrix:
 
 ```bash
 python -m scripts.hil import /path/to/hil-evidence.zip --apply
 python scripts/validate_hil_qualification.py
 ```
 
-The imported record remains `inconclusive`; current ZIP exports omit frame
-payloads and report unverified or mismatched installed-build provenance. The
-import is reviewable evidence, not a physical qualification. Only separately
-reviewed evidence can support per-route, per-firmware PASS results.
+The imported record remains `inconclusive` until explicit review. Verified
+build provenance is available for review; mismatched or unverified builds
+remain ineligible for qualification. A matching build alone does not establish
+a PASS. Keep the original ZIP and its hashed report immutable. The PR should
+stage only the matrix and exact verified public evidence files from the run,
+never the original ZIP or private `hil-results/` data. The import is reviewable
+evidence, not a physical qualification; a reviewed evidence record with an
+accepted assurance can support a scoped per-route, per-firmware PASS.
 
 ## Transaction safety regression
 
@@ -550,13 +560,16 @@ Each result is isolated to one canonical model, exact hardware revision,
 firmware, and actually observed BLE route. Runs on different devices, firmware,
 or routes are never combined. The output includes `tier` (`unqualified` when no
 scoped production evidence exists), evidence links, qualified features,
-exclusions, feature presence, and unmet requirements. A later independently
-reviewed failure supersedes an earlier PASS for that feature in that scope.
+exclusions, feature presence, and unmet requirements. A later eligible reviewed
+failure supersedes an earlier PASS for that feature and scope, regardless of
+whether the accepted assurance is `operator_attested` or
+`independently_reviewed`.
 
 Bronze requires three file-hash-bound claims: confirmed identity, a
 route/session/build-bound active protocol probe, and fresh plausible telemetry.
-All three may come from one captured session and be covered by one independent
-review; they do not require separate runs or reviews. The evidence records must
+All three may come from one captured session and be covered by one explicit
+physical review using either accepted assurance; they do not require separate
+runs or reviews. The evidence records must
 match the run's exact model/revision,
 firmware, route, session, build fingerprint, and timestamp. The run itself must
 have complete capture provenance and a verified matching installed/checkout

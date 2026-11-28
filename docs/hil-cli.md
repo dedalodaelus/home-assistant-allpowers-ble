@@ -95,9 +95,9 @@ Assistant entities remain unchanged. See
 [hardware support tiers](compatibility.md#write-authorization-and-hardware-support-tiers).
 
 - `onboard`: starts the interactive Bronze, Silver, or Gold contributor flow from any checkout state. It asks for the HA origin when `HA_HIL_URL` is unset, obtains a missing token with hidden input, and selects an integration-owned station. The operator explicitly consents to each state change and restoration under the existing server-side HIL grant. The wizard validates the completed run before export; failures stop with diagnostics. A passing run requires explicit ZIP export and import confirmations. Before tracked evidence is written, the checkout must be a clean topic branch; otherwise the ZIP stays intact and the CLI prints import dry-run/apply and offline review commands. Review can be operator-attested or handed to a different independent reviewer. Interrupted review stays inconclusive and prints an offline resume command. The report remains the pre-review snapshot. After review, the CLI prints the tier, assurance, exact scope, and unmet requirements and generates a scoped PR body. The wizard does not change Home Assistant or BLE configuration, and neither assurance route changes runtime write authorization. Platinum is rejected before HIL starts because the public contract cannot verify a continuous 24-hour soak.
-- `run --tier silver|gold`: run the standard guided acquisition plan without the Bronze-only onboarding handoff. After the read-only connected preflight, an unknown physical inventory stays blocked until the operator inspects the exact model/revision and types `PRESENT` for an individually production-authorized, available feature. This inventory response is recorded as an operator inspection gate; it does not alter model permissions, authorize a write, or qualify physical presence. A profile-declared absence, an unverified identity, an unavailable control, or noninteractive execution cannot be overridden. Each production action and its restoration still needs separate consent and the existing runtime safeguards. Export the resulting run offline for independent review.
+- `run --tier silver|gold`: run the standard guided acquisition plan without the integrated `onboard` export/import/review handoff. After the read-only connected preflight, an unknown physical inventory stays blocked until the operator inspects the exact model/revision and types `PRESENT` for an individually production-authorized, available feature. This inventory response is recorded as an operator inspection gate; it does not alter model permissions, authorize a write, or qualify physical presence. A profile-declared absence, an unverified identity, an unavailable control, or noninteractive execution cannot be overridden. Each production action and its restoration still needs separate consent and the existing runtime safeguards. Export the resulting run for physical review with explicit `operator_attested` or `independently_reviewed` assurance.
 - `doctor`: authenticate, verify HA Core version, read the integration manifest and registries, and independently check each selected station's integration-entry state, BLE-connected diagnostic state and (if enabled) status telemetry freshness. No filesystem output. Readiness is **ready**, **incomplete** (observed disconnection/staleness or unloaded entry) or **inconclusive** (missing/disabled/unreadable diagnostic). Only all three `ready` checks yield exit 0; incomplete/inconclusive yield exit 2 without claiming the physical hardware is faulty. `binary_sensor.telemetry_available` is disabled by default; enable this diagnostic entity in HA if you need a conclusive freshness check. Registry discovery and `run` remain available even if optional entry-state or sensor data are missing.
-- `review --interactive`: offline review accepts an explicit `operator_attested` or `independently_reviewed` assurance for Bronze, Silver, or Gold. Both require inspected real-device evidence and each applicable physical confirmation. The independent path records an explicit reviewer/operator distinction declaration; names alone never imply independence. Schema-v1 Bronze reviews and legacy higher-tier records without an affirmative independence declaration remain unknown and cannot qualify.
+- `review --interactive`: offline review accepts an explicit `operator_attested` or `independently_reviewed` assurance for Bronze, Silver, or Gold. Both require inspected real-device evidence and each applicable physical confirmation. The independent path records an explicit reviewer/operator distinction declaration; names alone never imply independence. Historical schema-v1 Bronze reviews remain readable for compatibility, but their assurance is unknown and they cannot qualify until explicitly re-attested with schema v2.
 - `run`: do the same and read existing battery, power, remaining time, hardware/firmware and connectivity entities where available. No service calls, commands, BLE writes, host reconfiguration or HA reloads.
 - `--device 1`: select an indexed device (or a model name if unambiguous). If there is one device, selection is automatic. In non-interactive mode, multiple devices require an explicit selection.
 - `--route auto|local_adapter|active_proxy`: record the **requested** route. Runtime trace v2 determines the **observed** route from the connected backend, not from the requested route or available scanner advertisements.
@@ -208,8 +208,8 @@ Imported consent, software PASS labels, synthetic captures, or hashes without
 their verified child artifacts cannot create a qualification PASS.
 
 For imported Bronze archives, use the offline interactive reviewer to inspect
-the verified public evidence and record operator attestation or an independent
-physical review. The reviewer must inspect real-device evidence; wizard answers are not
+the verified public evidence and record `operator_attested` or
+`independently_reviewed` physical review. The reviewer must inspect real-device evidence; wizard answers are not
 cryptographic attestation. The command displays the observed route and archive
 binding, defaults every claim to inconclusive, and does not offer PASS when the
 objective evidence contract is incomplete:
@@ -221,7 +221,7 @@ python -m scripts.hil review \
   --interactive
 ```
 
-The generated schema-v1 audit file is saved under the git-ignored
+The generated schema-v2 audit file, including its explicit assurance, is saved under the git-ignored
 `hil-results/bronze-reviews/` directory. The command runs the existing strict
 reviewer in dry-run mode first; type `APPLY REVIEW` to apply its verified
 results. Any other response leaves the matrix unchanged. It reports the tier
@@ -291,18 +291,24 @@ renderer rejects missing, duplicate, or unknown markers. Only an explicit
 the generated body against the actual change and local/remote validation before
 using it.
 
-The legacy noninteractive workflow remains available for scripted reviews.
-Create a schema-v1 JSON file bound to the archive digest and imported run ID;
-set a claim to `pass` only after inspecting supporting public artifacts, or
-otherwise use `inconclusive`:
+For a scripted Bronze review, create a schema-v2 JSON file bound to the exact
+imported archive digest and run ID, and select an explicit assurance. This
+example uses operator attestation; choose `independently_reviewed` only when a
+different person inspected the evidence. Replace the example digest and run ID
+with the matching values from the imported run. Replace `reviewed_at` with the
+current timezone-aware time after the run was captured. Schema-v1 files remain
+accepted for compatibility, but missing assurance is treated as unknown and
+cannot qualify until the claims are re-attested. Set a claim to `pass` only
+after inspecting its supporting public evidence; otherwise use `inconclusive`:
 
 ```json
 {
-  "schema_version": 1,
-  "archive_sha256": "<imported archive sha256>",
-  "run_id": "<archive-... run ID>",
+  "schema_version": 2,
+  "archive_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_id": "archive-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "reviewed_by": "Reviewer name",
-  "reviewed_at": "2026-11-13T12:00:00+00:00",
+  "reviewed_at": "2026-11-27T12:00:00+00:00",
+  "assurance": "operator_attested",
   "claims": {
     "identity": "pass",
     "protocol_probe": "pass",
@@ -327,8 +333,10 @@ python -m scripts.hil review \
 
 The command preserves a claim as inconclusive unless its imported archive
 digest, manifest, route, build, runtime session, and claim-specific evidence
-verify. It invokes the schema-v3 tier evaluator after applying the review;
-review input and operator consent alone cannot create Bronze PASS.
+verify. The review timestamp must be timezone-aware, no earlier than the run's
+capture time, and no later than the current time. It invokes the schema-v3 tier
+evaluator after applying the review; review input and operator consent alone
+cannot create Bronze PASS.
 
 ### Bluetooth adapter/proxy candidates in Home Assistant 2026.10.4
 

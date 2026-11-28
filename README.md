@@ -28,7 +28,7 @@ No vendor cloud or device-side ESPHome component is required.
 
 | Model/profile | Status |
 |---|---|
-| Canonical R600, hardware revision `0.3` (`0x03`) | Recognized code profile; HIL Gold for firmware `0.2` on observed `local_adapter` and `active_proxy` routes (`operator_attested`) |
+| Canonical R600, hardware revision `0.3` (`0x03`) | Recognized code profile; HIL Gold for firmware `0.2` on observed `local_adapter` and `active_proxy` routes (`operator_attested`). Gold excludes `car_charger`, which was safely disabled during qualification and remains unverified; see [scope details](docs/compatibility.md#write-authorization-and-hardware-support-tiers). |
 | Canonical VOLIX P1800, hardware revision `0.3` (`0x03`) | Recognized code profile; physical HIL unqualified (no exact firmware and observed route in the matrix) |
 | Broad or unknown identities, including `AP S*` candidates | Experimental, read-only after active protocol probe |
 | AP S500 / AP S700 V2 | Rejected: different protocol revision |

@@ -43,8 +43,9 @@ route, so a later complete failure supersedes an older pass while an
 inconclusive archive import does not. Scenario results must pass; a write
 capability may be `not_applicable` only with reviewed absence evidence and a
 rationale. Capture records must also match the matrix revision, firmware, run,
-session, build, route, and timestamp. Independent physical evidence review
-remains necessary.
+session, build, route, and timestamp. Every PASS also needs a physical review
+record with explicit `operator_attested` or `independently_reviewed` assurance;
+the selected assurance does not change the evidence or scope requirements.
 
 Revalidate when hardware revision changes, firmware changes affect BLE,
 protocol, or controls, codec/output/settings semantics change, a safety
@@ -71,6 +72,11 @@ estimates; one observed route is sufficient for a scoped result. A confirmed
 absent feature is not applicable; unknown or untested claimed features remain
 unqualified. Optional features outside the supported contract must be declared
 as excluded and safely disabled.
+
+The exact R600 run records include the tested Home Assistant version, verified
+integration build fingerprints, and linked evidence in the
+[qualification matrix](../tests/hil/qualification_matrix.json); see the
+[two-route R600 campaign](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/353).
 
 The `python -m scripts.hil tiers --matrix tests/hil/qualification_matrix.json`
 command computes the highest evidence-backed tier independently for exact
@@ -187,7 +193,9 @@ python -m scripts.hil import <zip> --dry-run
 ```
 
 Add one only with `--apply`. Imported archives remain inconclusive until
-physical results are independently reviewed.
+physical results have an explicit `operator_attested` or
+`independently_reviewed` review record. Both assurance types use the same
+evidence, scope, and failure-precedence rules.
 Do not publish Bluetooth addresses, serial numbers, Home Assistant identifiers,
 or topology details.
 

@@ -29,7 +29,7 @@ No requiere nube del fabricante ni un componente ESPHome en la estación.
 
 | Modelo/perfil | Estado |
 |---|---|
-| R600 canónico, revisión `0.3` (`0x03`) | Perfil reconocido por código; HIL Gold para firmware `0.2` en las rutas observadas `local_adapter` y `active_proxy`, con assurance `operator_attested` |
+| R600 canónico, revisión `0.3` (`0x03`) | Perfil reconocido por código; HIL Gold para firmware `0.2` en las rutas observadas `local_adapter` y `active_proxy`, con assurance `operator_attested`. Gold excluye `car_charger`, que se mantuvo desactivado de forma segura durante la cualificación y sigue sin verificar; consulta el [alcance](docs/compatibility.md#write-authorization-and-hardware-support-tiers). |
 | VOLIX P1800 canónico, revisión `0.3` (`0x03`) | Perfil reconocido por código; cualificación HIL física sin calificar (la matriz no contiene firmware y ruta observada exactos) |
 | Identidades amplias o desconocidas, incluidos candidatos `AP S*` | Experimental, solo lectura tras prueba activa del protocolo |
 | AP S500 / AP S700 V2 | Rechazados: revisión de protocolo diferente |
