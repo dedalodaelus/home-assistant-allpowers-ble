@@ -625,6 +625,92 @@ async def test_registry_metadata_failure_cannot_bypass_terminal_repair_or_cleanu
 
 
 @pytest.mark.asyncio
+async def test_repair_registry_delete_failure_does_not_skip_ble_shutdown(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    caplog,
+) -> None:
+    """Best-effort Repair deletion cannot prevent production client shutdown."""
+    del enable_custom_integrations
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble.client as client_module
+
+    gatt = LifecycleFakeGattClient(status_frame)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    coordinator = entry.runtime_data.coordinator
+    connection_task = client._connection_task
+    maintenance_task = client._maintenance_task
+    assert connection_task is not None and not connection_task.done()
+    assert maintenance_task is not None and not maintenance_task.done()
+    assert client.snapshot().connected
+    assert gatt.is_connected
+
+    client._statistics = replace(
+        client.snapshot().statistics,
+        watchdog_resets=client.snapshot().statistics.watchdog_resets + 3,
+    )
+    client._status_monotonic = None
+    client._emit_update()
+
+    issue_registry = ir.async_get(hass)
+    issue_id = f"{entry.entry_id}_repeated_watchdog_resets"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    delete_issue = ir.async_delete_issue
+
+    def fail_repair_delete(
+        registry_hass: Any,
+        issue_domain: str,
+        repair_id: str,
+    ) -> None:
+        if issue_domain == DOMAIN and repair_id == issue_id:
+            raise RuntimeError("injected issue-registry deletion failure")
+        delete_issue(registry_hass, issue_domain, repair_id)
+
+    monkeypatch.setattr(ir, "async_delete_issue", fail_repair_delete)
+
+    try:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        if not client._stop_event.is_set():
+            await client.async_stop()
+        monkeypatch.setattr(ir, "async_delete_issue", delete_issue)
+    await hass.async_block_till_done()
+
+    assert connection_task.done()
+    assert maintenance_task.done()
+    assert gatt.disconnect_calls == 1
+    assert not gatt.is_connected
+    assert client._client is None
+    assert client._update_callback is None
+    assert establish_calls == 1
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert "Failed to clear ALLPOWERS BLE Repairs during shutdown" in caplog.text
+
+    assert coordinator._repairs_manager is not None
+    coordinator._repairs_manager.clear()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert establish_calls == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("change", "expected_reload"),
     [

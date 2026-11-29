@@ -133,6 +133,45 @@ async def test_coordinator_lifecycle_and_push_updates() -> None:
     assert entry.runtime_data.coordinator is coordinator
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_error", [False, True])
+async def test_coordinator_shutdown_attempts_client_stop_after_repair_clear_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog,
+    stop_error: bool,
+) -> None:
+    """Best-effort Repair deletion cannot skip or mask mandatory client shutdown."""
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    repairs.clear.side_effect = RuntimeError("issue registry unavailable")
+    coordinator.set_repairs_manager(repairs)
+    await coordinator.async_start()
+
+    original_stop = client.async_stop
+    stop_calls = 0
+
+    async def tracked_stop() -> None:
+        nonlocal stop_calls
+        stop_calls += 1
+        if stop_error:
+            raise RuntimeError("BLE cleanup failed")
+        await original_stop()
+
+    monkeypatch.setattr(client, "async_stop", tracked_stop)
+
+    if stop_error:
+        with pytest.raises(RuntimeError, match="BLE cleanup failed"):
+            await coordinator.async_shutdown()
+    else:
+        await coordinator.async_shutdown()
+
+    repairs.clear.assert_called_once_with()
+    assert stop_calls == 1
+    assert client.callback is None
+    assert "Failed to clear ALLPOWERS BLE Repairs during shutdown" in caplog.text
+    assert client.stopped == (not stop_error)
+
+
 def test_coordinator_tracks_terminal_and_functional_runtime_recovery() -> None:
     _, client, coordinator, _ = configured_entry()
     repairs = Mock()

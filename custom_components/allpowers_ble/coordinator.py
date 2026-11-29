@@ -78,7 +78,12 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
         """Stop the active client and release callbacks."""
         await super().async_shutdown()
         if self._repairs_manager is not None:
-            self._repairs_manager.clear()
+            try:
+                self._repairs_manager.clear()
+            except Exception:
+                _LOGGER.exception(
+                    "Failed to clear ALLPOWERS BLE Repairs during shutdown"
+                )
         self.client.set_update_callback(None)
         await self.client.async_stop()
 
