@@ -1674,13 +1674,16 @@ async def test_watchdog_disconnect_records_reachable_cause(
         assert client._last_packet_monotonic == clock[0]
         clock[0] += watchdog + 1
     else:
+        callback(FakeCharacteristic(), bytearray(status_frame))
+        status_time = client._status_monotonic
+        assert status_time == clock[0]
         clock[0] += watchdog + 1
         callback(FakeCharacteristic(), bytearray(settings_frame))
         assert client._last_packet_monotonic == clock[0]
-        assert client._status_monotonic is None
+        assert client._status_monotonic == status_time
 
     decoded = [row for row in capture.events if row["event"] == "notification_decoded"]
-    assert len(decoded) == 1
+    assert len(decoded) == (1 if traffic == "status" else 2)
 
     async def one_iteration(timeout):
         del timeout
