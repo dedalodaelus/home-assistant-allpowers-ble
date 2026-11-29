@@ -1764,6 +1764,89 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
 
 
 @pytest.mark.asyncio
+async def test_recovered_status_prevents_telemetry_watchdog_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=10,
+        stale_timeout=20,
+        watchdog_timeout=30,
+    )
+    client = make_client(options)
+    fake = FakeClient()
+    fake.services = Services()
+    now = [100.0]
+    client._loop_time = lambda: now[0]
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    await client._connect_once()
+    assert fake.notification_callback is not None
+    assert client.snapshot().connected
+    status_request = client_module.encode_status_request()
+    assert fake.writes == [status_request]
+
+    reasons: list[str] = []
+
+    async def reconnect(reason: str) -> None:
+        reasons.append(reason)
+
+    monkeypatch.setattr(client, "async_reconnect", reconnect)
+
+    async def maintenance_at(timestamp: float) -> None:
+        now[0] = timestamp
+        client._stop_event = IterationStop()  # type: ignore[assignment]
+        await client._maintenance_loop()
+
+    await maintenance_at(110.0)
+    await maintenance_at(120.0)
+    assert fake.writes == [status_request] * 3
+
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    first_status = bytes.fromhex("A5 65 B1 00 01 08 01 00 32 00 64 00 32 00 78 65")
+    second_status = notification_builder(
+        0x01,
+        bytes((0x03, 62, 0, 155, 0, 44, 0, 90)),
+    )
+    split = len(second_status) // 2
+
+    now[0] = 124.0
+    fake.notification_callback(
+        fake.services.notify,
+        bytearray(invalid_prefix + first_status + second_status[:split]),
+    )
+    assert client._status is None
+    assert client.snapshot().statistics.valid_packets == 0
+
+    now[0] = 124.9
+    fake.notification_callback(fake.services.notify, bytearray(second_status[split:]))
+    assert client._status is not None
+    assert client._status.battery_percent == 62
+    assert client._status_version == 2
+    assert client._status_monotonic == 124.9
+    assert client.snapshot().statistics.valid_packets == 2
+    assert client._session_status_notification_count == 2
+
+    await maintenance_at(131.0)
+
+    assert reasons == []
+    snapshot = client.snapshot()
+    assert snapshot.connected
+    assert snapshot.status is not None
+    assert snapshot.status.battery_percent == 62
+    assert snapshot.status_monotonic == 124.9
+    assert snapshot.statistics.watchdog_resets == 0
+    assert snapshot.statistics.telemetry_watchdog_resets == 0
+    assert fake.writes == [status_request] * 4
+    assert all(frame == status_request for frame in fake.writes)
+
+
+@pytest.mark.asyncio
 async def test_maintenance_initial_and_periodic_settings_keepalive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
