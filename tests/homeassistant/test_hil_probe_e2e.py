@@ -19,6 +19,8 @@ from custom_components.allpowers_ble.hil_probe import (
     TTL,
     async_register,
 )
+from scripts.hil import cli
+from scripts.hil.api import HAAPIError
 from tests.ha_stubs import FakeDevice
 from tests.test_client_runtime import ProbeClientWithStopNotify
 
@@ -27,10 +29,10 @@ pytestmark = pytest.mark.homeassistant
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 
 
-def _discovery() -> BluetoothServiceInfoBleak:
+def _discovery(address: str = ADDRESS) -> BluetoothServiceInfoBleak:
     return BluetoothServiceInfoBleak(
         name="ALLPOWERS R600",
-        address=ADDRESS,
+        address=address,
         rssi=-55,
         manufacturer_data={},
         service_data={},
@@ -252,6 +254,158 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
 
 
 @pytest.mark.asyncio
+async def test_real_ha_duplicate_flows_require_explicit_selection_and_isolate_capture(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    hass_ws_client,
+    status_frame: bytes,
+    settings_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Duplicate flow labels require a current-list choice; another flow cannot consume it."""
+    del enable_custom_integrations
+    address_b = "BB:CC:DD:EE:FF:00"
+    await async_register(hass)
+    flow_a = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "bluetooth"},
+        data=_discovery(),
+    )
+    flow_b = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "bluetooth"},
+        data=_discovery(address_b),
+    )
+    flow_a_id = flow_a["flow_id"]
+    flow_b_id = flow_b["flow_id"]
+    ws = await hass_ws_client()
+    await ws.send_json_auto_id({"type": "allpowers_ble/hil/probe/list"})
+    listed = await ws.receive_json()
+    assert listed["success"] is True
+    flows = listed["result"]["flows"]
+    assert len(flows) == 2
+    candidate_a = next(row for row in flows if row["flow_id"] == flow_a_id)
+    candidate_b = next(row for row in flows if row["flow_id"] == flow_b_id)
+    assert candidate_a["source"] == candidate_b["source"] == "bluetooth"
+    assert candidate_a["step"] == candidate_b["step"] == "confirm"
+    assert candidate_a["candidates"][0]["label"] == "Candidate 1"
+    assert candidate_b["candidates"][0]["label"] == "Candidate 1"
+
+    unscoped = cli.make_parser().parse_args(
+        [
+            "probe-trace",
+            "--ha-url",
+            "https://example.test",
+            "--non-interactive",
+            "--candidate",
+            "1",
+        ]
+    )
+    with pytest.raises(HAAPIError, match="ambiguous across flows"):
+        cli._select_probe(listed["result"], unscoped)
+    assert KEY not in hass.data
+
+    selected_args = cli.make_parser().parse_args(
+        [
+            "probe-trace",
+            "--ha-url",
+            "https://example.test",
+            "--flow",
+            "1",
+            "--candidate",
+            "1",
+        ]
+    )
+    selected_flow, selected_token = cli._select_probe(listed["result"], selected_args)
+    assert selected_flow == flow_a_id
+    assert selected_token == candidate_a["candidates"][0]["token"]
+    assert selected_token != candidate_b["candidates"][0]["token"]
+
+    await ws.send_json_auto_id(
+        {
+            "type": "allpowers_ble/hil/probe/arm",
+            "flow_id": selected_flow,
+            "candidate_token": selected_token,
+            "run_id": "duplicate-flow-run-1",
+            "scenario_id": "duplicate-flow-isolation",
+            "requested_route": "auto",
+        }
+    )
+    armed = await ws.receive_json()
+    assert armed["success"] is True
+    capture_id = armed["result"]["capture_id"]
+    active_capture = hass.data[KEY].active
+    assert active_capture is not None
+    assert active_capture.flow_id == flow_a_id
+    assert active_capture.candidate_token == selected_token
+
+    clients: list[ProbeClientWithStopNotify] = []
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClientWithStopNotify:
+        del args, kwargs
+        client = ProbeClientWithStopNotify([settings_frame, status_frame])
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+
+    result_b = await hass.config_entries.flow.async_configure(flow_b_id, {})
+    assert result_b["type"] == "create_entry"
+    assert result_b["data"]["address"] == address_b
+    assert active_capture.probe_state == "armed"
+    assert [row["event"] for row in active_capture.snapshot()["events"]] == [
+        "probe_armed"
+    ]
+
+    result_a = await hass.config_entries.flow.async_configure(flow_a_id, {})
+    assert result_a["type"] == "create_entry"
+    assert result_a["data"]["address"] == ADDRESS
+    assert len(clients) >= 2
+    assert active_capture.probe_outcome == "success"
+    assert active_capture.flow_id == flow_a_id
+    assert active_capture.snapshot()["frame_count"] == 3
+
+    await ws.send_json_auto_id(
+        {
+            "type": "allpowers_ble/hil/probe/fetch",
+            "flow_id": flow_a_id,
+            "capture_id": capture_id,
+        }
+    )
+    fetched = await ws.receive_json()
+    assert fetched["success"] is True
+    assert fetched["result"]["flow_id"] == flow_a_id
+    assert fetched["result"]["probe_outcome"] == "success"
+    assert fetched["result"]["frame_count"] == 3
+    assert ADDRESS not in str(fetched["result"]["events"])
+    assert address_b not in str(fetched["result"]["events"])
+
+    output = capsys.readouterr()
+    assert flow_a_id not in output.out + output.err
+    assert flow_b_id not in output.out + output.err
+    assert selected_token not in output.out + output.err
+    assert ADDRESS not in output.out + output.err
+    assert address_b not in output.out + output.err
+
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state.value == "loaded":
+            await hass.config_entries.async_unload(entry.entry_id)
+    store = hass.data[KEY]
+    captured = store.find(capture_id)
+    assert captured is not None
+    store.remove(captured)
+    captured.erase()
+    if store.empty():
+        hass.data.pop(KEY, None)
+
+
+@pytest.mark.asyncio
 async def test_real_ha_flow_cancellation_makes_candidate_ineligible(
     hass: HomeAssistant,
     enable_custom_integrations: None,
@@ -298,6 +452,8 @@ async def test_real_ha_failed_probe_and_expired_capture_cleanup(
     enable_custom_integrations: None,
     hass_ws_client,
     monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
 ) -> None:
     """Failed probes seal safe evidence; expired captures erase through WS."""
     del enable_custom_integrations
@@ -362,12 +518,14 @@ async def test_real_ha_failed_probe_and_expired_capture_cleanup(
     assert expired_arm["success"] is True
     active = hass.data[KEY].active
     assert active is not None
+    expired_capture = active
+    expired_capture_id = expired_arm["result"]["capture_id"]
     active.started -= TTL + 1
     await ws.send_json_auto_id(
         {
             "type": "allpowers_ble/hil/probe/fetch",
             "flow_id": flow_id,
-            "capture_id": expired_arm["result"]["capture_id"],
+            "capture_id": expired_capture_id,
         }
     )
     expired = await ws.receive_json()
@@ -376,12 +534,103 @@ async def test_real_ha_failed_probe_and_expired_capture_cleanup(
     store = hass.data[KEY]
     assert store.active is None
     assert failure_id in store.sealed
+    assert store.find(expired_capture_id) is None
+    assert expired_capture.target_address is None
+    assert expired_capture.candidate_token is None
+
+    # A late fetch is generic not_found after the expired capture was erased.
+    await ws.send_json_auto_id(
+        {
+            "type": "allpowers_ble/hil/probe/fetch",
+            "flow_id": flow_id,
+            "capture_id": expired_capture_id,
+        }
+    )
+    late_fetch = await ws.receive_json()
+    assert late_fetch["success"] is False
+    assert late_fetch["error"]["code"] == "not_found"
+    assert store.find(expired_capture_id) is None
 
     hass.config_entries.flow.async_abort(flow_id)
     assert REGISTRY_KEY not in hass.data
+
+    # Reopen the intended form and arm using its fresh listing/token.
+    retry_flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "bluetooth"},
+        data=_discovery(),
+    )
+    retry_flow_id = retry_flow["flow_id"]
+    await ws.send_json_auto_id({"type": "allpowers_ble/hil/probe/list"})
+    retry_listing = await ws.receive_json()
+    assert retry_listing["success"] is True
+    retry_args = cli.make_parser().parse_args(
+        [
+            "probe-trace",
+            "--ha-url",
+            "https://example.test",
+            "--flow",
+            "1",
+            "--candidate",
+            "1",
+        ]
+    )
+    retry_selected_flow, retry_token = cli._select_probe(
+        retry_listing["result"], retry_args
+    )
+    assert retry_selected_flow == retry_flow_id
+    await ws.send_json_auto_id(
+        {
+            "type": "allpowers_ble/hil/probe/arm",
+            "flow_id": retry_selected_flow,
+            "candidate_token": retry_token,
+            "run_id": "recovery-run-0001",
+            "scenario_id": "recovery-after-expiry",
+            "requested_route": "auto",
+        }
+    )
+    retry_armed = await ws.receive_json()
+    assert retry_armed["success"] is True
+    retry_capture_id = retry_armed["result"]["capture_id"]
+
+    fake = ProbeClientWithStopNotify([settings_frame, status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClientWithStopNotify:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+    retry_result = await hass.config_entries.flow.async_configure(retry_flow_id, {})
+    assert retry_result["type"] == "create_entry"
+    assert retry_result["data"]["address"] == ADDRESS
+    await ws.send_json_auto_id(
+        {
+            "type": "allpowers_ble/hil/probe/fetch",
+            "flow_id": retry_flow_id,
+            "capture_id": retry_capture_id,
+        }
+    )
+    retry_fetched = await ws.receive_json()
+    assert retry_fetched["success"] is True
+    assert retry_fetched["result"]["probe_outcome"] == "success"
+    assert retry_fetched["result"]["frame_count"] == 3
+    assert retry_fetched["result"]["qualification_allowed"] is False
+
     sealed_failure = store.find(failure_id)
     assert sealed_failure is not None
     store.remove(sealed_failure)
     sealed_failure.erase()
+    retry_capture = store.find(retry_capture_id)
+    assert retry_capture is not None
+    store.remove(retry_capture)
+    retry_capture.erase()
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state.value == "loaded":
+            await hass.config_entries.async_unload(entry.entry_id)
     if store.empty():
         hass.data.pop(KEY, None)

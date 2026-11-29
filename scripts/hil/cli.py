@@ -234,7 +234,14 @@ def make_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Admin-only capture of HA's existing config-flow GATT probe",
     )
-    probe_parser.add_argument("--flow-id")
+    flow_selector = probe_parser.add_mutually_exclusive_group()
+    flow_selector.add_argument("--flow-id")
+    flow_selector.add_argument(
+        "--flow",
+        type=int,
+        metavar="ORDINAL",
+        help="Flow ordinal from the current probe listing",
+    )
     probe_parser.add_argument("--candidate")
     probe_parser.add_argument("--scenario-id", default="manual-probe")
     return parser
@@ -527,8 +534,9 @@ def _select_probe(listed: Any, args: argparse.Namespace) -> tuple[str, str]:
     flows = listed["flows"]
     if len(flows) > 64:
         raise HAAPIError("Too many eligible probe flows")
-    available: list[tuple[str, str, str]] = []
-    for flow in flows:
+    available: list[tuple[str, str, str, int, str, str, int]] = []
+    global_ordinal = 0
+    for flow_ordinal, flow in enumerate(flows, start=1):
         if (
             not isinstance(flow, dict)
             or not isinstance(flow.get("flow_id"), str)
@@ -536,18 +544,52 @@ def _select_probe(listed: Any, args: argparse.Namespace) -> tuple[str, str]:
             or len(flow["candidates"]) > 32
         ):
             raise HAAPIError("Invalid eligible probe flow")
+        source = flow.get("source")
+        safe_source = (
+            source if source in ("bluetooth", "user", "reconfigure") else "other"
+        )
+        step = flow.get("step")
+        safe_step = step if step in ("confirm", "user", "reconfigure") else "unknown"
         for candidate in flow["candidates"]:
             if (
                 not isinstance(candidate, dict)
                 or not isinstance(candidate.get("token"), str)
                 or not isinstance(candidate.get("label"), str)
+                or re.fullmatch(r"Candidate [1-9][0-9]*", candidate["label"]) is None
             ):
                 raise HAAPIError("Invalid opaque probe candidate")
-            available.append((flow["flow_id"], candidate["token"], candidate["label"]))
+            global_ordinal += 1
+            available.append(
+                (
+                    flow["flow_id"],
+                    candidate["token"],
+                    candidate["label"],
+                    flow_ordinal,
+                    safe_source,
+                    safe_step,
+                    global_ordinal,
+                )
+            )
+    flow_ordinal = getattr(args, "flow", None)
+    if flow_ordinal is not None:
+        if flow_ordinal < 1 or flow_ordinal > len(flows):
+            raise HAAPIError("No eligible config-flow probe; open a HA form first")
+        available = [item for item in available if item[3] == flow_ordinal]
     if args.flow_id is not None:
         available = [item for item in available if item[0] == args.flow_id]
     if args.candidate is not None:
         if args.candidate.isdecimal():
+            if (
+                getattr(args, "flow", None) is None
+                and args.flow_id is None
+                and len({item[0] for item in available}) > 1
+            ):
+                raise HAAPIError(
+                    "Numeric --candidate is ambiguous across flows; select "
+                    "--flow ORDINAL (from this listing) or --flow-id, or omit "
+                    "--candidate to choose interactively. Reopen only the "
+                    "intended form if you cannot verify the flow."
+                )
             index = int(args.candidate)
             available = [available[index - 1]] if 1 <= index <= len(available) else []
         else:
@@ -557,13 +599,45 @@ def _select_probe(listed: Any, args: argparse.Namespace) -> tuple[str, str]:
     if len(available) == 1:
         return available[0][:2]
     if args.non_interactive:
-        raise HAAPIError("Multiple probe candidates; select a flow and candidate")
-    for index, (_, _, label) in enumerate(available, 1):
-        print(f"  [{index}] {label}")
-    choice = input("Select probe candidate number: ").strip()
-    if not choice.isdecimal() or not 1 <= int(choice) <= len(available):
+        raise HAAPIError(
+            "Multiple probe candidates; select --flow and --candidate, or "
+            "--flow-id and --candidate"
+        )
+    if len({item[0] for item in available}) > 1:
+        print(
+            "Flow source/step metadata does not identify a device. If you "
+            "cannot verify the intended form, reopen only that form."
+        )
+    for _, _, label, flow_number, source, step, candidate_number in available:
+        print(f"  [{candidate_number}] Flow {flow_number} — {source}/{step} — {label}")
+    choice = input(
+        "Select global candidate number from this listing after verifying "
+        "the intended Home Assistant form: "
+    ).strip()
+    selected = (
+        next(
+            (item for item in available if item[6] == int(choice)),
+            None,
+        )
+        if choice.isdecimal()
+        else None
+    )
+    if selected is None:
         raise HAAPIError("Invalid probe selection")
-    return available[int(choice) - 1][:2]
+    return selected[:2]
+
+
+def _probe_capture_command(api: HAClient, command: dict[str, Any]) -> Any:
+    try:
+        return api.websocket([command])[0]
+    except HAAPIError as ex:
+        if ex.code in ("not_found", "expired"):
+            raise HAAPIError(
+                "The probe capture is missing or expired. Reopen only the "
+                "intended Home Assistant form, then run probe-trace again.",
+                code=ex.code,
+            ) from ex
+        raise
 
 
 def _execute_probe_trace(
@@ -619,7 +693,7 @@ def _execute_probe_trace(
             args.output_root, f"{timestamp}_{run_id}", environment, session
         )
     except HAAPIError:
-        api.websocket([stop])
+        _probe_capture_command(api, stop)
         raise
     print("Probe armed. Submit the ordinary matching Home Assistant form.")
     fetch = {
@@ -630,14 +704,14 @@ def _execute_probe_trace(
     result: Any = None
     try:
         for _ in range(min(start["ttl_seconds"], 120) + 1):
-            result = api.websocket([fetch])[0]
+            result = _probe_capture_command(api, fetch)
             if isinstance(result, dict) and result.get("closed") is True:
                 break
             sleep(1)
         else:
-            result = api.websocket([stop])[0]
+            result = _probe_capture_command(api, stop)
     except KeyboardInterrupt, EOFError:
-        result = api.websocket([stop])[0]
+        result = _probe_capture_command(api, stop)
     if not isinstance(result, dict):
         raise HAAPIError("Invalid final probe trace")
     _validate_trace_result(

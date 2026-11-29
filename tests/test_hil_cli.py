@@ -4134,6 +4134,47 @@ def test_persistent_websocket_normalizes_transport_exception(monkeypatch):
         session.command({"type": "allpowers_ble/hil/write/execute"})
 
 
+@pytest.mark.parametrize(
+    ("wire_code", "expected_code"),
+    [
+        ("not_found", "not_found"),
+        ("expired", "expired"),
+        ("private/topology", "unsupported_or_denied"),
+    ],
+)
+def test_websocket_error_code_is_structured_and_sanitized(wire_code, expected_code):
+    class ErrorSocket:
+        def send(self, _message):
+            pass
+
+        def recv(self, *, timeout):
+            del timeout
+            return json.dumps(
+                {
+                    "type": "result",
+                    "id": 1,
+                    "success": False,
+                    "error": {
+                        "code": wire_code,
+                        "message": "PRIVATE ADDRESS AND TOKEN",
+                    },
+                }
+            )
+
+    session = api.AuthenticatedWebSocketSession(
+        api.HAClient("https://example.test", "PRIVATE_TOKEN")
+    )
+    session._socket = ErrorSocket()
+    with pytest.raises(api.HAAPIError) as error:
+        session.command({"type": "allpowers_ble/hil/probe/fetch"})
+    assert error.value.code == expected_code
+    assert str(error.value) == (
+        f"Home Assistant WebSocket command rejected ({expected_code})"
+    )
+    assert "PRIVATE ADDRESS" not in str(error.value)
+    assert "PRIVATE_TOKEN" not in str(error.value)
+
+
 @pytest.mark.parametrize("schema_version", [2, None])
 def test_authorize_response_schema_mismatch_never_executes(monkeypatch, schema_version):
     sent = []

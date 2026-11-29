@@ -38,6 +38,8 @@ class ProbeHA(FakeHA):
         self.tamper = None
         self.pending = 0
         self.selected = None
+        self.fetch_error_code = None
+        self.stop_error_code = None
 
     def websocket(self, commands):
         typ = commands[0]["type"]
@@ -64,10 +66,21 @@ class ProbeHA(FakeHA):
                 }
             ]
         if typ == "allpowers_ble/hil/probe/stop":
+            if self.stop_error_code is not None:
+                raise HAAPIError(
+                    f"Home Assistant WebSocket command rejected "
+                    f"({self.stop_error_code})",
+                    code=self.stop_error_code,
+                )
             self.capture.finish("interrupted", reason="requested_stop")
             return [self.capture.snapshot()]
         if typ != "allpowers_ble/hil/probe/fetch":
             raise AssertionError(typ)
+        if self.fetch_error_code is not None:
+            raise HAAPIError(
+                f"Home Assistant WebSocket command rejected ({self.fetch_error_code})",
+                code=self.fetch_error_code,
+            )
         if self.pending:
             self.pending -= 1
             return [self.capture.snapshot()]
@@ -114,21 +127,27 @@ class ProbeHA(FakeHA):
         return [snapshot]
 
 
-def run_probe(monkeypatch, tmp_path: Path, fake: ProbeHA, *args: str) -> int:
+def run_probe(
+    monkeypatch,
+    tmp_path: Path,
+    fake: ProbeHA,
+    *args: str,
+    non_interactive: bool = True,
+) -> int:
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "sleep", lambda _: None)
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
-    return cli.main(
-        [
-            "probe-trace",
-            "--ha-url",
-            "https://example.test",
-            "--non-interactive",
-            "--output-root",
-            str(tmp_path / "captures"),
-            *args,
-        ]
-    )
+    command = [
+        "probe-trace",
+        "--ha-url",
+        "https://example.test",
+        "--output-root",
+        str(tmp_path / "captures"),
+        *args,
+    ]
+    if non_interactive:
+        command.append("--non-interactive")
+    return cli.main(command)
 
 
 def test_probe_cli_succeeds_with_real_v2_private_route_and_no_fake_gatt(
@@ -250,30 +269,163 @@ def test_probe_cli_explicit_opaque_or_ordinal_selection(
     assert fake.selected == ("flow-a", "opaque-B")
 
 
+def test_probe_cli_selects_flow_ordinal_and_candidate_from_current_listing(
+    monkeypatch, tmp_path, allpowers_registry
+):
+    fake = ProbeHA(allpowers_registry)
+    fake.flows.append(
+        {
+            "flow_id": "PRIVATE-FLOW-B",
+            "source": "bluetooth",
+            "step": "confirm",
+            "candidates": [{"token": "PRIVATE-TOKEN-B", "label": "Candidate 1"}],
+        }
+    )
+    assert (
+        run_probe(monkeypatch, tmp_path, fake, "--flow", "2", "--candidate", "1") == 0
+    )
+    assert fake.selected == ("PRIVATE-FLOW-B", "PRIVATE-TOKEN-B")
+
+
+def test_probe_cli_rejects_unscoped_numeric_candidate_across_flows(
+    monkeypatch, tmp_path, capsys, allpowers_registry
+):
+    fake = ProbeHA(allpowers_registry)
+    fake.flows.append(
+        {
+            "flow_id": "PRIVATE-FLOW-B",
+            "source": "bluetooth",
+            "step": "confirm",
+            "candidates": [{"token": "PRIVATE-TOKEN-B", "label": "Candidate 1"}],
+        }
+    )
+    assert run_probe(monkeypatch, tmp_path, fake, "--candidate", "1") == 2
+    output = capsys.readouterr()
+    assert "ambiguous across flows" in output.err
+    assert not any(call[1] == "allpowers_ble/hil/probe/arm" for call in fake.calls)
+    assert "PRIVATE-FLOW-B" not in output.out + output.err
+    assert "PRIVATE-TOKEN-B" not in output.out + output.err
+
+
 def test_probe_cli_interactive_choice_does_not_show_internal_identifiers(
     monkeypatch, tmp_path, capsys, allpowers_registry
 ):
     fake = ProbeHA(allpowers_registry)
-    fake.flows[0]["candidates"].append({"token": "opaque-B", "label": "Candidate 2"})
+    fake.flows.append(
+        {
+            "flow_id": "PRIVATE-FLOW-B",
+            "source": "bluetooth",
+            "step": "confirm",
+            "candidates": [{"token": "PRIVATE-TOKEN-B", "label": "Candidate 1"}],
+        }
+    )
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "sleep", lambda _: None)
     monkeypatch.setattr("builtins.input", lambda *_: "2")
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
-    code = cli.main(
-        [
-            "probe-trace",
-            "--ha-url",
-            "https://example.test",
-            "--output-root",
-            str(tmp_path / "results"),
-        ]
+    code = run_probe(
+        monkeypatch,
+        tmp_path,
+        fake,
+        non_interactive=False,
     )
     assert code == 0
-    stdout = capsys.readouterr().out
-    assert "Candidate 2" in stdout
-    assert "opaque-A" not in stdout
-    assert "AA:BB:CC" not in stdout
-    assert fake.selected == ("flow-a", "opaque-B")
+    output = capsys.readouterr()
+    assert "[1] Flow 1 — user/user — Candidate 1" in output.out
+    assert "[2] Flow 2 — bluetooth/confirm — Candidate 1" in output.out
+    assert "source/step metadata does not identify a device" in output.out
+    assert fake.selected == ("PRIVATE-FLOW-B", "PRIVATE-TOKEN-B")
+    for private_value in (
+        "opaque-A",
+        "PRIVATE-TOKEN-B",
+        "PRIVATE-FLOW-B",
+        "AA:BB:CC",
+        "PRIVATE-PROXY-ID",
+        "PRIVATE_TOKEN",
+    ):
+        assert private_value not in output.out + output.err
+
+
+def test_probe_cli_sanitizes_untrusted_flow_metadata_before_display(
+    monkeypatch, capsys
+):
+    args = cli.make_parser().parse_args(
+        ["probe-trace", "--ha-url", "https://example.test"]
+    )
+    monkeypatch.setattr("builtins.input", lambda *_: "1")
+    selected = cli._select_probe(
+        {
+            "flows": [
+                {
+                    "flow_id": "PRIVATE-FLOW-ID",
+                    "source": "PRIVATE-TOPOLOGY-SOURCE",
+                    "step": "PRIVATE-TOPOLOGY-STEP",
+                    "candidates": [
+                        {"token": "PRIVATE-CANDIDATE-TOKEN", "label": "Candidate 1"},
+                        {"token": "PRIVATE-CANDIDATE-TOKEN-2", "label": "Candidate 2"},
+                    ],
+                }
+            ]
+        },
+        args,
+    )
+    assert selected == ("PRIVATE-FLOW-ID", "PRIVATE-CANDIDATE-TOKEN")
+    output = capsys.readouterr()
+    assert "other/unknown" in output.out
+    for private_value in (
+        "PRIVATE-FLOW-ID",
+        "PRIVATE-TOPOLOGY-SOURCE",
+        "PRIVATE-TOPOLOGY-STEP",
+        "PRIVATE-CANDIDATE-TOKEN",
+    ):
+        assert private_value not in output.out + output.err
+
+
+@pytest.mark.parametrize("error_code", ["not_found", "expired"])
+def test_probe_cli_missing_or_expired_fetch_is_actionable_without_trace_artifacts(
+    monkeypatch, tmp_path, capsys, allpowers_registry, error_code
+):
+    fake = ProbeHA(allpowers_registry)
+    fake.fetch_error_code = error_code
+    assert run_probe(monkeypatch, tmp_path, fake) == 2
+    output = capsys.readouterr()
+    assert "capture is missing or expired" in output.err
+    assert "reopen only the intended home assistant form" in output.err.lower()
+    assert f"({error_code})" not in output.err
+    assert "PRIVATE_TOKEN" not in output.out + output.err
+    (run_root,) = list((tmp_path / "captures").iterdir())
+    directory = run_root / "private"
+    assert (directory / "environment.json").exists()
+    session = json.loads((directory / "session.json").read_text())
+    assert session["qualification_status"] == "inconclusive"
+    assert "opaque-A" not in (directory / "session.json").read_text()
+    assert not (directory / "trace.json").exists()
+    assert not (directory / "events.jsonl").exists()
+    assert not (directory / "frames.jsonl").exists()
+
+
+@pytest.mark.parametrize("error_code", ["not_found", "expired"])
+def test_probe_cli_missing_or_expired_final_stop_is_actionable(
+    monkeypatch, tmp_path, capsys, allpowers_registry, error_code
+):
+    fake = ProbeHA(allpowers_registry)
+    fake.pending = 200
+    fake.stop_error_code = error_code
+    assert run_probe(monkeypatch, tmp_path, fake) == 2
+    output = capsys.readouterr()
+    assert "capture is missing or expired" in output.err
+    assert "reopen only the intended home assistant form" in output.err.lower()
+
+
+def test_probe_cli_keeps_unrelated_websocket_errors_distinct(
+    monkeypatch, tmp_path, capsys, allpowers_registry
+):
+    fake = ProbeHA(allpowers_registry)
+    fake.fetch_error_code = "unauthorized"
+    assert run_probe(monkeypatch, tmp_path, fake) == 2
+    error = capsys.readouterr().err
+    assert "Home Assistant WebSocket command rejected (unauthorized)" in error
+    assert "capture is missing or expired" not in error
 
 
 def test_probe_cli_noninteractive_ttl_timeout_stops_without_ble_requests(

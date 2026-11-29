@@ -851,16 +851,32 @@ untouched. Disk I/O errors cannot establish physical HIL qualification.
 The `probe-trace` command uses authenticated administrator-only WebSocket
 commands to arm **one exact existing Home Assistant config flow and candidate**.
 Open the standard Bluetooth confirmation, manual or reconfigure form in HA
-before running it. The tool lists only safe ordinal choices and opaque
-short-lived candidate tokens; it never prints Bluetooth addresses or proxies.
+before running it. The tool lists current-list flow ordinals and global
+candidate ordinals with safe `source`/`step` context and candidate labels. These
+ordinals are not stable identifiers; they are valid only for the listing used by
+that invocation. Opaque candidate tokens, flow IDs, Bluetooth addresses and
+proxy details are never printed.
 
 ```bash
 python -m scripts.hil probe-trace --ha-url https://ha.example --non-interactive
 ```
 
-A single unambiguous candidate is selected automatically. Otherwise supply
-`--flow-id` and `--candidate` (server-issued token or candidate ordinal), or
-choose interactively. Non-interactive ambiguity fails instead of guessing.
+A single unambiguous candidate is selected automatically. For a non-interactive
+selection, use `--flow ORDINAL --candidate ORDINAL` (the flow ordinal comes from
+the current listing and the candidate ordinal is within that flow), or use the
+existing `--flow-id` with `--candidate` (opaque server token or candidate
+ordinal). An unscoped numeric `--candidate` is rejected when multiple flows are
+listed rather than silently choosing one. Interactive selection shows global
+candidate ordinals and asks the operator to choose after verifying the intended
+form. Identical `source`/`step` metadata does not establish device identity; if
+you cannot verify the intended flow, reopen only the intended form and list
+candidates again.
+
+If a capture is missing or expires after successful arming, the CLI exits
+nonzero, saves no successful trace artifact, and asks the operator to reopen
+only the intended form before retrying. Other WebSocket failures retain their
+own diagnostics. Server authorization, capture lifetime and erasure behavior
+are unchanged.
 
 The operator still presses the **ordinary form submit/confirm button in HA**.
 The CLI never submits config forms, starts a competing Bleak connection or
