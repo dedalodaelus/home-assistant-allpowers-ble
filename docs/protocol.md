@@ -37,6 +37,8 @@ recover:
 - several frames in one callback;
 - leading noise;
 - an invalid candidate followed by a valid frame;
+- an incomplete candidate that is already invalid under current payload rules,
+  after two adjacent later frames pass complete packet validation;
 - a trailing partial header.
 
 Payload lengths above 128 bytes are rejected as implausible for this protocol.
@@ -46,6 +48,41 @@ deterministic under synthetic oversized callbacks:
 - each callback is processed in chunks of up to 1024 bytes;
 - retained parser buffer is capped at 4096 bytes;
 - dropped bytes are counted for diagnostics while preserving resynchronization.
+
+When a candidate is incomplete, the decoder searches for two adjacent complete
+frames only after bytes already received prove the leading candidate invalid
+under existing command and payload rules. The early-recovery case is a status
+candidate whose first eight payload bytes are available and whose battery value
+is above 100. The lookahead scans candidate headers from left to right and skips
+only candidates already proven invalid. If it encounters an earlier candidate
+that is incomplete but still plausible, it stops and waits; if it encounters a
+complete valid frame, recovery is allowed only when the immediately following
+frame is also complete and valid, otherwise the scan stops. This prevents
+recovery from jumping over a valid frame or a plausible extended frame to reach
+packet-shaped bytes inside it. Candidates too short for their command's minimum
+payload are invalid under the existing decoder rules. Unknown commands remain
+plausible until their complete envelope and checksum are available because they
+have no command-specific payload check. The confirming pair must pass the normal
+complete decoder; a header or checksum match alone is insufficient. If the
+leading candidate remains plausible, internal packet-shaped bytes are not
+emitted and the decoder waits until its declared length is available, at most
+136 bytes from its start. A complete valid outer frame is retained as one frame.
+
+`discarded_frames` counts parser rejection/recovery events, not an exact number
+of corrupt frames. Ordinary rejection can count invalid candidates separately,
+while early recovery can group multiple invalid candidates into one event.
+`discarded_bytes` remains an exact byte count for data removed by stream
+recovery; neither counter identifies physical frame boundaries or corruption
+causes.
+
+The protocol has no escaping, sequence marker, or authenticity check. Even when
+the leading candidate is already invalid, two valid packet-shaped sequences
+inside its payload can be indistinguishable from later frames; the recovery rule
+is therefore bounded and fail-closed for candidates that remain plausible, not a
+proof of packet origin. Unknown packets receive envelope and XOR validation but
+no command-specific semantic validation. This is a parser recovery heuristic,
+not evidence that the corruption occurs on physical hardware. A byte-based
+decoder also cannot recover while no additional bytes arrive.
 
 ## Commands
 

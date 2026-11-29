@@ -17,6 +17,7 @@ from custom_components.allpowers_ble import (
 )
 from custom_components.allpowers_ble.repairs import (
     ISSUE_NO_ROUTE,
+    ISSUE_RUNTIME_TASK_FAILURE,
     ISSUE_WATCHDOG,
     AllpowersRepairsManager,
     async_observe_unload_result,
@@ -232,6 +233,29 @@ def test_clear_is_noop_when_no_active_issues() -> None:
     )
 
     manager.clear()
+
+
+def test_runtime_task_repair_is_created_and_dismissed_after_recovery() -> None:
+    hass = FakeHass()
+    entry_id = "entry-runtime-failure"
+    manager = AllpowersRepairsManager(
+        hass,
+        entry_id=entry_id,
+        entry_title="ALLPOWERS R600",
+        initial_snapshot=snapshot(),
+    )
+    registry = ir.async_get(hass)
+    issue_id = _issue_id(entry_id, ISSUE_RUNTIME_TASK_FAILURE)
+
+    manager.runtime_task_failed()
+
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.translation_key == ISSUE_RUNTIME_TASK_FAILURE
+
+    manager.runtime_task_recovered()
+
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 def test_migration_issue_helpers_handle_missing_issue_registry_import() -> None:

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from scripts import validate_hil_qualification
-from scripts.hil import cli
+from scripts.hil import cli, environment
 from scripts.hil import guided
 from scripts.hil.qualification import migrate_v1_to_v3
 from scripts.hil.tiers import evaluate_tiers
@@ -23,7 +23,12 @@ from tests.hil.synthetic_hil import SyntheticHILHA
 
 
 def _temporary_checkout(root: Path) -> tuple[Path, Path]:
+    """Give synthetic provenance a clean Git root containing this component."""
     root.mkdir()
+    integration_source = (
+        Path(__file__).resolve().parents[1] / "custom_components" / "allpowers_ble"
+    )
+    shutil.copytree(integration_source, root / "custom_components" / "allpowers_ble")
     gitignore = root / ".gitignore"
     shutil.copyfile(Path(__file__).resolve().parents[1] / ".gitignore", gitignore)
     template = root / ".github/PULL_REQUEST_TEMPLATE.md"
@@ -71,6 +76,7 @@ def _temporary_checkout(root: Path) -> tuple[Path, Path]:
             ".github/PULL_REQUEST_TEMPLATE.md",
             ".gitignore",
             "tests/hil/qualification_matrix.json",
+            "custom_components/allpowers_ble",
         ],
         check=True,
     )
@@ -177,6 +183,7 @@ def _run_gold_onboard(
     fake: SyntheticHILHA,
 ) -> tuple[int, Path, Path, dict[str, Any]]:
     repo_root, matrix_path = _temporary_checkout(tmp_path / "gold-checkout")
+    monkeypatch.setattr(environment, "ROOT", repo_root)
     monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     real_build_tier_plan = guided.build_tier_plan

@@ -1644,27 +1644,46 @@ async def test_interleaved_status_and_controls_join_exact_frame_id(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("status_old", "packet_old", "expected"),
+    ("traffic", "expected"),
     [
-        (True, False, "telemetry_watchdog"),
-        (False, True, "transport_watchdog"),
+        ("status", "transport_watchdog"),
+        ("settings", "telemetry_watchdog"),
     ],
 )
-async def test_watchdog_and_unsolicited_disconnects_are_distinct_causes(
-    monkeypatch, status_old, packet_old, expected
+async def test_watchdog_disconnect_records_reachable_cause(
+    monkeypatch, status_frame, settings_frame, traffic, expected
 ):
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests.ha_stubs import FakeCharacteristic, FakeClient
+    from tests.test_client_runtime import (
+        connect_client_with_fake_transport,
+        make_client,
+    )
 
     client = make_client()
-    fake = connect_fake(client)
+    fake = FakeClient()
     capture = new_capture()
     _attach_capture(client, capture)
-    clock = 1000.0
-    monkeypatch.setattr(client, "_loop_time", lambda: clock)
+    clock = [1000.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    callback = fake.notification_callback
+    assert callback is not None
     watchdog = client._options.watchdog_timeout
-    client._connected_monotonic = clock - watchdog - 1
-    client._status_monotonic = clock - watchdog - 1 if status_old else clock
-    client._last_packet_monotonic = clock - watchdog - 1 if packet_old else clock
+
+    if traffic == "status":
+        callback(FakeCharacteristic(), bytearray(status_frame))
+        assert client._last_packet_monotonic == clock[0]
+        clock[0] += watchdog + 1
+    else:
+        callback(FakeCharacteristic(), bytearray(status_frame))
+        status_time = client._status_monotonic
+        assert status_time == clock[0]
+        clock[0] += watchdog + 1
+        callback(FakeCharacteristic(), bytearray(settings_frame))
+        assert client._last_packet_monotonic == clock[0]
+        assert client._status_monotonic == status_time
+
+    decoded = [row for row in capture.events if row["event"] == "notification_decoded"]
+    assert len(decoded) == (1 if traffic == "status" else 2)
 
     async def one_iteration(timeout):
         del timeout
@@ -1676,6 +1695,7 @@ async def test_watchdog_and_unsolicited_disconnects_are_distinct_causes(
     assert len(disconnected) == 1
     assert disconnected[0]["reason_category"] == expected
     assert disconnected[0]["session_generation"] == 1
+    assert client._active_session_generation is None
     assert not fake.is_connected
 
 

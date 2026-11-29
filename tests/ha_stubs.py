@@ -576,6 +576,10 @@ def _utc_from_timestamp(value: float) -> dt.datetime:
     return dt.datetime.fromtimestamp(value, tz=dt.UTC)
 
 
+def _config_entry_only_config_schema(domain: str) -> _Schema:
+    return _Schema({domain: _Schema({})})
+
+
 def _get_default_time_zone() -> dt.tzinfo:
     return dt.UTC
 
@@ -754,6 +758,8 @@ def install() -> None:
     exceptions.HomeAssistantError = HomeAssistantError
 
     helpers = ModuleType("homeassistant.helpers")
+    config_validation = ModuleType("homeassistant.helpers.config_validation")
+    config_validation.config_entry_only_config_schema = _config_entry_only_config_schema
     entity_platform = ModuleType("homeassistant.helpers.entity_platform")
     entity_platform.AddConfigEntryEntitiesCallback = Callable[..., None]
 
@@ -842,6 +848,7 @@ def install() -> None:
     homeassistant.components = components
     homeassistant.util = util
     homeassistant.helpers = helpers
+    helpers.config_validation = config_validation
     homeassistant.runner = runner
 
     voluptuous = ModuleType("voluptuous")
@@ -879,6 +886,7 @@ def install() -> None:
             "homeassistant.core": core,
             "homeassistant.exceptions": exceptions,
             "homeassistant.helpers": helpers,
+            "homeassistant.helpers.config_validation": config_validation,
             "homeassistant.helpers.entity_platform": entity_platform,
             "homeassistant.helpers.device_registry": device_registry,
             "homeassistant.helpers.entity_registry": entity_registry,

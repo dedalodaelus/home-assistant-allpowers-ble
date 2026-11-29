@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from time import monotonic
 from typing import Any, Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -130,6 +131,111 @@ async def test_coordinator_lifecycle_and_push_updates() -> None:
     assert client.stopped
     assert client.callback is None
     assert entry.runtime_data.coordinator is coordinator
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop_error", [False, True])
+async def test_coordinator_shutdown_attempts_client_stop_after_repair_clear_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog,
+    stop_error: bool,
+) -> None:
+    """Best-effort Repair deletion cannot skip or mask mandatory client shutdown."""
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    repairs.clear.side_effect = RuntimeError("issue registry unavailable")
+    coordinator.set_repairs_manager(repairs)
+    await coordinator.async_start()
+
+    original_stop = client.async_stop
+    stop_calls = 0
+
+    async def tracked_stop() -> None:
+        nonlocal stop_calls
+        stop_calls += 1
+        if stop_error:
+            raise RuntimeError("BLE cleanup failed")
+        await original_stop()
+
+    monkeypatch.setattr(client, "async_stop", tracked_stop)
+
+    if stop_error:
+        with pytest.raises(RuntimeError, match="BLE cleanup failed"):
+            await coordinator.async_shutdown()
+    else:
+        await coordinator.async_shutdown()
+
+    repairs.clear.assert_called_once_with()
+    assert stop_calls == 1
+    assert client.callback is None
+    assert "Failed to clear ALLPOWERS BLE Repairs during shutdown" in caplog.text
+    assert client.stopped == (not stop_error)
+
+
+def test_coordinator_tracks_terminal_and_functional_runtime_recovery() -> None:
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    coordinator.set_repairs_manager(repairs)
+
+    client.runtime_failure_reason = "repeated unexpected task failures"
+    client.callback()
+
+    repairs.runtime_task_failed.assert_called_once_with()
+    assert repairs.runtime_task_recovered.call_count == 0
+
+    client.runtime_failure_reason = None
+    client.functional_recovery_count = 1
+    client.callback()
+
+    assert repairs.evaluate.call_count == 2
+    repairs.runtime_task_failed.assert_called_once_with()
+    repairs.runtime_task_recovered.assert_called_once_with()
+    assert coordinator._functional_recovery_count == 1
+
+
+def test_coordinator_logs_and_contains_repair_and_registry_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog,
+) -> None:
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    repairs.evaluate.side_effect = RuntimeError("issue registry unavailable")
+    repairs.runtime_task_failed.side_effect = RuntimeError("issue registry unavailable")
+    coordinator.set_repairs_manager(repairs)
+
+    def fail_metadata_refresh() -> None:
+        raise RuntimeError("device registry unavailable")
+
+    monkeypatch.setattr(
+        coordinator,
+        "_async_refresh_device_registry_metadata",
+        fail_metadata_refresh,
+    )
+    client.runtime_failure_reason = "terminal runtime failure"
+
+    client.callback()
+
+    assert "Failed to evaluate ALLPOWERS BLE Repairs" in caplog.text
+    assert "Home Assistant issue registry may be unavailable" in caplog.text
+    assert "Failed to refresh ALLPOWERS BLE device registry metadata" in caplog.text
+    repairs.runtime_task_failed.assert_called_once_with()
+
+
+def test_coordinator_retries_failed_runtime_repair_dismissal(caplog) -> None:
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    repairs.runtime_task_recovered.side_effect = RuntimeError(
+        "issue registry unavailable"
+    )
+    coordinator.set_repairs_manager(repairs)
+    client.functional_recovery_count = 1
+
+    client.callback()
+    client.callback()
+
+    assert repairs.runtime_task_recovered.call_count == 2
+    assert coordinator._functional_recovery_count == 0
+    assert "Unable to dismiss the recovered ALLPOWERS BLE Repair" in caplog.text
 
 
 def test_validated_registry_version_accepts_only_bcd_and_non_zero() -> None:

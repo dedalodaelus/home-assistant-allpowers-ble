@@ -839,7 +839,10 @@ async def test_automatic_keepalive_does_not_replay_pending_settings(
     now += options.settings_keepalive_interval + 0.1
     reconnects: list[str] = []
 
-    async def record_reconnect(reason: str) -> None:
+    async def record_reconnect(
+        reason: str, *, expected_session_generation: int | None = None
+    ) -> None:
+        assert expected_session_generation == client._active_session_generation
         reconnects.append(reason)
         client._stop_event.set()
 
@@ -1757,6 +1760,85 @@ async def test_notification_updates_status_settings_and_counters(
     assert snapshot.statistics.valid_packets == 2
     assert client._ready_event.is_set()
     assert callbacks == 2
+
+
+def test_fragmented_extended_status_cannot_supply_fresh_client_state(
+    notification_builder,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    client, _ = _connected_client()
+    client._loop_time = lambda: 100.0
+    original_settings = client._settings
+    original_status_version = client._status_version
+    original_settings_version = client._settings_version
+    outer_status = bytes((0x00, 50, 0, 0, 0, 0, 0, 120))
+    payload = (outer_status + status_frame + settings_frame).ljust(128, b"\x00")
+    outer_frame = notification_builder(0x01, payload)
+    cut = 7 + len(outer_status) + len(status_frame) + len(settings_frame)
+
+    client._notification_handler(FakeCharacteristic(), bytearray(outer_frame[:cut]))
+
+    assert client._status is None
+    assert client._settings is original_settings
+    assert client._status_version == original_status_version
+    assert client._settings_version == original_settings_version
+    assert client.snapshot().statistics.valid_packets == 0
+    with pytest.raises(client_module.StateUnavailableError):
+        client._safe_output_snapshot()
+
+    client._notification_handler(FakeCharacteristic(), bytearray(outer_frame[cut:]))
+
+    assert client._status is not None
+    assert client._status.battery_percent == 50
+    assert client._settings is original_settings
+    assert client._status_version == original_status_version + 1
+    assert client._settings_version == original_settings_version
+    assert client.snapshot().statistics.valid_packets == 1
+    assert client._safe_output_snapshot() == (False, False, False)
+
+
+def test_recovered_statuses_update_client_freshness_once(
+    notification_builder,
+) -> None:
+    client, _ = _connected_client()
+    now = [100.0]
+    client._loop_time = lambda: now[0]
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    first_status = bytes.fromhex("A5 65 B1 00 01 08 01 00 32 00 64 00 32 00 78 65")
+    second_status = notification_builder(
+        0x01,
+        bytes((0x00, 62, 0, 155, 0, 44, 0, 90)),
+    )
+    split = len(second_status) // 2
+
+    client._notification_handler(
+        FakeCharacteristic(),
+        bytearray(invalid_prefix + first_status + second_status[:split]),
+    )
+    assert client._status is None
+    assert client._status_version == 0
+    assert client.snapshot().statistics.valid_packets == 0
+
+    client._notification_handler(FakeCharacteristic(), bytearray(second_status[split:]))
+    assert client._status is not None
+    assert client._status.battery_percent == 62
+    assert client._status_version == 2
+    assert client._session_status_notification_count == 2
+    assert client._status_monotonic == 100.0
+    assert client.snapshot().statistics.valid_packets == 2
+
+    now[0] = 101.0
+    next_status = notification_builder(
+        0x01,
+        bytes((0x10, 41, 0, 75, 0, 25, 0, 60)),
+    )
+    client._notification_handler(FakeCharacteristic(), bytearray(next_status))
+    assert client._status.battery_percent == 41
+    assert client._status_version == 3
+    assert client._session_status_notification_count == 3
+    assert client._status_monotonic == 101.0
+    assert client.snapshot().statistics.valid_packets == 3
 
 
 def test_invalid_notification_updates_protocol_errors(status_frame: bytes) -> None:

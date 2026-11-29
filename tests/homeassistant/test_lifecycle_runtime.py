@@ -35,13 +35,18 @@ from custom_components.allpowers_ble.const import (
     CONF_DEVICE_IDENTITY_CONFLICT,
     CONF_DEVICE_NAME,
     CONF_DEVICE_CHANGE,
+    NOTIFY_UUID,
+    CONF_PREVIOUS_REGISTRY_ID,
     CONF_REGISTRY_ID,
+    CONF_REPLACE_DEVICE,
     DOMAIN,
     SERVICE_UUID,
+    WRITE_UUID,
 )
 from custom_components.allpowers_ble.options import ConnectionOptions
 
 from tests.helpers import settings, snapshot, status
+from tests.ha_stubs import FakeCharacteristic
 
 pytestmark = pytest.mark.homeassistant
 
@@ -77,6 +82,8 @@ class StatefulFakeClient:
         self.errors: dict[str, Exception] = {}
         self.started = False
         self.stopped = False
+        self.runtime_failure_reason: str | None = None
+        self.functional_recovery_count = 0
         self._snapshot = replace(
             StatefulFakeClient.default_state,
             advertised_name=advertised_name,
@@ -148,6 +155,68 @@ class StatefulFakeClient:
 
     async def async_set_car_charger(self, enabled: bool) -> None:
         self.calls.append(("set_car_charger", enabled))
+
+
+class LifecycleFakeGattClient:
+    """GATT transport fake for production-client setup and rollback tests."""
+
+    def __init__(
+        self,
+        status_frame: bytes,
+        *,
+        fail_status_writes: int = 0,
+        disconnect_failures: int = 0,
+    ) -> None:
+        self.is_connected = True
+        self.status_frame = status_frame
+        self.fail_status_writes = fail_status_writes
+        self.disconnect_failures = disconnect_failures
+        self.writes = 0
+        self.disconnect_calls = 0
+        self.notification_callback: Callable[..., None] | None = None
+        notify = FakeCharacteristic(("notify",))
+        write = FakeCharacteristic(("write-without-response",))
+        self.services = SimpleNamespace(
+            get_service=lambda uuid: (
+                SimpleNamespace(
+                    get_characteristic=lambda characteristic_uuid: {
+                        NOTIFY_UUID: notify,
+                        WRITE_UUID: write,
+                    }.get(characteristic_uuid)
+                )
+                if uuid == SERVICE_UUID
+                else None
+            )
+        )
+
+    async def start_notify(self, characteristic: Any, callback: Any) -> None:
+        del characteristic
+        self.notification_callback = callback
+
+    async def write_gatt_char(
+        self,
+        characteristic: Any,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        del characteristic, data, response
+        self.writes += 1
+        if self.fail_status_writes:
+            self.fail_status_writes -= 1
+            raise RuntimeError("injected status request write failure")
+        assert self.notification_callback is not None
+        self.notification_callback(
+            FakeCharacteristic(("notify",)),
+            bytearray(self.status_frame),
+        )
+
+    async def disconnect(self) -> None:
+        self.disconnect_calls += 1
+        if self.disconnect_failures:
+            self.disconnect_failures -= 1
+            raise RuntimeError("injected GATT disconnect failure")
+        self.is_connected = False
 
 
 @pytest.fixture(autouse=True)
@@ -297,6 +366,348 @@ async def test_setup_options_reload_unload_and_diagnostics(
     assert reloaded_client.callback is None
     assert bluetooth_callbacks == []
     assert entry.update_listeners == []
+
+
+@pytest.mark.asyncio
+async def test_terminal_failure_before_first_status_requires_explicit_reload(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    notification_builder,
+) -> None:
+    """Keep terminal setup failure actionable without HA retrying a fresh client."""
+    del enable_custom_integrations
+    from datetime import UTC, datetime, timedelta
+
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.helpers import issue_registry as ir
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    import custom_components.allpowers_ble.client as client_module
+
+    ready_frame = notification_builder(
+        0x01,
+        bytes((0x10, 50, 0, 100, 0, 25, 0, 90)),
+    )
+    allow_status = False
+    connection_attempts = 0
+    fake_clients: list[LifecycleFakeGattClient] = []
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal connection_attempts
+        del args, kwargs
+        connection_attempts += 1
+        fake = LifecycleFakeGattClient(
+            ready_frame,
+            fail_status_writes=0 if allow_status else 1,
+        )
+        fake_clients.append(fake)
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.AllpowersBLEClient,
+        "_unexpected_task_recovery_delay",
+        staticmethod(lambda failure_count: 0.0),
+    )
+
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    issue_id = f"{entry.entry_id}_unexpected_runtime_task_failure"
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert connection_attempts == 3
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=60))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert connection_attempts == 3
+
+    allow_status = True
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert connection_attempts == 4
+    assert entry.runtime_data.client.snapshot().connected
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert bluetooth_callbacks
+
+
+@pytest.mark.asyncio
+async def test_failed_real_gatt_setup_rollback_blocks_second_transport_acquisition(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    notification_builder,
+) -> None:
+    """A failed coordinator rollback blocks another setup after GATT acquisition."""
+    del enable_custom_integrations
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble as integration
+    import custom_components.allpowers_ble.client as client_module
+    import custom_components.allpowers_ble.coordinator as coordinator_module
+
+    status_frame = notification_builder(
+        0x01,
+        bytes((0x10, 50, 0, 100, 0, 25, 0, 90)),
+    )
+    gatt = LifecycleFakeGattClient(status_frame)
+    original_client = client_module.AllpowersBLEClient
+    original_coordinator = coordinator_module.AllpowersCoordinator
+    original_shutdown = original_coordinator.async_shutdown
+    clients = []
+    coordinators = []
+    establish_calls = 0
+    rollback_patch = pytest.MonkeyPatch()
+
+    def create_client(**kwargs: Any):
+        client = original_client(**kwargs)
+        clients.append(client)
+        return client
+
+    def create_coordinator(*args: Any, **kwargs: Any):
+        coordinator = original_coordinator(*args, **kwargs)
+        coordinators.append(coordinator)
+        return coordinator
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    async def fail_forward(entry: Any, platforms: Any) -> None:
+        del entry, platforms
+        rollback_patch.setattr(
+            coordinators[0],
+            "async_shutdown",
+            fail_coordinator_shutdown,
+        )
+        raise RuntimeError("injected platform setup failure")
+
+    async def unload_platforms(entry: Any, platforms: Any) -> bool:
+        del entry, platforms
+        return True
+
+    async def fail_coordinator_shutdown() -> None:
+        raise RuntimeError("injected coordinator rollback failure")
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", create_client)
+    monkeypatch.setattr(
+        coordinator_module,
+        "AllpowersCoordinator",
+        create_coordinator,
+    )
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        fail_forward,
+    )
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_unload_platforms",
+        unload_platforms,
+    )
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rollback_patch.undo()
+
+    assert establish_calls == 1
+    assert len(clients) == 1
+    issue_id = f"{entry.entry_id}_failed_unload"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+    with pytest.raises(HomeAssistantError, match="previous platform cleanup"):
+        await integration.async_setup_entry(hass, entry)
+
+    assert establish_calls == 1
+    assert len(clients) == 1
+    await original_shutdown(coordinators[0])
+
+
+@pytest.mark.asyncio
+async def test_registry_metadata_failure_cannot_bypass_terminal_repair_or_cleanup(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    caplog,
+) -> None:
+    """Keep terminal recovery safe when HA metadata publication repeatedly fails."""
+    del enable_custom_integrations
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble.client as client_module
+
+    gatt = LifecycleFakeGattClient(status_frame)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    connection_task = client._connection_task
+    maintenance_task = client._maintenance_task
+    assert connection_task is not None
+    assert maintenance_task is not None
+
+    coordinator = entry.runtime_data.coordinator
+    metadata_refresh_calls = 0
+
+    def fail_metadata_refresh() -> None:
+        nonlocal metadata_refresh_calls
+        metadata_refresh_calls += 1
+        raise RuntimeError("injected device-registry metadata failure")
+
+    monkeypatch.setattr(
+        coordinator,
+        "_async_refresh_device_registry_metadata",
+        fail_metadata_refresh,
+    )
+
+    gatt.disconnect_failures = 100
+    await client._recover_unexpected_task_failure(
+        "maintenance",
+        RuntimeError("injected maintenance failure"),
+    )
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            connection_task,
+            maintenance_task,
+            return_exceptions=True,
+        ),
+        timeout=1,
+    )
+
+    assert metadata_refresh_calls >= 2
+    assert "Failed to refresh ALLPOWERS BLE device registry metadata" in caplog.text
+    assert results == [None, None]
+    assert client.runtime_failure_reason is not None
+    assert client._client is gatt
+    assert gatt.is_connected
+    assert establish_calls == 1
+
+    issue_id = f"{entry.entry_id}_unexpected_runtime_task_failure"
+    issue_registry = ir.async_get(hass)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert not issue.is_fixable
+
+    gatt.disconnect_failures = 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert await hass.config_entries.async_remove(entry.entry_id) == {
+        "require_restart": False
+    }
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.asyncio
+async def test_repair_registry_delete_failure_does_not_skip_ble_shutdown(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    caplog,
+) -> None:
+    """Best-effort Repair deletion cannot prevent production client shutdown."""
+    del enable_custom_integrations
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble.client as client_module
+
+    gatt = LifecycleFakeGattClient(status_frame)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    coordinator = entry.runtime_data.coordinator
+    connection_task = client._connection_task
+    maintenance_task = client._maintenance_task
+    assert connection_task is not None and not connection_task.done()
+    assert maintenance_task is not None and not maintenance_task.done()
+    assert client.snapshot().connected
+    assert gatt.is_connected
+
+    client._statistics = replace(
+        client.snapshot().statistics,
+        watchdog_resets=client.snapshot().statistics.watchdog_resets + 3,
+    )
+    client._status_monotonic = None
+    client._emit_update()
+
+    issue_registry = ir.async_get(hass)
+    issue_id = f"{entry.entry_id}_repeated_watchdog_resets"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    delete_issue = ir.async_delete_issue
+
+    def fail_repair_delete(
+        registry_hass: Any,
+        issue_domain: str,
+        repair_id: str,
+    ) -> None:
+        if issue_domain == DOMAIN and repair_id == issue_id:
+            raise RuntimeError("injected issue-registry deletion failure")
+        delete_issue(registry_hass, issue_domain, repair_id)
+
+    monkeypatch.setattr(ir, "async_delete_issue", fail_repair_delete)
+
+    try:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        if not client._stop_event.is_set():
+            await client.async_stop()
+        monkeypatch.setattr(ir, "async_delete_issue", delete_issue)
+    await hass.async_block_till_done()
+
+    assert connection_task.done()
+    assert maintenance_task.done()
+    assert gatt.disconnect_calls == 1
+    assert not gatt.is_connected
+    assert client._client is None
+    assert client._update_callback is None
+    assert establish_calls == 1
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert "Failed to clear ALLPOWERS BLE Repairs during shutdown" in caplog.text
+
+    assert coordinator._repairs_manager is not None
+    coordinator._repairs_manager.clear()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert establish_calls == 1
 
 
 @pytest.mark.asyncio
@@ -1026,6 +1437,410 @@ async def test_address_transitions_preserve_or_replace_complete_registries(
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert bluetooth_callbacks == []
+
+
+def _device_entry_ids(device: Any) -> set[str]:
+    config_entry_id = getattr(device, "config_entry_id", None)
+    if config_entry_id is not None:
+        return {config_entry_id}
+    return set(device.config_entries)
+
+
+def _install_legacy_device_registry_lookup_adapters(
+    hass, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adapt missing lookup methods only for historical HA test runs."""
+    registry = dr.async_get(hass)
+    registry_type = type(registry)
+    if not hasattr(registry, "async_get_device_by_identifier"):
+
+        def async_get_device_by_identifier(self, identifier, config_entry_id):
+            device = self.async_get_device(identifiers={identifier})
+            if device is None or config_entry_id not in _device_entry_ids(device):
+                return None
+            return device
+
+        monkeypatch.setattr(
+            registry_type,
+            "async_get_device_by_identifier",
+            async_get_device_by_identifier,
+            raising=False,
+        )
+    if not hasattr(registry, "async_get_device_by_connection"):
+
+        def async_get_device_by_connection(self, connection, config_entry_id):
+            device = self.async_get_device(connections={connection})
+            if device is None or config_entry_id not in _device_entry_ids(device):
+                return None
+            return device
+
+        monkeypatch.setattr(
+            registry_type,
+            "async_get_device_by_connection",
+            async_get_device_by_connection,
+            raising=False,
+        )
+
+
+async def _setup_cross_entry_device(
+    hass,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    require_shared: bool = True,
+) -> dict[str, Any]:
+    """Create another integration's device with the same original connection."""
+    import custom_components.allpowers_ble.client as client_module
+    from homeassistant.helpers import area_registry as ar
+
+    _install_legacy_device_registry_lookup_adapters(hass, monkeypatch)
+    address_a = "AA:BB:CC:DD:EE:FF"
+    address_b = "11:22:33:44:55:66"
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    entry = _make_entry(address_a, title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    other_entry = MockConfigEntry(
+        domain="other_integration", unique_id="shared-owner", title="Other owner"
+    )
+    other_entry.add_to_hass(hass)
+
+    entities = er.async_get(hass)
+    devices = dr.async_get(hass)
+    original_device = dr.async_entries_for_config_entry(devices, entry.entry_id)[0]
+    other_device = devices.async_get_or_create(
+        config_entry_id=other_entry.entry_id,
+        identifiers={(other_entry.domain, "shared-device")},
+        connections={(dr.CONNECTION_BLUETOOTH, address_a)},
+    )
+    is_shared = other_device.id == original_device.id
+    if require_shared and not is_shared:
+        pytest.skip("This Home Assistant version stores one device per config entry")
+    owner_device = devices.async_get(other_device.id)
+    assert owner_device is not None
+    other_entity = entities.async_get_or_create(
+        "sensor",
+        other_entry.domain,
+        "shared_battery",
+        config_entry=other_entry,
+        device_id=owner_device.id,
+    )
+    area = ar.async_get(hass).async_create("Shared station")
+    devices.async_update_device(
+        owner_device.id, name_by_user="Shared battery", area_id=area.id
+    )
+    owner_device = devices.async_get(owner_device.id)
+    assert owner_device is not None
+    original_entity_ids = {
+        record.entity_id
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+    original_identifiers = set(owner_device.identifiers)
+    original_connections = set(owner_device.connections)
+    return {
+        "address_a": address_a,
+        "address_b": address_b,
+        "entry": entry,
+        "other_entry": other_entry,
+        "entities": entities,
+        "devices": devices,
+        "shared_device": devices.async_get(original_device.id),
+        "owner_device_id": owner_device.id,
+        "is_shared": is_shared,
+        "other_entity": other_entity,
+        "area": area,
+        "original_entity_ids": original_entity_ids,
+        "original_identifiers": original_identifiers,
+        "original_connections": original_connections,
+    }
+
+
+@pytest.mark.asyncio
+async def test_replacement_preserves_other_entry_device_after_reload(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    reconfigure_address,
+) -> None:
+    """Replacement and reload must preserve the other entry's device record."""
+    del enable_custom_integrations
+    scenario = await _setup_cross_entry_device(hass, monkeypatch, require_shared=False)
+    entry = scenario["entry"]
+    address_a = scenario["address_a"]
+    address_b = scenario["address_b"]
+    entities = scenario["entities"]
+    devices = scenario["devices"]
+    shared_device = scenario["shared_device"]
+    owner_device_id = scenario["owner_device_id"]
+    is_shared = scenario["is_shared"]
+    other_entry = scenario["other_entry"]
+    other_entity = scenario["other_entity"]
+    area = scenario["area"]
+    original_entity_ids = scenario["original_entity_ids"]
+    original_identifiers = scenario["original_identifiers"]
+    original_connections = scenario["original_connections"]
+
+    assert shared_device is not None
+    assert original_connections == {(dr.CONNECTION_BLUETOOTH, address_a)}
+    if hasattr(shared_device, "config_entry_id"):
+        assert not is_shared
+        assert owner_device_id != shared_device.id
+    else:
+        assert is_shared
+
+    result = await reconfigure_address(entry, address_b, "replacement")
+    assert result["type"] == "abort"
+    await hass.async_block_till_done()
+
+    preserved_device = devices.async_get(owner_device_id)
+    assert preserved_device is not None
+    assert _device_entry_ids(preserved_device) == {other_entry.entry_id}
+    assert preserved_device.identifiers == original_identifiers
+    assert preserved_device.connections == original_connections
+    assert preserved_device.name_by_user == "Shared battery"
+    assert preserved_device.area_id == area.id
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert other_entity.device_id == preserved_device.id
+
+    replacement_devices = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    assert len(replacement_devices) == 1
+    replacement_device = replacement_devices[0]
+    assert replacement_device.id != preserved_device.id
+    assert replacement_device.connections == {(dr.CONNECTION_BLUETOOTH, address_b)}
+    current_entity_ids = {
+        record.entity_id
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+    assert current_entity_ids.isdisjoint(original_entity_ids)
+    assert all(
+        record.device_id == replacement_device.id
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    )
+
+    replacement_device_id = replacement_device.id
+    replacement_entities = {
+        record.entity_id: (record.unique_id, record.device_id)
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert CONF_PREVIOUS_REGISTRY_ID not in entry.data
+    assert CONF_REPLACE_DEVICE not in entry.data
+    assert StatefulFakeClient.instances[-1].address == address_b
+
+    reloaded_device = devices.async_get(replacement_device_id)
+    assert reloaded_device is not None
+    assert reloaded_device.connections == {(dr.CONNECTION_BLUETOOTH, address_b)}
+    assert {
+        record.entity_id: (record.unique_id, record.device_id)
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    } == replacement_entities
+
+    preserved_device = devices.async_get(owner_device_id)
+    assert preserved_device is not None
+    assert _device_entry_ids(preserved_device) == {other_entry.entry_id}
+    assert preserved_device.identifiers == original_identifiers
+    assert preserved_device.connections == original_connections
+    assert preserved_device.name_by_user == "Shared battery"
+    assert preserved_device.area_id == area.id
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert other_entity.device_id == preserved_device.id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_shared_identity_change_is_rejected_without_config_mutation(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    reconfigure_address,
+) -> None:
+    """The config-flow preflight must reject changes to an already shared identity."""
+    del enable_custom_integrations
+    scenario = await _setup_cross_entry_device(hass, monkeypatch)
+    entry = scenario["entry"]
+    other_entry = scenario["other_entry"]
+    address_b = scenario["address_b"]
+    entities = scenario["entities"]
+    devices = scenario["devices"]
+    shared_device = scenario["shared_device"]
+    other_entity = scenario["other_entity"]
+    original_data = dict(entry.data)
+    original_identifiers = set(shared_device.identifiers)
+    original_connections = set(shared_device.connections)
+    original_entities = {
+        record.entity_id: record
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+
+    result = await reconfigure_address(entry, address_b, "same_device")
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "registry_conflict"}
+    assert dict(entry.data) == original_data
+    preserved_device = devices.async_get(shared_device.id)
+    assert preserved_device is not None
+    assert _device_entry_ids(preserved_device) == {entry.entry_id, other_entry.entry_id}
+    assert preserved_device.identifiers == original_identifiers
+    assert preserved_device.connections == original_connections
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert {
+        record.entity_id: record
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    } == original_entities
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_failed_shared_replacement_can_roll_back_without_device_update(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    reconfigure_address,
+) -> None:
+    """Rolling back to an intact shared device must leave its registry record alone."""
+    del enable_custom_integrations
+    scenario = await _setup_cross_entry_device(hass, monkeypatch)
+    entry = scenario["entry"]
+    other_entry = scenario["other_entry"]
+    address_a = scenario["address_a"]
+    address_b = scenario["address_b"]
+    entities = scenario["entities"]
+    devices = scenario["devices"]
+    shared_device = scenario["shared_device"]
+    other_entity = scenario["other_entity"]
+    original_entities = {
+        record.entity_id: record
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+    original_identifiers = set(shared_device.identifiers)
+    original_connections = set(shared_device.connections)
+
+    async def fail_at_replacement(client, timeout):
+        del timeout
+        if client.address == address_b:
+            raise TimeoutError("Replacement did not become ready")
+
+    monkeypatch.setattr(StatefulFakeClient, "async_wait_ready", fail_at_replacement)
+    result = await reconfigure_address(entry, address_b, "replacement")
+    assert result["type"] == "abort"
+    assert CONF_PREVIOUS_REGISTRY_ID in entry.data
+    assert {
+        record.entity_id: record
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    } == original_entities
+
+    result = await reconfigure_address(entry, address_a, "same_device")
+    assert result["type"] == "abort"
+    assert entry.state is ConfigEntryState.LOADED
+    assert CONF_PREVIOUS_REGISTRY_ID not in entry.data
+    restored_device = devices.async_get(shared_device.id)
+    assert restored_device is not None
+    assert _device_entry_ids(restored_device) == {entry.entry_id, other_entry.entry_id}
+    assert restored_device.identifiers == original_identifiers
+    assert restored_device.connections == original_connections
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert other_entity.device_id == restored_device.id
+    assert {
+        record.entity_id: record
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    } == original_entities
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_shared_owner_acquired_after_preflight_blocks_registry_migration(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    reconfigure_address,
+) -> None:
+    """The setup-time recheck must stop a migration after ownership changes."""
+    del enable_custom_integrations, bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    address_a = "AA:BB:CC:DD:EE:FF"
+    address_b = "11:22:33:44:55:66"
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    entry = _make_entry(address_a, title="ALLPOWERS R600 EEFF")
+    other_entry = MockConfigEntry(
+        domain="other_integration", unique_id="late-owner", title="Late owner"
+    )
+    entry.add_to_hass(hass)
+    other_entry.add_to_hass(hass)
+    _install_legacy_device_registry_lookup_adapters(hass, monkeypatch)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    entities = er.async_get(hass)
+    devices = dr.async_get(hass)
+    source_device = dr.async_entries_for_config_entry(devices, entry.entry_id)[0]
+    if hasattr(source_device, "config_entry_id"):
+        pytest.skip("This Home Assistant version stores one device per config entry")
+    original_entities = {
+        record.entity_id: record.unique_id
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+    import custom_components.allpowers_ble.config_flow as flow_module
+
+    preflight = flow_module.async_registry_transition_conflicts
+    acquired: dict[str, Any] = {}
+
+    def preflight_then_acquire_owner(*args, **kwargs):
+        conflict = preflight(*args, **kwargs)
+        if not conflict and not acquired:
+            shared_device = devices.async_update_device(
+                source_device.id, add_config_entry_id=other_entry.entry_id
+            )
+            assert shared_device is not None
+            other_entity = entities.async_get_or_create(
+                "sensor",
+                other_entry.domain,
+                "late_owner_battery",
+                config_entry=other_entry,
+                device_id=shared_device.id,
+            )
+            acquired["merged"] = shared_device.id == source_device.id
+            acquired["device_id"] = shared_device.id
+            acquired["identifiers"] = set(shared_device.identifiers)
+            acquired["connections"] = set(shared_device.connections)
+            acquired["config_entries"] = set(shared_device.config_entries)
+            acquired["entity_id"] = other_entity.entity_id
+        return conflict
+
+    monkeypatch.setattr(
+        flow_module,
+        "async_registry_transition_conflicts",
+        preflight_then_acquire_owner,
+    )
+    result = await reconfigure_address(entry, address_b, "same_device")
+    assert result["type"] == "abort"
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert acquired.get("merged"), acquired
+    assert acquired["config_entries"] == {entry.entry_id, other_entry.entry_id}
+    assert entry.data[CONF_ADDRESS] == address_b
+    assert CONF_PREVIOUS_REGISTRY_ID in entry.data
+    assert entry.data[CONF_REPLACE_DEVICE] is False
+    retained_device = devices.async_get(acquired["device_id"])
+    assert retained_device is not None
+    assert retained_device.config_entries == acquired["config_entries"]
+    assert retained_device.identifiers == acquired["identifiers"]
+    assert retained_device.connections == acquired["connections"]
+    other_entity = entities.async_get(acquired["entity_id"])
+    assert other_entity is not None
+    assert other_entity.device_id == retained_device.id
+    assert {
+        record.entity_id: record.unique_id
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    } == original_entities
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 @pytest.fixture

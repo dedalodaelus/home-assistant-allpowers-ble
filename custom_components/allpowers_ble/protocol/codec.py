@@ -276,7 +276,7 @@ class NotificationStreamDecoder:
 
     @property
     def discarded_frames(self) -> int:
-        """Return the number of invalid candidate frames discarded."""
+        """Return parser rejection events, not an exact count of corrupt frames."""
         return self._discarded_frames
 
     @property
@@ -335,6 +335,14 @@ class NotificationStreamDecoder:
 
             total_length = 8 + payload_length
             if len(self._buffer) < total_length:
+                recovery_offset = None
+                if self._incomplete_candidate_is_invalid():
+                    recovery_offset = self._find_confirmed_recovery_offset()
+                if recovery_offset is not None:
+                    del self._buffer[:recovery_offset]
+                    self._discarded_bytes += recovery_offset
+                    self._discarded_frames += 1
+                    continue
                 break
 
             candidate = bytes(self._buffer[:total_length])
@@ -354,3 +362,76 @@ class NotificationStreamDecoder:
             packets.append(packet)
 
         return packets
+
+    def _incomplete_candidate_is_invalid(self) -> bool:
+        if self._buffer[6] != STATUS_COMMAND or len(self._buffer) < 15:
+            return False
+        try:
+            _decode_status(bytes(self._buffer[7:15]))
+        except InvalidPayloadError:
+            return True
+        return False
+
+    def _find_confirmed_recovery_offset(self) -> int | None:
+        offset = self._buffer.find(HEADER, 1)
+        while offset >= 0:
+            first_length = self._valid_frame_length_at(offset)
+            if first_length is not None:
+                second_length = self._valid_frame_length_at(offset + first_length)
+                if second_length is not None:
+                    return offset
+                return None
+            if self._candidate_is_plausibly_incomplete(offset):
+                return None
+            offset = self._buffer.find(HEADER, offset + 1)
+        return None
+
+    def _candidate_is_plausibly_incomplete(self, offset: int) -> bool:
+        if offset + 7 > len(self._buffer):
+            return True
+
+        payload_length = self._buffer[offset + 5]
+        if payload_length > MAX_NOTIFICATION_PAYLOAD:
+            return False
+
+        command = self._buffer[offset + 6]
+        if command == STATUS_COMMAND and payload_length < 8:
+            return False
+        if command == SETTINGS_NOTIFICATION_COMMAND and payload_length < 6:
+            return False
+
+        if offset + 8 + payload_length <= len(self._buffer):
+            return False
+
+        if command == STATUS_COMMAND and offset + 15 <= len(self._buffer):
+            try:
+                _decode_status(bytes(self._buffer[offset + 7 : offset + 15]))
+            except InvalidPayloadError:
+                return False
+
+        return True
+
+    def _valid_frame_length_at(self, offset: int) -> int | None:
+        if offset + 7 > len(self._buffer):
+            return None
+
+        payload_length = self._buffer[offset + 5]
+        if payload_length > MAX_NOTIFICATION_PAYLOAD:
+            return None
+
+        total_length = 8 + payload_length
+        if offset + total_length > len(self._buffer):
+            return None
+
+        candidate = bytes(self._buffer[offset : offset + total_length])
+        try:
+            decode_notification(candidate)
+        except (
+            InvalidHeaderError,
+            InvalidChecksumError,
+            InvalidLengthError,
+            InvalidPayloadError,
+        ):
+            return None
+
+        return total_length
