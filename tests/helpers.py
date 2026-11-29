@@ -118,6 +118,8 @@ class FakeIntegrationClient:
         self.errors: dict[str, Exception] = {}
         self.started = False
         self.stopped = False
+        self.runtime_failure_reason: str | None = None
+        self.functional_recovery_count = 0
 
     def set_update_callback(self, callback: Any) -> None:
         self.callback = callback

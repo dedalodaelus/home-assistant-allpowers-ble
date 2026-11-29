@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from time import monotonic
 from typing import Any, Callable
+from unittest.mock import Mock
 
 import pytest
 
@@ -130,6 +131,27 @@ async def test_coordinator_lifecycle_and_push_updates() -> None:
     assert client.stopped
     assert client.callback is None
     assert entry.runtime_data.coordinator is coordinator
+
+
+def test_coordinator_tracks_terminal_and_functional_runtime_recovery() -> None:
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    coordinator.set_repairs_manager(repairs)
+
+    client.runtime_failure_reason = "repeated unexpected task failures"
+    client.callback()
+
+    repairs.runtime_task_failed.assert_called_once_with()
+    assert repairs.runtime_task_recovered.call_count == 0
+
+    client.runtime_failure_reason = None
+    client.functional_recovery_count = 1
+    client.callback()
+
+    assert repairs.evaluate.call_count == 2
+    repairs.runtime_task_failed.assert_called_once_with()
+    repairs.runtime_task_recovered.assert_called_once_with()
+    assert coordinator._functional_recovery_count == 1
 
 
 def test_validated_registry_version_accepts_only_bcd_and_non_zero() -> None:

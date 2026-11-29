@@ -62,6 +62,7 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
             entry.data.get(CONF_REGISTRY_ID, entry.data.get(CONF_ADDRESS, ""))
         )
         self._repairs_manager: AllpowersRepairsManager | None = None
+        self._functional_recovery_count = client.functional_recovery_count
         self.client.set_update_callback(self._handle_client_update)
         self.async_set_updated_data(client.snapshot())
 
@@ -104,6 +105,13 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
                 self.data,
                 status_is_fresh=self.status_is_fresh,
             )
+            if self.client.runtime_failure_reason is not None:
+                self._repairs_manager.runtime_task_failed()
+            elif (
+                self.client.functional_recovery_count > self._functional_recovery_count
+            ):
+                self._functional_recovery_count = self.client.functional_recovery_count
+                self._repairs_manager.runtime_task_recovered()
 
     @callback
     def _async_refresh_device_registry_metadata(self) -> None:

@@ -238,6 +238,10 @@
     "repeated_watchdog_resets": {
       "description": "The integration had to reconnect {entry_title} repeatedly due to telemetry/transport watchdog resets. Improve BLE signal quality, avoid aggressive timing values, and verify only one active BLE client controls the station.",
       "title": "Repeated watchdog reconnects for {entry_title}"
+    },
+    "unexpected_runtime_task_failure": {
+      "description": "A required connection or maintenance task for {entry_title} failed repeatedly, or the BLE connection could not be safely released. Automatic recovery has stopped and writes are disabled. Reload the integration entry to try again. If Home Assistant cannot unload the entry or the problem returns, restart Home Assistant and inspect the sanitized integration diagnostics and logs. This warning clears only after a complete status-poll and maintenance cycle succeeds, or after the entry is removed.",
+      "title": "Runtime recovery stopped for {entry_title}"
     }
   },
   "title": "ALLPOWERS BLE"

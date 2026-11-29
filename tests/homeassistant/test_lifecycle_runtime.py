@@ -79,6 +79,8 @@ class StatefulFakeClient:
         self.errors: dict[str, Exception] = {}
         self.started = False
         self.stopped = False
+        self.runtime_failure_reason: str | None = None
+        self.functional_recovery_count = 0
         self._snapshot = replace(
             StatefulFakeClient.default_state,
             advertised_name=advertised_name,

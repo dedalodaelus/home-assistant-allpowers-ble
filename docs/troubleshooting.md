@@ -134,6 +134,13 @@ requires fresh settings.
 The integration creates low-noise Home Assistant Repairs only for persistent,
 actionable conditions and dismisses them automatically after recovery:
 
+- `unexpected_runtime_task_failure`: created when required connection or
+  maintenance work fails repeatedly, or when a BLE connection cannot be safely
+  released. Writes remain unavailable. Reload the entry to retry; if Home
+  Assistant cannot unload it, restart Home Assistant. The Repair remains through
+  failed setup/reload attempts and clears only after a complete status-poll and
+  maintenance cycle succeeds, or after the entry is removed. Repeated failure
+  details are logged by task and exception type; inspect sanitized diagnostics.
 - `persistent_no_route`: created only after repeated no-route failures where no
   connectable Bluetooth path is available.
 - `repeated_watchdog_resets`: created only after repeated watchdog reconnects
