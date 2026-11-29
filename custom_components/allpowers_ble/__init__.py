@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -377,6 +378,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
                 finally:
                     try:
                         await coordinator.async_shutdown()
+                    except Exception, asyncio.CancelledError:
+                        async_mark_setup_cleanup_failed(hass, entry)
+                        raise
                     finally:
                         _unsubscribe_advertisement()
                         if forwarding_started:
