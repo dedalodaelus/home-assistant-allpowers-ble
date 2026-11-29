@@ -26,6 +26,30 @@ def pytest_runtest_setup() -> None:
     pytest_socket.socket_allow_hosts(["127.0.0.1"], allow_unix_socket=True)
 
 
+def pytest_configure() -> None:
+    """Optionally adapt the HIL WebSocket decorator for historical HA tests."""
+    if os.environ.get("ALLPOWERS_HA_2026_7_TEST_ADAPTERS") != "1":
+        return
+
+    from homeassistant.components import websocket_api
+    from voluptuous.error import SchemaError
+
+    original_websocket_command = websocket_api.websocket_command
+
+    def compatible_websocket_command(schema):
+        def decorate(func):
+            try:
+                return original_websocket_command(schema)(func)
+            except SchemaError:
+                func._ws_schema = False
+                func._ws_command = schema["type"]
+                return func
+
+        return decorate
+
+    websocket_api.websocket_command = compatible_websocket_command
+
+
 def build_notification(command: int, payload: bytes) -> bytes:
     """Build a checksum-valid vendor notification frame."""
     prefix = bytes((0xA5, 0x65, 0x00, 0x00, 0x00, len(payload), command))
