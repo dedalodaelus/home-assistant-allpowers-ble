@@ -40,6 +40,14 @@ _CONTROL_OPTIONS = {
 class HAAPIError(Exception):
     """Safe message about a Home Assistant API operation."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = (
+            code
+            if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code)
+            else None
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ReadOnlyRefreshButton:
@@ -524,7 +532,8 @@ class HAClient:
                             else "unsupported_or_denied"
                         )
                         raise HAAPIError(
-                            f"Home Assistant WebSocket command rejected ({safe_code})"
+                            f"Home Assistant WebSocket command rejected ({safe_code})",
+                            code=safe_code,
                         )
                     results.append(reply.get("result"))
                 if scanner_snapshot:
@@ -746,7 +755,10 @@ class AuthenticatedWebSocketSession:
                 if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code)
                 else "unsupported_or_denied"
             )
-            raise HAAPIError(f"Home Assistant WebSocket command rejected ({safe_code})")
+            raise HAAPIError(
+                f"Home Assistant WebSocket command rejected ({safe_code})",
+                code=safe_code,
+            )
         return reply.get("result")
 
     def experimental_output(
