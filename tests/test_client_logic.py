@@ -839,7 +839,10 @@ async def test_automatic_keepalive_does_not_replay_pending_settings(
     now += options.settings_keepalive_interval + 0.1
     reconnects: list[str] = []
 
-    async def record_reconnect(reason: str) -> None:
+    async def record_reconnect(
+        reason: str, *, expected_session_generation: int | None = None
+    ) -> None:
+        assert expected_session_generation == client._active_session_generation
         reconnects.append(reason)
         client._stop_event.set()
 
