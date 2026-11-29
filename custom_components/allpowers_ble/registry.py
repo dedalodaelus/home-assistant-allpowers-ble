@@ -73,11 +73,30 @@ def async_registry_transition_conflicts(
         (DOMAIN, source), entry.entry_id
     )
     migration_device = source_device or target
+    shared_identity_conflict = False
+    if migration_device is not None and migration_device.config_entries != {
+        entry.entry_id
+    }:
+        expected_identifiers = (migration_device.identifiers - {(DOMAIN, source)}) | {
+            (DOMAIN, registry_id)
+        }
+        expected_connections = {
+            connection
+            for connection in migration_device.connections
+            if connection[0] != dr.CONNECTION_BLUETOOTH
+        } | {(dr.CONNECTION_BLUETOOTH, address.upper())}
+        shared_identity_conflict = (
+            expected_identifiers != migration_device.identifiers
+            or expected_connections != migration_device.connections
+        )
     connection_device = device_registry.async_get_device_by_connection(
         (dr.CONNECTION_BLUETOOTH, address), entry.entry_id
     )
     return (
-        (source_device is not None and target is not None and target != source_device)
+        shared_identity_conflict
+        or (
+            source_device is not None and target is not None and target != source_device
+        )
         or (connection_device is not None and connection_device != migration_device)
         or any(
             device != migration_device
@@ -110,6 +129,11 @@ def async_apply_registry_transition(
         for entity in entities:
             entity_registry.async_remove(entity.entity_id)
         for device in devices:
+            if device.config_entries != {entry.entry_id}:
+                device_registry.async_update_device(
+                    device.id, remove_config_entry_id=entry.entry_id
+                )
+                continue
             # Deleted records can be restored by Bluetooth address. Retire their
             # lookup keys first so a replacement cannot inherit customizations.
             device_registry.async_update_device(
@@ -129,6 +153,8 @@ def async_apply_registry_transition(
                     entity.entity_id, new_unique_id=unique_id
                 )
     for device in devices:
+        if device.config_entries != {entry.entry_id}:
+            continue
         device_registry.async_update_device(
             device.id,
             new_identifiers=(device.identifiers - {(DOMAIN, source)})
