@@ -37,8 +37,8 @@ recover:
 - several frames in one callback;
 - leading noise;
 - an invalid candidate followed by a valid frame;
-- an incomplete candidate with an admissible length, after two adjacent later
-  frames pass complete packet validation;
+- an incomplete candidate that is already invalid under current payload rules,
+  after two adjacent later frames pass complete packet validation;
 - a trailing partial header.
 
 Payload lengths above 128 bytes are rejected as implausible for this protocol.
@@ -49,17 +49,26 @@ deterministic under synthetic oversized callbacks:
 - retained parser buffer is capped at 4096 bytes;
 - dropped bytes are counted for diagnostics while preserving resynchronization.
 
-When a candidate is incomplete, the decoder may resynchronize early only after
-finding two adjacent complete frames that both pass checksum and payload
-validation. A header or checksum match alone is insufficient. Otherwise, the
-decoder waits until the candidate's declared length is available; with the
-128-byte payload limit, that decision is bounded to 136 bytes from the
-candidate's start. If the outer candidate is valid, it is retained as one frame.
+When a candidate is incomplete, the decoder searches for two adjacent complete
+frames only after bytes already received prove the leading candidate invalid
+under existing command and payload rules. The early-recovery case is a status
+candidate whose first eight payload bytes are available and whose battery value
+is above 100. Candidates too short for their command's minimum payload are
+resolved as complete invalid candidates before two later complete frames can be
+available. Unknown commands remain plausible until the complete envelope and
+checksum are available because they have no command-specific payload check.
+The two later frames must each pass the normal complete decoder; a header or
+checksum match alone is insufficient. If the leading candidate remains
+plausible, internal packet-shaped bytes are not emitted and the decoder waits
+until its declared length is available, at most 136 bytes from its start. A
+complete valid outer frame is retained as one frame.
 
-The protocol has no escaping or sequence marker that can distinguish every
-corrupt prefix from a valid fragmented outer frame. In particular, two valid
-packet-shaped sequences inside an incomplete outer payload are inherently
-ambiguous and may trigger resynchronization. This is a parser recovery heuristic,
+The protocol has no escaping, sequence marker, or authenticity check. Even when
+the leading candidate is already invalid, two valid packet-shaped sequences
+inside its payload can be indistinguishable from later frames; the recovery rule
+is therefore bounded and fail-closed for candidates that remain plausible, not a
+proof of packet origin. Unknown packets receive envelope and XOR validation but
+no command-specific semantic validation. This is a parser recovery heuristic,
 not evidence that the corruption occurs on physical hardware. A byte-based
 decoder also cannot recover while no additional bytes arrive.
 

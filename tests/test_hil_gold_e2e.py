@@ -23,6 +23,7 @@ from tests.hil.synthetic_hil import SyntheticHILHA
 
 
 def _temporary_checkout(root: Path) -> tuple[Path, Path]:
+    """Give synthetic provenance a clean Git root containing this component."""
     root.mkdir()
     integration_source = (
         Path(__file__).resolve().parents[1] / "custom_components" / "allpowers_ble"

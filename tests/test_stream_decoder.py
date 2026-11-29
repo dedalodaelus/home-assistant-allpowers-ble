@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from custom_components.allpowers_ble.protocol import (
     NotificationStreamDecoder,
     SettingsData,
@@ -115,6 +117,96 @@ def test_incomplete_admissible_length_recovers_after_two_valid_frames(
     assert decoder.discarded_frames == 1
 
 
+def test_incomplete_admissible_length_recovers_two_split_status_frames(
+    notification_builder,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    first_status = bytes.fromhex("A5 65 B1 00 01 08 01 00 32 00 64 00 32 00 78 65")
+    second_status = notification_builder(
+        0x01,
+        bytes((0x03, 62, 0, 155, 0, 44, 0, 90)),
+    )
+    split = len(second_status) // 2
+
+    first_feed = decoder.feed(invalid_prefix + first_status + second_status[:split])
+    assert first_feed == []
+    assert decoder.buffered_bytes == len(invalid_prefix) + len(first_status) + split
+    assert decoder.discarded_bytes == 0
+    assert decoder.discarded_frames == 0
+
+    recovered = decoder.feed(second_status[split:])
+    assert recovered == [
+        StatusData(
+            dc_enabled=False,
+            ac_enabled=False,
+            light_enabled=False,
+            battery_percent=50,
+            input_power_w=100,
+            output_power_w=50,
+            remaining_minutes=120,
+            raw_flags=0,
+        ),
+        StatusData(
+            dc_enabled=True,
+            ac_enabled=True,
+            light_enabled=False,
+            battery_percent=62,
+            input_power_w=155,
+            output_power_w=44,
+            remaining_minutes=90,
+            raw_flags=0x03,
+        ),
+    ]
+    assert decoder.buffered_bytes == 0
+    assert decoder.discarded_bytes == len(invalid_prefix)
+    assert decoder.discarded_frames == 1
+
+    next_status = notification_builder(
+        0x01,
+        bytes((0x10, 41, 0, 75, 0, 25, 0, 60)),
+    )
+    assert decoder.feed(next_status) == [
+        StatusData(
+            dc_enabled=False,
+            ac_enabled=False,
+            light_enabled=True,
+            battery_percent=41,
+            input_power_w=75,
+            output_power_w=25,
+            remaining_minutes=60,
+            raw_flags=0x10,
+        )
+    ]
+    assert decoder.discarded_bytes == len(invalid_prefix)
+    assert decoder.discarded_frames == 1
+
+
+@pytest.mark.parametrize("invalid_kind", ["checksum", "payload"])
+def test_invalid_lookahead_cannot_confirm_early_recovery(
+    invalid_kind: str,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    if invalid_kind == "checksum":
+        invalid_lookahead = bytearray(status_frame)
+        invalid_lookahead[-1] ^= 1
+        invalid_lookahead = bytes(invalid_lookahead)
+    else:
+        invalid_lookahead = notification_builder(
+            0x01,
+            bytes((0x13, 101, 0, 44, 0, 22, 0, 90)),
+        )
+
+    data = invalid_prefix + status_frame + invalid_lookahead
+    assert decoder.feed(data) == []
+    assert decoder.buffered_bytes == len(data)
+    assert decoder.discarded_bytes == 0
+    assert decoder.discarded_frames == 0
+
+
 def test_incomplete_extended_payload_with_one_embedded_frame_is_preserved(
     notification_builder,
     status_frame: bytes,
@@ -135,6 +227,30 @@ def test_incomplete_extended_payload_with_one_embedded_frame_is_preserved(
     assert decoder.buffered_bytes == 0
     assert decoder.discarded_bytes == 0
     assert decoder.discarded_frames == 0
+
+
+def test_fragmented_extended_status_does_not_promote_embedded_packets(
+    notification_builder,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    outer_status = bytes((0x00, 50, 0, 0, 0, 0, 0, 120))
+    payload = (outer_status + status_frame + settings_frame).ljust(128, b"\x00")
+    outer_frame = notification_builder(0x01, payload)
+    cut = 7 + len(outer_status) + len(status_frame) + len(settings_frame)
+
+    whole = NotificationStreamDecoder().feed(outer_frame)
+    assert len(whole) == 1
+    assert isinstance(whole[0], StatusData)
+    assert whole[0].battery_percent == 50
+
+    decoder = NotificationStreamDecoder()
+    assert decoder.feed(outer_frame[:cut]) == []
+    packets = decoder.feed(outer_frame[cut:])
+
+    assert packets == whole
+    assert decoder.discarded_frames == 0
+    assert decoder.discarded_bytes == 0
 
 
 def test_incomplete_candidate_ignores_non_frame_after_embedded_frame(

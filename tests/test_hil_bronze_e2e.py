@@ -140,6 +140,7 @@ def test_synthetic_hil_rejects_mismatched_capture_identifiers(
 
 
 def _temporary_checkout(root: Path) -> tuple[Path, Path]:
+    """Give synthetic provenance a clean Git root containing this component."""
     root.mkdir()
     integration_source = (
         Path(__file__).resolve().parents[1] / "custom_components" / "allpowers_ble"
@@ -245,6 +246,14 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
     """Prove Bronze qualification traverses acquisition, gate, ZIP, review and evaluation."""
     repo_root, matrix_path = _temporary_checkout(tmp_path / "checkout")
     monkeypatch.setattr(environment, "ROOT", repo_root)
+    expected_commit = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    expected_fingerprint = environment.local_integration_fingerprint()
+    assert expected_fingerprint is not None
     workspace_matrix = (
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )
@@ -324,7 +333,9 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
         imported = matrix["revisions"][0]["runs"][0]
         assert imported["route"] == "active_proxy"
         assert imported["build_verification"] == "verified"
-        assert imported["installed_commit"]
+        assert imported["installed_commit"] == expected_commit
+        assert imported["installed_fingerprint"] == expected_fingerprint
+        assert imported["checkout_fingerprint"] == expected_fingerprint
         assert imported["bronze_evidence"]["protocol_probe"]["status"] == "pass"
         assert imported["bronze_evidence"]["fresh_telemetry"]["status"] == "pass"
         assert imported["bronze_evidence"]["identity"]["status"] == "pass"

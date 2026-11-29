@@ -335,7 +335,9 @@ class NotificationStreamDecoder:
 
             total_length = 8 + payload_length
             if len(self._buffer) < total_length:
-                recovery_offset = self._find_confirmed_recovery_offset()
+                recovery_offset = None
+                if self._incomplete_candidate_is_invalid():
+                    recovery_offset = self._find_confirmed_recovery_offset()
                 if recovery_offset is not None:
                     del self._buffer[:recovery_offset]
                     self._discarded_bytes += recovery_offset
@@ -360,6 +362,15 @@ class NotificationStreamDecoder:
             packets.append(packet)
 
         return packets
+
+    def _incomplete_candidate_is_invalid(self) -> bool:
+        if self._buffer[6] != STATUS_COMMAND or len(self._buffer) < 15:
+            return False
+        try:
+            _decode_status(bytes(self._buffer[7:15]))
+        except InvalidPayloadError:
+            return True
+        return False
 
     def _find_confirmed_recovery_offset(self) -> int | None:
         offset = self._buffer.find(HEADER, 1)
