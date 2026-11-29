@@ -68,6 +68,13 @@ leading candidate remains plausible, internal packet-shaped bytes are not
 emitted and the decoder waits until its declared length is available, at most
 136 bytes from its start. A complete valid outer frame is retained as one frame.
 
+`discarded_frames` counts parser rejection/recovery events, not an exact number
+of corrupt frames. Ordinary rejection can count invalid candidates separately,
+while early recovery can group multiple invalid candidates into one event.
+`discarded_bytes` remains an exact byte count for data removed by stream
+recovery; neither counter identifies physical frame boundaries or corruption
+causes.
+
 The protocol has no escaping, sequence marker, or authenticity check. Even when
 the leading candidate is already invalid, two valid packet-shaped sequences
 inside its payload can be indistinguishable from later frames; the recovery rule

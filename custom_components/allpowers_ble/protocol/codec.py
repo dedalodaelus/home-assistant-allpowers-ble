@@ -276,7 +276,7 @@ class NotificationStreamDecoder:
 
     @property
     def discarded_frames(self) -> int:
-        """Return the number of invalid candidate frames discarded."""
+        """Return parser rejection events, not an exact count of corrupt frames."""
         return self._discarded_frames
 
     @property
