@@ -98,20 +98,45 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
 
     @callback
     def _handle_client_update(self) -> None:
-        self.async_set_updated_data(self.client.snapshot())
-        self._async_refresh_device_registry_metadata()
-        if self._repairs_manager is not None:
-            self._repairs_manager.evaluate(
-                self.data,
-                status_is_fresh=self.status_is_fresh,
-            )
+        snapshot = self.client.snapshot()
+        repairs_manager = self._repairs_manager
+        if repairs_manager is not None:
             if self.client.runtime_failure_reason is not None:
-                self._repairs_manager.runtime_task_failed()
+                try:
+                    repairs_manager.runtime_task_failed()
+                except Exception:
+                    _LOGGER.exception(
+                        "Unable to create the terminal ALLPOWERS BLE Repair; "
+                        "the Home Assistant issue registry may be unavailable"
+                    )
             elif (
                 self.client.functional_recovery_count > self._functional_recovery_count
             ):
-                self._functional_recovery_count = self.client.functional_recovery_count
-                self._repairs_manager.runtime_task_recovered()
+                try:
+                    repairs_manager.runtime_task_recovered()
+                except Exception:
+                    _LOGGER.exception(
+                        "Unable to dismiss the recovered ALLPOWERS BLE Repair"
+                    )
+                else:
+                    self._functional_recovery_count = (
+                        self.client.functional_recovery_count
+                    )
+        self.async_set_updated_data(snapshot)
+        if repairs_manager is not None:
+            try:
+                repairs_manager.evaluate(
+                    snapshot,
+                    status_is_fresh=self.status_is_fresh,
+                )
+            except Exception:
+                _LOGGER.exception("Failed to evaluate ALLPOWERS BLE Repairs")
+        try:
+            self._async_refresh_device_registry_metadata()
+        except Exception:
+            _LOGGER.exception(
+                "Failed to refresh ALLPOWERS BLE device registry metadata"
+            )
 
     @callback
     def _async_refresh_device_registry_metadata(self) -> None:

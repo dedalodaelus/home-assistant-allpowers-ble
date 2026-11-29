@@ -141,6 +141,14 @@ actionable conditions and dismisses them automatically after recovery:
   failed setup/reload attempts and clears only after a complete status-poll and
   maintenance cycle succeeds, or after the entry is removed. Repeated failure
   details are logged by task and exception type; inspect sanitized diagnostics.
+  This Repair is intentionally not fixable from the Repairs UI: dismissing it
+  must not imply that reload or functional recovery happened. If the Home
+  Assistant issue registry cannot create or update it, the integration logs that
+  failure; a visible Repair cannot be guaranteed while the registry is unavailable.
+  Functional recovery evidence requires a successful status write, validated
+  current-session status observed after the poll is armed, and a completed
+  maintenance cycle. The protocol has no transaction ID, so the status cannot
+  be proven to be causally associated with that poll.
 - `persistent_no_route`: created only after repeated no-route failures where no
   connectable Bluetooth path is available.
 - `repeated_watchdog_resets`: created only after repeated watchdog reconnects

@@ -154,6 +154,51 @@ def test_coordinator_tracks_terminal_and_functional_runtime_recovery() -> None:
     assert coordinator._functional_recovery_count == 1
 
 
+def test_coordinator_logs_and_contains_repair_and_registry_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog,
+) -> None:
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    repairs.evaluate.side_effect = RuntimeError("issue registry unavailable")
+    repairs.runtime_task_failed.side_effect = RuntimeError("issue registry unavailable")
+    coordinator.set_repairs_manager(repairs)
+
+    def fail_metadata_refresh() -> None:
+        raise RuntimeError("device registry unavailable")
+
+    monkeypatch.setattr(
+        coordinator,
+        "_async_refresh_device_registry_metadata",
+        fail_metadata_refresh,
+    )
+    client.runtime_failure_reason = "terminal runtime failure"
+
+    client.callback()
+
+    assert "Failed to evaluate ALLPOWERS BLE Repairs" in caplog.text
+    assert "Home Assistant issue registry may be unavailable" in caplog.text
+    assert "Failed to refresh ALLPOWERS BLE device registry metadata" in caplog.text
+    repairs.runtime_task_failed.assert_called_once_with()
+
+
+def test_coordinator_retries_failed_runtime_repair_dismissal(caplog) -> None:
+    _, client, coordinator, _ = configured_entry()
+    repairs = Mock()
+    repairs.runtime_task_recovered.side_effect = RuntimeError(
+        "issue registry unavailable"
+    )
+    coordinator.set_repairs_manager(repairs)
+    client.functional_recovery_count = 1
+
+    client.callback()
+    client.callback()
+
+    assert repairs.runtime_task_recovered.call_count == 2
+    assert coordinator._functional_recovery_count == 0
+    assert "Unable to dismiss the recovered ALLPOWERS BLE Repair" in caplog.text
+
+
 def test_validated_registry_version_accepts_only_bcd_and_non_zero() -> None:
     assert coordinator_module._validated_registry_version("1.2", 0x12) == "1.2"
     assert coordinator_module._validated_registry_version(" 3.4 ", 0x34) == "3.4"

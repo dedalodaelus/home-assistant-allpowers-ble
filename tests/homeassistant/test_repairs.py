@@ -334,7 +334,9 @@ async def test_runtime_failure_repair_survives_failed_reload_and_setup_retry(
     registry = ir.async_get(hass)
     first_client.set_runtime_failure("maintenance failed three times")
     await hass.async_block_till_done()
-    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert not issue.is_fixable
 
     RepairFakeClient.ready_failures = 1
     assert not await hass.config_entries.async_reload(entry.entry_id)

@@ -537,6 +537,94 @@ async def test_failed_real_gatt_setup_rollback_blocks_second_transport_acquisiti
 
 
 @pytest.mark.asyncio
+async def test_registry_metadata_failure_cannot_bypass_terminal_repair_or_cleanup(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    caplog,
+) -> None:
+    """Keep terminal recovery safe when HA metadata publication repeatedly fails."""
+    del enable_custom_integrations
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble.client as client_module
+
+    gatt = LifecycleFakeGattClient(status_frame)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    connection_task = client._connection_task
+    maintenance_task = client._maintenance_task
+    assert connection_task is not None
+    assert maintenance_task is not None
+
+    coordinator = entry.runtime_data.coordinator
+    metadata_refresh_calls = 0
+
+    def fail_metadata_refresh() -> None:
+        nonlocal metadata_refresh_calls
+        metadata_refresh_calls += 1
+        raise RuntimeError("injected device-registry metadata failure")
+
+    monkeypatch.setattr(
+        coordinator,
+        "_async_refresh_device_registry_metadata",
+        fail_metadata_refresh,
+    )
+
+    gatt.disconnect_failures = 100
+    await client._recover_unexpected_task_failure(
+        "maintenance",
+        RuntimeError("injected maintenance failure"),
+    )
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            connection_task,
+            maintenance_task,
+            return_exceptions=True,
+        ),
+        timeout=1,
+    )
+
+    assert metadata_refresh_calls >= 2
+    assert "Failed to refresh ALLPOWERS BLE device registry metadata" in caplog.text
+    assert results == [None, None]
+    assert client.runtime_failure_reason is not None
+    assert client._client is gatt
+    assert gatt.is_connected
+    assert establish_calls == 1
+
+    issue_id = f"{entry.entry_id}_unexpected_runtime_task_failure"
+    issue_registry = ir.async_get(hass)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert not issue.is_fixable
+
+    gatt.disconnect_failures = 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert await hass.config_entries.async_remove(entry.entry_id) == {
+        "require_restart": False
+    }
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("change", "expected_reload"),
     [

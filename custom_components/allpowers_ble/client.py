@@ -2842,8 +2842,15 @@ class AllpowersBLEClient:
         self._initial_settings_keepalive_pending = False
 
     def _emit_update(self) -> None:
-        if self._update_callback is not None:
-            self._update_callback()
+        callback = self._update_callback
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            _LOGGER.exception(
+                "ALLPOWERS BLE update callback failed; preserving runtime safety actions"
+            )
 
 
 async def async_probe_device(

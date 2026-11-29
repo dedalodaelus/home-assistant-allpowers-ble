@@ -1953,6 +1953,19 @@ async def test_maintenance_status_poll_requires_active_session() -> None:
     assert client._runtime_status_poll_counter == 0
 
 
+def test_update_callback_failure_is_logged_without_escaping(caplog) -> None:
+    client = make_client()
+
+    def fail_update() -> None:
+        raise RuntimeError("injected update publication failure")
+
+    client.set_update_callback(fail_update)
+    client._emit_update()
+
+    assert "update callback failed" in caplog.text
+    assert "injected update publication failure" in caplog.text
+
+
 @pytest.mark.asyncio
 async def test_disconnected_callback_handles_loop_states() -> None:
     client = make_client()

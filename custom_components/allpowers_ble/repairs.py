@@ -173,6 +173,7 @@ class AllpowersRepairsManager:
             ISSUE_RUNTIME_TASK_FAILURE,
             translation_key=ISSUE_RUNTIME_TASK_FAILURE,
             severity=ir.IssueSeverity.ERROR,
+            is_fixable=False,
         )
 
     @callback
@@ -238,13 +239,14 @@ class AllpowersRepairsManager:
         *,
         translation_key: str,
         severity: ir.IssueSeverity,
+        is_fixable: bool = True,
     ) -> None:
         ir.async_create_issue(
             self._hass,
             DOMAIN,
             self._issue_id(issue_key),
             issue_domain=DOMAIN,
-            is_fixable=True,
+            is_fixable=is_fixable,
             is_persistent=True,
             severity=severity,
             translation_key=translation_key,
