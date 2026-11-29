@@ -27,6 +27,7 @@ class RepairFakeClient:
 
     instances: list[RepairFakeClient] = []
     default_state = snapshot()
+    ready_failures = 0
 
     def __init__(
         self,
@@ -50,6 +51,8 @@ class RepairFakeClient:
             model_identity=device_identity,
         )
         self.callback: Callable[[], None] | None = None
+        self.runtime_failure_reason: str | None = None
+        self.functional_recovery_count = 0
         RepairFakeClient.instances.append(self)
 
     def set_update_callback(self, callback: Callable[[], None] | None) -> None:
@@ -60,6 +63,17 @@ class RepairFakeClient:
 
     def set_snapshot(self, value) -> None:
         self._snapshot = value
+        if self.callback is not None:
+            self.callback()
+
+    def set_runtime_failure(self, reason: str) -> None:
+        self.runtime_failure_reason = reason
+        if self.callback is not None:
+            self.callback()
+
+    def complete_functional_recovery(self) -> None:
+        self.runtime_failure_reason = None
+        self.functional_recovery_count += 1
         if self.callback is not None:
             self.callback()
 
@@ -74,6 +88,9 @@ class RepairFakeClient:
 
     async def async_wait_ready(self, timeout: float) -> None:
         del timeout
+        if RepairFakeClient.ready_failures:
+            RepairFakeClient.ready_failures -= 1
+            raise TimeoutError("injected first-status timeout")
 
     async def async_apply_options(self, options: ConnectionOptions) -> None:
         self.options = options
@@ -83,6 +100,7 @@ class RepairFakeClient:
 def reset_repair_client() -> None:
     RepairFakeClient.instances.clear()
     RepairFakeClient.default_state = snapshot()
+    RepairFakeClient.ready_failures = 0
 
 
 @pytest.fixture
@@ -287,3 +305,59 @@ async def test_repairs_cleanup_on_reload_unload_and_multiple_entries(
     assert await hass.config_entries.async_unload(entry_b.entry_id)
     await hass.async_block_till_done()
     assert registry.async_get_issue(DOMAIN, issue_b) is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_failure_repair_survives_failed_reload_and_setup_retry(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks,
+) -> None:
+    """Only functional recovery or entry removal clears the terminal Repair."""
+    del enable_custom_integrations, bluetooth_callbacks
+    from datetime import UTC, datetime, timedelta
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", RepairFakeClient)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    first_client = RepairFakeClient.instances[-1]
+    issue_id = f"{entry.entry_id}_unexpected_runtime_task_failure"
+    registry = ir.async_get(hass)
+    first_client.set_runtime_failure("maintenance failed three times")
+    await hass.async_block_till_done()
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert not issue.is_fixable
+
+    RepairFakeClient.ready_failures = 1
+    assert not await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    if entry.state is ConfigEntryState.SETUP_RETRY:
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=60))
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    RepairFakeClient.instances[-1].complete_functional_recovery()
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
+
+    RepairFakeClient.instances[-1].set_runtime_failure("terminal again")
+    await hass.async_block_till_done()
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert await hass.config_entries.async_remove(entry.entry_id) == {
+        "require_restart": False
+    }
+    assert registry.async_get_issue(DOMAIN, issue_id) is None

@@ -64,6 +64,8 @@ _RECONNECT_JITTER_RATIO = 0.15
 _RSSI_UPDATE_MIN_DELTA = 3
 _RSSI_UPDATE_MAX_INTERVAL = 30.0
 _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY = 30.0
+_UNEXPECTED_TASK_RECOVERY_LIMIT = 3
+_UNEXPECTED_TASK_RECOVERY_MAX_DELAY = 8.0
 
 
 class AllpowersClientError(RuntimeError):
@@ -96,6 +98,10 @@ class ProbeNotificationSetupError(AllpowersClientError):
 
 class NotConnectedError(AllpowersClientError):
     """Raised when a command is attempted without an active GATT connection."""
+
+
+class RuntimeTaskFailureError(AllpowersClientError):
+    """Raised when bounded runtime recovery stops before initial readiness."""
 
 
 class TransactionPhase(Enum):
@@ -189,6 +195,21 @@ class AllpowersBLEClient:
         self._connection_task: asyncio.Task[None] | None = None
         self._maintenance_task: asyncio.Task[None] | None = None
         self._refresh_task: asyncio.Task[None] | None = None
+        self._runtime_failure_reason: str | None = None
+        self._runtime_failure_count = 0
+        self._runtime_terminal_event = asyncio.Event()
+        self._runtime_recovery_in_progress = False
+        self._runtime_recovery_done = asyncio.Event()
+        self._runtime_recovery_done.set()
+        self._runtime_status_poll_counter = 0
+        self._runtime_status_poll_id: int | None = None
+        self._runtime_status_poll_generation: int | None = None
+        self._runtime_status_poll_write_completed_id: int | None = None
+        self._runtime_status_poll_response_id: int | None = None
+        self._runtime_status_poll_cycle_completed_id: int | None = None
+        self._functional_health_generation: int | None = None
+        self._functional_recovery_count = 0
+        self._functional_health_event = asyncio.Event()
         self._stop_event = asyncio.Event()
         self._disconnect_event = asyncio.Event()
         self._advertisement_event = asyncio.Event()
@@ -282,6 +303,16 @@ class AllpowersBLEClient:
             or self._pending_settings_transaction is not None
         )
 
+    @property
+    def runtime_failure_reason(self) -> str | None:
+        """Return the actionable terminal failure, if runtime recovery stopped."""
+        return self._runtime_failure_reason
+
+    @property
+    def functional_recovery_count(self) -> int:
+        """Return full functional maintenance checks completed by this client."""
+        return self._functional_recovery_count
+
     def _revoke_hil_grants(self) -> None:
         """Invalidate this entry's ephemeral grants on identity/session changes."""
         if self._config_entry_id is None:
@@ -324,18 +355,32 @@ class AllpowersBLEClient:
 
     async def async_start(self) -> None:
         """Start connection and maintenance tasks."""
-        if self._connection_task is not None:
-            return
+        if self._runtime_failure_reason is not None:
+            raise RuntimeError(
+                "The ALLPOWERS runtime stopped after repeated unexpected task failures"
+            )
+        if self._connection_task is not None or self._maintenance_task is not None:
+            if (
+                self._connection_task is not None
+                and not self._connection_task.done()
+                and self._maintenance_task is not None
+                and not self._maintenance_task.done()
+            ):
+                return
+            raise RuntimeError(
+                "An ALLPOWERS runtime task has stopped; unload and reload the entry"
+            )
         self._loop = asyncio.get_running_loop()
         self._stop_event.clear()
         self._disconnect_event.clear()
         self._advertisement_event.clear()
         self._maintenance_wakeup.clear()
         self._connection_task = asyncio.create_task(
-            self._connection_loop(), name=f"allpowers-ble-{self.address}"
+            self._run_connection_task(), name=f"allpowers-ble-{self.address}"
         )
         self._maintenance_task = asyncio.create_task(
-            self._maintenance_loop(), name=f"allpowers-maintenance-{self.address}"
+            self._run_maintenance_task(),
+            name=f"allpowers-maintenance-{self.address}",
         )
 
     async def async_stop(self) -> None:
@@ -371,8 +416,28 @@ class AllpowersBLEClient:
 
     async def async_wait_ready(self, timeout: float) -> None:
         """Wait until the first valid status notification is received."""
-        async with asyncio.timeout(timeout):
-            await self._ready_event.wait()
+        ready_waiter = asyncio.create_task(self._ready_event.wait())
+        terminal_waiter = asyncio.create_task(self._runtime_terminal_event.wait())
+        try:
+            async with asyncio.timeout(timeout):
+                await asyncio.wait(
+                    {ready_waiter, terminal_waiter},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            if self._runtime_terminal_event.is_set():
+                raise RuntimeTaskFailureError(
+                    "Runtime recovery stopped before initial status was received: "
+                    f"{self._runtime_failure_reason or 'terminal runtime failure'}"
+                )
+        finally:
+            for waiter in (ready_waiter, terminal_waiter):
+                if not waiter.done():
+                    waiter.cancel()
+            await asyncio.gather(
+                ready_waiter,
+                terminal_waiter,
+                return_exceptions=True,
+            )
 
     async def async_apply_options(self, options: ConnectionOptions) -> None:
         """Apply validated options without tearing down the connection."""
@@ -424,6 +489,7 @@ class AllpowersBLEClient:
         self,
         *,
         expected_session_generation: int | None = None,
+        _maintenance_poll_id: int | None = None,
     ) -> None:
         """Request a fresh status notification."""
         async with self._operation_lock:
@@ -432,6 +498,11 @@ class AllpowersBLEClient:
                 or self._active_session_generation != expected_session_generation
             ):
                 raise NotConnectedError("BLE session changed before status request")
+            if _maintenance_poll_id is not None:
+                self._arm_runtime_status_poll(
+                    _maintenance_poll_id,
+                    self._active_session_generation,
+                )
             observation_id = (
                 self._observer.transaction_id() if self._observer is not None else None
             )
@@ -439,6 +510,13 @@ class AllpowersBLEClient:
                 encode_status_request(), observation_id=observation_id
             )
             self._last_status_request_monotonic = self._loop_time()
+            if _maintenance_poll_id is not None:
+                if self._runtime_status_poll_id == _maintenance_poll_id:
+                    self._runtime_status_poll_write_completed_id = _maintenance_poll_id
+                    self._mark_functionally_healthy(
+                        self._active_session_generation,
+                        _maintenance_poll_id,
+                    )
 
     async def async_reconnect(
         self,
@@ -1274,7 +1352,10 @@ class AllpowersBLEClient:
     async def _connection_loop(self) -> None:
         delay = 1.0
         ever_connected = False
-        while not self._stop_event.is_set():
+        while not self._stop_event.is_set() and self._runtime_failure_reason is None:
+            if self._runtime_recovery_in_progress:
+                await self._runtime_recovery_done.wait()
+                continue
             self._disconnect_event.clear()
             established = False
             retry_after_generation = self._advertisement_generation
@@ -1305,8 +1386,14 @@ class AllpowersBLEClient:
                 self._last_error = f"{type(ex).__name__}: {ex}"
                 _LOGGER.debug("Connection attempt failed for %s: %s", self.address, ex)
             except Exception as ex:  # pragma: no cover - defensive transport boundary
-                self._last_error = f"{type(ex).__name__}: {ex}"
-                _LOGGER.exception("Unexpected ALLPOWERS BLE connection error")
+                self._last_error = (
+                    f"Unexpected connection attempt failure ({type(ex).__name__})"
+                )
+                _LOGGER.error(
+                    "Unexpected ALLPOWERS BLE connection-attempt failure (%s)",
+                    type(ex).__name__,
+                )
+                raise
             finally:
                 await self._disconnect_client()
                 self._emit_update()
@@ -1327,6 +1414,194 @@ class AllpowersBLEClient:
                 delay = 1.0
             else:
                 delay = min(delay * 2, self._options.reconnect_max_delay)
+
+    async def _run_connection_task(self) -> None:
+        """Supervise the connection loop without hiding unexpected exits."""
+        while not self._stop_event.is_set() and self._runtime_failure_reason is None:
+            try:
+                await self._connection_loop()
+            except asyncio.CancelledError as ex:
+                if self._stop_event.is_set():
+                    raise
+                await self._recover_unexpected_task_failure("connection", ex)
+            except Exception as ex:
+                await self._recover_unexpected_task_failure("connection", ex)
+            else:
+                if (
+                    self._stop_event.is_set()
+                    or self._runtime_failure_reason is not None
+                ):
+                    return
+                await self._recover_unexpected_task_failure(
+                    "connection", RuntimeError("connection loop exited unexpectedly")
+                )
+
+    async def _run_maintenance_task(self) -> None:
+        """Supervise the maintenance loop without hiding unexpected exits."""
+        while not self._stop_event.is_set() and self._runtime_failure_reason is None:
+            try:
+                await self._maintenance_loop()
+            except asyncio.CancelledError as ex:
+                if self._stop_event.is_set():
+                    raise
+                await self._recover_unexpected_task_failure("maintenance", ex)
+            except Exception as ex:
+                await self._recover_unexpected_task_failure("maintenance", ex)
+            else:
+                if (
+                    self._stop_event.is_set()
+                    or self._runtime_failure_reason is not None
+                ):
+                    return
+                await self._recover_unexpected_task_failure(
+                    "maintenance", RuntimeError("maintenance loop exited unexpectedly")
+                )
+
+    async def _recover_unexpected_task_failure(
+        self,
+        task_name: str,
+        error: BaseException,
+    ) -> None:
+        """Invalidate the session and perform one bounded, coalesced recovery."""
+        if self._stop_event.is_set() or self._runtime_failure_reason is not None:
+            return
+        if self._runtime_recovery_in_progress:
+            try:
+                await self._runtime_recovery_done.wait()
+            except asyncio.CancelledError:
+                if not self._stop_event.is_set():
+                    self._set_terminal_runtime_failure(
+                        f"{task_name} supervisor was cancelled while waiting for "
+                        "another recovery attempt"
+                    )
+                raise
+            return
+
+        self._runtime_recovery_in_progress = True
+        self._runtime_recovery_done.clear()
+        self._runtime_failure_count += 1
+        recovery_stage = "session invalidation"
+        try:
+            self._invalidate_runtime_session()
+            self._last_error = (
+                f"Unexpected {task_name} task failure ({type(error).__name__})"
+            )
+            _LOGGER.error(
+                "Unexpected ALLPOWERS BLE %s task failure (%s); "
+                "starting bounded recovery attempt %s of %s",
+                task_name,
+                type(error).__name__,
+                self._runtime_failure_count,
+                _UNEXPECTED_TASK_RECOVERY_LIMIT,
+            )
+            self._emit_update()
+
+            recovery_stage = "BLE cleanup"
+            await self._disconnect_client()
+            if self._client is not None and self._client.is_connected:
+                raise RuntimeError("BLE client remains connected after cleanup")
+            if self._stop_event.is_set():
+                return
+            if self._runtime_failure_count >= _UNEXPECTED_TASK_RECOVERY_LIMIT:
+                self._set_terminal_runtime_failure(
+                    "Three consecutive unexpected task failures occurred "
+                    "without functional recovery"
+                )
+                return
+
+            recovery_stage = "backoff"
+            await asyncio.sleep(
+                self._unexpected_task_recovery_delay(self._runtime_failure_count)
+            )
+        except asyncio.CancelledError:
+            if not self._stop_event.is_set():
+                self._set_terminal_runtime_failure(
+                    f"{task_name} recovery was cancelled during {recovery_stage}"
+                )
+            raise
+        except Exception as recovery_error:
+            self._set_terminal_runtime_failure(
+                f"{recovery_stage} failed after an unexpected {task_name} task "
+                f"failure ({type(recovery_error).__name__})"
+            )
+        finally:
+            self._runtime_recovery_in_progress = False
+            self._runtime_recovery_done.set()
+        if not self._stop_event.is_set() and self._runtime_failure_reason is None:
+            self._wake_maintenance_loop()
+
+    @staticmethod
+    def _unexpected_task_recovery_delay(failure_count: int) -> float:
+        """Bound backoff between unexpected-task recovery attempts."""
+        return min(
+            float(2 ** max(0, failure_count - 1)),
+            _UNEXPECTED_TASK_RECOVERY_MAX_DELAY,
+        )
+
+    def _invalidate_runtime_session(self) -> None:
+        """Revoke session-derived authority before waiting for cleanup locks."""
+        self._revoke_hil_grants()
+        self._report_pending_observations(disconnected=True)
+        if self._connected:
+            self._record_disconnected_session(
+                self._active_session_generation,
+                self._disconnect_reason_category or "unsolicited_disconnect",
+            )
+        self._active_session_generation = None
+        self._connected_route = None
+        self._ready_event.clear()
+        self._hil_status_event.set()
+        self._connected = False
+        self._connected_monotonic = None
+        self._status_monotonic = None
+        self._settings_monotonic = None
+        self._last_packet_monotonic = None
+        self._last_status_request_monotonic = None
+        self._last_settings_keepalive_attempt_monotonic = None
+        self._settings_keepalive_retry_not_before_monotonic = None
+        self._write_characteristic = None
+        self._pending_output_transaction = None
+        self._pending_settings_transaction = None
+        self._output_blocked_until_version = None
+        self._settings_blocked_until_version = None
+        self._reported_freshness = (False, False)
+        self._clear_runtime_status_poll()
+        self._request_disconnect(self._advertisement_generation)
+        self._wake_maintenance_loop()
+
+    def _record_disconnected_session(
+        self,
+        generation: int | None,
+        cause: str,
+    ) -> None:
+        """Record logical session termination, separately from transport release."""
+        if self._observer is not None:
+            self._observer.emit(
+                "connection",
+                "disconnected",
+                generation,
+                stage=cause,
+            )
+        self._last_disconnected_at = _utcnow()
+        self._statistics = replace(
+            self._statistics,
+            disconnects=self._statistics.disconnects + 1,
+        )
+
+    def _set_terminal_runtime_failure(self, reason: str) -> None:
+        """Stop automatic retries and publish a persistent actionable failure."""
+        self._runtime_failure_reason = reason
+        self._clear_runtime_status_poll()
+        self._runtime_terminal_event.set()
+        self._runtime_recovery_in_progress = False
+        self._runtime_recovery_done.set()
+        self._last_error = reason
+        self._stop_event.set()
+        self._advertisement_event.set()
+        self._request_disconnect(self._advertisement_generation)
+        self._wake_maintenance_loop()
+        _LOGGER.error("ALLPOWERS BLE runtime recovery stopped: %s", reason)
+        self._emit_update()
 
     async def _connect_once(self) -> None:
         session_generation = self._activate_session_generation()
@@ -1394,8 +1669,7 @@ class AllpowersBLEClient:
             raise
 
         # Ownership transfers as soon as this client is published under the
-        # operation lock. Never infer past ownership from self._client later:
-        # another teardown can clear it while disconnect() is still running.
+        # operation lock and remains recorded until disconnect() succeeds.
         client_published = False
         try:
             (
@@ -1482,14 +1756,31 @@ class AllpowersBLEClient:
                     continue
                 except Exception:
                     break
+            cleanup_error: BaseException | None = None
             try:
                 cleanup_task.result()
             except (Exception, asyncio.CancelledError) as ex:
-                _LOGGER.debug(
-                    "Failed to disconnect client after connection setup error for %s: %s",
-                    self.address,
-                    ex,
+                cleanup_error = ex
+                _LOGGER.error(
+                    "Failed to disconnect after GATT setup failure (%s)",
+                    type(ex).__name__,
                 )
+                if self._client is None:
+                    self._client = client
+                self._active_session_generation = None
+                self._ready_event.clear()
+                self._connected = False
+                self._write_characteristic = None
+                self._last_error = (
+                    "GATT cleanup failed after connection setup failure "
+                    f"({type(ex).__name__})"
+                )
+                self._set_terminal_runtime_failure(
+                    "GATT cleanup failed after connection setup failure "
+                    f"({type(ex).__name__})"
+                )
+            if cleanup_error is not None:
+                raise
             raise
         self._emit_update()
 
@@ -1512,6 +1803,10 @@ class AllpowersBLEClient:
                 # Never published: do not wait for _operation_lock, since the
                 # setup task might have been cancelled while acquiring it.
                 await client.disconnect()
+                if client.is_connected:
+                    raise RuntimeError(
+                        "Unpublished BLE client remained connected after cleanup"
+                    )
 
     async def _disconnect_client(
         self,
@@ -1550,7 +1845,6 @@ class AllpowersBLEClient:
             self._connected_route = None
             self._ready_event.clear()
             self._hil_status_event.set()
-            self._client = None
             self._write_characteristic = None
             self._connected = False
             self._connected_monotonic = None
@@ -1570,18 +1864,8 @@ class AllpowersBLEClient:
                 refresh_task.cancel()
 
             if was_connected:
-                if self._observer is not None:
-                    self._observer.emit(
-                        "connection",
-                        "disconnected",
-                        old_generation,
-                        stage=cause,
-                    )
-                self._last_disconnected_at = _utcnow()
-                self._statistics = replace(
-                    self._statistics,
-                    disconnects=self._statistics.disconnects + 1,
-                )
+                self._record_disconnected_session(old_generation, cause)
+            disconnect_error: BaseException | None = None
             if client is not None and client.is_connected:
 
                 async def disconnect_bounded() -> None:
@@ -1596,13 +1880,27 @@ class AllpowersBLEClient:
                         await asyncio.shield(disconnect_task)
                     except asyncio.CancelledError:
                         cancelled = True
-                    except Exception:
+                    except Exception as ex:
+                        disconnect_error = ex
                         break
                 try:
                     disconnect_task.result()
                 except (Exception, asyncio.CancelledError) as ex:
-                    # A failed cleanup must never mask the original failure.
-                    _LOGGER.debug("Disconnect failed for %s: %s", self.address, ex)
+                    disconnect_error = ex
+                if disconnect_error is None and client.is_connected:
+                    disconnect_error = RuntimeError(
+                        "BLE client remained connected after disconnect returned"
+                    )
+            if disconnect_error is not None:
+                _LOGGER.error(
+                    "BLE disconnect failed; retaining transport ownership (%s)",
+                    type(disconnect_error).__name__,
+                )
+                if was_connected:
+                    self._emit_update()
+                raise disconnect_error
+            if self._client is client:
+                self._client = None
             if was_connected:
                 self._emit_update()
         self._wake_maintenance_loop()
@@ -1644,6 +1942,9 @@ class AllpowersBLEClient:
         self._connected_route = None
         self._disconnect_reason_category = None
         self._session_hardware_revision = None
+        self._clear_runtime_status_poll()
+        self._functional_health_generation = None
+        self._functional_health_event.clear()
         self._decoder = NotificationStreamDecoder()
         self._ready_event.clear()
         return self._session_generation_counter
@@ -1724,6 +2025,13 @@ class AllpowersBLEClient:
                 self._status_monotonic = now
                 self._status_version += 1
                 self._session_status_notification_count += 1
+                poll_id = self._runtime_status_poll_id
+                if (
+                    poll_id is not None
+                    and self._runtime_status_poll_generation
+                    == self._active_session_generation
+                ):
+                    self._runtime_status_poll_response_id = poll_id
                 if (
                     self._output_blocked_until_version is not None
                     and self._status_version >= self._output_blocked_until_version
@@ -1798,6 +2106,10 @@ class AllpowersBLEClient:
                         )
                 self._ready_event.set()
                 self._hil_status_event.set()
+                self._mark_functionally_healthy(
+                    self._active_session_generation,
+                    self._runtime_status_poll_id,
+                )
             elif isinstance(packet, SettingsData):
                 previous_settings = self._settings
                 if previous_settings is not None and (
@@ -2035,13 +2347,17 @@ class AllpowersBLEClient:
                 self._refresh_task = None
 
     async def _maintenance_loop(self) -> None:
-        while not self._stop_event.is_set():
+        while not self._stop_event.is_set() and self._runtime_failure_reason is None:
+            if self._runtime_recovery_in_progress:
+                await self._runtime_recovery_done.wait()
+                continue
             if not self._connected:
                 await self._wait_for_maintenance_wakeup(timeout=None)
                 continue
 
             now = self._loop_time()
             action_taken = False
+            maintenance_poll_id: int | None = None
             self._emit_freshness_change(now)
 
             packet_reference = self._last_packet_monotonic or self._connected_monotonic
@@ -2142,7 +2458,7 @@ class AllpowersBLEClient:
                                         self._last_status_request_monotonic
                                     )
                                     try:
-                                        await self.async_request_status(
+                                        maintenance_poll_id = await self._request_maintenance_status(
                                             expected_session_generation=session_generation
                                         )
                                     except (
@@ -2209,10 +2525,24 @@ class AllpowersBLEClient:
                 >= self._options.status_interval
             ):
                 try:
-                    await self.async_request_status()
+                    maintenance_poll_id = await self._request_maintenance_status()
                 except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS):
                     pass
                 action_taken = True
+
+            generation = self._active_session_generation
+            if (
+                generation is not None
+                and maintenance_poll_id is not None
+                and self._runtime_status_poll_id == maintenance_poll_id
+                and self._runtime_status_poll_generation == generation
+                and self._runtime_status_poll_write_completed_id == maintenance_poll_id
+            ):
+                self._runtime_status_poll_cycle_completed_id = maintenance_poll_id
+                self._mark_functionally_healthy(
+                    generation,
+                    maintenance_poll_id,
+                )
 
             wait_reference = self._loop_time()
             next_deadline = (
@@ -2224,6 +2554,85 @@ class AllpowersBLEClient:
             if next_deadline is not None:
                 timeout = max(0.001, next_deadline - wait_reference)
             await self._wait_for_maintenance_wakeup(timeout)
+
+    async def _request_maintenance_status(
+        self,
+        *,
+        expected_session_generation: int | None = None,
+    ) -> int:
+        """Track a maintenance poll for functional-recovery evidence."""
+        generation = (
+            expected_session_generation
+            if expected_session_generation is not None
+            else self._active_session_generation
+        )
+        if generation is None:
+            raise NotConnectedError("No active BLE session for maintenance poll")
+        self._runtime_status_poll_counter += 1
+        poll_id = self._runtime_status_poll_counter
+        try:
+            await self.async_request_status(
+                expected_session_generation=generation,
+                _maintenance_poll_id=poll_id,
+            )
+        except BaseException:
+            self._clear_runtime_status_poll(poll_id)
+            raise
+        return poll_id
+
+    def _arm_runtime_status_poll(self, poll_id: int, generation: int | None) -> None:
+        """Bind functional-health evidence to a poll at the locked write boundary."""
+        self._runtime_status_poll_id = poll_id
+        self._runtime_status_poll_generation = generation
+        self._runtime_status_poll_write_completed_id = None
+        self._runtime_status_poll_response_id = None
+        self._runtime_status_poll_cycle_completed_id = None
+
+    def _clear_runtime_status_poll(self, poll_id: int | None = None) -> None:
+        """Discard poll evidence, optionally only when it belongs to one attempt."""
+        if poll_id is not None and self._runtime_status_poll_id != poll_id:
+            return
+        self._runtime_status_poll_id = None
+        self._runtime_status_poll_generation = None
+        self._runtime_status_poll_write_completed_id = None
+        self._runtime_status_poll_response_id = None
+        self._runtime_status_poll_cycle_completed_id = None
+
+    def _mark_functionally_healthy(
+        self,
+        generation: int | None,
+        poll_id: int | None,
+    ) -> None:
+        """Record a full maintenance poll/response on a healthy live runtime."""
+        if (
+            generation is None
+            or poll_id is None
+            or generation != self._active_session_generation
+            or self._runtime_failure_reason is not None
+            or poll_id != self._runtime_status_poll_id
+            or generation != self._runtime_status_poll_generation
+            or poll_id != self._runtime_status_poll_write_completed_id
+            or poll_id != self._runtime_status_poll_response_id
+            or poll_id != self._runtime_status_poll_cycle_completed_id
+            or self._functional_health_generation == generation
+            or not self.is_connected
+            or not self._ready_event.is_set()
+            or self._status is None
+            or self._status_monotonic is None
+            or self._connection_task is None
+            or self._connection_task.done()
+            or self._maintenance_task is None
+            or self._maintenance_task.done()
+        ):
+            return
+
+        self._functional_health_generation = generation
+        self._functional_recovery_count += 1
+        self._runtime_failure_count = 0
+        self._clear_runtime_status_poll(poll_id)
+        self._functional_health_event.set()
+        _LOGGER.info("ALLPOWERS BLE runtime passed functional maintenance check")
+        self._emit_update()
 
     def _wake_maintenance_loop(self) -> None:
         loop = self._loop
@@ -2446,8 +2855,15 @@ class AllpowersBLEClient:
         self._initial_settings_keepalive_pending = False
 
     def _emit_update(self) -> None:
-        if self._update_callback is not None:
-            self._update_callback()
+        callback = self._update_callback
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            _LOGGER.exception(
+                "ALLPOWERS BLE update callback failed; preserving runtime safety actions"
+            )
 
 
 async def async_probe_device(

@@ -35,15 +35,18 @@ from custom_components.allpowers_ble.const import (
     CONF_DEVICE_IDENTITY_CONFLICT,
     CONF_DEVICE_NAME,
     CONF_DEVICE_CHANGE,
+    NOTIFY_UUID,
     CONF_PREVIOUS_REGISTRY_ID,
     CONF_REGISTRY_ID,
     CONF_REPLACE_DEVICE,
     DOMAIN,
     SERVICE_UUID,
+    WRITE_UUID,
 )
 from custom_components.allpowers_ble.options import ConnectionOptions
 
 from tests.helpers import settings, snapshot, status
+from tests.ha_stubs import FakeCharacteristic
 
 pytestmark = pytest.mark.homeassistant
 
@@ -79,6 +82,8 @@ class StatefulFakeClient:
         self.errors: dict[str, Exception] = {}
         self.started = False
         self.stopped = False
+        self.runtime_failure_reason: str | None = None
+        self.functional_recovery_count = 0
         self._snapshot = replace(
             StatefulFakeClient.default_state,
             advertised_name=advertised_name,
@@ -150,6 +155,68 @@ class StatefulFakeClient:
 
     async def async_set_car_charger(self, enabled: bool) -> None:
         self.calls.append(("set_car_charger", enabled))
+
+
+class LifecycleFakeGattClient:
+    """GATT transport fake for production-client setup and rollback tests."""
+
+    def __init__(
+        self,
+        status_frame: bytes,
+        *,
+        fail_status_writes: int = 0,
+        disconnect_failures: int = 0,
+    ) -> None:
+        self.is_connected = True
+        self.status_frame = status_frame
+        self.fail_status_writes = fail_status_writes
+        self.disconnect_failures = disconnect_failures
+        self.writes = 0
+        self.disconnect_calls = 0
+        self.notification_callback: Callable[..., None] | None = None
+        notify = FakeCharacteristic(("notify",))
+        write = FakeCharacteristic(("write-without-response",))
+        self.services = SimpleNamespace(
+            get_service=lambda uuid: (
+                SimpleNamespace(
+                    get_characteristic=lambda characteristic_uuid: {
+                        NOTIFY_UUID: notify,
+                        WRITE_UUID: write,
+                    }.get(characteristic_uuid)
+                )
+                if uuid == SERVICE_UUID
+                else None
+            )
+        )
+
+    async def start_notify(self, characteristic: Any, callback: Any) -> None:
+        del characteristic
+        self.notification_callback = callback
+
+    async def write_gatt_char(
+        self,
+        characteristic: Any,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        del characteristic, data, response
+        self.writes += 1
+        if self.fail_status_writes:
+            self.fail_status_writes -= 1
+            raise RuntimeError("injected status request write failure")
+        assert self.notification_callback is not None
+        self.notification_callback(
+            FakeCharacteristic(("notify",)),
+            bytearray(self.status_frame),
+        )
+
+    async def disconnect(self) -> None:
+        self.disconnect_calls += 1
+        if self.disconnect_failures:
+            self.disconnect_failures -= 1
+            raise RuntimeError("injected GATT disconnect failure")
+        self.is_connected = False
 
 
 @pytest.fixture(autouse=True)
@@ -299,6 +366,348 @@ async def test_setup_options_reload_unload_and_diagnostics(
     assert reloaded_client.callback is None
     assert bluetooth_callbacks == []
     assert entry.update_listeners == []
+
+
+@pytest.mark.asyncio
+async def test_terminal_failure_before_first_status_requires_explicit_reload(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    notification_builder,
+) -> None:
+    """Keep terminal setup failure actionable without HA retrying a fresh client."""
+    del enable_custom_integrations
+    from datetime import UTC, datetime, timedelta
+
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.helpers import issue_registry as ir
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    import custom_components.allpowers_ble.client as client_module
+
+    ready_frame = notification_builder(
+        0x01,
+        bytes((0x10, 50, 0, 100, 0, 25, 0, 90)),
+    )
+    allow_status = False
+    connection_attempts = 0
+    fake_clients: list[LifecycleFakeGattClient] = []
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal connection_attempts
+        del args, kwargs
+        connection_attempts += 1
+        fake = LifecycleFakeGattClient(
+            ready_frame,
+            fail_status_writes=0 if allow_status else 1,
+        )
+        fake_clients.append(fake)
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.AllpowersBLEClient,
+        "_unexpected_task_recovery_delay",
+        staticmethod(lambda failure_count: 0.0),
+    )
+
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    issue_id = f"{entry.entry_id}_unexpected_runtime_task_failure"
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert connection_attempts == 3
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=60))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert connection_attempts == 3
+
+    allow_status = True
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert connection_attempts == 4
+    assert entry.runtime_data.client.snapshot().connected
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert bluetooth_callbacks
+
+
+@pytest.mark.asyncio
+async def test_failed_real_gatt_setup_rollback_blocks_second_transport_acquisition(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    notification_builder,
+) -> None:
+    """A failed coordinator rollback blocks another setup after GATT acquisition."""
+    del enable_custom_integrations
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble as integration
+    import custom_components.allpowers_ble.client as client_module
+    import custom_components.allpowers_ble.coordinator as coordinator_module
+
+    status_frame = notification_builder(
+        0x01,
+        bytes((0x10, 50, 0, 100, 0, 25, 0, 90)),
+    )
+    gatt = LifecycleFakeGattClient(status_frame)
+    original_client = client_module.AllpowersBLEClient
+    original_coordinator = coordinator_module.AllpowersCoordinator
+    original_shutdown = original_coordinator.async_shutdown
+    clients = []
+    coordinators = []
+    establish_calls = 0
+    rollback_patch = pytest.MonkeyPatch()
+
+    def create_client(**kwargs: Any):
+        client = original_client(**kwargs)
+        clients.append(client)
+        return client
+
+    def create_coordinator(*args: Any, **kwargs: Any):
+        coordinator = original_coordinator(*args, **kwargs)
+        coordinators.append(coordinator)
+        return coordinator
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    async def fail_forward(entry: Any, platforms: Any) -> None:
+        del entry, platforms
+        rollback_patch.setattr(
+            coordinators[0],
+            "async_shutdown",
+            fail_coordinator_shutdown,
+        )
+        raise RuntimeError("injected platform setup failure")
+
+    async def unload_platforms(entry: Any, platforms: Any) -> bool:
+        del entry, platforms
+        return True
+
+    async def fail_coordinator_shutdown() -> None:
+        raise RuntimeError("injected coordinator rollback failure")
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", create_client)
+    monkeypatch.setattr(
+        coordinator_module,
+        "AllpowersCoordinator",
+        create_coordinator,
+    )
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_forward_entry_setups",
+        fail_forward,
+    )
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_unload_platforms",
+        unload_platforms,
+    )
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    rollback_patch.undo()
+
+    assert establish_calls == 1
+    assert len(clients) == 1
+    issue_id = f"{entry.entry_id}_failed_unload"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+
+    with pytest.raises(HomeAssistantError, match="previous platform cleanup"):
+        await integration.async_setup_entry(hass, entry)
+
+    assert establish_calls == 1
+    assert len(clients) == 1
+    await original_shutdown(coordinators[0])
+
+
+@pytest.mark.asyncio
+async def test_registry_metadata_failure_cannot_bypass_terminal_repair_or_cleanup(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    caplog,
+) -> None:
+    """Keep terminal recovery safe when HA metadata publication repeatedly fails."""
+    del enable_custom_integrations
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble.client as client_module
+
+    gatt = LifecycleFakeGattClient(status_frame)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    connection_task = client._connection_task
+    maintenance_task = client._maintenance_task
+    assert connection_task is not None
+    assert maintenance_task is not None
+
+    coordinator = entry.runtime_data.coordinator
+    metadata_refresh_calls = 0
+
+    def fail_metadata_refresh() -> None:
+        nonlocal metadata_refresh_calls
+        metadata_refresh_calls += 1
+        raise RuntimeError("injected device-registry metadata failure")
+
+    monkeypatch.setattr(
+        coordinator,
+        "_async_refresh_device_registry_metadata",
+        fail_metadata_refresh,
+    )
+
+    gatt.disconnect_failures = 100
+    await client._recover_unexpected_task_failure(
+        "maintenance",
+        RuntimeError("injected maintenance failure"),
+    )
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            connection_task,
+            maintenance_task,
+            return_exceptions=True,
+        ),
+        timeout=1,
+    )
+
+    assert metadata_refresh_calls >= 2
+    assert "Failed to refresh ALLPOWERS BLE device registry metadata" in caplog.text
+    assert results == [None, None]
+    assert client.runtime_failure_reason is not None
+    assert client._client is gatt
+    assert gatt.is_connected
+    assert establish_calls == 1
+
+    issue_id = f"{entry.entry_id}_unexpected_runtime_task_failure"
+    issue_registry = ir.async_get(hass)
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert not issue.is_fixable
+
+    gatt.disconnect_failures = 0
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert await hass.config_entries.async_remove(entry.entry_id) == {
+        "require_restart": False
+    }
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.asyncio
+async def test_repair_registry_delete_failure_does_not_skip_ble_shutdown(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    caplog,
+) -> None:
+    """Best-effort Repair deletion cannot prevent production client shutdown."""
+    del enable_custom_integrations
+    from homeassistant.helpers import issue_registry as ir
+
+    import custom_components.allpowers_ble.client as client_module
+
+    gatt = LifecycleFakeGattClient(status_frame)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return gatt
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    coordinator = entry.runtime_data.coordinator
+    connection_task = client._connection_task
+    maintenance_task = client._maintenance_task
+    assert connection_task is not None and not connection_task.done()
+    assert maintenance_task is not None and not maintenance_task.done()
+    assert client.snapshot().connected
+    assert gatt.is_connected
+
+    client._statistics = replace(
+        client.snapshot().statistics,
+        watchdog_resets=client.snapshot().statistics.watchdog_resets + 3,
+    )
+    client._status_monotonic = None
+    client._emit_update()
+
+    issue_registry = ir.async_get(hass)
+    issue_id = f"{entry.entry_id}_repeated_watchdog_resets"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    delete_issue = ir.async_delete_issue
+
+    def fail_repair_delete(
+        registry_hass: Any,
+        issue_domain: str,
+        repair_id: str,
+    ) -> None:
+        if issue_domain == DOMAIN and repair_id == issue_id:
+            raise RuntimeError("injected issue-registry deletion failure")
+        delete_issue(registry_hass, issue_domain, repair_id)
+
+    monkeypatch.setattr(ir, "async_delete_issue", fail_repair_delete)
+
+    try:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        if not client._stop_event.is_set():
+            await client.async_stop()
+        monkeypatch.setattr(ir, "async_delete_issue", delete_issue)
+    await hass.async_block_till_done()
+
+    assert connection_task.done()
+    assert maintenance_task.done()
+    assert gatt.disconnect_calls == 1
+    assert not gatt.is_connected
+    assert client._client is None
+    assert client._update_callback is None
+    assert establish_calls == 1
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+    assert "Failed to clear ALLPOWERS BLE Repairs during shutdown" in caplog.text
+
+    assert coordinator._repairs_manager is not None
+    coordinator._repairs_manager.clear()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert establish_calls == 1
 
 
 @pytest.mark.asyncio

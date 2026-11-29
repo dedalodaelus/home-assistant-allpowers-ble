@@ -20,6 +20,7 @@ WATCHDOG_RESET_PERSISTENCE = 3
 
 ISSUE_NO_ROUTE = "persistent_no_route"
 ISSUE_WATCHDOG = "repeated_watchdog_resets"
+ISSUE_RUNTIME_TASK_FAILURE = "unexpected_runtime_task_failure"
 ISSUE_INVALID_MIGRATION = "invalid_migrated_options"
 ISSUE_FAILED_UNLOAD = "failed_unload"
 
@@ -109,6 +110,18 @@ def async_delete_unload_failed_issue(
     ir.async_delete_issue(hass, DOMAIN, f"{entry.entry_id}_{ISSUE_FAILED_UNLOAD}")
 
 
+@callback
+def async_delete_runtime_task_issue(
+    hass: HomeAssistant, entry: AllpowersConfigEntry
+) -> None:
+    """Delete the terminal runtime Repair when its entry is removed."""
+    ir.async_delete_issue(
+        hass,
+        DOMAIN,
+        f"{entry.entry_id}_{ISSUE_RUNTIME_TASK_FAILURE}",
+    )
+
+
 @dataclass(slots=True)
 class _RepairTrackingState:
     """Per-entry repair tracking state for deduplication and debounce."""
@@ -152,6 +165,21 @@ class AllpowersRepairsManager:
         if self._state.active_watchdog:
             self._delete_issue(ISSUE_WATCHDOG)
             self._state.active_watchdog = False
+
+    @callback
+    def runtime_task_failed(self) -> None:
+        """Create a persistent Repair for terminal background-task failure."""
+        self._create_issue(
+            ISSUE_RUNTIME_TASK_FAILURE,
+            translation_key=ISSUE_RUNTIME_TASK_FAILURE,
+            severity=ir.IssueSeverity.ERROR,
+            is_fixable=False,
+        )
+
+    @callback
+    def runtime_task_recovered(self) -> None:
+        """Dismiss the runtime Repair after functional maintenance recovery."""
+        self._delete_issue(ISSUE_RUNTIME_TASK_FAILURE)
 
     @callback
     def _evaluate_persistent_no_route(self, snapshot: AllpowersSnapshot) -> None:
@@ -211,13 +239,14 @@ class AllpowersRepairsManager:
         *,
         translation_key: str,
         severity: ir.IssueSeverity,
+        is_fixable: bool = True,
     ) -> None:
         ir.async_create_issue(
             self._hass,
             DOMAIN,
             self._issue_id(issue_key),
             issue_domain=DOMAIN,
-            is_fixable=True,
+            is_fixable=is_fixable,
             is_persistent=True,
             severity=severity,
             translation_key=translation_key,

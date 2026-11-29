@@ -238,6 +238,10 @@
     "repeated_watchdog_resets": {
       "description": "La integración tuvo que reconectar {entry_title} repetidamente por resets del watchdog de telemetría/transporte. Mejora la calidad de señal BLE, evita valores de temporización agresivos y verifica que solo un cliente BLE activo controle la estación.",
       "title": "Reconexiones repetidas por watchdog en {entry_title}"
+    },
+    "unexpected_runtime_task_failure": {
+      "description": "Una tarea necesaria de conexión o mantenimiento de {entry_title} ha fallado repetidamente, o no se pudo liberar la conexión BLE de forma segura. Se ha detenido la recuperación automática y las escrituras están deshabilitadas. Recarga la entrada de la integración para volver a intentarlo. Si Home Assistant no puede descargarla o el problema reaparece, reinicia Home Assistant y revisa los diagnósticos saneados y los registros de la integración. Este aviso solo desaparece tras completar correctamente un ciclo de solicitud de estado y mantenimiento, o al eliminar la entrada.",
+      "title": "Recuperación del runtime detenida para {entry_title}"
     }
   },
   "title": "ALLPOWERS BLE"

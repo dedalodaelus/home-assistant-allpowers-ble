@@ -6,6 +6,7 @@ import asyncio
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,8 +18,10 @@ from custom_components.allpowers_ble.client import (
     ProbeConnectionTimeoutError,
     ProbeGattValidationError,
     ProbeNotificationSetupError,
+    RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
+from custom_components.allpowers_ble.client_observer import ClientObserver
 from custom_components.allpowers_ble.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
@@ -136,6 +139,69 @@ async def connect_client_with_fake_transport(
     assert fake.notification_callback is not None
 
 
+class AutoStatusClient(FakeClient):
+    """GATT fake that emits status only after an observed status request."""
+
+    def __init__(
+        self,
+        status_frame: bytes,
+        *,
+        fail_maintenance_requests: int = 0,
+        disconnect_failures: int = 0,
+    ) -> None:
+        super().__init__()
+        self.services = Services()
+        self.status_frame = status_frame
+        self.fail_maintenance_requests = fail_maintenance_requests
+        self.disconnect_failures = disconnect_failures
+        self.status_requests = 0
+        self.notify_started = asyncio.Event()
+        self.maintenance_failed = asyncio.Event()
+        self.maintenance_status_received = asyncio.Event()
+
+    async def start_notify(
+        self,
+        characteristic: object,
+        callback: Any,
+    ) -> None:
+        await super().start_notify(characteristic, callback)
+        self.notify_started.set()
+
+    async def write_gatt_char(
+        self,
+        characteristic: object,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        await super().write_gatt_char(
+            characteristic,
+            data,
+            response=response,
+        )
+        if data != client_module.encode_status_request():
+            return
+        self.status_requests += 1
+        if self.status_requests >= 2 and self.fail_maintenance_requests:
+            self.fail_maintenance_requests -= 1
+            self.maintenance_failed.set()
+            raise RuntimeError("injected maintenance transport failure")
+        if self.status_requests >= 2:
+            self.maintenance_status_received.set()
+        assert self.notification_callback is not None
+        self.notification_callback(
+            FakeCharacteristic(),
+            bytearray(self.status_frame),
+        )
+
+    async def disconnect(self) -> None:
+        if self.disconnect_failures:
+            self.disconnect_failures -= 1
+            self.disconnect_calls += 1
+            raise RuntimeError("injected disconnect failure")
+        await super().disconnect()
+
+
 def test_observed_route_is_scoped_to_the_live_session() -> None:
     client = make_client()
     assert client.observed_route == "unverified"
@@ -190,6 +256,831 @@ async def test_start_is_idempotent_and_stop_cancels_owned_tasks(
 
 
 @pytest.mark.asyncio
+async def test_unexpected_maintenance_failure_recovers_through_public_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    observer = Mock(spec=ClientObserver)
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    client.attach_observer(observer)
+    first = AutoStatusClient(status_frame, fail_maintenance_requests=1)
+    recovered = AutoStatusClient(status_frame)
+    clients = iter((first, recovered))
+    connect_calls = 0
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return next(clients)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+
+    try:
+        await client.async_start()
+        await asyncio.wait_for(first.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        old_generation = client.active_session_generation
+        assert old_generation is not None
+        before_disconnect = client.snapshot()
+        client._last_status_request_monotonic = None
+        client._wake_maintenance_loop()
+
+        await asyncio.wait_for(first.maintenance_failed.wait(), timeout=1)
+        await asyncio.wait_for(recovered.notify_started.wait(), timeout=3)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        assert client.functional_recovery_count == 0
+        assert not client._functional_health_event.is_set()
+        client._last_status_request_monotonic = None
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(recovered.maintenance_status_received.wait(), timeout=2)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+
+        recovered_snapshot = client.snapshot()
+        assert (
+            recovered_snapshot.statistics.disconnects
+            == before_disconnect.statistics.disconnects + 1
+        )
+        assert recovered_snapshot.last_disconnected_at is not None
+        assert (
+            recovered_snapshot.last_disconnected_at
+            != before_disconnect.last_disconnected_at
+        )
+        disconnected_events = [
+            call
+            for call in observer.connection.call_args_list
+            if call.args[0] == "disconnected"
+        ]
+        assert len(disconnected_events) == 1
+        assert disconnected_events[0].args[1] == old_generation
+
+        assert connect_calls == 2
+        assert first.disconnect_calls == 1
+        assert not first.is_connected
+        assert client.snapshot().connected
+        assert client._maintenance_task is not None
+        assert not client._maintenance_task.done()
+        assert client._runtime_failure_count == 0
+
+        recovered_generation = client.active_session_generation
+        assert recovered_generation is not None
+        disconnects_before_concurrent_cleanup = client.snapshot().statistics.disconnects
+        await asyncio.gather(
+            client._disconnect_client(),
+            client._disconnect_client(),
+        )
+        assert recovered.disconnect_calls == 1
+        assert not recovered.is_connected
+        assert (
+            client.snapshot().statistics.disconnects
+            == disconnects_before_concurrent_cleanup + 1
+        )
+        disconnected_events = [
+            call
+            for call in observer.connection.call_args_list
+            if call.args[0] == "disconnected"
+        ]
+        assert [call.args[1] for call in disconnected_events] == [
+            old_generation,
+            recovered_generation,
+        ]
+    finally:
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_stop_during_runtime_recovery_backoff_releases_client_without_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    fake = AutoStatusClient(status_frame, fail_maintenance_requests=1)
+    connect_calls = 0
+    backoff_started = asyncio.Event()
+    connection_waiting_for_recovery = asyncio.Event()
+    recovery_done = client._runtime_recovery_done
+    original_recovery_wait = recovery_done.wait
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return fake
+
+    async def recovery_wait() -> None:
+        if not recovery_done.is_set():
+            connection_waiting_for_recovery.set()
+        await original_recovery_wait()
+
+    async def immediate_retry_wait(
+        *,
+        after_generation: int,
+        timeout: float,
+    ) -> bool:
+        del after_generation, timeout
+        return False
+
+    def recovery_delay(failure_count: int) -> float:
+        assert failure_count == 1
+        backoff_started.set()
+        return 30
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", recovery_delay)
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", immediate_retry_wait)
+    monkeypatch.setattr(recovery_done, "wait", recovery_wait)
+
+    try:
+        await client.async_start()
+        await asyncio.wait_for(fake.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        client._last_status_request_monotonic = None
+        client._wake_maintenance_loop()
+
+        await asyncio.wait_for(fake.maintenance_failed.wait(), timeout=1)
+        await asyncio.wait_for(backoff_started.wait(), timeout=1)
+        await asyncio.wait_for(connection_waiting_for_recovery.wait(), timeout=1)
+        assert not fake.is_connected
+        assert client._client is None
+        connection_task = client._connection_task
+        maintenance_task = client._maintenance_task
+        assert connection_task is not None
+        assert maintenance_task is not None
+
+        await client.async_stop()
+
+        assert connection_task.done()
+        assert maintenance_task.done()
+        assert connection_task.cancelled()
+        assert maintenance_task.cancelled()
+        assert connect_calls == 1
+        assert client._client is None
+        assert client.functional_recovery_count == 0
+        assert client.runtime_failure_reason is None
+    finally:
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_connection_loop_resumes_after_coalesced_recovery_completes() -> None:
+    client = make_client()
+    client._runtime_recovery_in_progress = True
+    client._runtime_recovery_done.clear()
+
+    connection_task = asyncio.create_task(client._connection_loop())
+    await asyncio.sleep(0)
+    assert not connection_task.done()
+
+    client._stop_event.set()
+    client._runtime_recovery_done.set()
+    await connection_task
+
+
+@pytest.mark.asyncio
+async def test_unexpected_connection_failure_recovers_functionally(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    fake = AutoStatusClient(status_frame)
+    connect_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        if connect_calls == 1:
+            raise RuntimeError("injected connection-attempt failure")
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    try:
+        await client.async_start()
+        await asyncio.wait_for(fake.notify_started.wait(), timeout=2)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        assert client.functional_recovery_count == 0
+        client._last_status_request_monotonic = None
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(fake.maintenance_status_received.wait(), timeout=1)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+
+        assert connect_calls == 2
+        assert client.functional_recovery_count == 1
+        assert client._runtime_failure_count == 0
+        assert client.snapshot().connected
+        assert client._connection_task is not None
+        assert not client._connection_task.done()
+    finally:
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_connection_loop_exit_during_retry_wait_is_supervised(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    first = AutoStatusClient(status_frame)
+    recovered = AutoStatusClient(status_frame)
+    clients = iter((first, recovered))
+    connect_calls = 0
+    retry_wait_failed = asyncio.Event()
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return next(clients)
+
+    original_wait = client._wait_for_retry_trigger
+    fail_retry_wait_once = True
+
+    async def fail_retry_wait(
+        *,
+        after_generation: int,
+        timeout: float,
+    ) -> bool:
+        nonlocal fail_retry_wait_once
+        if fail_retry_wait_once:
+            fail_retry_wait_once = False
+            retry_wait_failed.set()
+            raise RuntimeError("injected retry-wait failure")
+        return await original_wait(
+            after_generation=after_generation,
+            timeout=timeout,
+        )
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", fail_retry_wait)
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    try:
+        await client.async_start()
+        await asyncio.wait_for(first.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        client._request_disconnect(client._advertisement_generation)
+        await asyncio.wait_for(retry_wait_failed.wait(), timeout=1)
+        await asyncio.wait_for(recovered.notify_started.wait(), timeout=2)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        client._last_status_request_monotonic = None
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(recovered.maintenance_status_received.wait(), timeout=1)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+
+        assert connect_calls == 2
+        assert first.disconnect_calls == 1
+        assert not first.is_connected
+        assert client.snapshot().connected
+        assert client._runtime_failure_count == 0
+    finally:
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_runtime_failure_invalidates_pending_authority_before_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    from custom_components.allpowers_ble.hil_write import KEY, GrantStore
+
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    client._config_entry_id = "entry-414"
+    first = AutoStatusClient(status_frame)
+    recovered = AutoStatusClient(status_frame)
+    clients = iter((first, recovered))
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        del args, kwargs
+        return next(clients)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    await client.async_start()
+    await asyncio.wait_for(first.notify_started.wait(), timeout=1)
+    await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+    generation = client.active_session_generation
+    assert generation is not None
+    old_callback = first.notification_callback
+    assert old_callback is not None
+
+    grant_store = GrantStore()
+    client._hass.data[KEY] = grant_store
+    grant = grant_store.issue(
+        connection_id="connection",
+        user_id="user",
+        entry_id="entry-414",
+        identity="R600",
+        hardware="0.3",
+        firmware="0.2",
+        generation=generation,
+        feature="ac_output",
+        target=True,
+    )
+    client._pending_output_transaction = client_module.PendingOutputTransaction(
+        session_generation=generation,
+        source_version=client._status_version,
+        target_dc=False,
+        target_ac=True,
+        target_light=False,
+        sent_monotonic=monotonic(),
+        confirm_deadline_monotonic=monotonic() + 10,
+    )
+    previous_status = client.snapshot().status
+    invalidated = asyncio.Event()
+    client.set_update_callback(
+        lambda: invalidated.set() if not client._connected else None
+    )
+    original_wait = client._wait_for_maintenance_wakeup
+    fail_wait_once = True
+
+    async def fail_maintenance_wait(timeout: float | None) -> None:
+        nonlocal fail_wait_once
+        if fail_wait_once:
+            fail_wait_once = False
+            raise RuntimeError("injected maintenance wait failure")
+        await original_wait(timeout)
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", fail_maintenance_wait)
+    await client._operation_lock.acquire()
+    write = asyncio.create_task(client.async_set_ac(True))
+    try:
+        client._maintenance_wakeup.set()
+        await asyncio.wait_for(invalidated.wait(), timeout=1)
+        assert client.active_session_generation is None
+        assert not client._ready_event.is_set()
+        assert not client.snapshot().connected
+        assert client._pending_output_transaction is None
+        assert grant.token not in grant_store.grants
+        assert first.is_connected
+
+        stale_status = notification_builder(
+            0x01,
+            bytes((0x13, 88, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78)),
+        )
+        old_callback(FakeCharacteristic(), bytearray(stale_status))
+        assert client.snapshot().status == previous_status
+    finally:
+        client._operation_lock.release()
+
+    with pytest.raises((NotConnectedError, StateUnavailableError)):
+        await write
+    await asyncio.wait_for(recovered.notify_started.wait(), timeout=3)
+    await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+    client._last_status_request_monotonic = None
+    client._wake_maintenance_loop()
+    await asyncio.wait_for(recovered.maintenance_status_received.wait(), timeout=1)
+    await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+    assert first.writes == [client_module.encode_status_request()]
+    await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_three_unrecovered_task_failures_stop_without_another_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    fakes = [
+        AutoStatusClient(status_frame, fail_maintenance_requests=1) for _ in range(3)
+    ]
+    next_fake = iter(fakes)
+    connect_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return next(next_fake)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    try:
+        await client.async_start()
+        for fake in fakes:
+            await asyncio.wait_for(fake.notify_started.wait(), timeout=3)
+            await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+            client._last_status_request_monotonic = None
+            client._wake_maintenance_loop()
+            await asyncio.wait_for(fake.maintenance_failed.wait(), timeout=1)
+
+        await asyncio.wait_for(client._runtime_terminal_event.wait(), timeout=1)
+        assert client.runtime_failure_reason is not None
+        assert client._runtime_failure_count == 3
+        assert not client.snapshot().connected
+        assert client._active_session_generation is None
+        assert client._connection_task is not None
+        assert client._maintenance_task is not None
+        await asyncio.wait_for(client._connection_task, timeout=1)
+        await asyncio.wait_for(client._maintenance_task, timeout=1)
+        assert connect_calls == 3
+        with pytest.raises(RuntimeError, match="stopped after repeated"):
+            await client.async_start()
+    finally:
+        if client._client is not None:
+            client._client.is_connected = False
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_task_failures_share_one_recovery_incident(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    await asyncio.gather(
+        client._recover_unexpected_task_failure(
+            "connection",
+            RuntimeError("shared failure"),
+        ),
+        client._recover_unexpected_task_failure(
+            "maintenance",
+            RuntimeError("shared failure"),
+        ),
+    )
+
+    assert client._runtime_failure_count == 1
+    assert client.runtime_failure_reason is None
+    assert fake.disconnect_calls == 1
+    assert client._client is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("task_name", "loop_name", "outcome"),
+    [
+        ("connection", "_connection_loop", "return"),
+        ("connection", "_connection_loop", "cancel"),
+        ("maintenance", "_maintenance_loop", "return"),
+        ("maintenance", "_maintenance_loop", "cancel"),
+    ],
+)
+async def test_supervisor_recovers_unexpected_loop_exit_or_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+    task_name: str,
+    loop_name: str,
+    outcome: str,
+) -> None:
+    client = make_client()
+    recovered: list[tuple[str, BaseException]] = []
+    loop_called = False
+
+    async def unexpected_loop() -> None:
+        nonlocal loop_called
+        assert not loop_called
+        loop_called = True
+        if outcome == "cancel":
+            raise asyncio.CancelledError
+
+    async def stop_after_recovery(name: str, error: BaseException) -> None:
+        recovered.append((name, error))
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, loop_name, unexpected_loop)
+    monkeypatch.setattr(client, "_recover_unexpected_task_failure", stop_after_recovery)
+    supervisor = (
+        client._run_connection_task
+        if task_name == "connection"
+        else client._run_maintenance_task
+    )
+
+    await supervisor()
+
+    assert loop_called
+    assert len(recovered) == 1
+    assert recovered[0][0] == task_name
+    if outcome == "cancel":
+        assert isinstance(recovered[0][1], asyncio.CancelledError)
+    else:
+        assert "exited unexpectedly" in str(recovered[0][1])
+
+
+@pytest.mark.asyncio
+async def test_maintenance_supervisor_returns_when_loop_exits_during_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+
+    async def stop_then_return() -> None:
+        client._stop_event.set()
+
+    async def unexpected_recovery(*args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        raise AssertionError("shutdown must not trigger runtime recovery")
+
+    monkeypatch.setattr(client, "_maintenance_loop", stop_then_return)
+    monkeypatch.setattr(
+        client,
+        "_recover_unexpected_task_failure",
+        unexpected_recovery,
+    )
+
+    await client._run_maintenance_task()
+
+    assert client._stop_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_runtime_recovery_stops_when_shutdown_finishes_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+
+    async def finish_cleanup_then_stop() -> None:
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_disconnect_client", finish_cleanup_then_stop)
+
+    await client._recover_unexpected_task_failure(
+        "maintenance",
+        RuntimeError("injected maintenance failure"),
+    )
+
+    assert client._stop_event.is_set()
+    assert client._runtime_failure_count == 1
+    assert client.runtime_failure_reason is None
+    assert not client._runtime_recovery_in_progress
+
+
+@pytest.mark.asyncio
+async def test_runtime_recovery_rejects_cleanup_that_leaves_client_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+
+    async def incomplete_cleanup() -> None:
+        return
+
+    monkeypatch.setattr(client, "_disconnect_client", incomplete_cleanup)
+
+    await client._recover_unexpected_task_failure(
+        "maintenance",
+        RuntimeError("injected maintenance failure"),
+    )
+
+    assert client.runtime_failure_reason is not None
+    assert "BLE cleanup failed" in client.runtime_failure_reason
+    assert client._client is fake
+    assert fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_unpublished_client_cleanup_must_disconnect_before_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+
+    class StillConnectedClient(FakeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+
+    fake = StillConnectedClient()
+    fake.services = Services(characteristics=False)
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> StillConnectedClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+
+    with pytest.raises(UnsupportedDeviceError, match="Required characteristics"):
+        await client._connect_once()
+
+    assert fake.disconnect_calls == 1
+    assert fake.is_connected
+    assert client._client is fake
+    assert client.runtime_failure_reason is not None
+    assert "GATT cleanup failed" in client.runtime_failure_reason
+    assert establish_calls == 1
+    with pytest.raises(RuntimeTaskFailureError):
+        await client.async_wait_ready(0.1)
+    with pytest.raises(RuntimeError, match="stopped after repeated"):
+        await client.async_start()
+    assert establish_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_unexpected_cancellation_during_recovery_is_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    cleanup_started = asyncio.Event()
+
+    async def blocked_cleanup() -> None:
+        cleanup_started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(client, "_disconnect_client", blocked_cleanup)
+    recovery = asyncio.create_task(
+        client._recover_unexpected_task_failure(
+            "connection",
+            RuntimeError("injected connection failure"),
+        )
+    )
+    await cleanup_started.wait()
+    recovery.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await recovery
+
+    assert client.runtime_failure_reason is not None
+    assert "cancelled during BLE cleanup" in client.runtime_failure_reason
+    assert client._runtime_terminal_event.is_set()
+    assert not client._runtime_recovery_in_progress
+    with pytest.raises(RuntimeError, match="stopped after repeated"):
+        await client.async_start()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_coalesced_recovery_is_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    client._runtime_recovery_in_progress = True
+    client._runtime_recovery_done.clear()
+    waiting_for_recovery = asyncio.Event()
+    wait_for_recovery = client._runtime_recovery_done.wait
+
+    async def signal_recovery_wait_started() -> bool:
+        waiting_for_recovery.set()
+        return await wait_for_recovery()
+
+    monkeypatch.setattr(
+        client._runtime_recovery_done,
+        "wait",
+        signal_recovery_wait_started,
+    )
+    recovery = asyncio.create_task(
+        client._recover_unexpected_task_failure(
+            "maintenance",
+            RuntimeError("another recovery is active"),
+        )
+    )
+    await waiting_for_recovery.wait()
+    recovery.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await recovery
+
+    assert client.runtime_failure_reason is not None
+    assert "cancelled while waiting" in client.runtime_failure_reason
+    assert client._runtime_terminal_event.is_set()
+    assert client._stop_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancellation_while_waiting_for_recovery_is_not_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    client._runtime_recovery_in_progress = True
+    client._runtime_recovery_done.clear()
+    waiting_for_recovery = asyncio.Event()
+    wait_for_recovery = client._runtime_recovery_done.wait
+
+    async def signal_recovery_wait_started() -> bool:
+        waiting_for_recovery.set()
+        return await wait_for_recovery()
+
+    monkeypatch.setattr(
+        client._runtime_recovery_done,
+        "wait",
+        signal_recovery_wait_started,
+    )
+    recovery = asyncio.create_task(
+        client._recover_unexpected_task_failure(
+            "maintenance",
+            RuntimeError("another recovery is active"),
+        )
+    )
+    await waiting_for_recovery.wait()
+    client._stop_event.set()
+    recovery.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await recovery
+
+    assert client.runtime_failure_reason is None
+    assert not client._runtime_terminal_event.is_set()
+
+
+@pytest.mark.parametrize(
+    ("failure_count", "expected_delay"),
+    [(1, 1.0), (2, 2.0), (4, 8.0), (8, 8.0), (0, 1.0)],
+)
+def test_unexpected_task_recovery_backoff_is_bounded(
+    failure_count: int,
+    expected_delay: float,
+) -> None:
+    assert (
+        AllpowersBLEClient._unexpected_task_recovery_delay(failure_count)
+        == expected_delay
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_runtime_disconnect_is_terminal_and_blocks_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+        )
+    )
+    fake = AutoStatusClient(
+        status_frame,
+        fail_maintenance_requests=1,
+        disconnect_failures=2,
+    )
+    connect_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_unexpected_task_recovery_delay", lambda count: 0.0)
+
+    try:
+        await client.async_start()
+        await asyncio.wait_for(fake.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        client._last_status_request_monotonic = None
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(fake.maintenance_failed.wait(), timeout=1)
+        await asyncio.wait_for(client._runtime_terminal_event.wait(), timeout=1)
+        assert client.runtime_failure_reason is not None
+        assert "cleanup failed" in client.runtime_failure_reason
+        assert client._client is fake
+        assert fake.is_connected
+        assert not client.snapshot().connected
+        assert connect_calls == 1
+    finally:
+        fake.is_connected = False
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
 async def test_stop_without_running_tasks_is_safe() -> None:
     client = make_client()
 
@@ -201,12 +1092,36 @@ async def test_stop_without_running_tasks_is_safe() -> None:
 
 
 @pytest.mark.asyncio
+async def test_start_rejects_runtime_with_an_unexpectedly_stopped_task() -> None:
+    client = make_client()
+
+    async def completed() -> None:
+        return
+
+    task = asyncio.create_task(completed())
+    await task
+    client._connection_task = task
+
+    with pytest.raises(RuntimeError, match="task has stopped"):
+        await client.async_start()
+
+    client._connection_task = None
+
+
+@pytest.mark.asyncio
 async def test_wait_ready_apply_options_reconnect_and_wrappers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = make_client()
     client._ready_event.set()
     await client.async_wait_ready(0.1)
+    failed = make_client()
+    failed._set_terminal_runtime_failure("injected terminal failure")
+    with pytest.raises(RuntimeTaskFailureError, match="stopped before initial"):
+        await failed.async_wait_ready(0.1)
+    timed_out = make_client()
+    with pytest.raises(TimeoutError):
+        await timed_out.async_wait_ready(0.001)
 
     enabled = ConnectionOptions(settings_keepalive=True)
     await client.async_apply_options(enabled)
@@ -321,20 +1236,27 @@ async def test_connection_loop_success_reconnect_and_error_boundaries(
     assert disconnects == 2
     assert client.snapshot().statistics.reconnects == 1
 
-    for error in (DeviceNotFoundError("missing"), RuntimeError("boom")):
-        another = make_client()
+    another = make_client()
 
-        async def fail(
-            error: Exception = error,
-            another_client: AllpowersBLEClient = another,
-        ) -> None:
-            another_client._stop_event.set()
-            raise error
+    async def fail_expected() -> None:
+        another._stop_event.set()
+        raise DeviceNotFoundError("missing")
 
-        monkeypatch.setattr(another, "_connect_once", fail)
-        monkeypatch.setattr(another, "_disconnect_client", disconnect)
-        await another._connection_loop()
-        assert type(error).__name__ in (another.snapshot().last_error or "")
+    monkeypatch.setattr(another, "_connect_once", fail_expected)
+    monkeypatch.setattr(another, "_disconnect_client", disconnect)
+    await another._connection_loop()
+    assert "DeviceNotFoundError" in (another.snapshot().last_error or "")
+
+    unexpected = make_client()
+
+    async def fail_unexpected() -> None:
+        unexpected._stop_event.set()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(unexpected, "_connect_once", fail_unexpected)
+    monkeypatch.setattr(unexpected, "_disconnect_client", disconnect)
+    with pytest.raises(RuntimeError, match="boom"):
+        await unexpected._connection_loop()
 
 
 @pytest.mark.asyncio
@@ -797,7 +1719,7 @@ async def test_connect_once_disconnects_when_gatt_validation_fails(
 
 
 @pytest.mark.asyncio
-async def test_disconnect_cancels_refresh_and_tolerates_ble_error() -> None:
+async def test_disconnect_failure_retains_transport_ownership() -> None:
     class ErrorDisconnectClient(FakeClient):
         async def disconnect(self) -> None:
             raise FakeBleakError("disconnect failed")
@@ -828,14 +1750,268 @@ async def test_disconnect_cancels_refresh_and_tolerates_ble_error() -> None:
     refresh = asyncio.create_task(asyncio.sleep(100))
     client._refresh_task = refresh
 
-    await client._disconnect_client()
+    with pytest.raises(FakeBleakError, match="disconnect failed"):
+        await client._disconnect_client()
 
     assert refresh.cancelled() or refresh.cancelling()
-    assert client._client is None
+    assert client._client is fake
+    assert fake.is_connected
     assert not client.snapshot().connected
     assert not client._ready_event.is_set()
     assert client._pending_output_transaction is None
     assert client._pending_settings_transaction is None
+    fake.is_connected = False
+    await client._disconnect_client()
+    assert client._client is None
+
+
+@pytest.mark.asyncio
+async def test_disconnect_that_returns_while_connected_retains_ownership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+
+    async def remain_connected() -> None:
+        fake.disconnect_calls += 1
+
+    monkeypatch.setattr(fake, "disconnect", remain_connected)
+
+    with pytest.raises(RuntimeError, match="remained connected"):
+        await client._disconnect_client()
+
+    assert fake.disconnect_calls == 1
+    assert fake.is_connected
+    assert client._client is fake
+    assert not client.snapshot().connected
+
+
+@pytest.mark.asyncio
+async def test_disconnect_does_not_clear_replacement_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+    replacement = FakeClient()
+    replacement.is_connected = False
+
+    async def replace_owner_during_disconnect() -> None:
+        fake.disconnect_calls += 1
+        fake.is_connected = False
+        client._client = replacement
+
+    monkeypatch.setattr(fake, "disconnect", replace_owner_during_disconnect)
+
+    await client._disconnect_client()
+
+    assert fake.disconnect_calls == 1
+    assert client._client is replacement
+
+
+@pytest.mark.asyncio
+async def test_failed_runtime_status_request_clears_its_recovery_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    client._active_session_generation = 1
+
+    async def fail_request(**kwargs: Any) -> None:
+        del kwargs
+        raise RuntimeError("injected status request failure")
+
+    monkeypatch.setattr(client, "async_request_status", fail_request)
+
+    with pytest.raises(RuntimeError, match="injected status request failure"):
+        await client._request_maintenance_status(expected_session_generation=1)
+
+    assert client._runtime_status_poll_id is None
+    assert client._runtime_status_poll_response_id is None
+
+
+@pytest.mark.asyncio
+async def test_stale_status_request_failure_preserves_newer_recovery_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    request_started = asyncio.Event()
+    fail_request = asyncio.Event()
+
+    async def blocked_request(**kwargs: Any) -> None:
+        del kwargs
+        request_started.set()
+        await fail_request.wait()
+        raise RuntimeError("stale request failed")
+
+    monkeypatch.setattr(client, "async_request_status", blocked_request)
+    request = asyncio.create_task(
+        client._request_maintenance_status(expected_session_generation=1)
+    )
+    await request_started.wait()
+    client._arm_runtime_status_poll(2, 2)
+    fail_request.set()
+
+    with pytest.raises(RuntimeError, match="stale request failed"):
+        await request
+
+    assert client._runtime_status_poll_id == 2
+    assert client._runtime_status_poll_generation == 2
+
+
+@pytest.mark.asyncio
+async def test_status_notification_during_failed_write_cannot_recover_runtime(
+    status_frame: bytes,
+) -> None:
+    client = make_client()
+
+    class NotifyThenFailClient(FakeClient):
+        async def write_gatt_char(
+            self,
+            characteristic: object,
+            data: bytes,
+            *,
+            response: bool,
+        ) -> None:
+            await super().write_gatt_char(
+                characteristic,
+                data,
+                response=response,
+            )
+            assert self.notification_callback is not None
+            self.notification_callback(
+                FakeCharacteristic(),
+                bytearray(status_frame),
+            )
+            raise RuntimeError("write failed after status notification")
+
+    fake = NotifyThenFailClient()
+    client._client = fake
+    client._write_characteristic = FakeCharacteristic()
+    client._connected = True
+    client._active_session_generation = 1
+    client._disconnect_event.clear()
+    client._settings = settings()
+    client._connected_monotonic = monotonic()
+    fake.notification_callback = client._make_notification_handler(1, fake)
+    client._status = status()
+    client._status_monotonic = monotonic()
+    client._ready_event.set()
+    client._connection_task = asyncio.current_task()
+    client._maintenance_task = asyncio.current_task()
+    client._runtime_failure_count = 1
+    client._runtime_status_poll_counter = 1
+    client._arm_runtime_status_poll(1, 1)
+    client._runtime_status_poll_write_completed_id = 1
+    client._runtime_status_poll_response_id = 1
+    client._runtime_status_poll_cycle_completed_id = 1
+
+    with pytest.raises(RuntimeError, match="write failed after"):
+        await client._request_maintenance_status(expected_session_generation=1)
+
+    assert client._runtime_failure_count == 1
+    assert client.functional_recovery_count == 0
+    assert not client._functional_health_event.is_set()
+    assert client._runtime_status_poll_id is None
+
+
+@pytest.mark.asyncio
+async def test_delayed_status_response_completes_successful_maintenance_poll(
+    status_frame: bytes,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+    fake.notification_callback = client._make_notification_handler(1, fake)
+    client._status = status()
+    client._status_monotonic = monotonic()
+    client._ready_event.set()
+    client._connection_task = asyncio.current_task()
+    client._maintenance_task = asyncio.current_task()
+    client._runtime_failure_count = 1
+
+    poll_id = await client._request_maintenance_status(expected_session_generation=1)
+    assert client._runtime_status_poll_write_completed_id == poll_id
+    assert client.functional_recovery_count == 0
+
+    client._runtime_status_poll_cycle_completed_id = poll_id
+    client._notification_handler(
+        FakeCharacteristic(),
+        bytearray(status_frame),
+    )
+
+    assert client.functional_recovery_count == 1
+    assert client._runtime_failure_count == 0
+    assert client._functional_health_event.is_set()
+
+
+@pytest.mark.asyncio
+async def test_replaced_status_poll_is_not_marked_as_write_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+    original_write = fake.write_gatt_char
+
+    async def replace_poll_during_write(
+        characteristic: object,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        await original_write(characteristic, data, response=response)
+        client._runtime_status_poll_id = -1
+
+    monkeypatch.setattr(fake, "write_gatt_char", replace_poll_during_write)
+    poll_id = await client._request_maintenance_status(expected_session_generation=1)
+
+    assert client._runtime_status_poll_id == -1
+    assert client._runtime_status_poll_write_completed_id is None
+    assert poll_id != client._runtime_status_poll_id
+
+
+@pytest.mark.asyncio
+async def test_failed_maintenance_status_write_clears_poll_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = connect_fake(client)
+
+    async def fail_write(
+        characteristic: object,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        raise RuntimeError("status write failed")
+
+    monkeypatch.setattr(fake, "write_gatt_char", fail_write)
+
+    with pytest.raises(RuntimeError, match="status write failed"):
+        await client._request_maintenance_status(expected_session_generation=1)
+
+    assert client._runtime_status_poll_id is None
+    assert client._runtime_status_poll_write_completed_id is None
+
+
+@pytest.mark.asyncio
+async def test_maintenance_status_poll_requires_active_session() -> None:
+    client = make_client()
+
+    with pytest.raises(NotConnectedError, match="No active BLE session"):
+        await client._request_maintenance_status()
+
+    assert client._runtime_status_poll_counter == 0
+
+
+def test_update_callback_failure_is_logged_without_escaping(caplog) -> None:
+    client = make_client()
+
+    def fail_update() -> None:
+        raise RuntimeError("injected update publication failure")
+
+    client.set_update_callback(fail_update)
+    client._emit_update()
+
+    assert "update callback failed" in caplog.text
+    assert "injected update publication failure" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1039,10 +2215,12 @@ async def test_maintenance_status_request_and_ble_error(
     requester._connected = True
     requester._connected_monotonic = monotonic()
     requester._last_packet_monotonic = monotonic()
+    requester._active_session_generation = 1
     requester._stop_event = IterationStop()  # type: ignore[assignment]
     requests = 0
 
-    async def request() -> None:
+    async def request(**kwargs: Any) -> None:
+        assert kwargs["_maintenance_poll_id"] > 0
         nonlocal requests
         requests += 1
 
@@ -1052,7 +2230,8 @@ async def test_maintenance_status_request_and_ble_error(
 
     requester._stop_event = IterationStop()  # type: ignore[assignment]
 
-    async def fail_request() -> None:
+    async def fail_request(**kwargs: Any) -> None:
+        assert kwargs["_maintenance_poll_id"] > 0
         raise FakeBleakError("radio")
 
     monkeypatch.setattr(requester, "async_request_status", fail_request)
@@ -1109,7 +2288,8 @@ async def test_maintenance_status_request_respects_configured_interval(
     def due_loop_time() -> float:
         return due_now
 
-    async def due_request_status() -> None:
+    async def due_request_status(**kwargs: Any) -> None:
+        assert kwargs["_maintenance_poll_id"] > 0
         nonlocal due_requests
         due_requests += 1
         due_client._last_status_request_monotonic = due_now
@@ -1548,17 +2728,22 @@ async def test_invalid_settings_notifications_preserve_keepalive_retry_budget(
             recovering = True
             raise
 
-    async def request_status(*, expected_session_generation: int | None = None) -> None:
+    async def request_status(
+        *,
+        expected_session_generation: int | None = None,
+        _maintenance_poll_id: int | None = None,
+    ) -> None:
         nonlocal recovering
+        assert _maintenance_poll_id is not None
         kind = "recovery" if recovering else "ordinary"
         recovering = False
         status_requests.append((kind, clock[0]))
-        if expected_session_generation is None:
-            await original_status()
-        else:
-            await original_status(
-                expected_session_generation=expected_session_generation
-            )
+        kwargs: dict[str, int] = {}
+        if expected_session_generation is not None:
+            kwargs["expected_session_generation"] = expected_session_generation
+        if _maintenance_poll_id is not None:
+            kwargs["_maintenance_poll_id"] = _maintenance_poll_id
+        await original_status(**kwargs)
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", send_keepalive)
     monkeypatch.setattr(client, "async_request_status", request_status)
@@ -1977,8 +3162,13 @@ async def test_keepalive_recovery_is_scoped_to_current_session_generation(
 
     status_requests = 0
 
-    async def request_status(*, expected_session_generation: int | None = None) -> None:
+    async def request_status(
+        *,
+        expected_session_generation: int | None = None,
+        _maintenance_poll_id: int | None = None,
+    ) -> None:
         nonlocal status_requests
+        assert _maintenance_poll_id is not None
         assert expected_session_generation == 1
         status_requests += 1
         if scenario == "status_generation_replaced":
@@ -2099,7 +3289,12 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
         calls.append("keepalive")
         client._last_settings_keepalive_monotonic = now
 
-    async def request_status(*, expected_session_generation: int | None = None) -> None:
+    async def request_status(
+        *,
+        expected_session_generation: int | None = None,
+        _maintenance_poll_id: int | None = None,
+    ) -> None:
+        assert _maintenance_poll_id is not None
         if expected_session_generation is not None:
             assert expected_session_generation == 1
         calls.append("status")
@@ -3370,7 +4565,8 @@ async def test_connect_cancellation_cleanup_failure_preserves_cancellation(
             await task
 
     assert fake.disconnect_calls == 1
-    assert client._client is None
+    assert client._client is fake
+    assert fake.is_connected
 
 
 @pytest.mark.asyncio
@@ -3541,7 +4737,8 @@ async def test_registered_cleanup_failure_preserves_startup_error(
         await client._connect_once()
 
     assert fake.disconnect_calls == 1
-    assert client._client is None
+    assert client._client is fake
+    assert fake.is_connected
     assert client._active_session_generation is None
     assert not client.snapshot().connected
 
@@ -3771,7 +4968,7 @@ async def test_cancelled_registered_setup_joins_competing_disconnect(
 
     try:
         await disconnect_entered.wait()
-        assert client._client is None
+        assert client._client is fake
         assert fake.is_connected
 
         # This event signals that failed-setup cleanup has also been scheduled.

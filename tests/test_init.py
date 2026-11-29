@@ -268,6 +268,54 @@ async def test_setup_entry_defers_and_cleans_up_on_initial_timeout(
 
 
 @pytest.mark.asyncio
+async def test_failed_coordinator_rollback_blocks_second_setup_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from homeassistant.components import bluetooth
+    from homeassistant.exceptions import HomeAssistantError
+    from homeassistant.helpers import issue_registry as ir
+
+    hass = FakeHass()
+    entry = make_entry()
+
+    async def fail_ready(coordinator: SetupCoordinator, timeout: float) -> None:
+        del coordinator, timeout
+        raise RuntimeError("injected setup failure")
+
+    async def fail_shutdown(coordinator: SetupCoordinator) -> None:
+        coordinator.shutdown_calls += 1
+        raise RuntimeError("injected coordinator rollback failure")
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", SetupClient)
+    monkeypatch.setattr(coordinator_module, "AllpowersCoordinator", SetupCoordinator)
+    monkeypatch.setattr(
+        bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: object(),
+    )
+    monkeypatch.setattr(
+        bluetooth,
+        "async_register_callback",
+        lambda *args, **kwargs: lambda: None,
+    )
+    monkeypatch.setattr(SetupCoordinator, "async_wait_ready", fail_ready)
+    monkeypatch.setattr(SetupCoordinator, "async_shutdown", fail_shutdown)
+
+    with pytest.raises(RuntimeError, match="injected coordinator rollback failure"):
+        await integration.async_setup_entry(hass, entry)
+
+    issue_id = f"{entry.entry_id}_failed_unload"
+    assert ir.async_get(hass).async_get_issue(integration.DOMAIN, issue_id) is not None
+    assert SetupCoordinator.instances[0].shutdown_calls == 1
+    assert len(SetupClient.instances) == 1
+
+    with pytest.raises(HomeAssistantError, match="previous platform cleanup"):
+        await integration.async_setup_entry(hass, entry)
+
+    assert len(SetupClient.instances) == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("times_out", [False, True])
 async def test_setup_restarts_with_latest_config_after_initialization_update(
     monkeypatch: pytest.MonkeyPatch,

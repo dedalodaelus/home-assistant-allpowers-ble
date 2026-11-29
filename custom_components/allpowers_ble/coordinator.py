@@ -62,6 +62,7 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
             entry.data.get(CONF_REGISTRY_ID, entry.data.get(CONF_ADDRESS, ""))
         )
         self._repairs_manager: AllpowersRepairsManager | None = None
+        self._functional_recovery_count = client.functional_recovery_count
         self.client.set_update_callback(self._handle_client_update)
         self.async_set_updated_data(client.snapshot())
 
@@ -77,7 +78,12 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
         """Stop the active client and release callbacks."""
         await super().async_shutdown()
         if self._repairs_manager is not None:
-            self._repairs_manager.clear()
+            try:
+                self._repairs_manager.clear()
+            except Exception:
+                _LOGGER.exception(
+                    "Failed to clear ALLPOWERS BLE Repairs during shutdown"
+                )
         self.client.set_update_callback(None)
         await self.client.async_stop()
 
@@ -97,12 +103,44 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
 
     @callback
     def _handle_client_update(self) -> None:
-        self.async_set_updated_data(self.client.snapshot())
-        self._async_refresh_device_registry_metadata()
-        if self._repairs_manager is not None:
-            self._repairs_manager.evaluate(
-                self.data,
-                status_is_fresh=self.status_is_fresh,
+        snapshot = self.client.snapshot()
+        repairs_manager = self._repairs_manager
+        if repairs_manager is not None:
+            if self.client.runtime_failure_reason is not None:
+                try:
+                    repairs_manager.runtime_task_failed()
+                except Exception:
+                    _LOGGER.exception(
+                        "Unable to create the terminal ALLPOWERS BLE Repair; "
+                        "the Home Assistant issue registry may be unavailable"
+                    )
+            elif (
+                self.client.functional_recovery_count > self._functional_recovery_count
+            ):
+                try:
+                    repairs_manager.runtime_task_recovered()
+                except Exception:
+                    _LOGGER.exception(
+                        "Unable to dismiss the recovered ALLPOWERS BLE Repair"
+                    )
+                else:
+                    self._functional_recovery_count = (
+                        self.client.functional_recovery_count
+                    )
+        self.async_set_updated_data(snapshot)
+        if repairs_manager is not None:
+            try:
+                repairs_manager.evaluate(
+                    snapshot,
+                    status_is_fresh=self.status_is_fresh,
+                )
+            except Exception:
+                _LOGGER.exception("Failed to evaluate ALLPOWERS BLE Repairs")
+        try:
+            self._async_refresh_device_registry_metadata()
+        except Exception:
+            _LOGGER.exception(
+                "Failed to refresh ALLPOWERS BLE device registry metadata"
             )
 
     @callback

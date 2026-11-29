@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -37,6 +38,7 @@ from .repairs import (
     AllpowersRepairsManager,
     async_create_unload_failed_issue,
     async_delete_unload_failed_issue,
+    async_delete_runtime_task_issue,
     async_mark_setup_cleanup_failed,
     async_observe_unload_result,
     async_unload_block_reason,
@@ -376,6 +378,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
                 finally:
                     try:
                         await coordinator.async_shutdown()
+                    except Exception, asyncio.CancelledError:
+                        async_mark_setup_cleanup_failed(hass, entry)
+                        raise
                     finally:
                         _unsubscribe_advertisement()
                         if forwarding_started:
@@ -435,8 +440,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -> None:
-    """Delete the persistent unload Repair when its config entry is removed."""
+    """Delete persistent unload and runtime Repairs when the entry is removed."""
     async_delete_unload_failed_issue(hass, entry)
+    async_delete_runtime_task_issue(hass, entry)
 
 
 def _migration_issue_id(entry: AllpowersConfigEntry) -> str:
