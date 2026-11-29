@@ -1066,6 +1066,7 @@ async def test_maintenance_status_request_respects_configured_interval(
     options = ConnectionOptions(status_interval=30, watchdog_timeout=300)
     client = make_client(options)
     client._connected = True
+    client._active_session_generation = 1
     client._connected_monotonic = 100.0
     client._status_monotonic = 100.0
     client._last_packet_monotonic = 100.0
@@ -1096,6 +1097,7 @@ async def test_maintenance_status_request_respects_configured_interval(
 
     due_client = make_client(options)
     due_client._connected = True
+    due_client._active_session_generation = 1
     due_client._connected_monotonic = 100.0
     due_client._status_monotonic = 100.0
     due_client._last_packet_monotonic = 100.0
@@ -1142,6 +1144,7 @@ async def test_maintenance_settings_keepalive_respects_configured_interval(
     )
     client = make_client(options)
     client._connected = True
+    client._active_session_generation = 1
     client._connected_monotonic = 100.0
     client._status_monotonic = 100.0
     client._last_packet_monotonic = 100.0
@@ -1176,6 +1179,7 @@ async def test_maintenance_settings_keepalive_respects_configured_interval(
 
     due_client = make_client(options)
     due_client._connected = True
+    due_client._active_session_generation = 1
     due_client._connected_monotonic = 100.0
     due_client._status_monotonic = 100.0
     due_client._last_packet_monotonic = 100.0
@@ -1191,7 +1195,10 @@ async def test_maintenance_settings_keepalive_respects_configured_interval(
     def due_loop_time() -> float:
         return due_now
 
-    async def due_send_keepalive() -> None:
+    async def due_send_keepalive(
+        *, expected_session_generation: int | None = None
+    ) -> None:
+        assert expected_session_generation == 1
         nonlocal due_keepalive_sends
         due_keepalive_sends += 1
         due_client._last_settings_keepalive_monotonic = due_now
@@ -1234,6 +1241,7 @@ async def test_maintenance_keepalive_sends_real_settings_frame(
     client._last_status_request_monotonic = 110.0
     client._settings_monotonic = 100.0
     client._last_settings_keepalive_monotonic = 100.0
+    client._settings_keepalive_retry_not_before_monotonic = 160.0
     client._initial_settings_keepalive_pending = False
     now = 160.0
     waits: list[float | None] = []
@@ -1254,6 +1262,7 @@ async def test_maintenance_keepalive_sends_real_settings_frame(
     assert fake.writes == [client_module.encode_settings_control(current_settings)]
     assert client._last_settings_keepalive_monotonic == pytest.approx(now)
     assert client._last_settings_keepalive_attempt_monotonic is None
+    assert client._settings_keepalive_retry_not_before_monotonic is None
     assert client._pending_settings_transaction is not None
     assert client._settings_keepalive_deadline(now) == pytest.approx(
         now + options.settings_keepalive_interval
@@ -1278,6 +1287,7 @@ async def test_settings_status_only_cycles_renew_session_without_replaying_mutat
     client._status_monotonic = now
     client._last_packet_monotonic = now
     client._last_status_request_monotonic = now
+    client._settings_keepalive_retry_not_before_monotonic = now
     monkeypatch.setattr(client, "_loop_time", lambda: now)
     monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
     waits: list[float | None] = []
@@ -1292,6 +1302,7 @@ async def test_settings_status_only_cycles_renew_session_without_replaying_mutat
     else:
         await client.async_set_eco(False)
     assert len(fake.writes) == 1
+    assert client._settings_keepalive_retry_not_before_monotonic is None
     assert client._pending_settings_transaction is not None
     original_frame = fake.writes[0]
     original_version = client._settings_version
@@ -1475,6 +1486,433 @@ async def test_initial_keepalive_invalid_settings_reads_with_bounded_backoff(
 
 
 @pytest.mark.asyncio
+async def test_invalid_settings_notifications_preserve_keepalive_retry_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+
+    valid_settings = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
+    invalid_settings = notification_builder(0x03, bytes((0xA1, 9, 0, 0, 0x03, 0x11)))
+    callback = fake.notification_callback
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(valid_settings))
+    keepalive_settings = client._settings
+    assert keepalive_settings is not None
+    callback(FakeCharacteristic(), bytearray(invalid_settings))
+    assert client._runtime_model_support().capabilities.write_settings_keepalive
+
+    fake.writes.clear()
+    fake.write_responses.clear()
+    transmissions: list[tuple[float, bytes]] = []
+    original_write = fake.write_gatt_char
+
+    async def record_write(
+        characteristic: object,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        transmissions.append((clock[0], bytes(data)))
+        await original_write(characteristic, data, response=response)
+
+    monkeypatch.setattr(fake, "write_gatt_char", record_write)
+    original_keepalive = client.async_send_settings_keepalive
+    original_status = client.async_request_status
+    recovering = False
+    status_requests: list[tuple[str, float]] = []
+
+    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+        nonlocal recovering
+        try:
+            await original_keepalive(
+                expected_session_generation=expected_session_generation
+            )
+        except StateUnavailableError:
+            recovering = True
+            raise
+
+    async def request_status(*, expected_session_generation: int | None = None) -> None:
+        nonlocal recovering
+        kind = "recovery" if recovering else "ordinary"
+        recovering = False
+        status_requests.append((kind, clock[0]))
+        await original_status(expected_session_generation=expected_session_generation)
+
+    monkeypatch.setattr(client, "async_send_settings_keepalive", send_keepalive)
+    monkeypatch.setattr(client, "async_request_status", request_status)
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    client._stop_event = IterationStop(iterations=41)  # type: ignore[assignment]
+    waits: list[float | None] = []
+
+    async def notify_each_second(timeout: float | None) -> None:
+        waits.append(timeout)
+        clock[0] += 1
+        callback(FakeCharacteristic(), bytearray(status_frame))
+        notification = (
+            invalid_settings
+            if client._stop_event.count % 2 == 0  # type: ignore[attr-defined]
+            else valid_settings
+        )
+        callback(FakeCharacteristic(), bytearray(notification))
+        client._stop_event.count += 1  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", notify_each_second)
+    await client._maintenance_loop()
+
+    assert transmissions == [
+        (100.0, client_module.encode_status_request()),
+        (120.0, client_module.encode_settings_control(keepalive_settings)),
+        (121.0, client_module.encode_status_request()),
+    ]
+    assert status_requests == [
+        ("recovery", 100.0),
+        ("ordinary", 121.0),
+    ]
+    assert len(waits) == 41
+    assert all(timeout is not None and timeout > 0 for timeout in waits)
+    assert sum(timeout <= 0.001 for timeout in waits if timeout is not None) == 1
+    assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_keepalive_recovery_cooldown_starts_after_lock_released(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+    callback = fake.notification_callback
+    invalid_settings = notification_builder(0x03, bytes((0xA1, 9, 0, 0, 0x03, 0x11)))
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(invalid_settings))
+    client._last_status_request_monotonic = clock[0]
+    fake.writes.clear()
+
+    transmissions: list[tuple[float, bytes]] = []
+    original_write = fake.write_gatt_char
+
+    async def record_write(
+        characteristic: object,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        transmissions.append((clock[0], bytes(data)))
+        await original_write(characteristic, data, response=response)
+
+    monkeypatch.setattr(fake, "write_gatt_char", record_write)
+    original_keepalive = client.async_send_settings_keepalive
+    attempt_started = asyncio.Event()
+
+    async def block_on_operation_lock(
+        *, expected_session_generation: int | None = None
+    ) -> None:
+        attempt_started.set()
+        await original_keepalive(
+            expected_session_generation=expected_session_generation
+        )
+
+    monkeypatch.setattr(
+        client, "async_send_settings_keepalive", block_on_operation_lock
+    )
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    await client._operation_lock.acquire()
+    maintenance = asyncio.create_task(client._maintenance_loop())
+    await attempt_started.wait()
+    clock[0] = 125.0
+    client._operation_lock.release()
+    await maintenance
+
+    assert transmissions == [(125.0, client_module.encode_status_request())]
+    assert client._settings_keepalive_retry_not_before_monotonic == pytest.approx(145.0)
+
+    client._stop_event.clear()
+    clock[0] = 144.0
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(invalid_settings))
+    await client._maintenance_loop()
+    assert len(transmissions) == 1
+
+    client._stop_event.clear()
+    clock[0] = 145.0
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    await client._maintenance_loop()
+    assert transmissions == [
+        (125.0, client_module.encode_status_request()),
+        (145.0, client_module.encode_status_request()),
+    ]
+    assert transmissions[1][0] - transmissions[0][0] == pytest.approx(20.0)
+    assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_keepalive_authorization_is_rechecked_after_session_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    client._device_identity = None
+    client._settings = None
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+    callback = fake.notification_callback
+    settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
+    name_frame = notification_builder(0x35, b"AP R600 V2.0")
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(settings_frame))
+    assert not client._runtime_model_support().capabilities.write_settings_keepalive
+
+    fake.writes.clear()
+    client._last_status_request_monotonic = clock[0]
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    await client._maintenance_loop()
+    assert fake.writes == [client_module.encode_status_request()]
+    assert fake.disconnect_calls == 0
+
+    client._stop_event.clear()
+    clock[0] = 101.0
+    callback(FakeCharacteristic(), bytearray(name_frame))
+    callback(FakeCharacteristic(), bytearray(settings_frame))
+    assert client._runtime_model_support().capabilities.write_settings_keepalive
+    await client._maintenance_loop()
+    assert fake.writes == [client_module.encode_status_request()]
+    assert fake.disconnect_calls == 0
+
+    client._stop_event.clear()
+    clock[0] = 120.0
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    await client._maintenance_loop()
+    assert fake.writes == [
+        client_module.encode_status_request(),
+        client_module.encode_settings_control(client._settings),
+    ]
+    assert client._pending_settings_transaction is not None
+    assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["AP R1500 LITE"])
+async def test_unauthorized_profiles_keep_ordinary_status_polling(
+    name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options, name=name)
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+    callback = fake.notification_callback
+    settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(settings_frame))
+    client._last_status_request_monotonic = clock[0]
+    fake.writes.clear()
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    await client._maintenance_loop()
+    assert fake.writes == []
+    assert fake.disconnect_calls == 0
+
+    client._stop_event.clear()
+    clock[0] = 120.0
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    await client._maintenance_loop()
+    assert fake.writes == [client_module.encode_status_request()]
+    assert fake.disconnect_calls == 0
+
+
+def test_protocol_incompatible_profile_does_not_schedule_keepalive() -> None:
+    client = make_client(ConnectionOptions(settings_keepalive=True), name="AP S500")
+
+    support = client._runtime_model_support()
+
+    assert not support.supported
+    assert client._settings_keepalive_deadline(100.0) is None
+
+
+@pytest.mark.asyncio
+async def test_stale_recovery_calls_cannot_write_or_disconnect_new_session() -> None:
+    client = make_client(ConnectionOptions(settings_keepalive=True))
+    old_fake = connect_fake(client)
+    new_fake = FakeClient()
+    client._client = new_fake
+    client._active_session_generation = 2
+    client._connected = True
+
+    with pytest.raises(NotConnectedError):
+        await client.async_request_status(expected_session_generation=1)
+    with pytest.raises(NotConnectedError):
+        await client.async_send_settings_keepalive(expected_session_generation=1)
+    await client.async_reconnect(
+        "Settings confirmation unavailable; renewing BLE session",
+        expected_session_generation=1,
+    )
+
+    assert new_fake.writes == []
+    assert new_fake.disconnect_calls == 0
+    assert old_fake.disconnect_calls == 0
+    assert client._connected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "missing_generation",
+        "generation_replaced",
+        "status_generation_replaced",
+        "status_time_unchanged",
+        "transport_generation_replaced",
+    ],
+)
+async def test_keepalive_recovery_is_scoped_to_current_session_generation(
+    scenario: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        stale_timeout=120,
+        watchdog_timeout=300,
+        settings_stale_timeout=180,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = connect_fake(client)
+    client._device_identity = None
+    client._session_hardware_revision = None
+    clock = [160.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 100.0
+    client._last_settings_keepalive_monotonic = 100.0
+    client._initial_settings_keepalive_pending = False
+    monkeypatch.setattr(client, "_loop_time", lambda: clock[0])
+    assert client._settings_keepalive_deadline(clock[0]) == pytest.approx(160.0)
+    if scenario == "missing_generation":
+        client._active_session_generation = None
+
+    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+        assert expected_session_generation == 1
+        if scenario in {"generation_replaced", "transport_generation_replaced"}:
+            client._active_session_generation = 2
+        if scenario == "transport_generation_replaced":
+            raise TimeoutError("session changed during keepalive write")
+        raise StateUnavailableError("settings authorization is unavailable")
+
+    status_requests = 0
+
+    async def request_status(*, expected_session_generation: int | None = None) -> None:
+        nonlocal status_requests
+        assert expected_session_generation == 1
+        status_requests += 1
+        if scenario == "status_generation_replaced":
+            client._active_session_generation = 2
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "async_send_settings_keepalive", send_keepalive)
+    monkeypatch.setattr(client, "async_request_status", request_status)
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    await client._maintenance_loop()
+
+    assert status_requests == int(
+        scenario in {"status_generation_replaced", "status_time_unchanged"}
+    )
+    assert fake.writes == []
+    assert fake.disconnect_calls == 0
+    if scenario == "status_time_unchanged":
+        assert client._settings_keepalive_retry_not_before_monotonic == pytest.approx(
+            180.0
+        )
+    else:
+        assert client._settings_keepalive_retry_not_before_monotonic is None
+
+
+@pytest.mark.asyncio
+async def test_guarded_reconnect_preserves_existing_disconnect_reason_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(settings_keepalive=True))
+    fake = connect_fake(client)
+    client._disconnect_reason_category = "transport_watchdog"
+    categories: list[str | None] = []
+    monkeypatch.setattr(
+        client,
+        "_request_disconnect",
+        lambda generation: categories.append(client._disconnect_reason_category),
+    )
+
+    await client.async_reconnect(
+        "Settings confirmation unavailable; renewing BLE session",
+        expected_session_generation=1,
+    )
+
+    assert categories == ["transport_watchdog"]
+    assert fake.disconnect_calls == 1
+    assert not client._connected
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["bleak", "timeout"])
 async def test_automatic_keepalive_failed_write_does_not_confirm_settings(
     failure: str, monkeypatch: pytest.MonkeyPatch
@@ -1522,6 +1960,7 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
     )
     client = make_client(options)
     client._connected = True
+    client._active_session_generation = 1
     client._connected_monotonic = 100.0
     client._status_monotonic = 100.0
     client._last_packet_monotonic = 100.0
@@ -1536,11 +1975,14 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
     def loop_time() -> float:
         return now
 
-    async def send_keepalive() -> None:
+    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+        assert expected_session_generation == 1
         calls.append("keepalive")
         client._last_settings_keepalive_monotonic = now
 
-    async def request_status() -> None:
+    async def request_status(*, expected_session_generation: int | None = None) -> None:
+        if expected_session_generation is not None:
+            assert expected_session_generation == 1
         calls.append("status")
         client._last_status_request_monotonic = now
 
@@ -1929,6 +2371,7 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
     options = ConnectionOptions(settings_keepalive=True)
     client = make_client(options)
     client._connected = True
+    client._active_session_generation = 1
     client._connected_monotonic = monotonic()
     client._last_packet_monotonic = monotonic()
     client._last_status_request_monotonic = monotonic()
@@ -1938,8 +2381,9 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
     client._stop_event = IterationStop()  # type: ignore[assignment]
     sends = 0
 
-    async def send() -> None:
+    async def send(*, expected_session_generation: int | None = None) -> None:
         nonlocal sends
+        assert expected_session_generation == 1
         sends += 1
         client._initial_settings_keepalive_pending = False
         client._last_settings_keepalive_monotonic = monotonic()
@@ -1962,7 +2406,8 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
         monotonic() - options.settings_keepalive_interval - 1
     )
 
-    async def fail_send() -> None:
+    async def fail_send(*, expected_session_generation: int | None = None) -> None:
+        assert expected_session_generation == 1
         raise StateUnavailableError("stale")
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", fail_send)

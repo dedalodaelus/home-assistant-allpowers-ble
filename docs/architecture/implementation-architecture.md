@@ -153,6 +153,16 @@ combines periodic local status requests with asynchronous BLE notifications.
 - Push traffic: status/settings notifications update state whenever frames arrive.
 - Recovery traffic: watchdog reconnects and reconnect backoff recover transport
   health and are separate from normal polling cadence.
+- Automatic settings keepalive recovery: missing, stale, invalid, or unconfirmed
+  settings may trigger a status refresh or bounded session renewal. A retry
+  cooldown is anchored to the recovery attempt, independently of newer settings
+  notification timestamps, while the normal keepalive deadline still applies.
+  Current-session model and revision evidence is reevaluated before each write;
+  confirmed read-only or incompatible profiles do not trigger keepalive recovery,
+  while ordinary telemetry polling remains active.
+- A successful manual or automatic settings write resets keepalive scheduling to
+  its normal interval. Recovery writes and disconnects are scoped to the session
+  generation that made the decision.
 
 Evidence and rationale are documented in issue #55 and decision 0003.
 

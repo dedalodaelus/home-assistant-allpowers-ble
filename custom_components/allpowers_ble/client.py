@@ -217,6 +217,7 @@ class AllpowersBLEClient:
         self._last_status_request_monotonic: float | None = None
         self._last_settings_keepalive_monotonic: float | None = None
         self._last_settings_keepalive_attempt_monotonic: float | None = None
+        self._settings_keepalive_retry_not_before_monotonic: float | None = None
         self._rssi: int | None = None
         self._last_connected_at: datetime | None = None
         self._last_disconnected_at: datetime | None = None
@@ -380,9 +381,11 @@ class AllpowersBLEClient:
         if options.settings_keepalive and not keepalive_was_enabled:
             self._initial_settings_keepalive_pending = True
             self._last_settings_keepalive_attempt_monotonic = None
+            self._settings_keepalive_retry_not_before_monotonic = None
         elif not options.settings_keepalive:
             self._initial_settings_keepalive_pending = False
             self._last_settings_keepalive_attempt_monotonic = None
+            self._settings_keepalive_retry_not_before_monotonic = None
         self._reported_freshness = self._freshness(self._loop_time())
         self._wake_maintenance_loop()
         self._emit_update()
@@ -417,9 +420,18 @@ class AllpowersBLEClient:
             identity_conflicted=self._identity_conflicted,
         )
 
-    async def async_request_status(self) -> None:
+    async def async_request_status(
+        self,
+        *,
+        expected_session_generation: int | None = None,
+    ) -> None:
         """Request a fresh status notification."""
         async with self._operation_lock:
+            if expected_session_generation is not None and (
+                not self._connected
+                or self._active_session_generation != expected_session_generation
+            ):
+                raise NotConnectedError("BLE session changed before status request")
             observation_id = (
                 self._observer.transaction_id() if self._observer is not None else None
             )
@@ -428,20 +440,31 @@ class AllpowersBLEClient:
             )
             self._last_status_request_monotonic = self._loop_time()
 
-    async def async_reconnect(self, reason: str = "Manual reconnect") -> None:
+    async def async_reconnect(
+        self,
+        reason: str = "Manual reconnect",
+        *,
+        expected_session_generation: int | None = None,
+    ) -> None:
         """Disconnect now so the connection loop can establish a fresh route."""
-        self._last_error = reason
-        if self._disconnect_reason_category is None:
-            self._disconnect_reason_category = {
-                "Telemetry watchdog expired": "telemetry_watchdog",
-                "Transport watchdog expired": "transport_watchdog",
-                "Settings confirmation unavailable; renewing BLE session": (
-                    "settings_recovery"
-                ),
-            }.get(reason, "manual")
-        self._request_disconnect(self._advertisement_generation)
-        self._wake_maintenance_loop()
-        await self._disconnect_client()
+        if expected_session_generation is None:
+            self._last_error = reason
+            if self._disconnect_reason_category is None:
+                self._disconnect_reason_category = {
+                    "Telemetry watchdog expired": "telemetry_watchdog",
+                    "Transport watchdog expired": "transport_watchdog",
+                    "Settings confirmation unavailable; renewing BLE session": (
+                        "settings_recovery"
+                    ),
+                }.get(reason, "manual")
+            self._request_disconnect(self._advertisement_generation)
+            self._wake_maintenance_loop()
+            await self._disconnect_client()
+        else:
+            await self._disconnect_client(
+                expected_session_generation=expected_session_generation,
+                reconnect_reason=reason,
+            )
 
     async def async_set_ac(self, enabled: bool) -> None:
         """Set AC output while preserving DC and light state."""
@@ -764,9 +787,18 @@ class AllpowersBLEClient:
             self._record_settings_write_activity(now)
         self._schedule_status_refresh()
 
-    async def async_send_settings_keepalive(self) -> None:
+    async def async_send_settings_keepalive(
+        self,
+        *,
+        expected_session_generation: int | None = None,
+    ) -> None:
         """Re-send the current settings snapshot to keep vendor state alive."""
         async with self._operation_lock:
+            if expected_session_generation is not None and (
+                not self._connected
+                or self._active_session_generation != expected_session_generation
+            ):
+                raise NotConnectedError("BLE session changed before keepalive")
             self._require_settings_keepalive_capability_unlocked()
             current = self._safe_settings_snapshot(control_kind="keepalive")
             frame = encode_settings_control(current)
@@ -1384,6 +1416,7 @@ class AllpowersBLEClient:
                 self._last_status_request_monotonic = None
                 self._last_settings_keepalive_monotonic = None
                 self._last_settings_keepalive_attempt_monotonic = None
+                self._settings_keepalive_retry_not_before_monotonic = None
                 self._status_version = 0
                 self._settings_version = 0
                 self._pending_output_transaction = None
@@ -1485,9 +1518,25 @@ class AllpowersBLEClient:
         *,
         failed_client: BleakClient | None = None,
         failed_generation: int | None = None,
+        expected_session_generation: int | None = None,
+        reconnect_reason: str | None = None,
     ) -> None:
         cancelled = False
         async with self._operation_lock:
+            if expected_session_generation is not None and (
+                not self._connected
+                or self._active_session_generation != expected_session_generation
+            ):
+                return
+            if reconnect_reason is not None:
+                self._last_error = reconnect_reason
+                if self._disconnect_reason_category is None:
+                    self._disconnect_reason_category = {
+                        "Settings confirmation unavailable; renewing BLE session": (
+                            "settings_recovery"
+                        ),
+                    }.get(reconnect_reason, "manual")
+                self._request_disconnect(self._advertisement_generation)
             client = self._client
             was_connected = self._connected
             self._revoke_hil_grants()
@@ -1512,6 +1561,7 @@ class AllpowersBLEClient:
             self._settings_blocked_until_version = None
             self._initial_settings_keepalive_pending = False
             self._last_settings_keepalive_attempt_monotonic = None
+            self._settings_keepalive_retry_not_before_monotonic = None
             self._reported_freshness = (False, False)
 
             refresh_task = self._refresh_task
@@ -1839,11 +1889,6 @@ class AllpowersBLEClient:
                             pending_settings,
                             reason="unconfirmed_or_contradictory",
                         )
-                if (
-                    self._pending_settings_transaction is None
-                    and self._settings_blocked_until_version is None
-                ):
-                    self._last_settings_keepalive_attempt_monotonic = None
             elif isinstance(packet, DeviceNameData) and packet.name:
                 self._advertised_name = packet.name
                 self._observe_model_identity(packet.name.strip())
@@ -2033,51 +2078,129 @@ class AllpowersBLEClient:
             if not action_taken:
                 keepalive_deadline = self._settings_keepalive_deadline(now)
                 if keepalive_deadline is not None and keepalive_deadline <= now:
+                    session_generation = self._active_session_generation
                     self._last_settings_keepalive_attempt_monotonic = now
-                    try:
-                        await self.async_send_settings_keepalive()
-                    except StateUnavailableError as ex:
-                        _LOGGER.debug(
-                            "Automatic settings keepalive for %s needs a fresh "
-                            "settings snapshot: %s",
-                            self.address,
-                            ex,
-                        )
-                        reference = (
-                            self._last_settings_keepalive_monotonic
-                            or self._settings_monotonic
-                            or self._connected_monotonic
-                        )
-                        if reference is not None and (
-                            now - reference >= self._options.settings_keepalive_interval
-                        ):
-                            await self.async_reconnect(
-                                "Settings confirmation unavailable; renewing BLE session"
+                    if session_generation is not None:
+                        try:
+                            await self.async_send_settings_keepalive(
+                                expected_session_generation=session_generation
                             )
-                        else:
-                            try:
-                                await self.async_request_status()
-                            except (
-                                NotConnectedError,
-                                TimeoutError,
-                                *BLEAK_RETRY_EXCEPTIONS,
-                            ) as refresh_ex:
-                                _LOGGER.debug(
-                                    "Settings keepalive recovery status request failed "
-                                    "for %s: %s",
-                                    self.address,
-                                    refresh_ex,
+                        except StateUnavailableError as ex:
+                            _LOGGER.debug(
+                                "Automatic settings keepalive for %s needs a fresh "
+                                "settings snapshot: %s",
+                                self.address,
+                                ex,
+                            )
+                            support = self._runtime_model_support()
+                            if (
+                                self._connected
+                                and (
+                                    self._active_session_generation
+                                    == session_generation
                                 )
-                    except (
-                        NotConnectedError,
-                        TimeoutError,
-                        *BLEAK_RETRY_EXCEPTIONS,
-                    ) as ex:
-                        _LOGGER.debug(
-                            "Automatic settings keepalive failed for %s: %s",
-                            self.address,
-                            ex,
-                        )
+                                and (
+                                    support.capabilities.write_settings_keepalive
+                                    or self._settings_keepalive_authorization_pending(
+                                        support
+                                    )
+                                )
+                            ):
+                                reference = (
+                                    self._last_settings_keepalive_monotonic
+                                    or self._settings_monotonic
+                                    or self._connected_monotonic
+                                )
+                                settings_are_stale_or_missing = (
+                                    self._settings is None
+                                    or self._settings_monotonic is None
+                                    or now - self._settings_monotonic
+                                    > self._options.settings_stale_timeout
+                                )
+                                settings_confirmation_unavailable = (
+                                    self._pending_settings_transaction is not None
+                                    or self._settings_blocked_until_version is not None
+                                )
+                                if (
+                                    reference is not None
+                                    and (
+                                        now - reference
+                                        >= self._options.settings_keepalive_interval
+                                    )
+                                    and (
+                                        support.capabilities.write_settings_keepalive
+                                        or settings_are_stale_or_missing
+                                        or settings_confirmation_unavailable
+                                    )
+                                ):
+                                    await self.async_reconnect(
+                                        "Settings confirmation unavailable; renewing BLE session",
+                                        expected_session_generation=session_generation,
+                                    )
+                                else:
+                                    previous_status_request_at = (
+                                        self._last_status_request_monotonic
+                                    )
+                                    try:
+                                        await self.async_request_status(
+                                            expected_session_generation=session_generation
+                                        )
+                                    except (
+                                        NotConnectedError,
+                                        TimeoutError,
+                                        *BLEAK_RETRY_EXCEPTIONS,
+                                    ) as refresh_ex:
+                                        _LOGGER.debug(
+                                            "Settings keepalive recovery status request failed "
+                                            "for %s: %s",
+                                            self.address,
+                                            refresh_ex,
+                                        )
+                                    finally:
+                                        if (
+                                            self._connected
+                                            and self._active_session_generation
+                                            == session_generation
+                                        ):
+                                            status_request_at = (
+                                                self._last_status_request_monotonic
+                                            )
+                                            cooldown_anchor = self._loop_time()
+                                            if status_request_at is not None and (
+                                                status_request_at
+                                                != previous_status_request_at
+                                                or status_request_at == cooldown_anchor
+                                            ):
+                                                cooldown_anchor = status_request_at
+                                            retry_delay = min(
+                                                self._options.status_interval,
+                                                _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
+                                            )
+                                            self._settings_keepalive_retry_not_before_monotonic = (
+                                                cooldown_anchor + retry_delay
+                                            )
+                        except (
+                            NotConnectedError,
+                            TimeoutError,
+                            *BLEAK_RETRY_EXCEPTIONS,
+                        ) as ex:
+                            if (
+                                self._connected
+                                and self._active_session_generation
+                                == session_generation
+                            ):
+                                retry_delay = min(
+                                    self._options.status_interval,
+                                    _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
+                                )
+                                self._settings_keepalive_retry_not_before_monotonic = (
+                                    self._loop_time() + retry_delay
+                                )
+                            _LOGGER.debug(
+                                "Automatic settings keepalive failed for %s: %s",
+                                self.address,
+                                ex,
+                            )
                     action_taken = True
 
             if not action_taken and (
@@ -2171,6 +2294,11 @@ class AllpowersBLEClient:
     def _settings_keepalive_deadline(self, now: float) -> float | None:
         if not self._options.settings_keepalive:
             return None
+        support = self._runtime_model_support()
+        if not support.capabilities.write_settings_keepalive and (
+            not self._settings_keepalive_authorization_pending(support)
+        ):
+            return None
 
         should_send_initial = (
             self._initial_settings_keepalive_pending
@@ -2191,14 +2319,26 @@ class AllpowersBLEClient:
                 return None
             deadline = reference + self._options.settings_keepalive_interval
 
-        last_attempt = self._last_settings_keepalive_attempt_monotonic
-        if last_attempt is not None and last_attempt >= deadline:
-            retry_delay = min(
-                self._options.status_interval,
-                _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
-            )
-            return last_attempt + retry_delay
+        retry_not_before = self._settings_keepalive_retry_not_before_monotonic
+        if retry_not_before is not None:
+            return max(deadline, retry_not_before)
         return deadline
+
+    def _settings_keepalive_authorization_pending(
+        self,
+        support: ModelSupport | None = None,
+    ) -> bool:
+        """Return whether a supported candidate still lacks live identity evidence."""
+        current_support = support or self._runtime_model_support()
+        if not current_support.supported:
+            return False
+        if self._identity_conflicted or not has_specific_model_identity(
+            self._device_identity
+        ):
+            return True
+        return self._session_hardware_revision is None and (
+            current_support.model in {"R600", "VOLIX P1800"}
+        )
 
     async def _sleep_until_retry(self, delay: float) -> None:
         await self._wait_for_retry_trigger(
@@ -2302,6 +2442,7 @@ class AllpowersBLEClient:
     def _record_settings_write_activity(self, now: float) -> None:
         self._last_settings_keepalive_monotonic = now
         self._last_settings_keepalive_attempt_monotonic = None
+        self._settings_keepalive_retry_not_before_monotonic = None
         self._initial_settings_keepalive_pending = False
 
     def _emit_update(self) -> None:
