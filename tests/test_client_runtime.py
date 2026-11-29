@@ -1764,6 +1764,62 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
 
 
 @pytest.mark.asyncio
+async def test_recovered_status_prevents_telemetry_watchdog_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=10,
+        stale_timeout=20,
+        watchdog_timeout=30,
+    )
+    client = make_client(options)
+    connect_fake(client)
+    now = [100.0]
+    client._loop_time = lambda: now[0]
+    client._connected_monotonic = now[0]
+    client._stop_event = IterationStop()
+    reasons: list[str] = []
+
+    async def reconnect(reason: str) -> None:
+        reasons.append(reason)
+
+    monkeypatch.setattr(client, "async_reconnect", reconnect)
+
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    first_status = bytes.fromhex("A5 65 B1 00 01 08 01 00 32 00 64 00 32 00 78 65")
+    second_status = notification_builder(
+        0x01,
+        bytes((0x03, 62, 0, 155, 0, 44, 0, 90)),
+    )
+    split = len(second_status) // 2
+
+    now[0] = 124.0
+    client._notification_handler(
+        FakeCharacteristic(),
+        bytearray(invalid_prefix + first_status + second_status[:split]),
+    )
+    assert client._status is None
+    assert client.snapshot().statistics.valid_packets == 0
+
+    now[0] = 124.9
+    client._notification_handler(FakeCharacteristic(), bytearray(second_status[split:]))
+    assert client._status is not None
+    assert client._status.battery_percent == 62
+    assert client._status_version == 2
+    assert client._status_monotonic == 124.9
+    assert client.snapshot().statistics.valid_packets == 2
+
+    client._last_status_request_monotonic = now[0]
+    now[0] = 131.0
+    await client._maintenance_loop()
+
+    assert reasons == []
+    assert client.snapshot().statistics.watchdog_resets == 0
+    assert client.snapshot().statistics.telemetry_watchdog_resets == 0
+
+
+@pytest.mark.asyncio
 async def test_maintenance_initial_and_periodic_settings_keepalive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
