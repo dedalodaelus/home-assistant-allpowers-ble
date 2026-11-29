@@ -253,6 +253,66 @@ def test_fragmented_extended_status_does_not_promote_embedded_packets(
     assert decoder.discarded_bytes == 0
 
 
+def test_recovery_preserves_later_plausible_extended_status(
+    notification_builder,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    outer_status = bytes((0x00, 50, 0, 0, 0, 0, 0, 120))
+    payload = (outer_status + status_frame + settings_frame).ljust(128, b"\x00")
+    outer = notification_builder(0x01, payload)
+    cut = 7 + len(outer_status) + len(status_frame) + len(settings_frame)
+
+    expected = NotificationStreamDecoder().feed(outer)
+    assert len(expected) == 1
+    assert isinstance(expected[0], StatusData)
+    assert expected[0].battery_percent == 50
+    assert NotificationStreamDecoder().feed(prefix + outer) == expected
+
+    decoder = NotificationStreamDecoder()
+    assert decoder.feed(prefix + outer[:cut]) == []
+    assert decoder.buffered_bytes == len(prefix) + cut
+
+    packets = decoder.feed(outer[cut:])
+    assert packets == expected
+    assert decoder.discarded_frames == 1
+    assert decoder.discarded_bytes == len(prefix)
+    assert decoder.buffered_bytes == 0
+
+
+def test_recovery_does_not_skip_complete_candidate_for_later_pair(
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    later_statuses = [
+        notification_builder(0x01, bytes((0x00, battery, 0, 10, 0, 5, 0, 30)))
+        for battery in (62, 41)
+    ]
+    noise = b"\xff" * 5
+    data = prefix + status_frame + noise + later_statuses[0] + later_statuses[1]
+    assert len(data) < 136
+
+    decoder = NotificationStreamDecoder()
+    assert decoder.feed(data) == []
+    assert decoder.buffered_bytes == len(data)
+
+    packets = decoder.feed(bytes(136 - len(data)))
+    assert len(packets) == 3
+    assert all(isinstance(packet, StatusData) for packet in packets)
+    assert [
+        packet.battery_percent for packet in packets if isinstance(packet, StatusData)
+    ] == [
+        73,
+        62,
+        41,
+    ]
+    assert decoder.discarded_frames == 1
+    assert decoder.discarded_bytes == len(prefix) + len(noise) + 136 - len(data)
+    assert decoder.buffered_bytes == 0
+
+
 def test_incomplete_candidate_ignores_non_frame_after_embedded_frame(
     status_frame: bytes,
 ) -> None:
@@ -294,6 +354,74 @@ def test_incomplete_candidate_ignores_oversized_and_truncated_candidates() -> No
     assert decoder.buffered_bytes == len(data)
     assert decoder.discarded_bytes == 0
     assert decoder.discarded_frames == 0
+
+
+@pytest.mark.parametrize(
+    "candidate_kind", ["partial_header", "short_status", "short_settings"]
+)
+def test_incomplete_lookahead_rejects_nonviable_candidates(
+    candidate_kind: str,
+    settings_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    filler = bytes((0, 255, 0, 0, 0, 0, 0))
+    if candidate_kind == "partial_header":
+        candidate = b"\xa5\x65"
+    elif candidate_kind == "short_status":
+        candidate = bytes.fromhex("A5 65 00 00 00 07 01")
+    else:
+        candidate = bytearray(settings_frame[:7])
+        candidate[5] = 5
+        candidate = bytes(candidate)
+
+    data = invalid_prefix + filler + candidate
+
+    assert decoder.feed(data) == []
+    assert decoder.buffered_bytes == len(data)
+    assert decoder.discarded_bytes == 0
+    assert decoder.discarded_frames == 0
+
+
+def test_recovery_skips_complete_invalid_candidate_for_valid_pair(
+    status_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    invalid_candidate = bytearray(status_frame)
+    invalid_candidate[-1] ^= 1
+    later_frames = status_frame + status_frame
+
+    packets = decoder.feed(invalid_prefix + invalid_candidate + later_frames)
+
+    assert [type(packet) for packet in packets] == [StatusData, StatusData]
+    assert decoder.discarded_bytes == len(invalid_prefix) + len(invalid_candidate)
+    assert decoder.discarded_frames == 1
+
+
+def test_recovery_skips_incomplete_invalid_status_candidate_for_valid_pair(
+    notification_builder,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    candidate = bytes.fromhex("A5 65 00 00 00 80 01") + bytes(
+        (0, 101, 0, 0, 0, 0, 0, 0)
+    )
+    later_frames = b"".join(
+        notification_builder(0x01, bytes((0, battery, 0, 10, 0, 5, 0, 30)))
+        for battery in (62, 41)
+    )
+
+    packets = decoder.feed(invalid_prefix + candidate + later_frames)
+
+    assert [
+        packet.battery_percent for packet in packets if isinstance(packet, StatusData)
+    ] == [
+        62,
+        41,
+    ]
+    assert decoder.discarded_bytes == len(invalid_prefix) + len(candidate)
+    assert decoder.discarded_frames == 1
 
 
 def test_no_header_clears_buffer() -> None:

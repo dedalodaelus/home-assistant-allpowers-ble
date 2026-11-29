@@ -53,15 +53,20 @@ When a candidate is incomplete, the decoder searches for two adjacent complete
 frames only after bytes already received prove the leading candidate invalid
 under existing command and payload rules. The early-recovery case is a status
 candidate whose first eight payload bytes are available and whose battery value
-is above 100. Candidates too short for their command's minimum payload are
-resolved as complete invalid candidates before two later complete frames can be
-available. Unknown commands remain plausible until the complete envelope and
-checksum are available because they have no command-specific payload check.
-The two later frames must each pass the normal complete decoder; a header or
-checksum match alone is insufficient. If the leading candidate remains
-plausible, internal packet-shaped bytes are not emitted and the decoder waits
-until its declared length is available, at most 136 bytes from its start. A
-complete valid outer frame is retained as one frame.
+is above 100. The lookahead scans candidate headers from left to right and skips
+only candidates already proven invalid. If it encounters an earlier candidate
+that is incomplete but still plausible, it stops and waits; if it encounters a
+complete valid frame, recovery is allowed only when the immediately following
+frame is also complete and valid, otherwise the scan stops. This prevents
+recovery from jumping over a valid frame or a plausible extended frame to reach
+packet-shaped bytes inside it. Candidates too short for their command's minimum
+payload are invalid under the existing decoder rules. Unknown commands remain
+plausible until their complete envelope and checksum are available because they
+have no command-specific payload check. The confirming pair must pass the normal
+complete decoder; a header or checksum match alone is insufficient. If the
+leading candidate remains plausible, internal packet-shaped bytes are not
+emitted and the decoder waits until its declared length is available, at most
+136 bytes from its start. A complete valid outer frame is retained as one frame.
 
 The protocol has no escaping, sequence marker, or authenticity check. Even when
 the leading candidate is already invalid, two valid packet-shaped sequences

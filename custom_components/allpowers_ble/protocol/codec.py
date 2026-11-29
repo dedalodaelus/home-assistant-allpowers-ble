@@ -380,8 +380,36 @@ class NotificationStreamDecoder:
                 second_length = self._valid_frame_length_at(offset + first_length)
                 if second_length is not None:
                     return offset
+                return None
+            if self._candidate_is_plausibly_incomplete(offset):
+                return None
             offset = self._buffer.find(HEADER, offset + 1)
         return None
+
+    def _candidate_is_plausibly_incomplete(self, offset: int) -> bool:
+        if offset + 7 > len(self._buffer):
+            return True
+
+        payload_length = self._buffer[offset + 5]
+        if payload_length > MAX_NOTIFICATION_PAYLOAD:
+            return False
+
+        command = self._buffer[offset + 6]
+        if command == STATUS_COMMAND and payload_length < 8:
+            return False
+        if command == SETTINGS_NOTIFICATION_COMMAND and payload_length < 6:
+            return False
+
+        if offset + 8 + payload_length <= len(self._buffer):
+            return False
+
+        if command == STATUS_COMMAND and offset + 15 <= len(self._buffer):
+            try:
+                _decode_status(bytes(self._buffer[offset + 7 : offset + 15]))
+            except InvalidPayloadError:
+                return False
+
+        return True
 
     def _valid_frame_length_at(self, offset: int) -> int | None:
         if offset + 7 > len(self._buffer):
