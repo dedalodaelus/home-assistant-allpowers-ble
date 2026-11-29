@@ -1486,7 +1486,9 @@ async def test_initial_keepalive_invalid_settings_reads_with_bounded_backoff(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("sustained_invalid", [False, True])
 async def test_invalid_settings_notifications_preserve_keepalive_retry_budget(
+    sustained_invalid: bool,
     monkeypatch: pytest.MonkeyPatch,
     notification_builder,
     status_frame: bytes,
@@ -1536,9 +1538,12 @@ async def test_invalid_settings_notifications_preserve_keepalive_retry_budget(
     async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
         nonlocal recovering
         try:
-            await original_keepalive(
-                expected_session_generation=expected_session_generation
-            )
+            if expected_session_generation is None:
+                await original_keepalive()
+            else:
+                await original_keepalive(
+                    expected_session_generation=expected_session_generation
+                )
         except StateUnavailableError:
             recovering = True
             raise
@@ -1548,42 +1553,156 @@ async def test_invalid_settings_notifications_preserve_keepalive_retry_budget(
         kind = "recovery" if recovering else "ordinary"
         recovering = False
         status_requests.append((kind, clock[0]))
-        await original_status(expected_session_generation=expected_session_generation)
+        if expected_session_generation is None:
+            await original_status()
+        else:
+            await original_status(
+                expected_session_generation=expected_session_generation
+            )
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", send_keepalive)
     monkeypatch.setattr(client, "async_request_status", request_status)
     monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
-    client._stop_event = IterationStop(iterations=41)  # type: ignore[assignment]
+    iterations = 61 if sustained_invalid else 41
+    client._stop_event = IterationStop(iterations=iterations)  # type: ignore[assignment]
     waits: list[float | None] = []
 
     async def notify_each_second(timeout: float | None) -> None:
         waits.append(timeout)
         clock[0] += 1
         callback(FakeCharacteristic(), bytearray(status_frame))
-        notification = (
-            invalid_settings
-            if client._stop_event.count % 2 == 0  # type: ignore[attr-defined]
-            else valid_settings
-        )
+        notification = invalid_settings
+        if not sustained_invalid:
+            notification = (
+                invalid_settings
+                if client._stop_event.count % 2 == 0  # type: ignore[attr-defined]
+                else valid_settings
+            )
         callback(FakeCharacteristic(), bytearray(notification))
         client._stop_event.count += 1  # type: ignore[attr-defined]
 
     monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", notify_each_second)
     await client._maintenance_loop()
 
+    assert len(waits) == iterations
+    assert all(timeout is not None and timeout > 0 for timeout in waits)
+    assert sum(timeout <= 0.001 for timeout in waits if timeout is not None) <= 1
+    assert fake.disconnect_calls == 0
+
+    if not sustained_invalid:
+        assert transmissions == [
+            (100.0, client_module.encode_status_request()),
+            (120.0, client_module.encode_settings_control(keepalive_settings)),
+            (121.0, client_module.encode_status_request()),
+        ]
+        assert status_requests == [
+            ("recovery", 100.0),
+            ("ordinary", 121.0),
+        ]
+        return
+
+    status_request = client_module.encode_status_request()
     assert transmissions == [
-        (100.0, client_module.encode_status_request()),
-        (120.0, client_module.encode_settings_control(keepalive_settings)),
-        (121.0, client_module.encode_status_request()),
+        (100.0, status_request),
+        (120.0, status_request),
+        (140.0, status_request),
+        (160.0, status_request),
     ]
     assert status_requests == [
         ("recovery", 100.0),
-        ("ordinary", 121.0),
+        ("recovery", 120.0),
+        ("recovery", 140.0),
+        ("recovery", 160.0),
     ]
-    assert len(waits) == 41
-    assert all(timeout is not None and timeout > 0 for timeout in waits)
-    assert sum(timeout <= 0.001 for timeout in waits if timeout is not None) == 1
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    client._stop_event.clear()
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(valid_settings))
+    assert client._settings == keepalive_settings
+    await client._maintenance_loop()
+    assert len(transmissions) == 4
+
+    client._stop_event.clear()
+    clock[0] = 179.9
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    await client._maintenance_loop()
+    assert len(transmissions) == 4
+
+    client._stop_event.clear()
+    clock[0] = 180.0
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    await client._maintenance_loop()
+    assert transmissions == [
+        (100.0, status_request),
+        (120.0, status_request),
+        (140.0, status_request),
+        (160.0, status_request),
+        (180.0, client_module.encode_settings_control(keepalive_settings)),
+    ]
     assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unknown_revision", [False, True])
+async def test_volix_keepalive_recovery_requires_current_revision_evidence(
+    unknown_revision: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options, name="VOLIX P1800")
+    client._settings = None
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+    callback = fake.notification_callback
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    if unknown_revision:
+        settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x99, 0x11)))
+        callback(FakeCharacteristic(), bytearray(settings_frame))
+        assert client._session_hardware_revision is not None
+    else:
+        assert client._session_hardware_revision is None
+
+    client._last_status_request_monotonic = clock[0]
+    fake.writes.clear()
+    deadline = client._settings_keepalive_deadline(160.0)
+    assert deadline == (None if unknown_revision else pytest.approx(160.0))
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    clock[0] = 160.0
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    await client._maintenance_loop()
+
+    assert all(
+        frame != client_module.encode_settings_control(client._settings)
+        for frame in fake.writes
+    )
+    if unknown_revision:
+        assert fake.writes == [client_module.encode_status_request()]
+        assert fake.disconnect_calls == 0
+        assert client._connected
+    else:
+        assert fake.writes == []
+        assert fake.disconnect_calls == 1
+        assert not client._connected
 
 
 @pytest.mark.asyncio

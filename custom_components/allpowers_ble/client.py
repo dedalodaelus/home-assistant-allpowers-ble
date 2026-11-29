@@ -2332,13 +2332,13 @@ class AllpowersBLEClient:
         current_support = support or self._runtime_model_support()
         if not current_support.supported:
             return False
-        if self._identity_conflicted or not has_specific_model_identity(
-            self._device_identity
-        ):
+        identity = canonical_model_identity(self._device_identity)
+        if self._identity_conflicted or identity is None:
             return True
-        return self._session_hardware_revision is None and (
-            current_support.model in {"R600", "VOLIX P1800"}
-        )
+        return self._session_hardware_revision is None and identity in {
+            "R600",
+            "VOLIX P1800",
+        }
 
     async def _sleep_until_retry(self, delay: float) -> None:
         await self._wait_for_retry_trigger(
