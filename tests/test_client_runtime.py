@@ -117,6 +117,25 @@ def connect_fake(client: AllpowersBLEClient) -> FakeClient:
     return fake
 
 
+async def connect_client_with_fake_transport(
+    client: AllpowersBLEClient,
+    fake: FakeClient,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: list[float],
+) -> None:
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_loop_time", lambda: clock[0])
+    await client._connect_once()
+    assert fake.notification_callback is not None
+
+
 def test_observed_route_is_scoped_to_the_live_session() -> None:
     client = make_client()
     assert client.observed_route == "unverified"
@@ -1013,41 +1032,9 @@ async def test_scheduled_status_refresh_runs_and_handles_disconnect(
 
 
 @pytest.mark.asyncio
-async def test_maintenance_watchdog_and_status_request(
+async def test_maintenance_status_request_and_ble_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = make_client()
-    client._connected = True
-    client._connected_monotonic = monotonic() - 100
-    client._stop_event = IterationStop()  # type: ignore[assignment]
-    reasons: list[str] = []
-
-    async def reconnect(reason: str) -> None:
-        reasons.append(reason)
-
-    monkeypatch.setattr(client, "async_reconnect", reconnect)
-    await client._maintenance_loop()
-    assert reasons == ["Telemetry watchdog expired"]
-    assert client.snapshot().statistics.watchdog_resets == 1
-    assert client.snapshot().statistics.telemetry_watchdog_resets == 1
-    assert client.snapshot().statistics.transport_watchdog_resets == 0
-
-    status_missing = make_client()
-    status_missing._connected = True
-    status_missing._connected_monotonic = monotonic() - 100
-    status_missing._last_packet_monotonic = monotonic()
-    status_missing._stop_event = IterationStop()  # type: ignore[assignment]
-    status_missing_reasons: list[str] = []
-
-    async def reconnect_status_missing(reason: str) -> None:
-        status_missing_reasons.append(reason)
-
-    monkeypatch.setattr(status_missing, "async_reconnect", reconnect_status_missing)
-    await status_missing._maintenance_loop()
-    assert status_missing_reasons == ["Telemetry watchdog expired"]
-    assert status_missing.snapshot().statistics.watchdog_resets == 1
-    assert status_missing.snapshot().statistics.telemetry_watchdog_resets == 1
-
     requester = make_client()
     requester._connected = True
     requester._connected_monotonic = monotonic()
@@ -1743,24 +1730,113 @@ async def test_apply_options_wakes_maintenance_scheduler() -> None:
 @pytest.mark.asyncio
 async def test_maintenance_transport_watchdog_uses_any_packet_clock(
     monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
 ) -> None:
-    client = make_client()
-    client._connected = True
-    client._connected_monotonic = monotonic() - 100
-    client._status_monotonic = monotonic()
-    client._last_packet_monotonic = monotonic() - 100
+    cases = (
+        ("no_packet", (), "Transport watchdog expired", 0, 1, 0),
+        ("total_silence", (("status", 110.0),), "Transport watchdog expired", 1, 1, 0),
+        (
+            "non_status_only",
+            (("settings", 160.0),),
+            "Telemetry watchdog expired",
+            1,
+            0,
+            1,
+        ),
+        (
+            "stale_status_recent_packet",
+            (("status", 110.0), ("settings", 160.0)),
+            "Telemetry watchdog expired",
+            2,
+            0,
+            1,
+        ),
+        (
+            "invalid_after_last_packet",
+            (("status", 110.0), ("invalid", 160.0)),
+            "Transport watchdog expired",
+            1,
+            1,
+            0,
+        ),
+        ("fresh_status", (("status", 160.0),), None, 1, 0, 0),
+        ("exact_timeout", (), None, 0, 0, 0),
+    )
+
+    for (
+        name,
+        notifications,
+        expected_reason,
+        valid_packets,
+        transport,
+        telemetry,
+    ) in cases:
+        options = ConnectionOptions(watchdog_timeout=50)
+        client = make_client(options)
+        fake = FakeClient()
+        clock = [100.0]
+        await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+        callback = fake.notification_callback
+        assert callback is not None
+
+        for kind, received_at in notifications:
+            clock[0] = received_at
+            frame = {
+                "status": status_frame,
+                "settings": settings_frame,
+                "invalid": b"malformed notification",
+            }[kind]
+            callback(FakeCharacteristic(), bytearray(frame))
+
+        assert client.snapshot().statistics.valid_packets == valid_packets, name
+        if name == "exact_timeout":
+            clock[0] = 150.0
+        else:
+            clock[0] = 161.0
+
+        reasons: list[str] = []
+
+        async def reconnect(reason: str, *, reasons: list[str] = reasons) -> None:
+            reasons.append(reason)
+
+        monkeypatch.setattr(client, "async_reconnect", reconnect)
+        client._stop_event = IterationStop()  # type: ignore[assignment]
+        await client._maintenance_loop()
+
+        assert reasons == ([] if expected_reason is None else [expected_reason]), name
+        statistics = client.snapshot().statistics
+        assert statistics.watchdog_resets == transport + telemetry, name
+        assert statistics.transport_watchdog_resets == transport, name
+        assert statistics.telemetry_watchdog_resets == telemetry, name
+
+
+@pytest.mark.asyncio
+async def test_watchdog_reconnect_disconnects_and_invalidates_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(watchdog_timeout=50))
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    generation = client._active_session_generation
+    assert generation is not None
+
+    clock[0] = 151.0
     client._stop_event = IterationStop()  # type: ignore[assignment]
-    reasons: list[str] = []
-
-    async def reconnect(reason: str) -> None:
-        reasons.append(reason)
-
-    monkeypatch.setattr(client, "async_reconnect", reconnect)
     await client._maintenance_loop()
-    assert reasons == ["Transport watchdog expired"]
+
+    assert fake.disconnect_calls == 1
+    assert not client._connected
+    assert client._active_session_generation is None
     assert client.snapshot().statistics.watchdog_resets == 1
-    assert client.snapshot().statistics.telemetry_watchdog_resets == 0
+
+    client._stop_event = IterationStop()  # type: ignore[assignment]
+    await client._maintenance_loop()
+
+    assert client.snapshot().statistics.watchdog_resets == 1
     assert client.snapshot().statistics.transport_watchdog_resets == 1
+    assert client.snapshot().statistics.telemetry_watchdog_resets == 0
 
 
 @pytest.mark.asyncio

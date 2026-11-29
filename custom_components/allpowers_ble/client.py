@@ -1999,37 +1999,35 @@ class AllpowersBLEClient:
             action_taken = False
             self._emit_freshness_change(now)
 
-            status_reference = self._status_monotonic or self._connected_monotonic
+            packet_reference = self._last_packet_monotonic or self._connected_monotonic
             if (
-                status_reference is not None
-                and now - status_reference > self._options.watchdog_timeout
+                packet_reference is not None
+                and now - packet_reference > self._options.watchdog_timeout
             ):
                 self._statistics = replace(
                     self._statistics,
                     watchdog_resets=self._statistics.watchdog_resets + 1,
-                    telemetry_watchdog_resets=(
-                        self._statistics.telemetry_watchdog_resets + 1
+                    transport_watchdog_resets=(
+                        self._statistics.transport_watchdog_resets + 1
                     ),
                 )
-                await self.async_reconnect("Telemetry watchdog expired")
+                await self.async_reconnect("Transport watchdog expired")
                 action_taken = True
 
             if not action_taken:
-                packet_reference = (
-                    self._last_packet_monotonic or self._connected_monotonic
-                )
+                status_reference = self._status_monotonic or self._connected_monotonic
                 if (
-                    packet_reference is not None
-                    and now - packet_reference > self._options.watchdog_timeout
+                    status_reference is not None
+                    and now - status_reference > self._options.watchdog_timeout
                 ):
                     self._statistics = replace(
                         self._statistics,
                         watchdog_resets=self._statistics.watchdog_resets + 1,
-                        transport_watchdog_resets=(
-                            self._statistics.transport_watchdog_resets + 1
+                        telemetry_watchdog_resets=(
+                            self._statistics.telemetry_watchdog_resets + 1
                         ),
                     )
-                    await self.async_reconnect("Transport watchdog expired")
+                    await self.async_reconnect("Telemetry watchdog expired")
                     action_taken = True
 
             if not action_taken:
