@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import ModuleType
+import sys
 
 import pytest
 
@@ -11,7 +13,8 @@ from custom_components.allpowers_ble.hil_probe import ProbeCapture
 from custom_components.allpowers_ble.protocol import encode_status_request
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli
-from scripts.hil.api import HAAPIError
+from scripts.hil.api import HAAPIError, HAClient
+from scripts.hil.environment import build_environment
 from tests.test_hil_cli import FakeHA, allpowers_registry as _registry_fixture
 
 
@@ -269,22 +272,27 @@ def test_probe_cli_explicit_opaque_or_ordinal_selection(
     assert fake.selected == ("flow-a", "opaque-B")
 
 
-def test_probe_cli_selects_flow_ordinal_and_candidate_from_current_listing(
+def test_probe_cli_rejects_flow_ordinal_selector_before_arm(
     monkeypatch, tmp_path, allpowers_registry
 ):
     fake = ProbeHA(allpowers_registry)
-    fake.flows.append(
-        {
-            "flow_id": "PRIVATE-FLOW-B",
-            "source": "bluetooth",
-            "step": "confirm",
-            "candidates": [{"token": "PRIVATE-TOKEN-B", "label": "Candidate 1"}],
-        }
-    )
-    assert (
-        run_probe(monkeypatch, tmp_path, fake, "--flow", "2", "--candidate", "1") == 0
-    )
-    assert fake.selected == ("PRIVATE-FLOW-B", "PRIVATE-TOKEN-B")
+    monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
+    with pytest.raises(SystemExit):
+        cli.main(
+            [
+                "probe-trace",
+                "--ha-url",
+                "https://example.test",
+                "--non-interactive",
+                "--flow",
+                "2",
+                "--candidate",
+                "1",
+                "--output-root",
+                str(tmp_path / "captures"),
+            ]
+        )
+    assert not any(call[1] == "allpowers_ble/hil/probe/arm" for call in fake.calls)
 
 
 def test_probe_cli_rejects_unscoped_numeric_candidate_across_flows(
@@ -426,6 +434,184 @@ def test_probe_cli_keeps_unrelated_websocket_errors_distinct(
     error = capsys.readouterr().err
     assert "Home Assistant WebSocket command rejected (unauthorized)" in error
     assert "capture is missing or expired" not in error
+
+
+@pytest.mark.parametrize(
+    ("failure_stage", "error_code"),
+    [
+        ("fetch", "not_found"),
+        ("fetch", "expired"),
+        ("fetch", "unauthorized"),
+        ("stop", "expired"),
+    ],
+)
+def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
+    monkeypatch,
+    tmp_path,
+    capsys,
+    failure_stage,
+    error_code,
+):
+    sent_commands = []
+
+    class FakeWebSocket:
+        def __init__(self):
+            self.authenticated = False
+            self.reply = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def send(self, message):
+            command = json.loads(message)
+            if command.get("type") == "auth":
+                self.authenticated = True
+                return
+            sent_commands.append(command)
+            typ = command["type"]
+            if typ == "allpowers_ble/hil/probe/list":
+                result = {
+                    "flows": [
+                        {
+                            "flow_id": "PRIVATE-FLOW-ID",
+                            "source": "user",
+                            "step": "user",
+                            "candidates": [
+                                {
+                                    "token": "PRIVATE-CANDIDATE-TOKEN",
+                                    "label": "Candidate 1",
+                                }
+                            ],
+                        }
+                    ]
+                }
+                self.reply = {
+                    "type": "result",
+                    "id": command["id"],
+                    "success": True,
+                    "result": result,
+                }
+            elif typ == "allpowers_ble/hil/probe/arm":
+                self.reply = {
+                    "type": "result",
+                    "id": command["id"],
+                    "success": True,
+                    "result": {
+                        "capture_id": "PRIVATE-CAPTURE-ID",
+                        "schema_version": 2,
+                        "ttl_seconds": 0,
+                    },
+                }
+            elif typ == "allpowers_ble/hil/probe/fetch":
+                if failure_stage == "fetch":
+                    self.reply = {
+                        "type": "result",
+                        "id": command["id"],
+                        "success": False,
+                        "error": {
+                            "code": error_code,
+                            "message": "PRIVATE ADDRESS AND TOKEN",
+                        },
+                    }
+                else:
+                    self.reply = {
+                        "type": "result",
+                        "id": command["id"],
+                        "success": True,
+                        "result": {"closed": False},
+                    }
+            elif typ == "allpowers_ble/hil/probe/stop":
+                self.reply = {
+                    "type": "result",
+                    "id": command["id"],
+                    "success": False,
+                    "error": {
+                        "code": error_code,
+                        "message": "PRIVATE ADDRESS AND TOKEN",
+                    },
+                }
+            else:
+                raise AssertionError(typ)
+
+        def recv(self, *, timeout):
+            del timeout
+            if not self.authenticated:
+                return json.dumps({"type": "auth_required"})
+            if self.reply is None:
+                return json.dumps({"type": "auth_ok"})
+            result = self.reply
+            self.reply = None
+            return json.dumps(result)
+
+    websocket_package = ModuleType("websockets")
+    websocket_package.__path__ = []
+    exceptions_module = ModuleType("websockets.exceptions")
+    exceptions_module.WebSocketException = type("WebSocketException", (Exception,), {})
+    sync_package = ModuleType("websockets.sync")
+    sync_package.__path__ = []
+    client_module = ModuleType("websockets.sync.client")
+    client_module.connect = lambda *_args, **_kwargs: FakeWebSocket()
+    for name, module in (
+        ("websockets", websocket_package),
+        ("websockets.exceptions", exceptions_module),
+        ("websockets.sync", sync_package),
+        ("websockets.sync.client", client_module),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    environment = build_environment({"version": "2026.10.4"}, {"version": "0.3.0"})
+    client = HAClient("https://example.test", "PRIVATE_TOKEN")
+    monkeypatch.setattr(
+        cli,
+        "execute",
+        lambda args: cli._execute_probe_trace(client, args, environment),
+    )
+    monkeypatch.setattr(cli, "sleep", lambda _: None)
+
+    code = cli.main(
+        [
+            "probe-trace",
+            "--ha-url",
+            "https://example.test",
+            "--non-interactive",
+            "--flow-id",
+            "PRIVATE-FLOW-ID",
+            "--candidate",
+            "PRIVATE-CANDIDATE-TOKEN",
+            "--output-root",
+            str(tmp_path / "captures"),
+        ]
+    )
+    assert code == 2
+    commands = [command["type"] for command in sent_commands]
+    assert "allpowers_ble/hil/probe/arm" in commands
+    assert "allpowers_ble/hil/probe/fetch" in commands
+    if failure_stage == "stop":
+        assert "allpowers_ble/hil/probe/stop" in commands
+    output = capsys.readouterr()
+    if error_code in ("not_found", "expired"):
+        assert "capture is missing or expired" in output.err
+        assert "reopen only the intended home assistant form" in output.err.lower()
+    else:
+        assert "command rejected (unauthorized)" in output.err
+        assert "capture is missing or expired" not in output.err
+    for private_value in (
+        "PRIVATE-FLOW-ID",
+        "PRIVATE-CANDIDATE-TOKEN",
+        "PRIVATE-CAPTURE-ID",
+        "PRIVATE ADDRESS",
+        "PRIVATE_TOKEN",
+    ):
+        assert private_value not in output.out + output.err
+    (run_root,) = list((tmp_path / "captures").iterdir())
+    directory = run_root / "private"
+    assert (directory / "session.json").exists()
+    assert not (directory / "trace.json").exists()
+    assert not (directory / "events.jsonl").exists()
+    assert not (directory / "frames.jsonl").exists()
 
 
 def test_probe_cli_noninteractive_ttl_timeout_stops_without_ble_requests(

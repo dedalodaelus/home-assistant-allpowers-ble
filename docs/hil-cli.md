@@ -861,15 +861,16 @@ proxy details are never printed.
 python -m scripts.hil probe-trace --ha-url https://ha.example --non-interactive
 ```
 
-A single unambiguous candidate is selected automatically. For a non-interactive
-selection, use `--flow ORDINAL --candidate ORDINAL` (the flow ordinal comes from
-the current listing and the candidate ordinal is within that flow), or use the
-existing `--flow-id` with `--candidate` (opaque server token or candidate
-ordinal). An unscoped numeric `--candidate` is rejected when multiple flows are
-listed rather than silently choosing one. Interactive selection shows global
-candidate ordinals and asks the operator to choose after verifying the intended
-form. Identical `source`/`step` metadata does not establish device identity; if
-you cannot verify the intended flow, reopen only the intended form and list
+A single unambiguous candidate is selected automatically. For non-interactive
+automation, use the existing explicit `--flow-id` with `--candidate` (opaque
+server token or candidate ordinal). An unscoped numeric `--candidate` is
+rejected when multiple flows are listed rather than silently choosing one.
+Interactive selection displays the current listing's flow ordinals and global
+candidate ordinals together, then asks the operator to choose from that same
+listing after verifying the intended form. Flow ordinals are not accepted as
+command-line selectors because they cannot prove which flow the operator
+intended. Identical `source`/`step` metadata does not establish device identity;
+if you cannot verify the intended flow, reopen only the intended form and list
 candidates again.
 
 If a capture is missing or expires after successful arming, the CLI exits

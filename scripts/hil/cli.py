@@ -232,16 +232,10 @@ def make_parser() -> argparse.ArgumentParser:
     probe_parser = commands.add_parser(
         "probe-trace",
         parents=[common],
+        allow_abbrev=False,
         help="Admin-only capture of HA's existing config-flow GATT probe",
     )
-    flow_selector = probe_parser.add_mutually_exclusive_group()
-    flow_selector.add_argument("--flow-id")
-    flow_selector.add_argument(
-        "--flow",
-        type=int,
-        metavar="ORDINAL",
-        help="Flow ordinal from the current probe listing",
-    )
+    probe_parser.add_argument("--flow-id")
     probe_parser.add_argument("--candidate")
     probe_parser.add_argument("--scenario-id", default="manual-probe")
     return parser
@@ -570,23 +564,14 @@ def _select_probe(listed: Any, args: argparse.Namespace) -> tuple[str, str]:
                     global_ordinal,
                 )
             )
-    flow_ordinal = getattr(args, "flow", None)
-    if flow_ordinal is not None:
-        if flow_ordinal < 1 or flow_ordinal > len(flows):
-            raise HAAPIError("No eligible config-flow probe; open a HA form first")
-        available = [item for item in available if item[3] == flow_ordinal]
     if args.flow_id is not None:
         available = [item for item in available if item[0] == args.flow_id]
     if args.candidate is not None:
         if args.candidate.isdecimal():
-            if (
-                getattr(args, "flow", None) is None
-                and args.flow_id is None
-                and len({item[0] for item in available}) > 1
-            ):
+            if args.flow_id is None and len({item[0] for item in available}) > 1:
                 raise HAAPIError(
                     "Numeric --candidate is ambiguous across flows; select "
-                    "--flow ORDINAL (from this listing) or --flow-id, or omit "
+                    "--flow-id, or omit "
                     "--candidate to choose interactively. Reopen only the "
                     "intended form if you cannot verify the flow."
                 )
@@ -600,8 +585,8 @@ def _select_probe(listed: Any, args: argparse.Namespace) -> tuple[str, str]:
         return available[0][:2]
     if args.non_interactive:
         raise HAAPIError(
-            "Multiple probe candidates; select --flow and --candidate, or "
-            "--flow-id and --candidate"
+            "Multiple probe candidates; select --flow-id and --candidate, "
+            "or run interactively to choose from the current listing"
         )
     if len({item[0] for item in available}) > 1:
         print(

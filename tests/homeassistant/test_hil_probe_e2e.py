@@ -307,16 +307,9 @@ async def test_real_ha_duplicate_flows_require_explicit_selection_and_isolate_ca
     assert KEY not in hass.data
 
     selected_args = cli.make_parser().parse_args(
-        [
-            "probe-trace",
-            "--ha-url",
-            "https://example.test",
-            "--flow",
-            "1",
-            "--candidate",
-            "1",
-        ]
+        ["probe-trace", "--ha-url", "https://example.test"]
     )
+    monkeypatch.setattr("builtins.input", lambda *_args: "1")
     selected_flow, selected_token = cli._select_probe(listed["result"], selected_args)
     assert selected_flow == flow_a_id
     assert selected_token == candidate_a["candidates"][0]["token"]
@@ -569,10 +562,7 @@ async def test_real_ha_failed_probe_and_expired_capture_cleanup(
             "probe-trace",
             "--ha-url",
             "https://example.test",
-            "--flow",
-            "1",
-            "--candidate",
-            "1",
+            "--non-interactive",
         ]
     )
     retry_selected_flow, retry_token = cli._select_probe(

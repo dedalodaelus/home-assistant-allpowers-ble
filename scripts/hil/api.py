@@ -532,7 +532,8 @@ class HAClient:
                             else "unsupported_or_denied"
                         )
                         raise HAAPIError(
-                            f"Home Assistant WebSocket command rejected ({safe_code})"
+                            f"Home Assistant WebSocket command rejected ({safe_code})",
+                            code=safe_code,
                         )
                     results.append(reply.get("result"))
                 if scanner_snapshot:
