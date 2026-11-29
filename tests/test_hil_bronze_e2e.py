@@ -12,7 +12,7 @@ import zipfile
 
 import pytest
 
-from scripts.hil import cli
+from scripts.hil import cli, environment
 from scripts.hil.qualification import migrate_v1_to_v3
 from scripts.hil.tiers import evaluate_tiers
 from scripts import validate_hil_qualification
@@ -141,6 +141,10 @@ def test_synthetic_hil_rejects_mismatched_capture_identifiers(
 
 def _temporary_checkout(root: Path) -> tuple[Path, Path]:
     root.mkdir()
+    integration_source = (
+        Path(__file__).resolve().parents[1] / "custom_components" / "allpowers_ble"
+    )
+    shutil.copytree(integration_source, root / "custom_components" / "allpowers_ble")
     gitignore = root / ".gitignore"
     shutil.copyfile(Path(__file__).resolve().parents[1] / ".gitignore", gitignore)
     template = root / ".github/PULL_REQUEST_TEMPLATE.md"
@@ -188,6 +192,7 @@ def _temporary_checkout(root: Path) -> tuple[Path, Path]:
             ".github/PULL_REQUEST_TEMPLATE.md",
             ".gitignore",
             "tests/hil/qualification_matrix.json",
+            "custom_components/allpowers_ble",
         ],
         check=True,
     )
@@ -239,6 +244,7 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
 ) -> None:
     """Prove Bronze qualification traverses acquisition, gate, ZIP, review and evaluation."""
     repo_root, matrix_path = _temporary_checkout(tmp_path / "checkout")
+    monkeypatch.setattr(environment, "ROOT", repo_root)
     workspace_matrix = (
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )
@@ -371,6 +377,7 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
 ) -> None:
     """Exercise actual Silver acquisition, public handoff, review and tier evaluation."""
     repo_root, matrix_path = _temporary_checkout(tmp_path / "silver-checkout")
+    monkeypatch.setattr(environment, "ROOT", repo_root)
     workspace_matrix = (
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )

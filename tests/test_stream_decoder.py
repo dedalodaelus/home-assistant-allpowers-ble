@@ -6,6 +6,7 @@ from custom_components.allpowers_ble.protocol import (
     NotificationStreamDecoder,
     SettingsData,
     StatusData,
+    UnknownPacket,
 )
 
 
@@ -94,6 +95,89 @@ def test_oversized_payload_length_resynchronizes(status_frame: bytes) -> None:
 
     assert len(packets) == 1
     assert decoder.discarded_frames == 1
+
+
+def test_incomplete_admissible_length_recovers_after_two_valid_frames(
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+
+    assert decoder.feed(invalid_prefix + status_frame) == []
+    assert decoder.buffered_bytes == len(invalid_prefix) + len(status_frame)
+
+    packets = decoder.feed(settings_frame)
+
+    assert [type(packet) for packet in packets] == [StatusData, SettingsData]
+    assert decoder.buffered_bytes == 0
+    assert decoder.discarded_bytes == len(invalid_prefix)
+    assert decoder.discarded_frames == 1
+
+
+def test_incomplete_extended_payload_with_one_embedded_frame_is_preserved(
+    notification_builder,
+    status_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    payload = status_frame + bytes(128 - len(status_frame))
+    outer_frame = notification_builder(0x99, payload)
+    embedded_frame_end = 7 + len(status_frame)
+
+    assert decoder.feed(outer_frame[:embedded_frame_end]) == []
+    assert decoder.buffered_bytes == embedded_frame_end
+
+    packets = decoder.feed(outer_frame[embedded_frame_end:])
+
+    assert len(packets) == 1
+    assert isinstance(packets[0], UnknownPacket)
+    assert packets[0].payload == payload
+    assert decoder.buffered_bytes == 0
+    assert decoder.discarded_bytes == 0
+    assert decoder.discarded_frames == 0
+
+
+def test_incomplete_candidate_ignores_non_frame_after_embedded_frame(
+    status_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    data = invalid_prefix + status_frame + bytes(8)
+
+    assert decoder.feed(data) == []
+    assert decoder.buffered_bytes == len(data)
+    assert decoder.discarded_bytes == 0
+    assert decoder.discarded_frames == 0
+
+
+def test_incomplete_candidate_recovers_at_declared_length(
+    status_frame: bytes,
+) -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    declared_length = 8 + 128
+    padding = bytes(declared_length - len(invalid_prefix) - len(status_frame))
+
+    packets = decoder.feed(invalid_prefix + status_frame + padding)
+
+    assert len(packets) == 1
+    assert isinstance(packets[0], StatusData)
+    assert decoder.buffered_bytes == 0
+    assert decoder.discarded_bytes == len(invalid_prefix) + len(padding)
+    assert decoder.discarded_frames == 1
+
+
+def test_incomplete_candidate_ignores_oversized_and_truncated_candidates() -> None:
+    decoder = NotificationStreamDecoder()
+    invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
+    oversized_candidate = bytes.fromhex("A5 65 00 00 00 C8 01")
+    truncated_candidate = bytes.fromhex("A5 65 00 00 00 80 01")
+    data = invalid_prefix + oversized_candidate + truncated_candidate
+
+    assert decoder.feed(data) == []
+    assert decoder.buffered_bytes == len(data)
+    assert decoder.discarded_bytes == 0
+    assert decoder.discarded_frames == 0
 
 
 def test_no_header_clears_buffer() -> None:

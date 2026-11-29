@@ -335,6 +335,12 @@ class NotificationStreamDecoder:
 
             total_length = 8 + payload_length
             if len(self._buffer) < total_length:
+                recovery_offset = self._find_confirmed_recovery_offset()
+                if recovery_offset is not None:
+                    del self._buffer[:recovery_offset]
+                    self._discarded_bytes += recovery_offset
+                    self._discarded_frames += 1
+                    continue
                 break
 
             candidate = bytes(self._buffer[:total_length])
@@ -354,3 +360,39 @@ class NotificationStreamDecoder:
             packets.append(packet)
 
         return packets
+
+    def _find_confirmed_recovery_offset(self) -> int | None:
+        offset = self._buffer.find(HEADER, 1)
+        while offset >= 0:
+            first_length = self._valid_frame_length_at(offset)
+            if first_length is not None:
+                second_length = self._valid_frame_length_at(offset + first_length)
+                if second_length is not None:
+                    return offset
+            offset = self._buffer.find(HEADER, offset + 1)
+        return None
+
+    def _valid_frame_length_at(self, offset: int) -> int | None:
+        if offset + 7 > len(self._buffer):
+            return None
+
+        payload_length = self._buffer[offset + 5]
+        if payload_length > MAX_NOTIFICATION_PAYLOAD:
+            return None
+
+        total_length = 8 + payload_length
+        if offset + total_length > len(self._buffer):
+            return None
+
+        candidate = bytes(self._buffer[offset : offset + total_length])
+        try:
+            decode_notification(candidate)
+        except (
+            InvalidHeaderError,
+            InvalidChecksumError,
+            InvalidLengthError,
+            InvalidPayloadError,
+        ):
+            return None
+
+        return total_length
