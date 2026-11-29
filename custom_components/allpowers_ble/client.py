@@ -1542,6 +1542,11 @@ class AllpowersBLEClient:
         """Revoke session-derived authority before waiting for cleanup locks."""
         self._revoke_hil_grants()
         self._report_pending_observations(disconnected=True)
+        if self._connected:
+            self._record_disconnected_session(
+                self._active_session_generation,
+                self._disconnect_reason_category or "unsolicited_disconnect",
+            )
         self._active_session_generation = None
         self._connected_route = None
         self._ready_event.clear()
@@ -1563,6 +1568,25 @@ class AllpowersBLEClient:
         self._clear_runtime_status_poll()
         self._request_disconnect(self._advertisement_generation)
         self._wake_maintenance_loop()
+
+    def _record_disconnected_session(
+        self,
+        generation: int | None,
+        cause: str,
+    ) -> None:
+        """Record logical session termination, separately from transport release."""
+        if self._observer is not None:
+            self._observer.emit(
+                "connection",
+                "disconnected",
+                generation,
+                stage=cause,
+            )
+        self._last_disconnected_at = _utcnow()
+        self._statistics = replace(
+            self._statistics,
+            disconnects=self._statistics.disconnects + 1,
+        )
 
     def _set_terminal_runtime_failure(self, reason: str) -> None:
         """Stop automatic retries and publish a persistent actionable failure."""
@@ -1840,18 +1864,7 @@ class AllpowersBLEClient:
                 refresh_task.cancel()
 
             if was_connected:
-                if self._observer is not None:
-                    self._observer.emit(
-                        "connection",
-                        "disconnected",
-                        old_generation,
-                        stage=cause,
-                    )
-                self._last_disconnected_at = _utcnow()
-                self._statistics = replace(
-                    self._statistics,
-                    disconnects=self._statistics.disconnects + 1,
-                )
+                self._record_disconnected_session(old_generation, cause)
             disconnect_error: BaseException | None = None
             if client is not None and client.is_connected:
 

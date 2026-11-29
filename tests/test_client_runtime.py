@@ -6,6 +6,7 @@ import asyncio
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -20,6 +21,7 @@ from custom_components.allpowers_ble.client import (
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
+from custom_components.allpowers_ble.client_observer import ClientObserver
 from custom_components.allpowers_ble.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
@@ -258,6 +260,7 @@ async def test_unexpected_maintenance_failure_recovers_through_public_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
 ) -> None:
+    observer = Mock(spec=ClientObserver)
     client = make_client(
         ConnectionOptions(
             status_interval=20,
@@ -265,6 +268,7 @@ async def test_unexpected_maintenance_failure_recovers_through_public_lifecycle(
             watchdog_timeout=300,
         )
     )
+    client.attach_observer(observer)
     first = AutoStatusClient(status_frame, fail_maintenance_requests=1)
     recovered = AutoStatusClient(status_frame)
     clients = iter((first, recovered))
@@ -284,6 +288,9 @@ async def test_unexpected_maintenance_failure_recovers_through_public_lifecycle(
         await client.async_start()
         await asyncio.wait_for(first.notify_started.wait(), timeout=1)
         await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        old_generation = client.active_session_generation
+        assert old_generation is not None
+        before_disconnect = client.snapshot()
         client._last_status_request_monotonic = None
         client._wake_maintenance_loop()
 
@@ -297,6 +304,24 @@ async def test_unexpected_maintenance_failure_recovers_through_public_lifecycle(
         await asyncio.wait_for(recovered.maintenance_status_received.wait(), timeout=2)
         await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
 
+        recovered_snapshot = client.snapshot()
+        assert (
+            recovered_snapshot.statistics.disconnects
+            == before_disconnect.statistics.disconnects + 1
+        )
+        assert recovered_snapshot.last_disconnected_at is not None
+        assert (
+            recovered_snapshot.last_disconnected_at
+            != before_disconnect.last_disconnected_at
+        )
+        disconnected_events = [
+            call
+            for call in observer.connection.call_args_list
+            if call.args[0] == "disconnected"
+        ]
+        assert len(disconnected_events) == 1
+        assert disconnected_events[0].args[1] == old_generation
+
         assert connect_calls == 2
         assert first.disconnect_calls == 1
         assert not first.is_connected
@@ -304,6 +329,29 @@ async def test_unexpected_maintenance_failure_recovers_through_public_lifecycle(
         assert client._maintenance_task is not None
         assert not client._maintenance_task.done()
         assert client._runtime_failure_count == 0
+
+        recovered_generation = client.active_session_generation
+        assert recovered_generation is not None
+        disconnects_before_concurrent_cleanup = client.snapshot().statistics.disconnects
+        await asyncio.gather(
+            client._disconnect_client(),
+            client._disconnect_client(),
+        )
+        assert recovered.disconnect_calls == 1
+        assert not recovered.is_connected
+        assert (
+            client.snapshot().statistics.disconnects
+            == disconnects_before_concurrent_cleanup + 1
+        )
+        disconnected_events = [
+            call
+            for call in observer.connection.call_args_list
+            if call.args[0] == "disconnected"
+        ]
+        assert [call.args[1] for call in disconnected_events] == [
+            old_generation,
+            recovered_generation,
+        ]
     finally:
         await client.async_stop()
 
