@@ -17,6 +17,14 @@ from .const import (
 from .coordinator import AllpowersConfigEntry
 
 
+def _device_has_other_config_entries(device: dr.DeviceEntry, entry_id: str) -> bool:
+    """Check device ownership without evaluating HA's deprecated legacy property."""
+    config_entry_id = getattr(device, "config_entry_id", None)
+    if config_entry_id is not None:
+        return config_entry_id != entry_id
+    return any(owner != entry_id for owner in device.config_entries)
+
+
 @callback
 def async_registry_source_address(
     hass: HomeAssistant, entry: AllpowersConfigEntry
@@ -74,9 +82,9 @@ def async_registry_transition_conflicts(
     )
     migration_device = source_device or target
     shared_identity_conflict = False
-    if migration_device is not None and migration_device.config_entries != {
-        entry.entry_id
-    }:
+    if migration_device is not None and _device_has_other_config_entries(
+        migration_device, entry.entry_id
+    ):
         expected_identifiers = (migration_device.identifiers - {(DOMAIN, source)}) | {
             (DOMAIN, registry_id)
         }
@@ -129,7 +137,7 @@ def async_apply_registry_transition(
         for entity in entities:
             entity_registry.async_remove(entity.entity_id)
         for device in devices:
-            if device.config_entries != {entry.entry_id}:
+            if _device_has_other_config_entries(device, entry.entry_id):
                 device_registry.async_update_device(
                     device.id, remove_config_entry_id=entry.entry_id
                 )
@@ -153,7 +161,7 @@ def async_apply_registry_transition(
                     entity.entity_id, new_unique_id=unique_id
                 )
     for device in devices:
-        if device.config_entries != {entry.entry_id}:
+        if _device_has_other_config_entries(device, entry.entry_id):
             continue
         device_registry.async_update_device(
             device.id,

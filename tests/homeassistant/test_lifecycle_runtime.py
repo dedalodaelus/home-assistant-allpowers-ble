@@ -35,7 +35,9 @@ from custom_components.allpowers_ble.const import (
     CONF_DEVICE_IDENTITY_CONFLICT,
     CONF_DEVICE_NAME,
     CONF_DEVICE_CHANGE,
+    CONF_PREVIOUS_REGISTRY_ID,
     CONF_REGISTRY_ID,
+    CONF_REPLACE_DEVICE,
     DOMAIN,
     SERVICE_UUID,
 )
@@ -1028,13 +1030,60 @@ async def test_address_transitions_preserve_or_replace_complete_registries(
     assert bluetooth_callbacks == []
 
 
-async def _setup_legacy_shared_device(
+def _device_entry_ids(device: Any) -> set[str]:
+    config_entry_id = getattr(device, "config_entry_id", None)
+    if config_entry_id is not None:
+        return {config_entry_id}
+    return set(device.config_entries)
+
+
+def _install_legacy_device_registry_lookup_adapters(
     hass, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adapt missing lookup methods only for historical HA test runs."""
+    registry = dr.async_get(hass)
+    registry_type = type(registry)
+    if not hasattr(registry, "async_get_device_by_identifier"):
+
+        def async_get_device_by_identifier(self, identifier, config_entry_id):
+            device = self.async_get_device(identifiers={identifier})
+            if device is None or config_entry_id not in _device_entry_ids(device):
+                return None
+            return device
+
+        monkeypatch.setattr(
+            registry_type,
+            "async_get_device_by_identifier",
+            async_get_device_by_identifier,
+            raising=False,
+        )
+    if not hasattr(registry, "async_get_device_by_connection"):
+
+        def async_get_device_by_connection(self, connection, config_entry_id):
+            device = self.async_get_device(connections={connection})
+            if device is None or config_entry_id not in _device_entry_ids(device):
+                return None
+            return device
+
+        monkeypatch.setattr(
+            registry_type,
+            "async_get_device_by_connection",
+            async_get_device_by_connection,
+            raising=False,
+        )
+
+
+async def _setup_cross_entry_device(
+    hass,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    require_shared: bool = True,
 ) -> dict[str, Any]:
-    """Create an ALLPOWERS device shared by another entry on legacy HA."""
+    """Create another integration's device with the same original connection."""
     import custom_components.allpowers_ble.client as client_module
     from homeassistant.helpers import area_registry as ar
 
+    _install_legacy_device_registry_lookup_adapters(hass, monkeypatch)
     address_a = "AA:BB:CC:DD:EE:FF"
     address_b = "11:22:33:44:55:66"
     monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
@@ -1055,28 +1104,30 @@ async def _setup_legacy_shared_device(
         identifiers={(other_entry.domain, "shared-device")},
         connections={(dr.CONNECTION_BLUETOOTH, address_a)},
     )
-    if other_device.id != original_device.id:
+    is_shared = other_device.id == original_device.id
+    if require_shared and not is_shared:
         pytest.skip("This Home Assistant version stores one device per config entry")
-    shared_device = devices.async_get(original_device.id)
-    assert shared_device is not None
-    assert shared_device.config_entries == {entry.entry_id, other_entry.entry_id}
+    owner_device = devices.async_get(other_device.id)
+    assert owner_device is not None
     other_entity = entities.async_get_or_create(
         "sensor",
         other_entry.domain,
         "shared_battery",
         config_entry=other_entry,
-        device_id=shared_device.id,
+        device_id=owner_device.id,
     )
     area = ar.async_get(hass).async_create("Shared station")
     devices.async_update_device(
-        shared_device.id, name_by_user="Shared battery", area_id=area.id
+        owner_device.id, name_by_user="Shared battery", area_id=area.id
     )
+    owner_device = devices.async_get(owner_device.id)
+    assert owner_device is not None
     original_entity_ids = {
         record.entity_id
         for record in er.async_entries_for_config_entry(entities, entry.entry_id)
     }
-    original_identifiers = set(shared_device.identifiers)
-    original_connections = set(shared_device.connections)
+    original_identifiers = set(owner_device.identifiers)
+    original_connections = set(owner_device.connections)
     return {
         "address_a": address_a,
         "address_b": address_b,
@@ -1084,7 +1135,9 @@ async def _setup_legacy_shared_device(
         "other_entry": other_entry,
         "entities": entities,
         "devices": devices,
-        "shared_device": shared_device,
+        "shared_device": devices.async_get(original_device.id),
+        "owner_device_id": owner_device.id,
+        "is_shared": is_shared,
         "other_entity": other_entity,
         "area": area,
         "original_entity_ids": original_entity_ids,
@@ -1094,20 +1147,23 @@ async def _setup_legacy_shared_device(
 
 
 @pytest.mark.asyncio
-async def test_replacement_preserves_legacy_shared_device_for_other_entry(
+async def test_replacement_preserves_other_entry_device_after_reload(
     hass,
     enable_custom_integrations,
     monkeypatch: pytest.MonkeyPatch,
     reconfigure_address,
 ) -> None:
-    """Replacing one owner must not delete a legacy shared HA device."""
+    """Replacement and reload must preserve the other entry's device record."""
     del enable_custom_integrations
-    scenario = await _setup_legacy_shared_device(hass, monkeypatch)
+    scenario = await _setup_cross_entry_device(hass, monkeypatch, require_shared=False)
     entry = scenario["entry"]
+    address_a = scenario["address_a"]
     address_b = scenario["address_b"]
     entities = scenario["entities"]
     devices = scenario["devices"]
     shared_device = scenario["shared_device"]
+    owner_device_id = scenario["owner_device_id"]
+    is_shared = scenario["is_shared"]
     other_entry = scenario["other_entry"]
     other_entity = scenario["other_entity"]
     area = scenario["area"]
@@ -1115,13 +1171,21 @@ async def test_replacement_preserves_legacy_shared_device_for_other_entry(
     original_identifiers = scenario["original_identifiers"]
     original_connections = scenario["original_connections"]
 
+    assert shared_device is not None
+    assert original_connections == {(dr.CONNECTION_BLUETOOTH, address_a)}
+    if hasattr(shared_device, "config_entry_id"):
+        assert not is_shared
+        assert owner_device_id != shared_device.id
+    else:
+        assert is_shared
+
     result = await reconfigure_address(entry, address_b, "replacement")
     assert result["type"] == "abort"
     await hass.async_block_till_done()
 
-    preserved_device = devices.async_get(shared_device.id)
+    preserved_device = devices.async_get(owner_device_id)
     assert preserved_device is not None
-    assert preserved_device.config_entries == {other_entry.entry_id}
+    assert _device_entry_ids(preserved_device) == {other_entry.entry_id}
     assert preserved_device.identifiers == original_identifiers
     assert preserved_device.connections == original_connections
     assert preserved_device.name_by_user == "Shared battery"
@@ -1143,6 +1207,36 @@ async def test_replacement_preserves_legacy_shared_device_for_other_entry(
         record.device_id == replacement_device.id
         for record in er.async_entries_for_config_entry(entities, entry.entry_id)
     )
+
+    replacement_device_id = replacement_device.id
+    replacement_entities = {
+        record.entity_id: (record.unique_id, record.device_id)
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    }
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert CONF_PREVIOUS_REGISTRY_ID not in entry.data
+    assert CONF_REPLACE_DEVICE not in entry.data
+    assert StatefulFakeClient.instances[-1].address == address_b
+
+    reloaded_device = devices.async_get(replacement_device_id)
+    assert reloaded_device is not None
+    assert reloaded_device.connections == {(dr.CONNECTION_BLUETOOTH, address_b)}
+    assert {
+        record.entity_id: (record.unique_id, record.device_id)
+        for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+    } == replacement_entities
+
+    preserved_device = devices.async_get(owner_device_id)
+    assert preserved_device is not None
+    assert _device_entry_ids(preserved_device) == {other_entry.entry_id}
+    assert preserved_device.identifiers == original_identifiers
+    assert preserved_device.connections == original_connections
+    assert preserved_device.name_by_user == "Shared battery"
+    assert preserved_device.area_id == area.id
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert other_entity.device_id == preserved_device.id
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -1156,7 +1250,7 @@ async def test_shared_identity_change_is_rejected_without_config_mutation(
 ) -> None:
     """The config-flow preflight must reject changes to an already shared identity."""
     del enable_custom_integrations
-    scenario = await _setup_legacy_shared_device(hass, monkeypatch)
+    scenario = await _setup_cross_entry_device(hass, monkeypatch)
     entry = scenario["entry"]
     other_entry = scenario["other_entry"]
     address_b = scenario["address_b"]
@@ -1179,7 +1273,7 @@ async def test_shared_identity_change_is_rejected_without_config_mutation(
     assert dict(entry.data) == original_data
     preserved_device = devices.async_get(shared_device.id)
     assert preserved_device is not None
-    assert preserved_device.config_entries == {entry.entry_id, other_entry.entry_id}
+    assert _device_entry_ids(preserved_device) == {entry.entry_id, other_entry.entry_id}
     assert preserved_device.identifiers == original_identifiers
     assert preserved_device.connections == original_connections
     assert entities.async_get(other_entity.entity_id) == other_entity
@@ -1200,9 +1294,7 @@ async def test_failed_shared_replacement_can_roll_back_without_device_update(
 ) -> None:
     """Rolling back to an intact shared device must leave its registry record alone."""
     del enable_custom_integrations
-    from custom_components.allpowers_ble.const import CONF_PREVIOUS_REGISTRY_ID
-
-    scenario = await _setup_legacy_shared_device(hass, monkeypatch)
+    scenario = await _setup_cross_entry_device(hass, monkeypatch)
     entry = scenario["entry"]
     other_entry = scenario["other_entry"]
     address_a = scenario["address_a"]
@@ -1238,7 +1330,7 @@ async def test_failed_shared_replacement_can_roll_back_without_device_update(
     assert CONF_PREVIOUS_REGISTRY_ID not in entry.data
     restored_device = devices.async_get(shared_device.id)
     assert restored_device is not None
-    assert restored_device.config_entries == {entry.entry_id, other_entry.entry_id}
+    assert _device_entry_ids(restored_device) == {entry.entry_id, other_entry.entry_id}
     assert restored_device.identifiers == original_identifiers
     assert restored_device.connections == original_connections
     assert entities.async_get(other_entity.entity_id) == other_entity
@@ -1262,7 +1354,6 @@ async def test_shared_owner_acquired_after_preflight_blocks_registry_migration(
     """The setup-time recheck must stop a migration after ownership changes."""
     del enable_custom_integrations, bluetooth_callbacks
     import custom_components.allpowers_ble.client as client_module
-    from custom_components.allpowers_ble.const import CONF_PREVIOUS_REGISTRY_ID
 
     address_a = "AA:BB:CC:DD:EE:FF"
     address_b = "11:22:33:44:55:66"
@@ -1273,6 +1364,7 @@ async def test_shared_owner_acquired_after_preflight_blocks_registry_migration(
     )
     entry.add_to_hass(hass)
     other_entry.add_to_hass(hass)
+    _install_legacy_device_registry_lookup_adapters(hass, monkeypatch)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -1297,7 +1389,7 @@ async def test_shared_owner_acquired_after_preflight_blocks_registry_migration(
                 source_device.id, add_config_entry_id=other_entry.entry_id
             )
             assert shared_device is not None
-            entities.async_get_or_create(
+            other_entity = entities.async_get_or_create(
                 "sensor",
                 other_entry.domain,
                 "late_owner_battery",
@@ -1309,6 +1401,7 @@ async def test_shared_owner_acquired_after_preflight_blocks_registry_migration(
             acquired["identifiers"] = set(shared_device.identifiers)
             acquired["connections"] = set(shared_device.connections)
             acquired["config_entries"] = set(shared_device.config_entries)
+            acquired["entity_id"] = other_entity.entity_id
         return conflict
 
     monkeypatch.setattr(
@@ -1319,15 +1412,20 @@ async def test_shared_owner_acquired_after_preflight_blocks_registry_migration(
     result = await reconfigure_address(entry, address_b, "same_device")
     assert result["type"] == "abort"
     await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
     assert acquired.get("merged"), acquired
     assert acquired["config_entries"] == {entry.entry_id, other_entry.entry_id}
     assert entry.data[CONF_ADDRESS] == address_b
     assert CONF_PREVIOUS_REGISTRY_ID in entry.data
+    assert entry.data[CONF_REPLACE_DEVICE] is False
     retained_device = devices.async_get(acquired["device_id"])
     assert retained_device is not None
     assert retained_device.config_entries == acquired["config_entries"]
     assert retained_device.identifiers == acquired["identifiers"]
     assert retained_device.connections == acquired["connections"]
+    other_entity = entities.async_get(acquired["entity_id"])
+    assert other_entity is not None
+    assert other_entity.device_id == retained_device.id
     assert {
         record.entity_id: record.unique_id
         for record in er.async_entries_for_config_entry(entities, entry.entry_id)

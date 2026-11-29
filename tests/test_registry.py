@@ -40,7 +40,7 @@ class RegistryFake:
             (
                 device
                 for device in self.devices.values()
-                if config_entry_id in device.config_entries
+                if config_entry_id in _device_entry_ids(device)
                 and identifier in device.identifiers
             ),
             None,
@@ -51,7 +51,7 @@ class RegistryFake:
             (
                 device
                 for device in self.devices.values()
-                if config_entry_id in device.config_entries
+                if config_entry_id in _device_entry_ids(device)
                 and connection in device.connections
             ),
             None,
@@ -99,7 +99,7 @@ def registries(monkeypatch: pytest.MonkeyPatch):
         lambda reg, entry_id: [
             device
             for device in reg.devices.values()
-            if entry_id in device.config_entries
+            if entry_id in _device_entry_ids(device)
         ],
     )
     return fake
@@ -115,11 +115,19 @@ def entity(unique_id: str, *, entry_id: str = "entry-id", platform: str = DOMAIN
     )
 
 
+def _device_entry_ids(device) -> set[str]:
+    config_entry_id = getattr(device, "config_entry_id", None)
+    if config_entry_id is not None:
+        return {config_entry_id}
+    return set(device.config_entries)
+
+
 def device(identifier: str, *, address: str = "A", entry_id: str = "entry-id"):
     return SimpleNamespace(
         id=identifier,
         identifiers={(DOMAIN, identifier)},
         connections={("bluetooth", address)},
+        config_entry_id=entry_id,
         config_entries={entry_id},
         name_by_user=None,
         area_id=None,
@@ -213,6 +221,7 @@ def test_replacement_detaches_only_current_owner_from_shared_device(registries):
     source = entity("A_battery")
     other = entity("other_battery", entry_id="other-entry", platform="other")
     shared = device("A")
+    shared.config_entry_id = None
     shared.config_entries.add("other-entry")
     shared.identifiers.add(("other", "shared"))
     shared.connections.add(("mac", "preserve-me"))
@@ -256,6 +265,7 @@ def test_shared_migration_only_rejects_identity_changes(
         }
     )
     shared = device(device_identifier, address=device_address)
+    shared.config_entry_id = None
     shared.config_entries.add("other-entry")
     registries.devices[shared.id] = shared
 
@@ -276,6 +286,22 @@ def test_shared_migration_only_rejects_identity_changes(
         assert registries.device_updates == []
         assert shared.identifiers == {(DOMAIN, device_identifier)}
         assert shared.connections == {("bluetooth", device_address)}
+
+
+def test_device_owner_check_prefers_modern_config_entry_id_and_has_lazy_fallback():
+    class ModernDevice:
+        config_entry_id = "entry-id"
+
+        @property
+        def config_entries(self):
+            raise AssertionError("deprecated ownership property was evaluated")
+
+    assert not registry._device_has_other_config_entries(ModernDevice(), "entry-id")
+    assert registry._device_has_other_config_entries(ModernDevice(), "other-entry")
+    legacy_device = SimpleNamespace(
+        config_entry_id=None, config_entries={"entry-id", "other-entry"}
+    )
+    assert registry._device_has_other_config_entries(legacy_device, "entry-id")
 
 
 def test_transition_rechecks_collisions_before_any_mutation(registries):
