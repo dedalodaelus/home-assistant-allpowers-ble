@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 
 from custom_components.allpowers_ble.const import DOMAIN
 from custom_components.allpowers_ble.options import ConnectionOptions
@@ -112,6 +113,32 @@ def _make_entry(address: str, *, title: str) -> MockConfigEntry:
         data={CONF_ADDRESS: address, "device_name": title.replace(" AABB", "")},
         options=ConnectionOptions().as_dict(),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("configuration", "expect_repair"),
+    (
+        pytest.param({DOMAIN: {}}, True, id="yaml-domain-configured"),
+        pytest.param({}, False, id="no-domain-configured"),
+    ),
+)
+async def test_config_entry_only_yaml_setup_creates_home_assistant_repair(
+    hass,
+    enable_custom_integrations,
+    configuration: dict[str, Any],
+    expect_repair: bool,
+) -> None:
+    """Real Home Assistant reports YAML setup without creating an entry."""
+    del enable_custom_integrations
+    await async_setup_component(hass, DOMAIN, configuration)
+    await hass.async_block_till_done()
+
+    issue = ir.async_get(hass).async_get_issue(
+        "homeassistant", f"config_entry_only_{DOMAIN}"
+    )
+    assert (issue is not None) is expect_repair
+    assert hass.config_entries.async_entries(DOMAIN) == []
 
 
 @pytest.mark.asyncio
