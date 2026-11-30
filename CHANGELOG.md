@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.1](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.3.0...1.3.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* classify watchdog expirations by packet freshness ([#420](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/420)) ([775a27a](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/775a27a595bf84ae6e0708c5e8e7c06f918decc4))
+* declare config-entry-only configuration schema ([06eb481](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/06eb48118420dff8d687f004402182cc3a87acdb))
+* declare config-entry-only configuration schema ([586e7ec](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/586e7ec9245efc24734b54d8aa5783a13032f28f)), closes [#417](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/417)
+* **hil:** disambiguate probe flows and expired captures ([#423](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/423)) ([66dd998](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/66dd998ed0940d804e07c526811e52d2cc76f8e9))
+* make recovery lookahead conservative ([0d30ba4](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/0d30ba4099129f38323781e738abc8c198dbf614))
+* preserve plausible fragmented status frames ([6fdfa73](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/6fdfa73a5d34e35b6781ebbcf95a65c7d329591b))
+* preserve settings keepalive retry backoff ([#425](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/425)) ([c05ce68](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/c05ce6852a2893fd6bc8070b79c3cc468d93f174))
+* recover incomplete notification streams ([c9d55c8](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/c9d55c8337321034b8643d6345e4df6960361529))
+* recover incomplete notification streams ([c254939](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/c254939bf939c7c6a864465e04a5f2a63c95ef75))
+* **registry:** preserve shared devices during reconfiguration ([#424](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/424)) ([69d79e2](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/69d79e25c5ca8fed22dd183ce79f98ce6121477a))
+* supervise unexpected BLE runtime task exits ([#426](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/426)) ([a8addf4](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/a8addf4fbc63e517e3e856742a9479b2fe90e22f))
+
 ## [1.3.0](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.2.0...1.3.0) (2026-11-28)
 
 
