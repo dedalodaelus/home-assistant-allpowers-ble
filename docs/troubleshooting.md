@@ -186,10 +186,14 @@ Diagnostics already redact Bluetooth identifiers and device names recursively,
 including nested strings and sanitized `last_error` details. Still review raw
 debug logs for personal data before sharing.
 
-## HACS installs the integration but it does not appear
+<a id="hacs-installs-the-integration-but-it-does-not-appear"></a>
+
+## Installed integration does not appear in Home Assistant
 
 - Confirm Home Assistant meets the minimum version in `hacs.json`.
-- Restart Home Assistant after installation.
+- On Home Assistant 2026.11+, check Marketplace for installation errors or
+  a restart repair. On Home Assistant 2026.10.x, check HACS and restart Home
+  Assistant after installation. Restart if needed before retrying setup.
 - Confirm `config/custom_components/allpowers_ble/manifest.json` exists.
 - For a release asset, verify `manifest.json` is at the ZIP root rather than nested
   under another `custom_components/allpowers_ble` directory.

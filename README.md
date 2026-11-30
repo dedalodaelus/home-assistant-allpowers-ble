@@ -1,7 +1,7 @@
 # ALLPOWERS BLE for Home Assistant
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.4%2B-41BDF5.svg)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://www.hacs.xyz/)
+[![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -9,116 +9,138 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/dedalodaelus/home-assistant-allpowers-ble/main/docs/assets/branding/readme-banner.png" alt="ALLPOWERS BLE community integration for Home Assistant" width="560"></p>
 
-Connect compatible ALLPOWERS power stations to Home Assistant over local
-Bluetooth, using a local adapter or an **active** ESPHome Bluetooth Proxy.
-Home Assistant selects and refreshes the BLE route when a reconnect is needed.
-No vendor cloud or device-side ESPHome component is required.
+Monitor and control compatible ALLPOWERS portable power stations directly from
+Home Assistant over local Bluetooth. No vendor cloud or account is required for
+normal operation. Use a local Bluetooth adapter or an **active** ESPHome
+Bluetooth Proxy.
 
 ## Features
 
-- Automatic discovery and UI-based setup; supports multiple stations.
-- Battery, power, remaining-time, output, settings, version, signal, and health
-  entities.
-- Local status polling with push notifications, reconnection, and route recovery.
-- Freshness-gated controls that preserve documented output states and unrelated
-  settings bits.
-- Redacted diagnostics and Home Assistant Repairs for persistent actionable problems.
+- **Monitoring:** battery level, input and output power, remaining runtime,
+  output states and device information.
+- **Controls:** switch AC, DC and lighting outputs, and configure ECO mode,
+  automatic shutdown time and charging modes where supported.
+- **Automatic discovery:** configure stations directly from Home Assistant.
+- **Multiple devices:** monitor and control several stations independently.
+- **Automatic reconnection:** recover Bluetooth connections using available
+  connectable adapters or proxies.
+- **Diagnostics:** monitor connection health and receive actionable Home
+  Assistant Repairs.
+
+Available features depend on the station model and hardware revision.
 
 ## Compatibility
 
-| Model | HW version | Firmware | Route | Qualification | Write commands |
-|---|---|---|---|---|:---:|
-| R600 | 0.3 | 0.2 | Local adapter | 🥇 Gold | ✅ |
-| R600 | 0.3 | 0.2 | Active proxy | 🥇 Gold | ✅ |
-| VOLIX P1800 | 0.3 | 0xF1 (1) | — | Unqualified | ✅ |
-| AP S500 | — | — | — | Unsupported | ❌ |
-| AP S700 V2 | — | — | — | Unsupported | ❌ |
-| Other models / revisions | — | — | — | Experimental (2) | ❌ |
+| Model | Monitoring | Controls | Hardware validation |
+|---|:---:|:---:|---|
+| R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
+| VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
+| AP R1500 LITE | ✅² | ❌ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental |
+| Other candidate models / revisions | ✅² | ❌ | Experimental |
+| AP S500 | ❌ | ❌ | Unsupported |
+| AP S700 V2 | ❌ | ❌ | Unsupported |
 
-**Notes**
+¹ Gold covers firmware 0.2 on the observed local-adapter and active-proxy
+routes; operator-attested, excluding car-charger control. Other firmware and
+routes are not automatically qualified.
 
-1. Firmware reported in [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), without route-specific HIL qualification.
-2. Experimental read-only support requires a successful active GATT and protocol probe.
+² Requires Bluetooth discovery and successful active protocol validation.
 
-Qualification applies only to the exact model, hardware version, firmware and observed BLE route. Write availability depends on the recognized profile and runtime safety checks, not the qualification tier. Unlisted firmware and routes remain unqualified. A dash indicates unrecorded or inapplicable information. These are project-specific hardware support tiers, not Home Assistant Integration Quality Scale ratings.
+Controls depend on the recognized hardware profile and runtime safety checks,
+not the qualification tier. These are project hardware validation levels, not
+Home Assistant quality ratings. See the [detailed compatibility guide](docs/compatibility.md)
+for exact scope, available features and limitations.
 
-Gold qualification is operator-attested. See the [full compatibility matrix and hardware support tiers](docs/compatibility.md#write-authorization-and-hardware-support-tiers) for scope and exclusions.
+**Your model is not listed?**
 
-Contributors can start with the
-[HIL evidence contributor quickstart](docs/hil-contributor-quickstart.md),
-which follows `python -m scripts.hil onboard` from acquisition through reviewed
-PR handoff.
-The wizard stops before export when required results, route, build, or evidence
-are missing. A successful run remains unqualified until physical observations
-are reviewed with explicit `operator_attested` or `independently_reviewed`
-provenance. The guided handoff offers operator attestation or review by a
-different person; a second person is not required for operator attestation.
-The ZIP remains a pre-review evidence snapshot, and
-neither route changes runtime write authorization. See the
-[HIL CLI guide](docs/hil-cli.md).
+Try adding your station through Home Assistant. Compatible experimental devices
+can provide monitoring without modifying the integration; output and settings
+controls remain disabled.
+
+**Help us expand compatibility**
+
+If your station has limited or experimental support, help us enable more
+features by [contributing hardware test results](docs/hil-contributor-quickstart.md).
 
 ## Requirements & installation
 
-- Project support minimum: Home Assistant **2026.10.4**. This matches the
-  pinned release used by the real-Core compatibility tests; earlier releases
-  are outside the declared support policy, not asserted to be technically
-  incompatible.
+- Home Assistant **2026.10.4 or later** (declared support minimum).
 - A connectable local Bluetooth adapter or an **active** ESPHome Bluetooth Proxy.
-  Passive-only proxies cannot maintain the required GATT connection.
-- Device powered on and within reliable BLE range.
+  Passive-only proxies are not supported.
+- Your station powered on and within reliable Bluetooth range.
 
-Recommended HACS installation:
+<!-- ha-marketplace:exclude-start -->
 
-1. Open **HACS → Integrations → ⋮ → Custom repositories**.
-2. Add `https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
-   **Integration** repository.
-3. Install **ALLPOWERS BLE**, then restart Home Assistant.
-4. Open **Settings → Devices & services** and accept discovery, or select
-   **Add integration → ALLPOWERS BLE**.
+### Install from Home Assistant Marketplace
 
-For manual installation, copy only this directory into the Home Assistant
-configuration directory, then restart:
+Recommended for Home Assistant 2026.11 and later.
 
-```text
-custom_components/allpowers_ble/
-```
+1. Open **Settings → Marketplace** and search for **ALLPOWERS BLE**.
+2. Open its repository page, select **Install**, and confirm.
+3. Restart Home Assistant if requested.
 
-Home Assistant selects an available Bluetooth route. After a disconnect, the
-integration resolves the route again and can reconnect through another available
-adapter or active proxy.
+For supported Home Assistant 2026.10.x versions using HACS or alternative
+installation methods, see the [installation guide](docs/user-guide.md#installation).
+
+<!-- ha-marketplace:exclude-end -->
+
+## Getting started
+
+1. Turn on your power station.
+2. Open **Settings → Devices & services**.
+3. Accept the discovered device or select **Add integration → ALLPOWERS BLE**.
+4. Select your station if prompted and complete setup.
+
+The integration checks Bluetooth and protocol compatibility before completing
+setup. Once configured, the available sensors and controls can be used in
+dashboards and automations within the supported capabilities of your model.
+
+See the [user guide](docs/user-guide.md) for configuration options.
 
 ## Safety & limitations
 
-> **Warning:** Do not use this integration as a hard safety interlock for
+> **Warning:** Do not rely on this integration as a safety interlock for
 > unattended critical loads. A successful service call means the command was
-> submitted over BLE, not physically confirmed. Entity state changes only from
-> device telemetry, and telemetry can become stale or unavailable.
+> submitted over BLE, not physically confirmed.
 
-Writes require fresh same-session snapshots and verified capabilities.
-Experimental profiles are read-only. A matching notification shows observed
-convergence but cannot prove command causality; the protocol has no transaction
-ID. R600's scoped HIL tiers do not qualify another firmware, route, or profile,
-and do not grant write authorization. Review the
-[full safety model](docs/user-guide.md#safety-model) before enabling controls or
-automations.
+- Controls require verified capabilities and fresh data from the current
+  Bluetooth session.
+- Entity states come from device telemetry, which may become stale or unavailable.
+- Wait for matching device state before sending dependent commands. Matching
+  telemetry does not establish command causality.
+- Some controls are experimental or disabled by default.
+
+Read the [safety guidelines](docs/user-guide.md#safety-model) before enabling
+controls or automations.
 
 ## Documentation & support
 
-- **[HIL evidence contributor quickstart](docs/hil-contributor-quickstart.md)**
-  — collect, review, and submit route-scoped hardware evidence.
+| Resource | Description |
+|---|---|
+| [User guide](docs/user-guide.md) | Configuration, entities and options |
+| [Guía de usuario en español](docs/user-guide.es.md) | Spanish user documentation |
+| [Compatibility](docs/compatibility.md) | Models and hardware validation |
+| [Troubleshooting](docs/troubleshooting.md) | Common problems and recovery |
+| [Report a bug or compatibility issue](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new/choose) | Report a problem or new model |
+| [Report a vulnerability](https://github.com/dedalodaelus/home-assistant-allpowers-ble/security/advisories/new) | Private security reporting |
+
+## Contributing
+
+Help expand hardware support with the [hardware testing quickstart](docs/hil-contributor-quickstart.md).
+The guided toolkit helps collect, review and submit hardware evidence without
+modifying integration code.
+
+For developers:
+
 - [Contributing and first-time contributor guide](CONTRIBUTING.md)
-  · [Compare changes on GitHub (select `devel` as the base)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare)
-- [Full user guide](docs/user-guide.md)
-  · [Guía de usuario en español](docs/user-guide.es.md)
-- [Compatibility](docs/compatibility.md)
-  ·
-  [Troubleshooting](docs/troubleshooting.md)
-- [Architecture](docs/architecture/README.md)
-  ·
-  [Protocol](docs/protocol.md)
-  ·
-  [Development](docs/development.md)
-- [Report a bug or compatibility issue](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new/choose)
-  · [Report a vulnerability](https://github.com/dedalodaelus/home-assistant-allpowers-ble/security/advisories/new)
-- Community-maintained custom integration; not part of or supported by Home
-  Assistant Core. [MIT License](LICENSE).
+- [Development documentation](docs/development.md)
+- [System architecture](docs/architecture/README.md)
+- [BLE protocol documentation](docs/protocol.md)
+
+## License
+
+This is an independent, community-maintained custom integration, not affiliated
+with ALLPOWERS and not part of or supported by Home Assistant Core.
+
+Released under the [MIT License](LICENSE).
