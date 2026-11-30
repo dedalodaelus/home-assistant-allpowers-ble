@@ -53,14 +53,25 @@ conexión GATT necesaria.
 
 ## Instalación mediante HACS
 
-1. Abre **HACS** en Home Assistant.
-2. En el menú, selecciona **Repositorios personalizados**.
-3. Añade `https://github.com/dedalodaelus/home-assistant-allpowers-ble` como
-   repositorio de tipo **Integración**.
-4. Instala **ALLPOWERS BLE**.
-5. Reinicia Home Assistant.
-6. Abre **Ajustes → Dispositivos y servicios**. Acepta el dispositivo descubierto
-   o selecciona **Añadir integración → ALLPOWERS BLE**.
+### Catálogo predeterminado (recomendado)
+
+1. Abre **HACS** desde la barra lateral de Home Assistant.
+2. Busca **ALLPOWERS BLE** y abre su repositorio.
+3. Selecciona **Descargar**, confirma la descarga y reinicia Home Assistant.
+4. Abre **Ajustes → Dispositivos y servicios** y acepta el descubrimiento, o
+   selecciona **Añadir integración → ALLPOWERS BLE**.
+
+### Alternativa mediante repositorio personalizado (opcional)
+
+Si ALLPOWERS BLE aún no aparece en HACS (por ejemplo, mientras se propaga la
+actualización del catálogo), elimina los filtros de búsqueda y vuelve a
+intentarlo más tarde. Como alternativa, abre el menú de tres puntos de HACS,
+selecciona **Repositorios personalizados** y añade
+`https://github.com/dedalodaelus/home-assistant-allpowers-ble` como repositorio
+de tipo **Integración**. Después, sigue los pasos de instalación anteriores.
+
+No es necesario eliminar ni reinstalar una integración ya instalada por el
+hecho de que ahora esté incluida en el catálogo predeterminado de HACS.
 
 ### Instalación manual
 

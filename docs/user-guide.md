@@ -54,16 +54,24 @@ required by this integration.
 
 ## Installation
 
-### HACS custom repository
+### HACS (default catalog)
 
-1. Open **HACS** in Home Assistant.
-2. Open the menu and select **Custom repositories**.
-3. Add `https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
-   **Integration** repository.
-4. Install **ALLPOWERS BLE**.
-5. Restart Home Assistant.
-6. Open **Settings → Devices & services**. Accept the discovered device, or select
+1. Open **HACS** from the Home Assistant sidebar.
+2. Search for **ALLPOWERS BLE** and open its repository.
+3. Select **Download**, confirm the download, and restart Home Assistant.
+4. Open **Settings → Devices & services** and accept discovery, or select
    **Add integration → ALLPOWERS BLE**.
+
+### Custom repository fallback (optional)
+
+If ALLPOWERS BLE is not yet visible in HACS (for example, while the catalog
+update propagates), clear any search filters and try again later. Alternatively,
+open the three-dot menu in HACS, select **Custom repositories**, and add
+`https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
+**Integration** repository. Then follow the installation steps above.
+
+Existing installations do not need to be removed or reinstalled just because
+the integration is now included in the default HACS catalog.
 
 ### Manual installation
 

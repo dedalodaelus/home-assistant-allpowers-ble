@@ -1,7 +1,7 @@
 # ALLPOWERS BLE for Home Assistant
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.4%2B-41BDF5.svg)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://www.hacs.xyz/)
+[![HACS](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://www.hacs.xyz/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -67,14 +67,24 @@ neither route changes runtime write authorization. See the
   Passive-only proxies cannot maintain the required GATT connection.
 - Device powered on and within reliable BLE range.
 
-Recommended HACS installation:
+Recommended HACS installation (default catalog):
 
-1. Open **HACS → Integrations → ⋮ → Custom repositories**.
-2. Add `https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
-   **Integration** repository.
-3. Install **ALLPOWERS BLE**, then restart Home Assistant.
+1. Open **HACS** from the Home Assistant sidebar.
+2. Search for **ALLPOWERS BLE** and open its repository.
+3. Select **Download**, confirm the download, and restart Home Assistant.
 4. Open **Settings → Devices & services** and accept discovery, or select
    **Add integration → ALLPOWERS BLE**.
+
+**Optional custom repository fallback:**
+
+If ALLPOWERS BLE is not yet visible in HACS (for example, while the catalog
+update propagates), clear any search filters and try again later. Alternatively,
+open the three-dot menu in HACS, select **Custom repositories**, and add
+`https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
+**Integration** repository. Then follow the installation steps above.
+
+Existing installations do not need to be removed or reinstalled just because
+the integration is now included in the default HACS catalog.
 
 For manual installation, copy only this directory into the Home Assistant
 configuration directory, then restart:

@@ -1,7 +1,7 @@
 # ALLPOWERS BLE para Home Assistant
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.4%2B-41BDF5.svg)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://www.hacs.xyz/)
+[![HACS](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://www.hacs.xyz/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![Licencia: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -65,14 +65,25 @@ cambia la autorización de escritura en tiempo de ejecución. Consulta la
   Un proxy pasivo no mantiene la conexión GATT necesaria.
 - Estación encendida y dentro de un alcance BLE fiable.
 
-Instalación recomendada con HACS:
+Instalación recomendada con HACS (catálogo predeterminado):
 
-1. Abre **HACS → Integraciones → ⋮ → Repositorios personalizados**.
-2. Añade `https://github.com/dedalodaelus/home-assistant-allpowers-ble` con la
-   categoría **Integración**.
-3. Instala **ALLPOWERS BLE** y reinicia Home Assistant.
+1. Abre **HACS** desde la barra lateral de Home Assistant.
+2. Busca **ALLPOWERS BLE** y abre su repositorio.
+3. Selecciona **Descargar**, confirma la descarga y reinicia Home Assistant.
 4. Abre **Ajustes → Dispositivos y servicios** y acepta el descubrimiento, o
    selecciona **Añadir integración → ALLPOWERS BLE**.
+
+**Alternativa opcional mediante repositorio personalizado:**
+
+Si ALLPOWERS BLE aún no aparece en HACS (por ejemplo, mientras se propaga la
+actualización del catálogo), elimina los filtros de búsqueda y vuelve a
+intentarlo más tarde. Como alternativa, abre el menú de tres puntos de HACS,
+selecciona **Repositorios personalizados** y añade
+`https://github.com/dedalodaelus/home-assistant-allpowers-ble` como repositorio
+de tipo **Integración**. Después, sigue los pasos de instalación anteriores.
+
+No es necesario eliminar ni reinstalar una integración ya instalada por el
+hecho de que ahora esté incluida en el catálogo predeterminado de HACS.
 
 Para la instalación manual, copia únicamente este directorio en la configuración
 de Home Assistant y reinicia:
