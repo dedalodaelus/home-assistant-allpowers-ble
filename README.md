@@ -1,7 +1,7 @@
 # ALLPOWERS BLE for Home Assistant
 
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.4%2B-41BDF5.svg)](https://www.home-assistant.io/)
-[![HACS](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://www.hacs.xyz/)
+[![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -67,31 +67,20 @@ neither route changes runtime write authorization. See the
   Passive-only proxies cannot maintain the required GATT connection.
 - Device powered on and within reliable BLE range.
 
-Recommended HACS installation (default catalog):
+<!-- ha-marketplace:exclude-start -->
+**Recommended: Home Assistant Marketplace (2026.11+).**
 
-1. Open **HACS** from the Home Assistant sidebar.
-2. Search for **ALLPOWERS BLE** and open its repository.
-3. Select **Download**, confirm the download, and restart Home Assistant.
-4. Open **Settings → Devices & services** and accept discovery, or select
-   **Add integration → ALLPOWERS BLE**.
+1. Go to **Settings → Marketplace** and search for **ALLPOWERS BLE**.
+2. Open its repository page, select **Install**, and confirm.
+3. Restart Home Assistant if requested.
 
-**Optional custom repository fallback:**
+For Home Assistant 2026.10.x (HACS) and alternative installation methods, see the
+[installation guide](docs/user-guide.md#installation).
+<!-- ha-marketplace:exclude-end -->
 
-If ALLPOWERS BLE is not yet visible in HACS (for example, while the catalog
-update propagates), clear any search filters and try again later. Alternatively,
-open the three-dot menu in HACS, select **Custom repositories**, and add
-`https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
-**Integration** repository. Then follow the installation steps above.
-
-Existing installations do not need to be removed or reinstalled just because
-the integration is now included in the default HACS catalog.
-
-For manual installation, copy only this directory into the Home Assistant
-configuration directory, then restart:
-
-```text
-custom_components/allpowers_ble/
-```
+Complete the integration setup when prompted, or open
+**Settings → Devices & services** and accept discovery or select
+**Add integration → ALLPOWERS BLE**.
 
 Home Assistant selects an available Bluetooth route. After a disconnect, the
 integration resolves the route again and can reconnect through another available
