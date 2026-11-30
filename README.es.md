@@ -9,110 +9,144 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/dedalodaelus/home-assistant-allpowers-ble/main/docs/assets/branding/readme-banner.png" alt="Integración comunitaria ALLPOWERS BLE para Home Assistant" width="560"></p>
 
-Conecta estaciones ALLPOWERS compatibles con Home Assistant mediante Bluetooth
-local, usando un adaptador local o un ESPHome Bluetooth Proxy con conexiones
-**activas**. Home Assistant selecciona y actualiza la ruta BLE al reconectar.
-No requiere nube del fabricante ni un componente ESPHome en la estación.
+Monitoriza y controla estaciones de energía portátiles ALLPOWERS compatibles
+directamente desde Home Assistant mediante Bluetooth local. No requiere la nube
+ni una cuenta del fabricante para el uso habitual. Utiliza un adaptador Bluetooth
+local o un ESPHome Bluetooth Proxy **activo**.
 
 ## Funciones
 
-- Descubrimiento automático y configuración desde la interfaz; admite varias
-  estaciones.
-- Entidades de batería, potencia, tiempo restante, salidas, ajustes, versiones,
-  señal y estado.
-- Polling local de estado con notificaciones push, reconexión y recuperación de ruta.
-- Controles condicionados por datos recientes que conservan estados de salida
-  documentados y bits de ajustes no relacionados.
-- Diagnósticos redactados y Repairs para problemas persistentes que requieren acción.
+- **Monitorización:** nivel de batería, potencia de entrada y salida, tiempo
+  restante, estado de las salidas e información del dispositivo.
+- **Controles:** enciende y apaga las salidas de CA, CC y luz, y configura el
+  modo ECO, el apagado automático y los modos de carga donde sean compatibles.
+- **Descubrimiento automático:** configura las estaciones desde Home Assistant.
+- **Varios dispositivos:** monitoriza y controla varias estaciones de forma
+  independiente.
+- **Reconexión automática:** recupera las conexiones Bluetooth mediante
+  adaptadores o proxies disponibles con capacidad de conexión.
+- **Diagnósticos:** consulta el estado de la conexión y recibe avisos de
+  reparación de Home Assistant que requieren acción.
+
+Las funciones disponibles dependen del modelo y la revisión de hardware.
 
 ## Compatibilidad
 
-| Modelo | Versión HW | Firmware | Ruta | Cualificación | Comandos de escritura |
-|---|---|---|---|---|:---:|
-| R600 | 0.3 | 0.2 | Adaptador local | 🥇 Gold | ✅ |
-| R600 | 0.3 | 0.2 | Proxy activo | 🥇 Gold | ✅ |
-| VOLIX P1800 | 0.3 | 0xF1 (1) | — | Sin cualificar | ✅ |
-| AP S500 | — | — | — | No compatible | ❌ |
-| AP S700 V2 | — | — | — | No compatible | ❌ |
-| Otros modelos / revisiones | — | — | — | Experimental (2) | ❌ |
+| Modelo | Funciones disponibles | Validación de hardware |
+|---|---|---|
+| R600 (HW 0.3) | Monitorización y controles | 🥇 Gold¹ |
+| VOLIX P1800 (HW 0.3) | Monitorización y controles | Evidencia de campo limitada; sin cualificación HIL |
+| AP R1500 LITE | Solo monitorización² | Experimental |
+| AP S300 | Solo monitorización² | Experimental |
+| Otros modelos / revisiones candidatos | Solo monitorización² | Experimental |
+| AP S500 / AP S700 V2 | No compatible | — |
 
-**Notas**
+¹ Gold cubre el firmware 0.2 en las rutas observadas de adaptador local y proxy
+activo; atestiguado por el operador, con exclusión del control del cargador de
+coche. Otros firmwares y rutas no quedan cualificados automáticamente.
 
-1. Firmware reportado en la [PR #183](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/183), sin cualificación HIL para una ruta concreta.
-2. El soporte experimental de solo lectura requiere superar una prueba activa GATT y de protocolo.
+² Requiere descubrimiento Bluetooth y superar la validación activa del protocolo.
 
-La cualificación se limita al modelo, versión de hardware, firmware y ruta BLE observada exactos. La disponibilidad de escritura depende del perfil reconocido y de las comprobaciones de seguridad en tiempo de ejecución, no del nivel de cualificación. Los firmwares y rutas no indicados siguen sin cualificar. Un guion indica información no registrada o no aplicable. Estos niveles de soporte de hardware son propios del proyecto, no calificaciones de Home Assistant Integration Quality Scale.
+Los controles dependen del perfil de hardware reconocido y las comprobaciones
+de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles
+de validación de hardware son propios del proyecto, no calificaciones de calidad
+de Home Assistant. Consulta la [guía detallada de compatibilidad](docs/compatibility.md)
+para conocer el alcance exacto, las funciones disponibles y las limitaciones.
 
-La cualificación Gold está atestiguada por el operador. Consulta la [matriz completa de compatibilidad y los niveles de soporte de hardware](docs/compatibility.md#write-authorization-and-hardware-support-tiers) para conocer su alcance y exclusiones.
+**¿No aparece tu modelo?**
 
-Los colaboradores pueden iniciar una sesión HIL guiada con
-`python -m scripts.hil onboard`. El asistente se detiene antes de exportar si
-faltan resultados, ruta, build o evidencias requeridas. Una ejecución correcta
-sigue sin cualificar hasta que las observaciones físicas se validen con una
-procedencia explícita `operator_attested` o `independently_reviewed`. El flujo
-ofrece ambas rutas y no exige una segunda persona para la autoatestación. El ZIP
-conserva una instantánea de evidencias previa a la revisión y ninguna ruta
-cambia la autorización de escritura en tiempo de ejecución. Consulta la
-[guía de la CLI HIL](docs/hil-cli.md#contributor-quickstart).
+Prueba a añadir tu estación desde Home Assistant. Los dispositivos experimentales
+compatibles permiten monitorizar sin modificar la integración; los controles
+de salidas y ajustes permanecen desactivados.
+
+**Ayúdanos a ampliar la compatibilidad**
+
+Si tu estación tiene soporte limitado o experimental, ayúdanos a habilitar más
+funciones [aportando resultados de pruebas de hardware](docs/hil-contributor-quickstart.md).
 
 ## Requisitos e instalación
 
-- Mínimo de soporte del proyecto: Home Assistant **2026.10.4**. Coincide con
-  la versión fijada para las pruebas con Core real; las versiones anteriores
-  quedan fuera de la política de soporte declarada, pero no se afirman como
-  técnicamente incompatibles.
+- Home Assistant **2026.10.4 o posterior** (mínimo de soporte declarado).
 - Un adaptador Bluetooth local conectable o un ESPHome Bluetooth Proxy **activo**.
-  Un proxy pasivo no mantiene la conexión GATT necesaria.
-- Estación encendida y dentro de un alcance BLE fiable.
+  Los proxies exclusivamente pasivos no son compatibles.
+- Estación encendida y dentro de un alcance Bluetooth fiable.
 
 <!-- ha-marketplace:exclude-start -->
-**Recomendado: Marketplace de Home Assistant (2026.11+).**
+
+### Instalar desde Marketplace de Home Assistant
+
+Recomendado para Home Assistant 2026.11 y posteriores.
 
 1. Abre **Ajustes → Marketplace** y busca **ALLPOWERS BLE**.
 2. Abre la página de su repositorio, selecciona **Instalar** y confirma.
 3. Reinicia Home Assistant si se solicita.
 
-Para Home Assistant 2026.10.x (HACS) y otros métodos de instalación, consulta la
-[guía de instalación](docs/user-guide.es.md#instalación).
+Para las versiones compatibles de Home Assistant 2026.10.x con HACS u otros
+métodos de instalación, consulta la [guía de instalación](docs/user-guide.es.md#instalación).
+
 <!-- ha-marketplace:exclude-end -->
 
-Completa la configuración de la integración cuando se solicite, o abre
-**Ajustes → Dispositivos y servicios** y acepta el descubrimiento o selecciona
-**Añadir integración → ALLPOWERS BLE**.
+## Primeros pasos
 
-Home Assistant elige una ruta Bluetooth disponible. Tras una desconexión, la
-integración vuelve a resolver la ruta y puede reconectar mediante otro adaptador
-o proxy activo disponible.
+1. Enciende tu estación.
+2. Abre **Ajustes → Dispositivos y servicios**.
+3. Acepta el dispositivo descubierto o selecciona **Añadir integración → ALLPOWERS BLE**.
+4. Selecciona tu estación si se solicita y completa la configuración.
+
+La integración comprueba la compatibilidad Bluetooth y del protocolo antes de
+completar la configuración. Una vez configurada, puedes utilizar los sensores
+y controles disponibles en paneles y automatizaciones dentro de las capacidades
+compatibles de tu modelo.
+
+Consulta la [guía de usuario](docs/user-guide.es.md) para conocer las opciones
+de configuración.
 
 ## Seguridad y limitaciones
 
-> **Aviso:** No uses esta integración como enclavamiento de seguridad para cargas
-> críticas desatendidas. Una llamada de servicio completada significa que el
-> comando se envió por BLE, no que el dispositivo lo haya confirmado físicamente.
-> Las entidades solo cambian mediante telemetría, que puede quedar obsoleta o no
-> estar disponible.
+> **Aviso:** No utilices esta integración como enclavamiento de seguridad para
+> cargas críticas desatendidas. Una llamada de servicio completada significa
+> que el comando se envió por BLE, no que se haya confirmado físicamente.
 
-Las escrituras requieren instantáneas recientes de la misma sesión y capacidades
-verificadas. Los perfiles experimentales son de solo lectura. Una notificación
-coincidente muestra convergencia observada, pero no demuestra causalidad: el
-protocolo no tiene ID de transacción. La cualificación HIL acotada del R600 no
-califica otro firmware, ruta o perfil ni concede autorización de escritura.
-Revisa el
-[modelo de seguridad completo](docs/user-guide.es.md#seguridad-de-las-escrituras)
+- Los controles requieren capacidades verificadas y datos recientes de la
+  sesión Bluetooth actual.
+- Los estados de las entidades proceden de la telemetría del dispositivo, que
+  puede quedar obsoleta o no estar disponible.
+- Espera a que el estado del dispositivo coincida con el solicitado antes de
+  enviar comandos dependientes. La telemetría coincidente no demuestra
+  causalidad del comando.
+- Algunos controles son experimentales o están desactivados por defecto.
+
+Lee las [recomendaciones de seguridad](docs/user-guide.es.md#seguridad-de-las-escrituras)
 antes de activar controles o automatizaciones.
 
 ## Documentación y soporte
 
-- [Guía de usuario completa](docs/user-guide.es.md)
-  · [User guide in English](docs/user-guide.md)
-- [Compatibilidad](docs/compatibility.md)
-  · [Resolución de problemas](docs/troubleshooting.md)
-- [Arquitectura](docs/architecture/README.md)
-  ·
-  [Protocolo](docs/protocol.md)
-  ·
-  [Desarrollo](docs/development.md)
-- [Reportar un fallo o compatibilidad](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new/choose)
-  · [Reportar una vulnerabilidad](https://github.com/dedalodaelus/home-assistant-allpowers-ble/security/advisories/new)
-- Integración personalizada comunitaria, no forma parte de Home Assistant Core ni
-  recibe su soporte. [Licencia MIT](LICENSE).
+| Recurso | Descripción |
+|---|---|
+| [Guía de usuario](docs/user-guide.es.md) | Configuración, entidades y opciones |
+| [User guide in English](docs/user-guide.md) | Documentación de usuario en inglés |
+| [Compatibilidad](docs/compatibility.md) | Modelos y validación de hardware |
+| [Resolución de problemas](docs/troubleshooting.md) | Problemas frecuentes y recuperación |
+| [Reportar un fallo o compatibilidad](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new/choose) | Comunicar un problema o nuevo modelo |
+| [Reportar una vulnerabilidad](https://github.com/dedalodaelus/home-assistant-allpowers-ble/security/advisories/new) | Comunicación privada de problemas de seguridad |
+
+## Colaborar
+
+Ayuda a ampliar el soporte de hardware con la [guía rápida de pruebas de hardware](docs/hil-contributor-quickstart.md).
+El asistente permite recopilar, revisar y aportar evidencias de hardware sin
+modificar el código de la integración.
+
+Para desarrolladores:
+
+- [Guía para colaboradores](CONTRIBUTING.md)
+- [Documentación de desarrollo](docs/development.md)
+- [Arquitectura del sistema](docs/architecture/README.md)
+- [Documentación del protocolo BLE](docs/protocol.md)
+
+## Licencia
+
+Integración personalizada independiente, mantenida por la comunidad, sin
+afiliación con ALLPOWERS. No forma parte de Home Assistant Core ni recibe su
+soporte.
+
+Publicada bajo la [licencia MIT](LICENSE).
