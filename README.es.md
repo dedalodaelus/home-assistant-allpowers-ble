@@ -32,14 +32,15 @@ Las funciones disponibles dependen del modelo y la revisión de hardware.
 
 ## Compatibilidad
 
-| Modelo | Funciones disponibles | Validación de hardware |
-|---|---|---|
-| R600 (HW 0.3) | Monitorización y controles | 🥇 Gold¹ |
-| VOLIX P1800 (HW 0.3) | Monitorización y controles | Evidencia de campo limitada; sin cualificación HIL |
-| AP R1500 LITE | Solo monitorización² | Experimental |
-| AP S300 | Solo monitorización² | Experimental |
-| Otros modelos / revisiones candidatos | Solo monitorización² | Experimental |
-| AP S500 / AP S700 V2 | No compatible | — |
+| Modelo | Monitorización | Controles | Validación de hardware |
+|---|:---:|:---:|---|
+| R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
+| VOLIX P1800 (HW 0.3) | ✅ | ✅ | Evidencia de campo limitada; sin cualificación HIL |
+| AP R1500 LITE | ✅² | ❌ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental |
+| Otros modelos / revisiones candidatos | ✅² | ❌ | Experimental |
+| AP S500 | ❌ | ❌ | No compatible |
+| AP S700 V2 | ❌ | ❌ | No compatible |
 
 ¹ Gold cubre el firmware 0.2 en las rutas observadas de adaptador local y proxy
 activo; atestiguado por el operador, con exclusión del control del cargador de
