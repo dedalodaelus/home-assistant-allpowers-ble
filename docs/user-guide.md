@@ -1,6 +1,6 @@
 # ALLPOWERS BLE user guide
 
-This guide contains the full setup, operation, safety, and recovery details for the integration. For a quick HACS overview, see the [English README](../README.md) or [Resumen en español](../README.es.md).
+This guide contains the full setup, operation, safety, and recovery details for the integration. For a quick overview, see the [English README](../README.md) or [Resumen en español](../README.es.md).
 
 ## Contents
 
@@ -43,7 +43,8 @@ For real hardware qualification workflow, see
   pinned release used by the real-Core compatibility tests. Earlier releases
   are outside the declared support policy; this does not assert that they are
   technically incompatible.
-- HACS for the recommended installation method.
+- Marketplace (built into Home Assistant 2026.11 and later) or HACS on
+  Home Assistant 2026.10.x for the recommended installation methods.
 - A connectable Bluetooth route:
   - a Bluetooth adapter available to Home Assistant, or
   - an ESPHome Bluetooth Proxy with active connections enabled.
@@ -54,16 +55,54 @@ required by this integration.
 
 ## Installation
 
-### HACS custom repository
+### Marketplace (recommended, Home Assistant 2026.11+)
 
-1. Open **HACS** in Home Assistant.
-2. Open the menu and select **Custom repositories**.
-3. Add `https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
-   **Integration** repository.
-4. Install **ALLPOWERS BLE**.
-5. Restart Home Assistant.
-6. Open **Settings → Devices & services**. Accept the discovered device, or select
+The Marketplace is built into Home Assistant; no separate HACS installation
+is needed.
+
+1. Go to **Settings → Marketplace** and search for **ALLPOWERS BLE**.
+2. Open its repository page, select **Install**, and confirm.
+3. Restart Home Assistant if requested.
+
+Complete the integration setup when prompted, or open
+**Settings → Devices & services** and accept discovery or select
+**Add integration → ALLPOWERS BLE**.
+
+### HACS (Home Assistant 2026.10.x)
+
+If you use a supported Home Assistant release before 2026.11 with HACS installed:
+
+1. Open **HACS** from the Home Assistant sidebar.
+2. Search for **ALLPOWERS BLE** and open its repository.
+3. Select **Download**, confirm, and restart Home Assistant.
+4. Open **Settings → Devices & services** and accept discovery or select
    **Add integration → ALLPOWERS BLE**.
+
+When upgrading Home Assistant to 2026.11 or later, the Marketplace automatically
+migrates existing HACS installations. Do not remove or reinstall a working
+integration merely because of catalog inclusion or migration.
+
+### Custom repository fallback (optional)
+
+ALLPOWERS BLE is listed in the shared Marketplace/HACS catalog. If it is not
+visible yet, clear search filters and allow the catalog to refresh. You can
+optionally add the repository directly if it is still missing.
+
+#### Marketplace custom repository
+
+1. Open **Settings → Marketplace** and select **Add from link**.
+2. Connect GitHub if requested; a GitHub connection is required to add custom
+   repositories.
+3. Enter `https://github.com/dedalodaelus/home-assistant-allpowers-ble` and
+   select **Add**. Choose **Integration** if prompted for the type.
+4. Follow the Marketplace installation steps above.
+
+#### HACS custom repository
+
+On Home Assistant 2026.10.x, open the three-dot menu in HACS, select
+**Custom repositories**, and add
+`https://github.com/dedalodaelus/home-assistant-allpowers-ble` as an
+**Integration** repository. Follow the HACS installation steps above.
 
 ### Manual installation
 
@@ -230,7 +269,8 @@ To remove the integration cleanly:
 
 1. Disable or remove automations that reference ALLPOWERS entities.
 2. Remove the ALLPOWERS BLE config entry from Home Assistant Devices and services.
-3. If installed with HACS, uninstall ALLPOWERS BLE in HACS and restart Home Assistant.
+3. If installed through Marketplace or HACS, uninstall ALLPOWERS BLE from the
+   corresponding store and restart Home Assistant.
 4. If installed manually, delete `custom_components/allpowers_ble` and restart.
 5. Confirm that entity and device records are gone; remove orphaned helpers if present.
 

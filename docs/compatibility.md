@@ -3,7 +3,7 @@
 ## Home Assistant version
 
 The project's declared support minimum is Home Assistant Core **2026.10.4**.
-The owner set this HACS installation floor to align supported releases with the
+The owner set this Marketplace/HACS installation floor to align supported releases with the
 repository's current real-Core test baseline (`requirements_test.txt`). This is
 a project support policy: earlier Core releases are outside declared support,
 but are not asserted to be technically incompatible.
