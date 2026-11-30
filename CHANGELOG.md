@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.3.2](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.3.1...1.3.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **docs:** refresh user-facing README and installation for Marketplace ([#432](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/432)) ([9bfbccf](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/9bfbccf1236b0084768297c6929af2d2bf64115d))
+
 ## [1.3.1](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.3.0...1.3.1) (2026-11-29)
 
 
