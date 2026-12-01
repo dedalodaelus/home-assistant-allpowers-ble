@@ -80,9 +80,9 @@ repository's safety and validation checklist.
 ### Dev Container (optional)
 
 The checked-in Dev Container provides a Python 3.14 environment for development
-and local CI checks. The supported target is Docker Engine on Linux. WSL2 is
-supported when its Docker daemon can access the workspace. Docker Desktop and
-remote daemon forwarding are not claimed. Use a dedicated full clone per agent;
+and local CI checks. The tested host is Docker Engine on Linux/amd64. WSL2,
+Docker Desktop, and remote daemon forwarding have not been validated. Use a
+dedicated full clone per agent;
 linked worktrees whose Git metadata is outside the workspace are unsupported.
 Each container gets a separate persistent `.codex` volume keyed by its unique
 `devcontainerId`; only image layers are shared. Do not copy or reuse that volume
@@ -108,8 +108,9 @@ layers; do not share clones, linked worktrees, caches, or Codex volumes.
 
 The default image and configuration contain no authentication. They install
 Python 3.14, Git, `uv`, `gh`, and a pinned standalone Codex binary; Node.js/npm
-are needed on the host only to run the Dev Container CLI. The container starts
-without a host home directory, SSH agent, Docker socket, or private key mount.
+are needed on the host only to run the Dev Container CLI. In a headless CLI
+launch, the container starts without a host home directory, SSH agent, Docker
+socket, or private key mount. VS Code credential forwarding is described below.
 The first container creation runs `.devcontainer/bootstrap.sh`: it creates
 `$HOME/.venvs/allpowers-test` outside the checkout, installs test requirements
 with CI's pinned `uv`, checks the synchronized Home Assistant stack and
@@ -124,10 +125,22 @@ devcontainer exec --workspace-folder "$PWD" bash -lc '
   set -euo pipefail
   test "$(id -u)" -ne 0
   test "$VIRTUAL_ENV" = "$HOME/.venvs/allpowers-test"
+  case "$(readlink -f "$(command -v python)")" in
+    "$PWD"/*) printf "Python interpreter must be outside the checkout\\n" >&2; exit 1 ;;
+  esac
   test -z "${SSH_AUTH_SOCK:-}"
-  test -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}"
+  test -z "${GIT_ASKPASS:-}"
+  test -z "${SSH_ASKPASS:-}"
+  test -z "${VSCODE_GIT_ASKPASS_NODE:-}"
+  test -z "${VSCODE_GIT_ASKPASS_MAIN:-}"
+  test -z "${VSCODE_GIT_ASKPASS_EXTRA_ARGS:-}"
+  test -z "${GH_TOKEN:-}"
+  test -z "${GITHUB_TOKEN:-}"
   test -z "${OPENAI_API_KEY:-}"
-  test -z "$(git config --local --get credential.helper || true)"
+  if git config --show-origin --get-regexp "^credential(\\..*)?\\.helper$" >/dev/null 2>&1; then
+    printf "Unexpected Git credential helper in credential-free container\\n" >&2
+    exit 1
+  fi
   python --version && uv --version && gh --version && codex --version
   bash scripts/devcontainer-doctor.sh
 '
@@ -136,10 +149,12 @@ devcontainer exec --workspace-folder "$PWD" bash -lc '
 The doctor is read-only. Base mode checks the non-root user, Python, managed
 environment, Git, `uv`, and dependency consistency; absent optional credentials
 do not make it fail. `bash scripts/devcontainer-doctor.sh --agent` additionally
-requires an HTTPS origin on a feature branch, GitHub API and Git HTTPS read
-access using `GH_TOKEN`, an active Codex login, exactly one forwarded Ed25519
-key matching the selected public key, clone-local SSH signing, and a nonempty
-allowed-signers file. It reports only readiness and never prints tokens,
+requires an HTTPS origin on a feature branch, GitHub API read access, an
+effective `gh auth setup-git` helper that resolves the supplied `GH_TOKEN` (or
+`GITHUB_TOKEN`) exactly, and an HTTPS read of the origin. It also requires an
+active Codex login, exactly one forwarded Ed25519 key matching the selected
+public key, clone-local SSH signing, and an allowed-signers entry for the exact
+principal and public key. It reports readiness only and never prints tokens,
 environment values, private keys, or credential-file contents. A successful
 read check does not prove that the token has write permission.
 
@@ -195,9 +210,9 @@ SSH agent socket grants processes in the container the ability to request
 signatures; it is not per-commit approval. The key must not be used for Git
 fetch/push. Never mount a key file or the host `.ssh` directory.
 
-The default container has no signing socket. For an explicitly credentialed
-session, first load only the intended signing key into a dedicated host agent,
-then create a fresh container with that socket forwarded. The mount is applied
+The default headless CLI container has no signing socket. For an explicitly
+credentialed session, first load only the intended signing key into a dedicated
+host agent, then create a fresh container with that socket forwarded. The mount is applied
 when the container is created; do not assume that running `devcontainer up`
 again adds it to an existing container. Use a separate full clone for this
 credentialed workspace, as recommended above. Verify the source is the agent
@@ -210,11 +225,23 @@ devcontainer up --workspace-folder "$PWD" \
 devcontainer exec --workspace-folder "$PWD" bash
 ```
 
-The same configuration can be opened in VS Code Dev Containers, but the
-extension may forward a host SSH agent or Git credential helper. Before using
-that session, inspect `SSH_AUTH_SOCK` and `ssh-add -L`; continue only when the
-agent exposes exactly the dedicated signing-only key. Do not rely on VS Code's
-general host Git authentication for this credential-minimized workflow.
+The headless Dev Container CLI path above is the credential-minimized path: it
+uses only mounts passed explicitly to that command and does not inherit host
+Git configuration. VS Code Dev Containers has different behavior: its Git
+credential integration can copy host Git configuration and reuse host HTTPS
+credentials, and it can forward an SSH agent
+([VS Code credential sharing](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials)).
+The checked-in configuration does not establish isolation from those editor
+integrations. Inspect the effective Git helper configuration and `SSH_AUTH_SOCK`
+in the VS Code container. Continue with signing only when `ssh-add -L` shows
+exactly the dedicated signing-only key; do not assume the forwarded socket is
+the socket selected for a headless CLI launch.
+
+For a headless CLI launch, the explicit `--mount` command above is the only
+signing-socket forwarding path documented here. For VS Code, use the extension's
+SSH agent forwarding and verify the resulting socket and identity list inside
+the container before configuring signing. Do not combine the two forwarding
+methods or assume the headless mount changes an already-created container.
 
 Inside that container shell, set the forwarded socket path and check that the
 agent exposes exactly the registered signing key. Compare its fingerprint with

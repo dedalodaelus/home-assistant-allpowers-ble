@@ -54,6 +54,77 @@ def _repo_slug() -> str | None:
     return match.group("slug") if match else None
 
 
+def _git_credential_ready(remote_url: str, token: str) -> bool:
+    """Require Git's effective GitHub helper to resolve the supplied token."""
+    effective = _run(
+        (
+            "git",
+            "config",
+            "--null",
+            "--get-urlmatch",
+            "credential.helper",
+            remote_url,
+        )
+    )
+    helpers = [value for value in effective.stdout.split("\0") if value]
+    if effective.returncode or helpers != ["!gh auth git-credential"]:
+        return False
+
+    # Reset helper chains and resolve only with gh; do not invoke unrelated
+    # system, global, URL-scoped, or host-forwarded fallback credentials.
+    credential = _run(
+        (
+            "git",
+            "-c",
+            "credential.helper=",
+            "-c",
+            "credential.helper=!gh auth git-credential",
+            "-c",
+            "credential.interactive=never",
+            "credential",
+            "fill",
+        ),
+        stdin="protocol=https\nhost=github.com\n\n",
+    )
+    fields = dict(
+        line.split("=", 1) for line in credential.stdout.splitlines() if "=" in line
+    )
+    return (
+        credential.returncode == 0
+        and fields.get("password") == token
+        and bool(fields.get("username"))
+    )
+
+
+def _allowed_signer_matches(
+    selected_path: Path, allowed_path: Path | None, email: str
+) -> bool:
+    """Match one exact principal and public-key tuple in the documented format."""
+    if not allowed_path or not email:
+        return False
+    try:
+        selected_lines = selected_path.read_text(encoding="utf-8").splitlines()
+        allowed_lines = allowed_path.read_text(encoding="utf-8").splitlines()
+    except OSError, UnicodeError:
+        return False
+    selected_lines = [line for line in selected_lines if line.strip()]
+    selected_fields = selected_lines[0].split() if len(selected_lines) == 1 else []
+    if len(selected_fields) < 2 or selected_fields[0] != "ssh-ed25519":
+        return False
+    selected_key = selected_fields[:2]
+    for line in allowed_lines:
+        fields = line.split()
+        # CONTRIBUTING.md documents `principal key-type base64`; reject options
+        # and malformed lines rather than searching for a key substring.
+        if (
+            len(fields) >= 3
+            and email in fields[0].split(",")
+            and fields[1:3] == selected_key
+        ):
+            return True
+    return False
+
+
 def _safe_branch_name(output: str) -> str:
     """Return a Git branch label unless it contains a secret environment value."""
     branch_name = output.strip()
@@ -109,18 +180,39 @@ def _agent_checks() -> list[bool]:
             else "set a short-lived GH_TOKEN and verify repository access",
         )
     )
+    git_credential_ok = bool(
+        remote.returncode == 0
+        and token
+        and remote.stdout.strip().startswith("https://github.com/")
+        and _git_credential_ready(remote.stdout.strip(), token)
+    )
     remote_read_ok = bool(
         remote.returncode == 0
         and remote.stdout.strip().startswith("https://github.com/")
-        and _run(("git", "ls-remote", "origin", "HEAD")).returncode == 0
+        and git_credential_ok
+        and _run(
+            (
+                "git",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "credential.helper=!gh auth git-credential",
+                "-c",
+                "credential.interactive=never",
+                "ls-remote",
+                "origin",
+                "HEAD",
+            )
+        ).returncode
+        == 0
     )
     checks.append(
         _check(
-            "Git HTTPS read access",
+            "GitHub HTTPS credential readiness",
             remote_read_ok,
-            "origin can be read over HTTPS"
+            "gh resolves the supplied token and origin is readable over HTTPS"
             if remote_read_ok
-            else "run gh auth setup-git and verify git ls-remote origin HEAD",
+            else "run gh auth setup-git; ensure its GitHub helper resolves GH_TOKEN",
         )
     )
     gh_version = _version("gh")
@@ -223,29 +315,18 @@ def _agent_checks() -> list[bool]:
         Path(allowed.stdout.strip()).expanduser() if allowed.returncode == 0 else None
     )
     email = _run(("git", "config", "--local", "--get", "user.email"))
-    signer_contents = (
-        allowed_path.read_text(encoding="utf-8")
-        if allowed_path and allowed_path.is_file()
-        else ""
-    )
-    signer_ready = bool(
-        selected_path.is_file()
-        and email.returncode == 0
-        and email.stdout.strip()
-        and any(
-            line.split(maxsplit=1)[0] == email.stdout.strip()
-            and selected_path.read_text(encoding="utf-8").strip() in line
-            for line in signer_contents.splitlines()
-            if line.strip()
-        )
+    signer_ready = _allowed_signer_matches(
+        selected_path,
+        allowed_path,
+        email.stdout.strip() if email.returncode == 0 else "",
     )
     checks.append(
         _check(
             "SSH allowed signers",
             signer_ready,
-            "a nonempty local allowed-signers file is configured"
+            "the exact principal and selected Ed25519 public key are authorized"
             if signer_ready
-            else "configure a local allowed-signers file for git verify-commit",
+            else "configure an exact principal/key entry in a readable allowed-signers file",
         )
     )
     return checks
@@ -271,11 +352,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     )
     venv = os.environ.get("VIRTUAL_ENV", "")
+    expected_venv = Path.home() / ".venvs" / "allpowers-test"
+    try:
+        active_python = Path(sys.executable).absolute()
+        python_in_venv = active_python.is_relative_to(expected_venv.absolute())
+    except OSError:
+        python_in_venv = False
     base.append(
         _check(
             "managed test environment",
-            venv == str(Path.home() / ".venvs" / "allpowers-test"),
-            "CI virtual environment is active"
+            venv == str(expected_venv)
+            and python_in_venv
+            and sys.prefix != sys.base_prefix,
+            "active Python is inside the CI virtual environment"
             if venv
             else "run the container bootstrap",
         )
