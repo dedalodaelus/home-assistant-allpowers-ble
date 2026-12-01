@@ -76,12 +76,14 @@ def test_branch_name_is_redacted_if_it_contains_a_secret(monkeypatch) -> None:
     )
 
 
-def test_version_parser_accepts_node_prefix(monkeypatch) -> None:
-    """Node uses a leading v while the other pinned tools omit it."""
+def test_version_parser_accepts_codex_cli_output(monkeypatch) -> None:
+    """Extract the pinned release version from the standalone Codex CLI."""
     monkeypatch.setattr(
         doctor,
         "_run",
-        lambda _arguments: doctor.subprocess.CompletedProcess([], 0, "v24.23.0\n", ""),
+        lambda _arguments: doctor.subprocess.CompletedProcess(
+            [], 0, "codex-cli 0.172.0\n", ""
+        ),
     )
 
-    assert doctor._version("node") == "24.23.0"
+    assert doctor._version("codex") == "0.172.0"
