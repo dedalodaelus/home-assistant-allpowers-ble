@@ -79,31 +79,70 @@ repository's safety and validation checklist.
 
 ### Dev Container (optional)
 
-The checked-in Dev Container provides a credential-free Python 3.14 environment
-for development and local CI checks. The tested target is Docker Engine on
-Linux. WSL2 can use it when the Docker daemon can access the workspace; Docker
-Desktop or remote-daemon forwarding is not assumed. VS Code is optional; the
-same `.devcontainer/devcontainer.json` can be used with the
-[Dev Container CLI](https://github.com/devcontainers/cli).
+The checked-in Dev Container provides a Python 3.14 environment for development
+and local CI checks. The tested target is Docker Engine on Linux. WSL2 can use
+it when the Docker daemon can access the workspace; Docker Desktop or
+remote-daemon forwarding is not assumed.
 
-Open the repository in VS Code and run **Dev Containers: Reopen in Container**,
-or use the CLI from the repository root:
+For a credential-minimized container, use the headless
+[Dev Container CLI](https://github.com/devcontainers/cli) from a dedicated,
+trusted full clone. VS Code is optional for interactive work on a trusted host,
+but its Dev Containers extension can forward host Git credentials and SSH-agent
+access automatically. The configuration does not disable or verify that host
+integration, so VS Code is not a credential-isolated path. VS Code and WSL2
+were not validated as isolated environments.
 
 ```bash
 devcontainer up --workspace-folder "$PWD"
-devcontainer exec --workspace-folder "$PWD" bash
+devcontainer exec --workspace-folder "$PWD" bash -lc '
+  set -euo pipefail
+  test "$(id -u)" -ne 0
+  case "$(readlink -f "$(command -v python)")" in
+    "$PWD"/*) printf "Python interpreter must be outside the checkout\n" >&2; exit 1 ;;
+  esac
+  test "$VIRTUAL_ENV" = "$HOME/.venvs/allpowers-test"
+  test -z "${SSH_AUTH_SOCK:-}"
+  test -z "${GH_TOKEN:-}"
+  test -z "${GITHUB_TOKEN:-}"
+  test -z "${OPENAI_API_KEY:-}"
+  if git config --show-origin --get-all credential.helper >/dev/null 2>&1; then
+    printf "Unexpected Git credential helper in container\n" >&2
+    exit 1
+  fi
+  python --version
+  uv --version
+'
 ```
 
 The first container creation runs `.devcontainer/bootstrap.sh`. It creates
-`$HOME/.venvs/allpowers-test` outside the checkout, installs the pinned test
-requirements with the CI version of `uv`, checks the synchronized Home
-Assistant stack and candidate, runs `uv pip check`, and installs the
-repository's pre-commit hooks. It does not need GitHub, signing, or agent
-credentials. After changing dependencies, rerun it from the repository root:
+`$HOME/.venvs/allpowers-test` outside the checkout, installs the test
+requirements with CI's pinned `uv`, checks the synchronized Home Assistant stack
+and candidate, runs `uv pip check`, and installs the repository's pre-commit
+hooks. In the supported headless path, the workspace is bind-mounted but host
+home directories, Docker socket, and SSH-agent socket are not configured as
+container mounts. The smoke checks above verify the non-root user, interpreter
+location, Git credential helper, and SSH-agent socket; no GitHub credentials
+are required.
+
+Bootstrap's ordinary mode updates/installs requirements but does not remove
+extra packages left in a reused environment. `uv pip check` verifies dependency
+compatibility, not that no extra packages exist. To discard the managed virtual
+environment and recreate it before installing requirements, run:
 
 ```bash
-bash .devcontainer/bootstrap.sh
+bash .devcontainer/bootstrap.sh --recreate
 ```
+
+The container is CI-compatible, not a bit-for-bit locked build:
+`requirements_test.txt` includes version ranges and resolver-selected
+transitives, and Debian packages are installed from the current configured
+repository when the image is built. The base Python image is digest-pinned, but
+that does not pin those package indexes.
+
+Bootstrap installs pre-commit hooks into the checkout's Git metadata. Use a
+dedicated clone for container development, and rerun `pre-commit install
+--install-hooks` in the relevant environment when switching between host and
+container so hooks use the intended executable and environments.
 
 The container does not install or authenticate GitHub Copilot, Codex, or other
 agent tools. Optional support for these agents can be layered on later without
