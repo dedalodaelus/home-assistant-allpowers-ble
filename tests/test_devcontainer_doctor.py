@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Sequence
 from pathlib import Path
+import subprocess
 from unittest.mock import patch
 
 import pytest
@@ -134,63 +135,120 @@ def test_base_mode_checks_active_interpreter_inside_managed_environment(
 
 
 def test_git_credential_readiness_requires_effective_gh_helper_and_exact_token(
-    monkeypatch,
+    monkeypatch, tmp_path
 ) -> None:
-    """Public remote reads cannot substitute for explicit token resolution."""
+    """Audit real Git config chains and resolve only the trusted gh executable."""
+    git = doctor.shutil.which("git")
+    assert git is not None
     token = "test-token"
-
-    def matching_helper(arguments: Sequence[str], *, stdin: str | None = None):
-        del stdin
-        if "--get-urlmatch" in arguments:
-            return _completed(arguments, stdout="!gh auth git-credential\0")
-        if "credential" in arguments and "fill" in arguments:
-            return _completed(
-                arguments,
-                stdout=f"protocol=https\nhost=github.com\nusername=x\npassword={token}\n",
-            )
-        return _completed(arguments, 1)
-
-    monkeypatch.setattr(doctor, "_run", matching_helper)
-    assert doctor._git_credential_ready(
-        "https://github.com/dedalodaelus/home-assistant-ble.git", token
+    remote_url = "https://github.com/example/project.git"
+    repo = tmp_path / "repo"
+    home = tmp_path / "home"
+    bin_dir = tmp_path / "bin"
+    home.mkdir()
+    bin_dir.mkdir()
+    global_config = home / ".gitconfig"
+    gh = bin_dir / "gh"
+    gh_calls = tmp_path / "gh-calls"
+    gh.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$*" >> "$GH_CALL_LOG"\n'
+        'printf "username=gh-test-user\\npassword=%s\\n" "${GH_TOKEN:-}"\n',
+        encoding="utf-8",
     )
-
+    gh.chmod(0o755)
+    unrelated = bin_dir / "unrelated-helper"
+    unrelated_called = tmp_path / "unrelated-helper-called"
+    unrelated.write_text(
+        "#!/bin/sh\n"
+        f"touch {unrelated_called}\n"
+        'printf "username=other\\npassword=stored-credential\\n"\n',
+        encoding="utf-8",
+    )
+    unrelated.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "HOME": str(home),
+        "GIT_CONFIG_GLOBAL": str(global_config),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GH_TOKEN": token,
+        "GH_CALL_LOG": str(gh_calls),
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    subprocess.run((git, "init", "--quiet", str(repo)), check=True, env=env)
+    subprocess.run(
+        (git, "-C", str(repo), "remote", "add", "origin", remote_url),
+        check=True,
+        env=env,
+    )
     monkeypatch.setattr(
-        doctor,
-        "_run",
-        lambda arguments, **_kwargs: _completed(
+        doctor.shutil, "which", lambda command: str(gh) if command == "gh" else git
+    )
+
+    def run_git_config(*arguments: str) -> None:
+        subprocess.run((git, *arguments), check=True, env=env)
+
+    def run(arguments: Sequence[str], *, stdin: str | None = None):
+        return subprocess.run(
             arguments,
-            stdout="!credential-manager-core\0"
-            if "--get-urlmatch" in arguments
-            else f"username=x\npassword={token}\n",
-        ),
-    )
-    assert not doctor._git_credential_ready(
-        "https://github.com/dedalodaelus/home-assistant-ble.git", token
-    )
-
-    def missing_helper(arguments: Sequence[str], *, stdin: str | None = None):
-        del stdin
-        return _completed(arguments, 1)
-
-    monkeypatch.setattr(doctor, "_run", missing_helper)
-    assert not doctor._git_credential_ready(
-        "https://github.com/dedalodaelus/home-assistant-ble.git", token
-    )
-
-    def wrong_token(arguments: Sequence[str], *, stdin: str | None = None):
-        del stdin
-        return _completed(
-            arguments,
-            stdout="!gh auth git-credential\0"
-            if "--get-urlmatch" in arguments
-            else "username=x\npassword=another-token\n",
+            cwd=repo,
+            env=env,
+            input=stdin,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
         )
 
-    monkeypatch.setattr(doctor, "_run", wrong_token)
-    assert not doctor._git_credential_ready(
-        "https://github.com/dedalodaelus/home-assistant-ble.git", token
+    monkeypatch.setattr(doctor, "_run", run)
+    github_helper_key = "credential.https://github.com.helper"
+    gh_helper = f"!{gh} auth git-credential"
+    run_git_config("config", "--global", "--add", github_helper_key, "")
+    run_git_config("config", "--global", "--add", github_helper_key, gh_helper)
+
+    # This is the reset + absolute executable form written by gh auth setup-git.
+    assert doctor._git_credential_ready(remote_url, token)
+    assert gh_calls.read_text(encoding="utf-8").splitlines() == [
+        "auth git-credential get"
+    ]
+
+    env["GH_TOKEN"] = "different-token"
+    assert not doctor._git_credential_ready(remote_url, token)
+    env["GH_TOKEN"] = token
+
+    monkeypatch.setenv("GIT_ASKPASS", "/tmp/unexpected-askpass")
+    assert not doctor._git_credential_ready(remote_url, token)
+    monkeypatch.delenv("GIT_ASKPASS")
+
+    env.pop("GH_TOKEN")
+    assert not doctor._git_credential_ready(remote_url, "")
+    env["GH_TOKEN"] = token
+
+    # A generic earlier helper is hidden by get-urlmatch and would be invoked
+    # by ordinary Git without the empty reset. Reject it without executing it.
+    global_config.unlink()
+    run_git_config("config", "--global", "--add", "credential.helper", f"!{unrelated}")
+    run_git_config(
+        "-C", str(repo), "config", "--local", "--add", github_helper_key, gh_helper
     )
+    visible = subprocess.run(
+        (
+            git,
+            "-C",
+            str(repo),
+            "config",
+            "--get-urlmatch",
+            "credential.helper",
+            remote_url,
+        ),
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert visible.stdout.strip() == gh_helper
+    assert not doctor._git_credential_ready(remote_url, token)
+    assert not unrelated_called.exists()
 
 
 def test_allowed_signer_requires_exact_principal_and_public_key(tmp_path) -> None:
@@ -235,6 +293,12 @@ def test_agent_checks_pass_with_real_predicates_and_valid_prerequisites(
     monkeypatch.setattr(Path, "is_socket", lambda _path: True)
     monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/test-agent.sock")
     monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(
+        doctor.shutil,
+        "which",
+        lambda command: "/usr/bin/gh" if command == "gh" else "/usr/bin/git",
+    )
+    helper = "!/usr/bin/gh auth git-credential"
 
     def run(arguments: Sequence[str], *, stdin: str | None = None):
         if arguments == ("git", "remote", "get-url", "origin"):
@@ -245,8 +309,13 @@ def test_agent_checks_pass_with_real_predicates_and_valid_prerequisites(
             return _completed(arguments, stdout="codex/test\n")
         if arguments[:2] == ("gh", "api"):
             return _completed(arguments)
-        if "--get-urlmatch" in arguments:
-            return _completed(arguments, stdout="!gh auth git-credential\0")
+        if "--get-regexp" in arguments:
+            key = "credential.https://github.com.helper"
+            records = (
+                f"global\0file:/tmp/global\0{key}\n\0"
+                f"global\0file:/tmp/global\0{key}\n{helper}\0"
+            )
+            return _completed(arguments, stdout=records)
         if "credential" in arguments and "fill" in arguments:
             return _completed(arguments, stdout="username=x\npassword=test-token\n")
         if "ls-remote" in arguments:

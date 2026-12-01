@@ -151,12 +151,17 @@ environment, Git, `uv`, and dependency consistency; absent optional credentials
 do not make it fail. `bash scripts/devcontainer-doctor.sh --agent` additionally
 requires an HTTPS origin on a feature branch, GitHub API read access, an
 effective `gh auth setup-git` helper that resolves the supplied `GH_TOKEN` (or
-`GITHUB_TOKEN`) exactly, and an HTTPS read of the origin. It also requires an
-active Codex login, exactly one forwarded Ed25519 key matching the selected
-public key, clone-local SSH signing, and an allowed-signers entry for the exact
-principal and public key. It reports readiness only and never prints tokens,
-environment values, private keys, or credential-file contents. A successful
-read check does not prove that the token has write permission.
+`GITHUB_TOKEN`) exactly, and an HTTPS read of the origin. To prevent cumulative
+Git helper chains from selecting unrelated credentials, the doctor accepts only
+the GitHub-specific helper reset followed by the absolute installed `gh`
+executable. It rejects generic or other-host helpers, additional helper entries,
+and askpass integrations; the headless workflow starts from a clean Git
+configuration. It also requires an active Codex login, exactly one forwarded
+Ed25519 key matching the selected public key, clone-local SSH signing, and an
+allowed-signers entry for the exact principal and public key. It reports
+readiness only and never prints tokens, environment values, private keys, or
+credential-file contents. A successful read check does not prove that the
+token has write permission.
 
 Bootstrap's ordinary mode updates/installs requirements but does not remove
 extra packages left in a reused environment. `uv pip check` verifies dependency

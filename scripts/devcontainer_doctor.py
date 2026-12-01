@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -54,33 +56,85 @@ def _repo_slug() -> str | None:
     return match.group("slug") if match else None
 
 
-def _git_credential_ready(remote_url: str, token: str) -> bool:
-    """Require Git's effective GitHub helper to resolve the supplied token."""
-    effective = _run(
+def _gh_credential_helper() -> str | None:
+    """Return the credential helper command for this installed gh executable."""
+    executable = shutil.which("gh")
+    if not executable:
+        return None
+    return f"!{shlex.quote(executable)} auth git-credential"
+
+
+def _configured_credential_helpers() -> list[tuple[str, str]] | None:
+    """Read every effective helper entry without invoking any configured helper."""
+    result = _run(
         (
             "git",
             "config",
             "--null",
-            "--get-urlmatch",
-            "credential.helper",
-            remote_url,
+            "--show-origin",
+            "--show-scope",
+            "--get-regexp",
+            r"^credential(\..*)?\.helper$",
         )
     )
-    helpers = [value for value in effective.stdout.split("\0") if value]
-    if effective.returncode or helpers != ["!gh auth git-credential"]:
+    if result.returncode:
+        return None
+    records = result.stdout.split("\0")
+    if records[-1] != "":
+        return None
+    records.pop()
+    if len(records) % 3:
+        return None
+    helpers: list[tuple[str, str]] = []
+    for index in range(0, len(records), 3):
+        _scope, _origin, key_and_value = records[index : index + 3]
+        key, separator, value = key_and_value.partition("\n")
+        if not separator:
+            return None
+        helpers.append((key.lower(), value))
+    return helpers
+
+
+def _git_credential_ready(remote_url: str, token: str) -> bool:
+    """Require one clean, reset GitHub helper chain to resolve the supplied token."""
+    helper = _gh_credential_helper()
+    if not remote_url.startswith("https://github.com/") or not token or not helper:
+        return False
+    if any(
+        os.environ.get(name)
+        for name in (
+            "GIT_ASKPASS",
+            "SSH_ASKPASS",
+            "VSCODE_GIT_ASKPASS_NODE",
+            "VSCODE_GIT_ASKPASS_MAIN",
+            "VSCODE_GIT_ASKPASS_EXTRA_ARGS",
+        )
+    ):
+        return False
+    askpass = _run(("git", "config", "--null", "--get", "core.askpass"))
+    if askpass.returncode == 0 and askpass.stdout.strip("\0\n"):
+        return False
+    if askpass.returncode not in (0, 1):
         return False
 
-    # Reset helper chains and resolve only with gh; do not invoke unrelated
-    # system, global, URL-scoped, or host-forwarded fallback credentials.
+    helpers = _configured_credential_helpers()
+    expected_key = "credential.https://github.com.helper"
+    if helpers != [(expected_key, ""), (expected_key, helper)]:
+        return False
+
+    # Resolve using only the verified absolute gh helper. The config audit above
+    # rejects cumulative helpers, URL-specific overrides, and missing resets.
     credential = _run(
         (
             "git",
             "-c",
             "credential.helper=",
             "-c",
-            "credential.helper=!gh auth git-credential",
+            f"credential.helper={helper}",
             "-c",
             "credential.interactive=never",
+            "-c",
+            "core.askpass=",
             "credential",
             "fill",
         ),
@@ -196,9 +250,11 @@ def _agent_checks() -> list[bool]:
                 "-c",
                 "credential.helper=",
                 "-c",
-                "credential.helper=!gh auth git-credential",
+                f"credential.helper={_gh_credential_helper()}",
                 "-c",
                 "credential.interactive=never",
+                "-c",
+                "core.askpass=",
                 "ls-remote",
                 "origin",
                 "HEAD",
