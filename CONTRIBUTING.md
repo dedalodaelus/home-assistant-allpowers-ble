@@ -77,6 +77,115 @@ repository's safety and validation checklist.
 
 ## Development setup
 
+### Dev Container (optional)
+
+The checked-in Dev Container provides a credential-free Python 3.14 environment
+for development and local CI checks. The tested target is Docker Engine on
+Linux. WSL2 can use it when the Docker daemon can access the workspace; Docker
+Desktop or remote-daemon forwarding is not assumed. VS Code is optional; the
+same `.devcontainer/devcontainer.json` can be used with the
+[Dev Container CLI](https://github.com/devcontainers/cli).
+
+Open the repository in VS Code and run **Dev Containers: Reopen in Container**,
+or use the CLI from the repository root:
+
+```bash
+devcontainer up --workspace-folder "$PWD"
+devcontainer exec --workspace-folder "$PWD" bash
+```
+
+The first container creation runs `.devcontainer/bootstrap.sh`. It creates
+`$HOME/.venvs/allpowers-test` outside the checkout, installs the pinned test
+requirements with the CI version of `uv`, checks the synchronized Home
+Assistant stack and candidate, runs `uv pip check`, and installs the
+repository's pre-commit hooks. It does not need GitHub, signing, or agent
+credentials. After changing dependencies, rerun it from the repository root:
+
+```bash
+bash .devcontainer/bootstrap.sh
+```
+
+The container does not install or authenticate GitHub Copilot, Codex, or other
+agent tools. Optional support for these agents can be layered on later without
+making them prerequisites for this base environment. Agent CLIs, credential
+handling, signing delegation, and multi-agent state isolation are deferred. Do
+not mount a host home directory, Docker socket, signing key, or production Home
+Assistant configuration. Use separate full clones for independent workspaces;
+linked worktrees whose Git metadata is outside the workspace are not supported.
+Physical BLE/HIL access is not provided by this container.
+
+The commands below mirror the locally reproducible steps in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml). CI is authoritative if
+the workflow changes. Run them in order after the bootstrap. They include
+coverage and release-archive checks; they do not publish a release.
+
+```bash
+set -euo pipefail
+
+PYTHONDONTWRITEBYTECODE=1 python scripts/sync_ha_test_deps.py --check
+PYTHONDONTWRITEBYTECODE=1 python scripts/validate_ha_candidate.py
+uv pip check --python "$(command -v python)"
+pre-commit run --all-files
+PYTHONDONTWRITEBYTECODE=1 python scripts/validate_repository.py
+
+ruff format --check custom_components scripts tests
+ruff check custom_components scripts tests
+mypy custom_components/allpowers_ble
+pylint --errors-only custom_components/allpowers_ble
+
+USE_REAL_HOMEASSISTANT=0 pytest tests/test_merge_gate.py \
+  --basetemp=.pytest-tmp-merge-gate -o cache_dir=.pytest_cache-merge-gate
+COVERAGE_FILE=.coverage.unit USE_REAL_HOMEASSISTANT=0 pytest \
+  --ignore=tests/homeassistant \
+  --basetemp=.pytest-tmp-unit -o cache_dir=.pytest_cache-unit \
+  --cov=custom_components/allpowers_ble --cov-branch \
+  --cov-report=term-missing --cov-report=xml:coverage.xml
+USE_REAL_HOMEASSISTANT=0 PYTHONDONTWRITEBYTECODE=1 \
+  python -m scripts.hil run --suite transaction-safety --simulate \
+  --output-root .pytest-tmp-transaction-safety --non-interactive
+COVERAGE_FILE=.coverage.config-flow USE_REAL_HOMEASSISTANT=0 pytest \
+  tests/test_config_flow.py \
+  --basetemp=.pytest-tmp-config-flow -o cache_dir=.pytest_cache-config-flow \
+  --cov=custom_components.allpowers_ble.config_flow --cov-branch \
+  --cov-report=term-missing --cov-report=xml:coverage-config-flow.xml \
+  --cov-fail-under=100
+USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant \
+  --basetemp=.pytest-tmp-homeassistant -o cache_dir=.pytest_cache-homeassistant
+python scripts/validate_hil_qualification.py
+
+(
+  set -euo pipefail
+  hil_smoke_root="$(mktemp -d)"
+  trap 'rm -rf "$hil_smoke_root"' EXIT
+  uv venv --python "$(command -v python)" "$hil_smoke_root/hil-cli-smoke"
+  uv pip install --python "$hil_smoke_root/hil-cli-smoke/bin/python" \
+    -r requirements_hil.txt
+  "$hil_smoke_root/hil-cli-smoke/bin/python" -m scripts.hil --help
+  "$hil_smoke_root/hil-cli-smoke/bin/python" -m scripts.hil doctor --help
+  "$hil_smoke_root/hil-cli-smoke/bin/python" -m scripts.hil onboard --help
+)
+
+find . -type d -name __pycache__ -prune -exec rm -rf {} +
+find . -type f -name '*.pyc' -delete
+python scripts/validate_repository.py
+make clean
+python scripts/build_release.py --clean
+VERSION="$(python -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/allpowers_ble/manifest.json").read_text(encoding="utf-8"))["version"])')"
+python scripts/validate_release_metadata.py \
+  --tag "$VERSION" \
+  --zip-path dist/allpowers_ble.zip \
+  --checksum-path dist/allpowers_ble.zip.sha256 \
+  --write-checksum \
+  --verify-checksum
+python scripts/validate_repository.py
+```
+
+Hosted checks such as HACS validation, Hassfest, CodeQL, dependency review,
+pull-request title validation, and the merge gate are not reproduced by these
+commands; inspect their results for the actual pull request head.
+
+### Host Python setup
+
 ```bash
 python3.14 -m venv .venv
 source .venv/bin/activate
@@ -85,7 +194,8 @@ python -m pip install -r requirements_test.txt
 pre-commit install
 ```
 
-Run the full local validation:
+Run the quick local baseline (this does not replace the complete CI sequence
+above):
 
 ```bash
 make all
