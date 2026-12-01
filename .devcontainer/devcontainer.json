@@ -8,6 +8,9 @@
   "containerUser": "vscode",
   "updateRemoteUserUID": true,
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "mounts": [
+    "source=${localWorkspaceFolderBasename}-${devcontainerId}-codex,target=/home/vscode/.codex,type=volume"
+  ],
   "postCreateCommand": "bash .devcontainer/bootstrap.sh",
   "customizations": {
     "vscode": {
