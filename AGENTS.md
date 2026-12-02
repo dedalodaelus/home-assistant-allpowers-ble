@@ -82,6 +82,36 @@ in a follow-up pull request.
   `python -m scripts.hil --help`, `python -m scripts.hil doctor --help`, and
   `python -m scripts.hil onboard --help` with that environment's Python. Do not
   publish a release.
+- Before local CI checks, identify whether the session is running in a container
+  and whether it is specifically a Dev Container. Check runtime signals such as
+  `/.dockerenv`, `/run/.containerenv`, `/proc/1/mountinfo`, and
+  `systemd-detect-virt --container`. Use reliable launcher or runtime metadata,
+  including VS Code metadata or explicitly configured Dev Container markers,
+  when available. Support both VS Code and headless Dev Container CLI sessions.
+  Report container detection and Dev Container confirmation separately.
+  Missing metadata means the environment is unconfirmed, not necessarily absent.
+  Neither a workspace path nor the presence of `.devcontainer/` alone proves
+  that the session is running in a Dev Container. Unconfirmed detection must not
+  block local CI or require additional privileges or Docker socket access.
+  A command sandbox failure (for example, failure to create a `bwrap` namespace)
+  is a separate restriction and does not establish that commands such as `gh`
+  cannot run in the container. If the sandbox blocks a locally reproducible CI
+  check, report the exact command and error; when an approved execution path is
+  available, retry the same check without weakening or skipping it. Report any
+  check that could not be completed.
+  Record the observed container and Dev Container detection result during local
+  validation. State whether per-invocation pytest cleanup was exercised, and
+  distinguish observed validation behavior from this intended cleanup policy.
+- After each `pytest` process exits, remove that invocation's own `--basetemp`
+  and `cache_dir`, whether it passed or failed. Before cleanup, preserve any
+  diagnostic output required to investigate failures or substantiate validation
+  claims. Use unique paths for parallel checks so cleanup cannot remove another
+  running check's files. After all checks have finished, remove remaining
+  generated `.pytest_cache*`, `.pytest-tmp-*`, `__pycache__`, and `.pyc` artifacts
+  belonging to the current validation session before the final repository
+  validation. Preserve required HIL reports and diagnostic evidence outside
+  disposable paths. Do not remove another session's artifacts or modify
+  unrelated files.
 - A failing check blocks a green validation claim. After any fix or autofix,
   rerun the complete applicable local CI pipeline on the final tree. Do not
   skip failures, suppress results, lower coverage, weaken tests, or change CI to
