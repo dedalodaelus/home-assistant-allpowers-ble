@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.const import CONF_ADDRESS
@@ -99,3 +103,9 @@ async def test_same_device_reconfigure_uses_home_assistant_success_translation(
     assert entry.unique_id == ADDRESS
     assert entry.data[CONF_REGISTRY_ID] == REGISTRY_ID
     assert entry.data[CONF_ADDRESS] == ADDRESS
+
+    # Adding this legacy entry schedules Home Assistant's debounced config-entry
+    # storage write. Fire the timer and drain its task so the lifecycle fixture
+    # can verify this test leaves no pending storage timer behind.
+    async_fire_time_changed(hass, datetime.now(UTC) + timedelta(seconds=60))
+    await hass.async_block_till_done(wait_background_tasks=True)

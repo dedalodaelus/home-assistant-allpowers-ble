@@ -80,49 +80,89 @@ repository's safety and validation checklist.
 ### Dev Container (optional)
 
 The checked-in Dev Container provides a Python 3.14 environment for development
-and local CI checks. The tested target is Docker Engine on Linux. WSL2 can use
-it when the Docker daemon can access the workspace; Docker Desktop or
-remote-daemon forwarding is not assumed.
+and local CI checks. The tested host is Docker Engine on Linux/amd64. WSL2,
+Docker Desktop, and remote daemon forwarding have not been validated. Use a
+dedicated full clone per agent;
+linked worktrees whose Git metadata is outside the workspace are unsupported.
+Each container gets a separate persistent `.codex` volume keyed by its unique
+`devcontainerId`; only image layers are shared. Do not copy or reuse that volume
+between agents. Operators are responsible for provisioning enough resources for
+concurrent builds and validation.
 
-For a credential-minimized container, use the headless
-[Dev Container CLI](https://github.com/devcontainers/cli) from a dedicated,
-trusted full clone. VS Code is optional for interactive work on a trusted host,
-but its Dev Containers extension can forward host Git credentials and SSH-agent
-access automatically. The configuration does not disable or verify that host
-integration, so VS Code is not a credential-isolated path. VS Code and WSL2
-were not validated as isolated environments.
+Install the official Dev Container CLI on the host (that CLI needs Node.js/npm), for example
+`npm install --global @devcontainers/cli@0.91.0`. Create one full clone and one
+fresh feature branch per agent; use HTTPS for the origin:
+
+```bash
+git clone --branch devel https://github.com/dedalodaelus/home-assistant-allpowers-ble.git \
+  "$HOME/src/allpowers-agent-one"
+cd "$HOME/src/allpowers-agent-one"
+git switch --create codex/issue-145-agent-one
+devcontainer up --workspace-folder "$PWD"
+```
+
+Repeat with a different clone directory and branch for each additional agent.
+The clone directory contributes to the Codex volume name, and its Git metadata,
+venv, workspace outputs, and Codex login are isolated. Share only Docker image
+layers; do not share clones, linked worktrees, caches, or Codex volumes.
+
+The default image and configuration contain no authentication. They install
+Python 3.14, Git, `uv`, `gh`, and a pinned standalone Codex binary; Node.js/npm
+are needed on the host only to run the Dev Container CLI. In a headless CLI
+launch, the container starts without a host home directory, SSH agent, Docker
+socket, or private key mount. VS Code credential forwarding is described below.
+The first container creation runs `.devcontainer/bootstrap.sh`: it creates
+`$HOME/.venvs/allpowers-test` outside the checkout, installs test requirements
+with CI's pinned `uv`, checks the synchronized Home Assistant stack and
+candidate, runs `uv pip check`, and installs repository pre-commit hooks.
+
+Install the official [Dev Container CLI](https://github.com/devcontainers/cli)
+on the host, then start and inspect the clean environment:
 
 ```bash
 devcontainer up --workspace-folder "$PWD"
 devcontainer exec --workspace-folder "$PWD" bash -lc '
   set -euo pipefail
   test "$(id -u)" -ne 0
-  case "$(readlink -f "$(command -v python)")" in
-    "$PWD"/*) printf "Python interpreter must be outside the checkout\n" >&2; exit 1 ;;
-  esac
   test "$VIRTUAL_ENV" = "$HOME/.venvs/allpowers-test"
+  case "$(readlink -f "$(command -v python)")" in
+    "$PWD"/*) printf "Python interpreter must be outside the checkout\\n" >&2; exit 1 ;;
+  esac
   test -z "${SSH_AUTH_SOCK:-}"
+  test -z "${GIT_ASKPASS:-}"
+  test -z "${SSH_ASKPASS:-}"
+  test -z "${VSCODE_GIT_ASKPASS_NODE:-}"
+  test -z "${VSCODE_GIT_ASKPASS_MAIN:-}"
+  test -z "${VSCODE_GIT_ASKPASS_EXTRA_ARGS:-}"
   test -z "${GH_TOKEN:-}"
   test -z "${GITHUB_TOKEN:-}"
   test -z "${OPENAI_API_KEY:-}"
-  if git config --show-origin --get-all credential.helper >/dev/null 2>&1; then
-    printf "Unexpected Git credential helper in container\n" >&2
+  if git config --show-origin --get-regexp "^credential(\\..*)?\\.helper$" >/dev/null 2>&1; then
+    printf "Unexpected Git credential helper in credential-free container\\n" >&2
     exit 1
   fi
-  python --version
-  uv --version
+  python --version && uv --version && gh --version && codex --version
+  bash scripts/devcontainer-doctor.sh
 '
 ```
 
-The first container creation runs `.devcontainer/bootstrap.sh`. It creates
-`$HOME/.venvs/allpowers-test` outside the checkout, installs the test
-requirements with CI's pinned `uv`, checks the synchronized Home Assistant stack
-and candidate, runs `uv pip check`, and installs the repository's pre-commit
-hooks. In the supported headless path, the workspace is bind-mounted but host
-home directories, Docker socket, and SSH-agent socket are not configured as
-container mounts. The smoke checks above verify the non-root user, interpreter
-location, Git credential helper, and SSH-agent socket; no GitHub credentials
-are required.
+The doctor is read-only. Base mode checks the non-root user, Python, managed
+environment, Git, `uv`, and dependency consistency; absent optional credentials
+do not make it fail. `bash scripts/devcontainer-doctor.sh --agent` additionally
+requires an HTTPS origin on a feature branch, GitHub API read access, an
+effective `gh auth setup-git` helper that resolves the supplied `GH_TOKEN` (or
+`GITHUB_TOKEN`) exactly, and an HTTPS read of the origin. To prevent cumulative
+Git helper chains from selecting unrelated credentials, the doctor accepts
+the GitHub-specific helper reset followed by the absolute installed `gh`
+executable, plus the same optional pair for `gist.github.com` that
+`gh auth setup-git` configures. It rejects generic helpers, additional entries,
+and askpass integrations; the headless workflow starts from a clean Git
+configuration. It also requires an active Codex login, exactly one forwarded
+Ed25519 key matching the selected public key, clone-local SSH signing, and an
+allowed-signers entry for the exact principal and public key. It reports
+readiness only and never prints tokens, environment values, private keys, or
+credential-file contents. A successful read check does not prove that the
+token has write permission.
 
 Bootstrap's ordinary mode updates/installs requirements but does not remove
 extra packages left in a reused environment. `uv pip check` verifies dependency
@@ -133,25 +173,143 @@ environment and recreate it before installing requirements, run:
 bash .devcontainer/bootstrap.sh --recreate
 ```
 
-The container is CI-compatible, not a bit-for-bit locked build:
-`requirements_test.txt` includes version ranges and resolver-selected
-transitives, and Debian packages are installed from the current configured
-repository when the image is built. The base Python image is digest-pinned, but
-that does not pin those package indexes.
+The Python image is pinned by digest, and the standalone Codex binary is pinned
+by version and SHA-256 for Linux amd64 and arm64. GitHub CLI is installed from
+its signed package repository at a pinned version. Other Debian packages and
+Python dependency transitives are resolved at build/bootstrap time; this is a
+CI-compatible environment, not a fully reproducible image.
 
 Bootstrap installs pre-commit hooks into the checkout's Git metadata. Use a
 dedicated clone for container development, and rerun `pre-commit install
 --install-hooks` in the relevant environment when switching between host and
 container so hooks use the intended executable and environments.
 
-The container does not install or authenticate GitHub Copilot, Codex, or other
-agent tools. Optional support for these agents can be layered on later without
-making them prerequisites for this base environment. Agent CLIs, credential
-handling, signing delegation, and multi-agent state isolation are deferred. Do
-not mount a host home directory, Docker socket, signing key, or production Home
-Assistant configuration. Use separate full clones for independent workspaces;
-linked worktrees whose Git metadata is outside the workspace are not supported.
-Physical BLE/HIL access is not provided by this container.
+#### Optional GitHub, Codex, and commit signing
+
+Use HTTPS remotes and provide a short-lived fine-grained GitHub PAT only when
+the agent needs GitHub access. Limit it to this repository (or selected
+repositories) and grant only Metadata read (automatic), Contents read/write,
+Issues read/write, Pull requests read/write, Actions read, Checks read, and
+Commit statuses read. Do not grant Administration or Workflows by default.
+Supply it interactively in the container shell, never in the image, build args,
+`devcontainer.json`, command arguments, shell history, `.env`, or remote URL:
+
+```bash
+devcontainer exec --workspace-folder "$PWD" bash
+read -rs -p 'GitHub fine-grained PAT: ' GH_TOKEN
+printf '\n'
+export GH_TOKEN
+gh auth status
+gh auth setup-git
+gh repo view dedalodaelus/home-assistant-allpowers-ble
+git ls-remote origin HEAD
+```
+
+The token enables `gh` and its Git credential helper for HTTPS. Unset it with
+`unset GH_TOKEN` when finished and revoke it in GitHub settings when no longer
+needed. Do not forward VS Code's general-purpose HTTPS credentials implicitly.
+
+For commit signing, a human must create and register a dedicated, signing-only
+Ed25519 key on the host. Keep its private key on the host and load only that key
+into a separate agent, optionally with an expiry such as `ssh-add -t 8h`. The
+SSH agent socket grants processes in the container the ability to request
+signatures; it is not per-commit approval. The key must not be used for Git
+fetch/push. Never mount a key file or the host `.ssh` directory.
+
+The default headless CLI container has no signing socket. For an explicitly
+credentialed session, first load only the intended signing key into a dedicated
+host agent, then create a fresh container with that socket forwarded. The mount is applied
+when the container is created; do not assume that running `devcontainer up`
+again adds it to an existing container. Use a separate full clone for this
+credentialed workspace, as recommended above. Verify the source is the agent
+socket you selected:
+
+```bash
+test -S "$SSH_AUTH_SOCK"
+devcontainer up --workspace-folder "$PWD" \
+  --mount "type=bind,source=$SSH_AUTH_SOCK,target=/run/codex-signing-agent.sock"
+devcontainer exec --workspace-folder "$PWD" bash
+```
+
+The headless Dev Container CLI path above is the credential-minimized path: it
+uses only mounts passed explicitly to that command and does not inherit host
+Git configuration. VS Code Dev Containers has different behavior: its Git
+credential integration can copy host Git configuration and reuse host HTTPS
+credentials, and it can forward an SSH agent
+([VS Code credential sharing](https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials)).
+The checked-in configuration does not establish isolation from those editor
+integrations. Inspect the effective Git helper configuration and `SSH_AUTH_SOCK`
+in the VS Code container. Continue with signing only when `ssh-add -L` shows
+exactly the dedicated signing-only key; do not assume the forwarded socket is
+the socket selected for a headless CLI launch.
+
+For a headless CLI launch, the explicit `--mount` command above is the only
+signing-socket forwarding path documented here. For VS Code, use the extension's
+SSH agent forwarding and verify the resulting socket and identity list inside
+the container before configuring signing. Do not combine the two forwarding
+methods or assume the headless mount changes an already-created container.
+
+Inside that container shell, set the forwarded socket path and check that the
+agent exposes exactly the registered signing key. Compare its fingerprint with
+the fingerprint shown in GitHub before saving its public key. The container
+does not mount the host `.ssh` directory, so create the public-key and
+allowed-signers files inside the container:
+
+```bash
+export SSH_AUTH_SOCK=/run/codex-signing-agent.sock
+ssh-add -l
+ssh-add -L
+install -d -m 700 "$HOME/.ssh"
+ssh-add -L > "$HOME/.ssh/allpowers-ble-signing.pub"
+ssh-keygen -lf "$HOME/.ssh/allpowers-ble-signing.pub"
+```
+
+Only continue when that file contains exactly the intended public key. Then
+configure local Git identity and signing for this clone, with the matching
+email as principal and the selected public key in a nonempty allowed-signers
+file:
+
+```bash
+git config --local user.name 'Your Name'
+git config --local user.email 'you@example.com'
+git config --local gpg.format ssh
+git config --local user.signingkey "$HOME/.ssh/allpowers-ble-signing.pub"
+git config --local commit.gpgsign true
+git config --local gpg.ssh.allowedSignersFile "$HOME/.ssh/allpowers-ble-allowed-signers"
+printf '%s %s\n' 'you@example.com' "$(cat "$HOME/.ssh/allpowers-ble-signing.pub")" \
+  > "$HOME/.ssh/allpowers-ble-allowed-signers"
+chmod 600 "$HOME/.ssh/allpowers-ble-allowed-signers"
+```
+
+After creating a signed commit, run `git verify-commit HEAD`. This proves local
+verification against the selected allowed-signers file. After an authorized
+push, separately check that GitHub reports `commit.verification.verified` for
+the exact PR head SHA. Neither check substitutes for the other. The owner must
+perform key creation/registration and live GitHub/Codex login; do not generate a
+real signing key or PAT inside the container.
+
+Log Codex in interactively with `codex login`; `codex login --device-auth` is
+available only where the workspace enables device authorization. Check the
+result with `codex login status`. Codex state persists in the container's
+private `.codex` volume. Use `codex logout` before retiring a workspace, then
+remove that container's uniquely named volume with Docker tooling. Never copy
+the volume to another agent. Keep Codex's normal sandbox and approval settings;
+use `codex --sandbox workspace-write --ask-for-approval on-request` for bounded
+repository work. Do not enable privileged containers, host networking, broad
+capabilities, a Docker socket, or bypass flags.
+
+After setting up GitHub access, signing, and Codex login, run the opt-in doctor
+from the container shell. It checks all three authenticated prerequisites and
+the clone-local signing configuration without printing credentials:
+
+```bash
+bash scripts/devcontainer-doctor.sh --agent
+```
+
+Do not mount production Home Assistant configuration. Physical BLE/HIL access
+is not provided by this container. The standard PR CI commands below remain the
+single validation pipeline; the container does not change CI or claim physical
+hardware evidence.
 
 The commands below mirror the locally reproducible steps in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml). CI is authoritative if
