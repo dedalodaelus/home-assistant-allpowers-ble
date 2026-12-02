@@ -87,6 +87,42 @@ def test_default_limit_rejects_one_line_over(tmp_path: Path, relative: str) -> N
     )
 
 
+@pytest.mark.parametrize(
+    ("relative", "limit"),
+    [
+        ("custom_components/allpowers_ble/a.py", 3),
+        ("scripts/a.py", 2),
+        ("tests/a.py", 4),
+    ],
+)
+def test_each_scope_uses_its_own_configured_limit(
+    tmp_path: Path, relative: str, limit: int
+) -> None:
+    root = make_repository(
+        tmp_path,
+        runtime_limit=3,
+        scripts_limit=2,
+        tests_limit=4,
+    )
+    write_source(root, relative, limit)
+    assert validate_module_sizes(root) == []
+    write_source(root, relative, limit + 1)
+    assert f"exceeds default maximum {limit}" in validate_module_sizes(root)[0]
+
+
+def test_line_count_includes_blank_and_comment_lines_with_trailing_newline(
+    tmp_path: Path,
+) -> None:
+    root = make_repository(tmp_path, scripts_limit=2)
+    (root / "scripts" / "physical.py").write_text(
+        "pass\n\n# comment\n", encoding="utf-8"
+    )
+    assert validate_module_sizes(root) == [
+        "scripts/physical.py: 3 physical lines exceeds default maximum 2; "
+        "refactor or request a reviewed exact-path exception"
+    ]
+
+
 def test_new_oversize_file_fails_recursively_with_path_and_count(
     tmp_path: Path,
 ) -> None:
@@ -170,8 +206,24 @@ def test_generated_directories_are_not_scanned(tmp_path: Path) -> None:
     root = make_repository(tmp_path)
     write_source(root, "scripts/__pycache__/cache.py", 3)
     write_source(root, "tests/.venv/lib/noise.py", 3)
+    write_source(root, "scripts/.venv-hil/lib/python3.14/site-packages/noise.py", 3)
+    write_source(root, "scripts/env/lib/python3.14/site-packages/noise.py", 3)
+    write_source(root, "tests/.pytest-tmp-unit/noise.py", 3)
+    write_source(root, "tests/.pytest_cache-unit/noise.py", 3)
     (root / "scripts" / "data.txt").write_text("x\n" * 10, encoding="utf-8")
     assert validate_module_sizes(root) == []
+
+
+def test_oversized_source_next_to_generated_directories_still_fails(
+    tmp_path: Path,
+) -> None:
+    root = make_repository(tmp_path)
+    write_source(root, "scripts/env/lib/noise.py", 3)
+    write_source(root, "scripts/vendor/large.py", 3)
+    assert validate_module_sizes(root) == [
+        "scripts/vendor/large.py: 3 physical lines exceeds default maximum 2; "
+        "refactor or request a reviewed exact-path exception"
+    ]
 
 
 def test_pre_commit_hook_runs_the_full_tree_independently_of_filenames() -> None:

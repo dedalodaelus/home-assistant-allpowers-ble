@@ -23,9 +23,11 @@ IGNORED_PARTS = {
     ".ruff_cache",
     ".tox",
     ".venv",
+    ".venv-hil",
     "__pycache__",
     "build",
     "dist",
+    "env",
     "venv",
 }
 
@@ -45,7 +47,8 @@ def _source_files(root: Path) -> dict[str, Path]:
             directories[:] = sorted(
                 name
                 for name in directories
-                if name not in IGNORED_PARTS and not (Path(current) / name).is_symlink()
+                if not _is_ignored_directory(name)
+                and not (Path(current) / name).is_symlink()
             )
             for name in sorted(names):
                 if not name.endswith(".py"):
@@ -56,6 +59,11 @@ def _source_files(root: Path) -> dict[str, Path]:
                 relative = path.relative_to(root).as_posix()
                 files[relative] = path
     return dict(sorted(files.items()))
+
+
+def _is_ignored_directory(name: str) -> bool:
+    """Match generated directory names and pytest's per-invocation prefixes."""
+    return name in IGNORED_PARTS or name.startswith((".pytest-tmp-", ".pytest_cache-"))
 
 
 def validate_module_sizes(root: Path = ROOT) -> list[str]:
