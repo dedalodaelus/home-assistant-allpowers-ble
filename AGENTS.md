@@ -99,6 +99,9 @@ in a follow-up pull request.
   check, report the exact command and error; when an approved execution path is
   available, retry the same check without weakening or skipping it. Report any
   check that could not be completed.
+  Record the observed container and Dev Container detection result during local
+  validation. State whether per-invocation pytest cleanup was exercised, and
+  distinguish observed validation behavior from this intended cleanup policy.
 - After each `pytest` process exits, remove that invocation's own `--basetemp`
   and `cache_dir`, whether it passed or failed. Before cleanup, preserve any
   diagnostic output required to investigate failures or substantiate validation
@@ -108,7 +111,8 @@ in a follow-up pull request.
   belonging to the current validation session before the final repository
   validation. Preserve required HIL reports and diagnostic evidence outside
   disposable paths. Do not remove another session's artifacts or modify
-  unrelated files.- A failing check blocks a green validation claim. After any fix or autofix,
+  unrelated files.
+- A failing check blocks a green validation claim. After any fix or autofix,
   rerun the complete applicable local CI pipeline on the final tree. Do not
   skip failures, suppress results, lower coverage, weaken tests, or change CI to
   obtain a pass. If an environment limitation prevents a check, name the exact
