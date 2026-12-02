@@ -152,9 +152,10 @@ do not make it fail. `bash scripts/devcontainer-doctor.sh --agent` additionally
 requires an HTTPS origin on a feature branch, GitHub API read access, an
 effective `gh auth setup-git` helper that resolves the supplied `GH_TOKEN` (or
 `GITHUB_TOKEN`) exactly, and an HTTPS read of the origin. To prevent cumulative
-Git helper chains from selecting unrelated credentials, the doctor accepts only
+Git helper chains from selecting unrelated credentials, the doctor accepts
 the GitHub-specific helper reset followed by the absolute installed `gh`
-executable. It rejects generic or other-host helpers, additional helper entries,
+executable, plus the same optional pair for `gist.github.com` that
+`gh auth setup-git` configures. It rejects generic helpers, additional entries,
 and askpass integrations; the headless workflow starts from a clean Git
 configuration. It also requires an active Codex login, exactly one forwarded
 Ed25519 key matching the selected public key, clone-local SSH signing, and an

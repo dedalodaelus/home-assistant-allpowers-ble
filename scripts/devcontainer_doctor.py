@@ -118,8 +118,11 @@ def _git_credential_ready(remote_url: str, token: str) -> bool:
         return False
 
     helpers = _configured_credential_helpers()
-    expected_key = "credential.https://github.com.helper"
-    if helpers != [(expected_key, ""), (expected_key, helper)]:
+    github_key = "credential.https://github.com.helper"
+    gist_key = "credential.https://gist.github.com.helper"
+    github_helpers = [(github_key, ""), (github_key, helper)]
+    gist_helpers = [(gist_key, ""), (gist_key, helper)]
+    if helpers not in (github_helpers, github_helpers + gist_helpers):
         return False
 
     # Resolve using only the verified absolute gh helper. The config audit above

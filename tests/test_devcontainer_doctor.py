@@ -212,6 +212,23 @@ def test_git_credential_readiness_requires_effective_gh_helper_and_exact_token(
         "auth git-credential get"
     ]
 
+    # gh auth setup-git also configures the gist host with the same reset and
+    # trusted absolute executable. Keep that real four-entry setup supported.
+    gist_helper_key = "credential.https://gist.github.com.helper"
+    run_git_config("config", "--global", "--add", gist_helper_key, "")
+    run_git_config("config", "--global", "--add", gist_helper_key, gh_helper)
+    assert doctor._git_credential_ready(remote_url, token)
+
+    # A configured gist helper is accepted only when it is the same safe pair.
+    run_git_config("config", "--global", "--unset-all", gist_helper_key)
+    run_git_config("config", "--global", "--add", gist_helper_key, "")
+    run_git_config("config", "--global", "--add", gist_helper_key, f"!{unrelated}")
+    assert not doctor._git_credential_ready(remote_url, token)
+    assert not unrelated_called.exists()
+    run_git_config("config", "--global", "--unset-all", gist_helper_key)
+    run_git_config("config", "--global", "--add", gist_helper_key, "")
+    run_git_config("config", "--global", "--add", gist_helper_key, gh_helper)
+
     env["GH_TOKEN"] = "different-token"
     assert not doctor._git_credential_ready(remote_url, token)
     env["GH_TOKEN"] = token
