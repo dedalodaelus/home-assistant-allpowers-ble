@@ -405,6 +405,24 @@ Mandatory pre-commit policy:
 - Commits that skip local hooks (for example with `--no-verify`) are not accepted.
 - The CI workflow runs the same pre-commit hooks and blocks merging when any hook fails.
 
+### Python module-size budgets
+
+The full-tree check `python scripts/check_module_sizes.py` enforces physical
+line limits of 600 for `custom_components/allpowers_ble`, 600 for `scripts`,
+and 1,000 for `tests`. It counts `str.splitlines()`, including blank and comment
+lines, and ignores generated caches, local virtual environments, and build
+outputs. The check is also part of `pre-commit run --all-files`,
+`python scripts/validate_repository.py`, `make validate`, `make all`, and CI.
+
+These limits are review prompts, not a requirement to split cohesive code. If
+an existing module needs to remain larger, add its exact normalized path and
+current line count under `[tool.module-size-budgets.legacy]` in `pyproject.toml`.
+Explain in the PR why the module is cohesive and why splitting would be worse;
+the maintainer reviews every new exception or increase. The checker never edits
+budgets. When a legacy module shrinks, lower its ceiling to the new count in the
+same change; remove the entry when the module is at or below its default limit.
+Wildcard, directory-wide, and silent baseline exemptions are not allowed.
+
 Build and inspect the HACS asset:
 
 ```bash

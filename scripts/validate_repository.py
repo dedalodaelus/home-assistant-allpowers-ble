@@ -787,6 +787,10 @@ def validate_release_if_present(errors: list[str]) -> None:
 def main() -> int:
     """Run all validation checks."""
     errors: list[str] = []
+    sys.dont_write_bytecode = True  # The validator rejects caches created by imports.
+    from check_module_sizes import validate_module_sizes
+
+    errors.extend(validate_module_sizes(ROOT))
     validate_required_files(errors)
     validate_json_contracts(errors)
     validate_brand(errors)
