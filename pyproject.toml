@@ -22,6 +22,46 @@ precision = 1
 show_missing = true
 skip_covered = false
 
+[tool.module-size-budgets]
+"custom_components/allpowers_ble" = 600
+scripts = 600
+tests = 1000
+
+[tool.module-size-budgets.legacy]
+# Exact baseline at 838a96c643db532560ccbfa4c8349ba0feeebe71 (2026-12-02).
+# Keep each ceiling synchronized with its file; remove entries at the default.
+"custom_components/allpowers_ble/client.py" = 3204
+"custom_components/allpowers_ble/config_flow.py" = 885
+"custom_components/allpowers_ble/hil_trace.py" = 660
+"scripts/hil/api.py" = 852
+"scripts/hil/cli.py" = 5052
+"scripts/hil/evidence.py" = 5481
+"scripts/hil/importer.py" = 623
+"scripts/hil/onboard.py" = 1110
+"scripts/hil/outputs.py" = 710
+"scripts/hil/recovery.py" = 778
+"scripts/hil/review.py" = 2229
+"scripts/hil/review_wizard.py" = 1249
+"scripts/hil/settings.py" = 646
+"scripts/hil/soak.py" = 818
+"scripts/hil/tiers.py" = 1207
+"scripts/merge_gate.py" = 651
+"scripts/validate_hil_qualification.py" = 3050
+"scripts/validate_repository.py" = 828
+"tests/homeassistant/test_lifecycle_runtime.py" = 3572
+"tests/test_client_logic.py" = 2667
+"tests/test_client_runtime.py" = 4995
+"tests/test_config_flow.py" = 1342
+"tests/test_coordinator_entities.py" = 1010
+"tests/test_hil_capture.py" = 2943
+"tests/test_hil_cli.py" = 9987
+"tests/test_hil_export.py" = 1925
+"tests/test_hil_import.py" = 7535
+"tests/test_hil_qualification_validator.py" = 1403
+"tests/test_hil_tiers.py" = 1242
+"tests/test_hil_write.py" = 1306
+"tests/test_merge_gate.py" = 2090
+
 [tool.ruff]
 line-length = 88
 src = ["custom_components", "scripts", "tests"]
