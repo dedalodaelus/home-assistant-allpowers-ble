@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from ...api import HAAPIError
-from .bronze import _project_bronze_read_only
-from .bronze_binding import _bind_bronze_protocol_evidence
+from .read_only import _project_bronze_read_only
+from .read_only_binding import _bind_bronze_protocol_evidence
 from .guided import _project_guided_tier_execution
 from .privacy import _safe_versioned
 from .scenario import (

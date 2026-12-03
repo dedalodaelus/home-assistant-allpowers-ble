@@ -1,4 +1,4 @@
-"""Bind projected Bronze proof references to public capture identities."""
+"""Bind Bronze-specific read-only proof references to capture identities."""
 
 from __future__ import annotations
 

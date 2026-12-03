@@ -1,4 +1,4 @@
-"""Project Bronze telemetry and bind it to verified read-only traces."""
+"""Project Bronze-specific telemetry evidence through the read-only contract."""
 
 from __future__ import annotations
 
