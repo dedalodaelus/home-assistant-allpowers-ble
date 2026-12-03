@@ -19,6 +19,7 @@ from tests.test_hil_import import _captured_archive, _matrix
         ("run_id", "fedcba9876543210", "identity does not match"),
         ("schema_version", 3, "Unsupported private HIL scenario schema"),
         ("schema_version", True, "Unsupported private HIL scenario schema"),
+        ("schema_version", 2.0, "Unsupported private HIL scenario schema"),
         ("qualification_status", "qualified", "identity does not match"),
         ("scenario_id", "unknown_scenario", "identity does not match"),
         ("steps", {}, "identity does not match"),
@@ -70,11 +71,18 @@ def test_cli_report_export_and_import_dry_run_share_captured_fixture(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     run_directory = archive.parent
+    report_path = run_directory / "public" / "report.md"
+    assert report_path.is_file()
+    assert archive.is_file()
+    report_path.unlink()
+    archive.unlink()
+    assert not report_path.exists()
+    assert not archive.exists()
     assert main(["report", str(run_directory)]) == 0
-    assert "Qualification: **inconclusive**" in (
-        run_directory / "public" / "report.md"
-    ).read_text(encoding="utf-8")
+    assert report_path.is_file()
+    assert "Qualification: **inconclusive**" in report_path.read_text(encoding="utf-8")
     assert main(["export", str(run_directory), "--confirm-export"]) == 0
+    assert archive.is_file()
     assert '"qualification_status": "inconclusive"' in capsys.readouterr().out
 
     matrix_path = _matrix(tmp_path)

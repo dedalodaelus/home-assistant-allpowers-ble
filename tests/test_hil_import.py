@@ -7413,6 +7413,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
     assert matrix_path.read_bytes() == matrix_before
     run_dir = tmp_path / "tests/hil/fixtures/r600-hw03/runs" / run_id
     assert not list(run_dir.glob("bronze-*-claim.json"))
+    assert not (run_dir / "bronze-protocol-capture.jsonl").exists()
 
 
 def test_public_archive_members_match_pre_refactor_baseline(tmp_path: Path) -> None:
