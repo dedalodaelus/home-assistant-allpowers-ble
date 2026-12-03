@@ -5,40 +5,15 @@ from __future__ import annotations
 from typing import Any
 
 from ...discovery import safe_model, safe_version
+from ..schema.plan_contract import (
+    GUIDED_PLAN_REASONS,
+    PHYSICAL_INVENTORY_FEATURES,
+    PUBLIC_GUIDED_STEP_IDS,
+)
 
 
 def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
     """Project guided plans through a narrow public evidence allowlist."""
-    safe_reasons = {
-        "runtime profile substantiates physical absence",
-        "physical presence is unknown or unreviewed",
-        "read-only telemetry capability is unavailable",
-        "fresh connected telemetry preflight is not ready",
-        "no production write authorization or reviewed HIL candidate",
-        "candidate needs a fresh, single-use backend HIL grant",
-        "control state is unavailable",
-        "fresh same-session capability preflight is not ready",
-        "connected GATT route has not been verified",
-        "minimum output requirement awaits a reviewed output PASS",
-        "tier requires a basic output PASS; all declared outputs are absent",
-        "no present, production-authorized or reviewed candidate output is available",
-        "operator physical-inventory preflight permits acquisition only; independent review is still required",
-        "optional control is disabled by policy and its normal HA control is unavailable; explicit review is required",
-    }
-    safe_step_ids = {
-        "read_only_probe",
-        "physical_plausibility_observation",
-        "ac_output_cycle",
-        "dc_output_cycle",
-        "light_output_cycle",
-        "basic_reconnect",
-        "eco_mode_reversal",
-        "work_mode_reversal",
-        "eco_timeout_reversal",
-        "car_charger_reversal",
-        "guarded_recovery",
-        "minimum_output_requirement",
-    }
     if (
         value.get("schema_version") != 1
         or value.get("requested_tier") not in {"bronze", "silver", "gold"}
@@ -57,15 +32,6 @@ def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
         return None
     inventory_present = "physical_inventory_preflight" in value
     inventory_features: dict[str, dict[str, str]] = {}
-    inventory_feature_names = {
-        "ac_output",
-        "dc_output",
-        "light_output",
-        "eco_mode",
-        "work_mode",
-        "eco_timeout",
-        "car_charger",
-    }
     if inventory_present:
         inventory = value.get("physical_inventory_preflight")
         if (
@@ -73,7 +39,7 @@ def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
             or set(inventory) != {"source", "features"}
             or inventory.get("source") != "operator_physical_inspection"
             or not isinstance(inventory.get("features"), dict)
-            or set(inventory["features"]) - inventory_feature_names
+            or set(inventory["features"]) - PHYSICAL_INVENTORY_FEATURES
         ):
             return None
         for feature, inspection in inventory["features"].items():
@@ -99,7 +65,7 @@ def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
             return None
         if (
             not isinstance(step.get("id"), str)
-            or step["id"] not in safe_step_ids
+            or step["id"] not in PUBLIC_GUIDED_STEP_IDS
             or step.get("eligibility")
             not in {
                 "eligible",
@@ -112,7 +78,7 @@ def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
             or step.get("human_review") != "pending"
             or not isinstance(step.get("reasons"), list)
             or not all(
-                isinstance(reason, str) and reason in safe_reasons
+                isinstance(reason, str) and reason in GUIDED_PLAN_REASONS
                 for reason in step["reasons"]
             )
         ):
@@ -152,7 +118,7 @@ def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
         if inventory_status == "operator_inspected_present":
             if (
                 not inventory_present
-                or feature not in inventory_feature_names
+                or feature not in PHYSICAL_INVENTORY_FEATURES
                 or feature not in inventory_features
                 or step.get("physical_presence") != "unknown"
                 or "operator physical-inventory preflight permits acquisition only; independent review is still required"
