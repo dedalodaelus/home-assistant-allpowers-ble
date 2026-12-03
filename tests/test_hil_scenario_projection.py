@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from scripts.hil import qualification_context
+
 import json
 from pathlib import Path
 import subprocess
@@ -80,7 +82,6 @@ def test_cli_report_export_and_import_dry_run_share_captured_fixture(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.cli import main
 
     archive = _captured_archive(
@@ -103,7 +104,7 @@ def test_cli_report_export_and_import_dry_run_share_captured_fixture(
 
     matrix_path = _matrix(tmp_path)
     matrix_before = matrix_path.read_bytes()
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
     import scripts.hil.cli as cli
 
     monkeypatch.setattr(

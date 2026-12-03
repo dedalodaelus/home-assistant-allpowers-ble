@@ -349,7 +349,7 @@ def test_strict_gate_rejects_capability_frame_false_positives(
     capability: str,
     mutation: str,
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     captured_at = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "local_adapter", f"invalid-{mutation}", captured_at)
     capture_path = tmp_path / run["evidence"][0]
@@ -391,7 +391,7 @@ def _with_xor_checksum(data: bytes) -> bytes:
 def test_strict_gate_rejects_undocumented_protocol_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     captured_at = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "local_adapter", "unsupported-model", captured_at)
     matrix = _matrix([run])
@@ -427,7 +427,7 @@ def test_strict_gate_rejects_undocumented_protocol_profile(
 def test_strict_pass_rejects_scoped_reviewed_aa55_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     captured_at = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "local_adapter", "aa55-run", captured_at)
     capture_path = tmp_path / run["evidence"][0]
@@ -583,7 +583,7 @@ def test_max_age_days_rejects_negative_values(monkeypatch: pytest.MonkeyPatch) -
 def test_strict_age_is_non_expiring_unless_audit_requested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_days: int
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     captured_at = datetime.combine(
         datetime.now(UTC).date() - timedelta(days=age_days),
         datetime.min.time(),
@@ -610,7 +610,7 @@ def test_cli_strict_age_is_opt_in(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     captured_at = datetime.combine(
         datetime.now(UTC).date() - timedelta(days=90),
         datetime.min.time(),
@@ -669,7 +669,7 @@ def test_hil_workflow_uses_age_only_for_explicit_manual_audit() -> None:
 def test_require_pass_rejects_future_run_without_requiring_second_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC)
     matrix_path = tmp_path / "matrix.json"
     run = _qualified_run(
@@ -699,7 +699,7 @@ def test_require_pass_rejects_future_run_without_requiring_second_route(
 def test_strict_gate_uses_latest_eligible_run_and_ignores_imported_inconclusive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC)
     runs = [
         _qualified_run(
@@ -772,7 +772,7 @@ def test_strict_gate_uses_latest_eligible_run_and_ignores_imported_inconclusive(
 def test_one_verified_route_qualifies_without_the_other_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "active_proxy", "proxy-only", now)
     matrix = _matrix([run])
@@ -793,7 +793,7 @@ def test_one_verified_route_qualifies_without_the_other_route(
 def test_feature_scope_ignores_other_controls_and_unselected_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(
         tmp_path,
@@ -843,7 +843,7 @@ def test_feature_scope_ignores_other_controls_and_unselected_revision(
 def test_reviewed_physical_absence_can_be_not_applicable_without_gatt_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(
         tmp_path,
@@ -873,7 +873,7 @@ def test_reviewed_physical_absence_can_be_not_applicable_without_gatt_capture(
 def test_not_applicable_rejects_unknown_or_unreviewed_presence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
 
     def errors_for(run: dict[str, Any]) -> list[str]:
@@ -932,7 +932,7 @@ def test_not_applicable_rejects_unknown_or_unreviewed_presence(
 def test_feature_scope_rejects_unverified_provenance_and_crossed_capture_bindings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
 
     def errors_for(run: dict[str, Any]) -> list[str]:
@@ -995,7 +995,7 @@ def test_feature_scope_rejects_unverified_provenance_and_crossed_capture_binding
 def test_default_validation_rejects_unreviewed_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "active_proxy", "unreviewed-default", now)
     run["write_capabilities"]["ac_output"].pop("physical_review")
@@ -1015,7 +1015,7 @@ def test_default_validation_rejects_unreviewed_pass(
 def test_default_validation_rejects_unreviewed_fail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(
         tmp_path, "active_proxy", "unreviewed-fail", now, qualification="inconclusive"
@@ -1039,7 +1039,7 @@ def test_default_validation_rejects_unreviewed_fail(
 def test_default_validation_rejects_reviewed_fail_without_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(
         tmp_path,
@@ -1078,7 +1078,7 @@ def test_default_validation_rejects_reviewed_fail_without_evidence(
 def test_default_validation_rejects_overall_pass_without_result_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(
         tmp_path,
@@ -1109,7 +1109,7 @@ def test_default_validation_rejects_overall_pass_without_result_pass(
 def test_physical_review_binds_every_evidence_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "active_proxy", "multi-evidence", now)
     result = run["write_capabilities"]["ac_output"]
@@ -1137,7 +1137,7 @@ def test_physical_review_binds_every_evidence_file(
 def test_strict_qualification_rejects_malformed_capture_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "active_proxy", "truncated-capture", now)
     capture = tmp_path / run["evidence"][0]
@@ -1164,7 +1164,7 @@ def test_strict_qualification_rejects_malformed_capture_line(
 def test_scoped_route_mismatch_does_not_qualify_feature(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     run = _qualified_run(tmp_path, "local_adapter", "local-only", now)
     matrix = _matrix([run])
@@ -1188,7 +1188,7 @@ def test_scoped_route_mismatch_does_not_qualify_feature(
 def test_later_reviewed_feature_failure_supersedes_older_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=2)
     runs = [
         _qualified_run(tmp_path, "active_proxy", "ac-pass", now),
@@ -1221,7 +1221,7 @@ def test_later_reviewed_feature_failure_supersedes_older_pass(
 def test_strict_gate_requires_routes_for_every_reported_firmware(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     runs = [
         _qualified_run(
@@ -1308,7 +1308,7 @@ def test_strict_gate_requires_routes_for_every_reported_firmware(
 def test_strict_gate_rejects_note_only_or_wrong_route_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     runs = [
         _qualified_run(tmp_path, route, f"{route}-run", now)
@@ -1331,7 +1331,7 @@ def test_strict_gate_rejects_note_only_or_wrong_route_evidence(
 def test_capture_evidence_is_bound_to_revision_firmware_run_and_timestamp(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
     now = datetime.now(UTC) - timedelta(days=1)
     runs = [
         _qualified_run(

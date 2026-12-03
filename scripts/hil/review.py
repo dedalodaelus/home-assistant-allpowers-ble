@@ -678,8 +678,8 @@ def _validate_review_matrix(
             target.write_bytes(content)
         candidate = validation_root / "qualification_matrix.json"
         candidate.write_text(json.dumps(matrix), encoding="utf-8")
-        previous_root = validation.ROOT
-        validation.ROOT = validation_root
+        previous_root = validation.qualification_context.ROOT
+        validation.qualification_context.ROOT = validation_root
         try:
             errors, _ = validation.validate_matrix(
                 matrix,
@@ -688,7 +688,7 @@ def _validate_review_matrix(
                 max_age_days=None,
             )
         finally:
-            validation.ROOT = previous_root
+            validation.qualification_context.ROOT = previous_root
     return errors
 
 

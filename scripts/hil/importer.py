@@ -15,13 +15,11 @@ from typing import Any
 from .api import HAAPIError
 from .discovery import safe_model, safe_version
 from .evidence import PUBLIC_NAMES, verify_public_archive
-from scripts.validate_hil_qualification import (
-    REQUIRED_WRITE_CAPABILITIES,
-    validate_matrix,
-)
+import scripts.validate_hil_qualification as validation
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MATRIX = ROOT / "tests" / "hil" / "qualification_matrix.json"
+validate_matrix = validation.validate_matrix
 SCENARIOS = (
     "golden_vector_replay",
     "reconnect_failover",
@@ -31,6 +29,7 @@ SCENARIOS = (
     "upgrade_reload",
     "vendor_app_contention",
 )
+REQUIRED_WRITE_CAPABILITIES = validation.REQUIRED_WRITE_CAPABILITIES
 CAPABILITIES = REQUIRED_WRITE_CAPABILITIES
 
 
@@ -612,9 +611,10 @@ def import_archive(
     *,
     matrix_path: Path = DEFAULT_MATRIX,
     apply: bool = False,
-    repo_root: Path = ROOT,
+    repo_root: Path | None = None,
 ) -> int:
-    proposal = _build_proposal(archive_path, matrix_path, repo_root=repo_root)
+    root = repo_root or validation.qualification_context.ROOT
+    proposal = _build_proposal(archive_path, matrix_path, repo_root=root)
     _print_preview(proposal)
     if not apply:
         print("Dry run only. Rerun with --apply after reviewing the proposed changes.")

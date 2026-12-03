@@ -1,0 +1,30 @@
+"""Regression tests for qualification validator and tier module ownership."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+
+def test_tier_evaluator_does_not_import_the_validator_peer() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from scripts.hil.tiers import evaluate_tiers; "
+            "assert 'scripts.validate_hil_qualification' not in sys.modules",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_validator_facade_retains_matrix_and_shared_proof_imports() -> None:
+    from scripts import validate_hil_qualification as validator
+    from scripts.hil.qualification_matrix import validate_matrix
+    from scripts.hil.qualification_provenance import _evidence_digests
+
+    assert validator.validate_matrix is validate_matrix
+    assert validator._evidence_digests is _evidence_digests
