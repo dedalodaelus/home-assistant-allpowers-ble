@@ -12,7 +12,7 @@ import pytest
 from custom_components.allpowers_ble.client import AllpowersBLEClient, NotConnectedError
 from custom_components.allpowers_ble.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
-from tests.ha_stubs import FakeCharacteristic, FakeClient
+from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient
 from tests.helpers import FakeHass, settings, status
 
 
@@ -32,6 +32,7 @@ class CommandOutcome:
     apply: bool = True
     confirm: bool = True
     fail_after_send: bool = False
+    fail_bleak_after_send: bool = False
     disconnect_after_send: bool = False
 
 
@@ -131,6 +132,8 @@ class StatefulStation(FakeClient):
             self.is_connected = False
         if outcome.fail_after_send:
             raise RuntimeError("scripted ambiguous GATT write failure")
+        if outcome.fail_bleak_after_send:
+            raise FakeBleakError("scripted BLE write failure")
 
 
 def _connected_pair(
@@ -209,6 +212,11 @@ async def test_ignored_command_cannot_authorize_dependent_write(group: str) -> N
     await first(True)
     assert station.state.output_bits == 0x20
     assert station.state.setting_bits == 0xA0
+    snapshot = client.snapshot()
+    assert snapshot.status is not None
+    assert snapshot.status.ac_enabled is False
+    assert snapshot.settings is not None
+    assert snapshot.settings.raw_flags == 0xA0
     with pytest.raises(StateUnavailableError, match="confirmation"):
         await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 1
@@ -225,11 +233,23 @@ async def test_delayed_confirmation_allows_next_write_only_after_device_readback
     second = client.async_set_dc if group == "output" else client.async_set_work_mode
 
     await first(True)
+    assert station.state.output_bits == (0x22 if group == "output" else 0x20)
+    assert station.state.setting_bits == (0xA0 if group == "output" else 0xA1)
+    snapshot = client.snapshot()
+    assert snapshot.status is not None
+    assert snapshot.status.ac_enabled is False
+    assert snapshot.settings is not None
+    assert snapshot.settings.raw_flags == 0xA0
     with pytest.raises(StateUnavailableError, match="confirmation"):
         await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 1
 
     station.publish(group)
+    snapshot = client.snapshot()
+    assert snapshot.status is not None
+    assert snapshot.settings is not None
+    assert snapshot.status.ac_enabled is (station.state.output_bits & 0x02 != 0)
+    assert snapshot.settings.raw_flags == station.state.setting_bits
     await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 2
     if group == "output":
@@ -242,18 +262,23 @@ async def test_delayed_confirmation_allows_next_write_only_after_device_readback
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
+@pytest.mark.parametrize("apply", [True, False])
 async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recovery(
-    group: str,
+    group: str, apply: bool
 ) -> None:
     client, station = _connected_pair()
-    station.outcomes.append(CommandOutcome(fail_after_send=True, confirm=False))
+    station.outcomes.append(
+        CommandOutcome(apply=apply, fail_after_send=True, confirm=False)
+    )
     first = client.async_set_ac if group == "output" else client.async_set_eco
     second = client.async_set_dc if group == "output" else client.async_set_work_mode
 
     with pytest.raises(RuntimeError, match="ambiguous"):
         await first(True)
-    assert station.state.output_bits == (0x22 if group == "output" else 0x20)
-    assert station.state.setting_bits == (0xA0 if group == "output" else 0xA1)
+    expected_output = (0x22 if apply else 0x20) if group == "output" else 0x20
+    expected_settings = 0xA0 if group == "output" else (0xA1 if apply else 0xA0)
+    assert station.state.output_bits == expected_output
+    assert station.state.setting_bits == expected_settings
     assert station.writes[0][7] == (0x22 if group == "output" else 0xA1)
 
     with pytest.raises(StateUnavailableError):
@@ -261,10 +286,22 @@ async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recove
     assert len(station.writes) == 1
 
     station.publish(group)
+    snapshot = client.snapshot()
+    assert snapshot.status is not None
+    assert snapshot.settings is not None
+    assert snapshot.status.ac_enabled is (expected_output & 0x02 != 0)
+    assert snapshot.settings.raw_flags == expected_settings
     await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 2
-    assert station.state.output_bits == (0x23 if group == "output" else 0x20)
-    assert station.state.setting_bits == (0xA0 if group == "output" else 0xA5)
+    assert station.state.output_bits == (
+        (0x23 if apply else 0x21) if group == "output" else 0x20
+    )
+    assert station.state.setting_bits == (
+        0xA0 if group == "output" else (0xA5 if apply else 0xA4)
+    )
+    assert station.command_vectors[-1][7] == (
+        (0x23 if apply else 0x21) if group == "output" else (0xA5 if apply else 0xA4)
+    )
 
 
 @pytest.mark.asyncio
@@ -282,16 +319,36 @@ async def test_external_change_must_be_current_and_match_before_dependent_write(
     # confirm the pending target or authorize a dependent transaction.
     station.state = StationState(output_bits=0x21, setting_bits=0xA2)
     station.publish(group)
+    snapshot = client.snapshot()
+    if group == "output":
+        assert snapshot.status is not None
+        assert snapshot.status.dc_enabled is True
+        assert snapshot.status.ac_enabled is False
+    else:
+        assert snapshot.settings is not None
+        assert snapshot.settings.raw_flags == 0xA2
     with pytest.raises(StateUnavailableError, match="confirmation"):
         await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 1
+    assert station.state.output_bits == 0x21
+    assert station.state.setting_bits == 0xA2
 
     # A later current-session readback happens to match the pending target.
     # It authorizes from observed state; it does not prove command causality.
     station.state = StationState(output_bits=0x22, setting_bits=0xA1)
     station.publish(group)
+    snapshot = client.snapshot()
+    if group == "output":
+        assert snapshot.status is not None
+        assert snapshot.status.ac_enabled is True
+        assert snapshot.status.dc_enabled is False
+    else:
+        assert snapshot.settings is not None
+        assert snapshot.settings.raw_flags == 0xA1
     await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 2
+    assert station.state.output_bits == (0x23 if group == "output" else 0x22)
+    assert station.state.setting_bits == (0xA1 if group == "output" else 0xA5)
 
 
 @pytest.mark.asyncio
@@ -357,6 +414,19 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
 ) -> None:
     client, station = _connected_pair()
     old_callback = station.notification_callback
+    client._invalidate_runtime_session()
+    generation = client._activate_session_generation()
+    client._client = station
+    client._write_characteristic = FakeCharacteristic()
+    client._connected = True
+    client._disconnect_event.clear()
+    station.is_connected = True
+    station.notification_callback = client._make_notification_handler(
+        generation, station
+    )
+    station.publish("settings")
+    station.publish(group)
+
     station.outcomes.append(CommandOutcome(confirm=False))
     first = client.async_set_ac if group == "output" else client.async_set_eco
     second = client.async_set_dc if group == "output" else client.async_set_work_mode
@@ -369,7 +439,9 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
     version = client._status_version if group == "output" else client._settings_version
     assert pending is not None
 
-    client._active_session_generation = 2
+    assert pending.session_generation == generation
+    observed = client.snapshot()
+    station.state = StationState(output_bits=0x22, setting_bits=0xA1)
     station.publish(group, callback=old_callback)
 
     assert (
@@ -380,6 +452,66 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
         if group == "output"
         else client._pending_settings_transaction
     ) is pending
+    assert client.snapshot().status == observed.status
+    assert client.snapshot().settings == observed.settings
     with pytest.raises(StateUnavailableError, match="confirmation"):
         await second(True if group == "output" else WorkMode.FAST)
     assert len(station.writes) == 1
+    station.publish(group)
+    current = client.snapshot()
+    assert current.status is not None
+    assert current.settings is not None
+    if group == "output":
+        assert client._pending_output_transaction is None
+        assert current.status.ac_enabled is True
+    else:
+        assert client._pending_settings_transaction is None
+        assert current.settings.raw_flags == 0xA1
+    await second(True if group == "output" else WorkMode.FAST)
+    assert len(station.writes) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings"])
+async def test_recognized_ble_failure_recovers_from_new_session_readback(
+    group: str,
+) -> None:
+    client, station = _connected_pair()
+    station.outcomes.append(CommandOutcome(fail_bleak_after_send=True, confirm=False))
+    first = client.async_set_ac if group == "output" else client.async_set_eco
+    second = client.async_set_dc if group == "output" else client.async_set_work_mode
+
+    with pytest.raises(FakeBleakError, match="BLE write failure"):
+        await first(True)
+    assert client._disconnect_event.is_set()
+    assert len(station.writes) == 1
+    assert station.state.output_bits == (0x22 if group == "output" else 0x20)
+    assert station.state.setting_bits == (0xA0 if group == "output" else 0xA1)
+    with pytest.raises(StateUnavailableError):
+        await second(True if group == "output" else WorkMode.FAST)
+    assert len(station.writes) == 1
+
+    client._invalidate_runtime_session()
+    generation = client._activate_session_generation()
+    client._client = station
+    client._write_characteristic = FakeCharacteristic()
+    client._connected = True
+    client._disconnect_event.clear()
+    station.is_connected = True
+    station.notification_callback = client._make_notification_handler(
+        generation, station
+    )
+    station.publish("settings")
+    station.publish(group)
+    observed = client.snapshot()
+    assert observed.status is not None
+    assert observed.settings is not None
+    if group == "output":
+        assert observed.status.ac_enabled is True
+        assert observed.status.dc_enabled is False
+    else:
+        assert observed.settings.raw_flags == 0xA1
+    await second(True if group == "output" else WorkMode.FAST)
+
+    assert len(station.writes) == 2
+    assert station.command_vectors[-1][7] == (0x23 if group == "output" else 0xA5)
