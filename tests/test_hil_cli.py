@@ -75,7 +75,6 @@ def test_review_resume_hands_off_only_after_applied_review(
 
     archive = tmp_path / "existing.zip"
     matrix = tmp_path / "qualification_matrix.json"
-    monkeypatch.setattr(cli, "_matrix_repo_root", lambda _path: tmp_path)
     monkeypatch.setattr(cli, "_review_evidence_paths", lambda *_args: ["evidence"])
     monkeypatch.setattr(cli, "_review_checkout_safe", lambda *_args: True)
     matrix.write_text(
@@ -124,7 +123,7 @@ def test_review_resume_hands_off_only_after_applied_review(
         ]
     )
 
-    assert cli.execute(args) == expected_result
+    assert cli.execute(args, repo_root=tmp_path) == expected_result
     if review_result == 0:
         assert len(handoffs) == 1
         assert handoffs[0][0][:3] == (
@@ -558,7 +557,7 @@ def test_onboard_export_requires_two_explicit_confirmations(monkeypatch, tmp_pat
 
     monkeypatch.setattr(cli, "export_archive", export_archive)
     monkeypatch.setattr("scripts.hil.evidence.verify_public_archive", lambda _path: {})
-    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args: True)
+    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args, **_kwargs: True)
     assert cli._onboard_export(output_dir, 0) == 0
     assert calls == [False, True]
 
@@ -642,17 +641,16 @@ def test_onboard_bronze_drives_wizard_and_real_public_export(
     fake.scanners = {"bluetooth": 2, "esphome": 1}
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args: True)
+    monkeypatch.setattr(
+        cli,
+        "_onboard_import_review",
+        lambda *_args, **kwargs: kwargs.get("repo_root") == output_root,
+    )
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _onboard_tty(monkeypatch, ["1", "RUN", "yes", "EXPORT"])
     output_root = tmp_path / "onboard-bronze"
 
-    def finish_existing_runner(
-        _api, _args, _device, _environment, _output_dir, _run_id, _plan, _capabilities
-    ):
-        return 0
-
-    monkeypatch.setattr(cli, "_execute_tier_suite", finish_existing_runner)
+    monkeypatch.setattr(cli, "_execute_tier_suite", lambda *_args: 0)
     assert (
         cli.main(
             [
@@ -661,7 +659,8 @@ def test_onboard_bronze_drives_wizard_and_real_public_export(
                 "https://example.test",
                 "--output-root",
                 str(output_root),
-            ]
+            ],
+            repo_root=output_root,
         )
         == 0
     )
@@ -739,7 +738,7 @@ def test_onboard_dispatches_existing_silver_and_gold_tier_plan(
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args: True)
+    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(
         cli,
         "_onboard_export",
@@ -809,7 +808,7 @@ def test_onboard_acquisition_does_not_require_clean_topic_branch(
     monkeypatch.setattr(builtins, "input", answer)
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args: True)
+    monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(cli, "_execute_tier_suite", lambda *_args: 0)
     output_root = tmp_path / "onboard-no-branch-gate"
 

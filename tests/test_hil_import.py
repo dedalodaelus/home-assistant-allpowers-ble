@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from scripts.hil._qualification import context as qualification_context
+
 import argparse
 from datetime import UTC, datetime, timedelta
 import hashlib
@@ -1017,6 +1019,7 @@ def _standard_tier_suite_archive(
     path: Path,
     *,
     route: str = "local_adapter",
+    trace_metadata_route: str | None = None,
     reconnect_route: str | None = None,
     run_id: str = "abcdef0123456789",
     started_at: str = "2026-11-09T12:00:00+00:00",
@@ -1186,7 +1189,7 @@ def _standard_tier_suite_archive(
             "expired": False,
             "termination_reason": "requested_stop",
             "qualification_allowed": False,
-            "observed_route": route,
+            "observed_route": trace_metadata_route or route,
             "complete": True,
             "dropped_events": 0,
             "dropped_frames": 0,
@@ -1671,7 +1674,6 @@ def test_bronze_review_stays_inconclusive_without_successful_status_write(
     capsys: pytest.CaptureFixture[str],
     write_completion: str,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review import review_imported_run
 
     archive = _captured_archive(
@@ -1684,7 +1686,7 @@ def test_bronze_review_stays_inconclusive_without_successful_status_write(
         bronze_write_completion=write_completion,
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -1729,25 +1731,21 @@ def test_bronze_review_stays_inconclusive_without_successful_status_write(
 
 
 def test_import_defaults_to_preview_and_apply_is_idempotent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from scripts import validate_hil_qualification
-
     archive = _public_archive(tmp_path)
-    matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    matrix_path = _matrix(tmp_path / "tests" / "hil")
+    source_matrix = Path(__file__).parents[1] / "tests/hil/qualification_matrix.json"
+    source_before = source_matrix.read_bytes()
 
-    assert import_archive(archive, matrix_path=matrix_path, repo_root=tmp_path) == 0
+    assert import_archive(archive, repo_root=tmp_path) == 0
     preview = capsys.readouterr().out
     assert "no PASS results will be created" in preview
     assert "Observed route: unverified" in preview
     assert len(json.loads(matrix_path.read_text())["revisions"][0]["runs"]) == 0
     assert not (tmp_path / "tests" / "hil" / "fixtures").exists()
 
-    assert (
-        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
-        == 0
-    )
+    assert import_archive(archive, apply=True, repo_root=tmp_path) == 0
     payload = json.loads(matrix_path.read_text(encoding="utf-8"))
     revision = payload["revisions"][0]
     assert revision["id"] == "r600-hw03"
@@ -1769,11 +1767,9 @@ def test_import_defaults_to_preview_and_apply_is_idempotent(
     )
     evidence = [tmp_path / item for item in imported["evidence"]]
     assert evidence and all(item.is_file() for item in evidence)
+    assert source_matrix.read_bytes() == source_before
 
-    assert (
-        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
-        == 0
-    )
+    assert import_archive(archive, apply=True, repo_root=tmp_path) == 0
     assert len(json.loads(matrix_path.read_text())["revisions"][0]["runs"]) == 1
     matrix_after_first_import = matrix_path.read_bytes()
     repackaged = _repack_archive(
@@ -1804,7 +1800,6 @@ def test_import_defaults_to_preview_and_apply_is_idempotent(
 def test_guided_tier_export_is_imported_as_unqualified_review_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.tiers import evaluate_tiers
 
     archive = _public_archive(
@@ -1813,7 +1808,7 @@ def test_guided_tier_export_is_imported_as_unqualified_review_evidence(
         guided_authorization_context="production",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
@@ -2042,7 +2037,7 @@ def test_reconnect_capture_is_bound_to_source_status_frame(
 ) -> None:
     from scripts import validate_hil_qualification as validation
 
-    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     trace_sha = "a" * 64
     frame = {
         "seq": 5,
@@ -2598,7 +2593,7 @@ def test_schema_v3_validates_normalized_frame_against_imported_artifact_graph(
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(content), encoding="utf-8")
-    monkeypatch.setattr(validation, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     scope = {
         "route": "local_adapter",
         "revision_id": "sample",
@@ -2695,12 +2690,11 @@ def test_higher_tier_review_fails_closed_when_public_proof_is_unavailable(
     tier: str,
     blocker: str,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
 
     archive = _public_archive(tmp_path / "source", guided_tier=True)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -2920,7 +2914,7 @@ def test_import_review_and_apply_generates_scoped_gold_setting_evidence(
 
     archive = _guided_setting_review_archive(tmp_path / "archive")
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -2975,7 +2969,7 @@ def test_reviewed_safe_disabled_car_charger_is_excluded_unverified(
         tmp_path / "archive", safe_disabled_car_charger=True
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -3256,7 +3250,7 @@ def test_safe_disabled_car_charger_public_export_review_and_gold_are_end_to_end(
     }
 
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -3365,7 +3359,6 @@ def test_inventory_preflight_survives_public_archive_and_import(
         identify_model,
         model_feature_capability,
     )
-    from scripts import validate_hil_qualification
     from scripts.hil.cli import _collect_physical_inventory_preflight
     from scripts.hil.evidence import _public_tier_plan, export_archive
     from scripts.hil.guided import build_tier_plan
@@ -3547,7 +3540,7 @@ def test_inventory_preflight_survives_public_archive_and_import(
     assert _public_tier_plan(exported_plan) == exported_plan
 
     matrix_path = _matrix(tmp_path / "imported")
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -3645,7 +3638,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
     archive = make_archive(tmp_path / "positive-source", plan_model="R600")
     positive_root = tmp_path / "positive"
     matrix_path = _matrix(positive_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", positive_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", positive_root)
     assert (
         import_archive(
             archive, matrix_path=matrix_path, apply=True, repo_root=positive_root
@@ -3682,7 +3675,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
 
     independent_root = tmp_path / "not-independent"
     independent_matrix = _matrix(independent_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", independent_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", independent_root)
     assert (
         import_archive(
             archive,
@@ -3718,7 +3711,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
     )
     mismatched_root = tmp_path / "mismatched"
     mismatched_matrix = _matrix(mismatched_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", mismatched_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", mismatched_root)
     assert (
         import_archive(
             mismatched_archive,
@@ -3783,7 +3776,7 @@ def test_standard_tier_export_review_apply_reaches_silver_and_gold(
     archive = _standard_tier_suite_archive(tmp_path / "standard")
     archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4301,7 +4294,6 @@ def test_standard_tier_export_review_apply_reaches_silver_and_gold(
 def test_route_failover_runner_export_import_cannot_offer_silver_candidate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review import _reconnect_review_candidate, _verified_members
 
     archive = _standard_tier_suite_archive(
@@ -4310,7 +4302,7 @@ def test_route_failover_runner_export_import_cannot_offer_silver_candidate(
         reconnect_route="local_adapter",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
@@ -4346,7 +4338,7 @@ def test_bronze_re_review_preserves_verified_silver_authorization_and_evidence(
     archive = _standard_tier_suite_archive(tmp_path / "standard")
     archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4493,7 +4485,7 @@ def test_partial_bronze_reviews_with_mixed_assurance_generate_handoff(
         ["git", "init", "-b", "feat/mixed-bronze", str(tmp_path)], check=True
     )
     _commit_checkout(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     _tty(monkeypatch)
 
     assert (
@@ -4568,13 +4560,12 @@ def test_output_review_without_final_restoration_confirmation_stays_unqualified(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 
     archive = _standard_tier_suite_archive(tmp_path / "standard")
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4630,12 +4621,11 @@ def test_output_review_without_final_restoration_confirmation_stays_unqualified(
 def test_higher_tier_review_requires_reviewer_independence_confirmation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review import review_imported_tier_run
 
     archive = _guided_setting_review_archive(tmp_path / "archive")
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4711,14 +4701,13 @@ def test_higher_tier_review_rejects_trace_from_another_route(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
 
     archive = _guided_setting_review_archive(
         tmp_path / "archive", observed_route="active_proxy"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4738,11 +4727,10 @@ def test_higher_tier_review_rejects_trace_from_another_route(
 def test_verified_build_provenance_is_retained_in_imported_matrix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from scripts import validate_hil_qualification
 
     archive = _public_archive(tmp_path, verified_build=True)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
@@ -4861,12 +4849,11 @@ def test_import_rejects_capture_metadata_conflicts_without_writing(
 def test_conflicting_run_identity_fails_before_writing_fixtures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import importer
 
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     proposal = importer._build_proposal(archive, matrix_path, repo_root=tmp_path)
     matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
     conflicting_run = dict(proposal["run"])
@@ -5096,11 +5083,10 @@ def test_gold_shared_recovery_exports_after_intervening_setting_step(
 def test_modified_contents_for_same_source_run_fail_without_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
 
     repo_root = tmp_path / "repo"
     matrix_path = _matrix(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     first = _public_archive(tmp_path / "first")
     changed = _public_archive(tmp_path / "changed", installed_version="1.2.4")
     changed_scope = _public_archive(tmp_path / "changed-scope", firmware_version="1.2")
@@ -5145,11 +5131,10 @@ def test_modified_contents_for_same_source_run_fail_without_changes(
 def test_missing_source_run_id_uses_canonical_member_content_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
 
     repo_root = tmp_path / "repo"
     matrix_path = _matrix(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     archive = _public_archive(tmp_path / "source-unavailable", source_run_id=None)
     repackaged = _repack_archive(
         archive,
@@ -5180,12 +5165,11 @@ def test_missing_source_run_id_uses_canonical_member_content_identity(
 def test_fixture_collision_does_not_overwrite_or_leave_partial_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import importer
 
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     proposal = importer._build_proposal(archive, matrix_path, repo_root=tmp_path)
     destinations = list(proposal["destination_files"].items())
     first_path = destinations[0][0]
@@ -5205,12 +5189,11 @@ def test_failed_matrix_validation_rolls_back_imported_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from scripts.hil import importer
-    from scripts import validate_hil_qualification
 
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
     before = matrix_path.read_bytes()
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     validate_original = importer.validate_matrix
     validation_calls = 0
 
@@ -5234,11 +5217,10 @@ def test_failed_matrix_validation_rolls_back_imported_evidence(
 def test_exported_captures_import_with_route_firmware_and_steps_scoped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.cli import main
 
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     archives = [
         _captured_archive(tmp_path, "local_adapter", "1.1", "0123456789abcdef"),
         _captured_archive(tmp_path, "active_proxy", "1.2", "fedcba9876543210"),
@@ -5347,7 +5329,7 @@ def test_export_import_and_independent_bronze_review_requires_status_data(
         assert bronze_public["protocol_probe"] == "inconclusive"
         assert decoded_event["event"] == "notification_decoded"
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5483,14 +5465,13 @@ def test_export_import_and_independent_bronze_review_requires_status_data(
 def test_review_cannot_upgrade_archive_with_missing_machine_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review import review_imported_run
 
     archive = _captured_archive(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5561,7 +5542,7 @@ def test_interactive_review_imports_reviews_and_qualifies_bronze(
     )
     original_archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5630,7 +5611,6 @@ def test_interactive_review_imports_reviews_and_qualifies_bronze(
 def test_legacy_bronze_review_without_assurance_stays_inconclusive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review import review_imported_run
     from scripts.hil.tiers import evaluate_tiers
 
@@ -5644,7 +5624,7 @@ def test_legacy_bronze_review_without_assurance_stays_inconclusive(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5707,7 +5687,7 @@ def test_existing_legacy_bronze_pass_can_be_reattested_offline(
     )
     archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5879,7 +5859,7 @@ def test_multi_run_legacy_bronze_reviews_can_be_reattested_sequentially(
         for route, path in archives.items()
     }
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     runs = {}
     for route, archive in archives.items():
         assert (
@@ -6138,7 +6118,7 @@ def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     output_dir = tmp_path / "operator-run"
@@ -6302,7 +6282,7 @@ def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
         check=True,
     )
     clean_matrix = clean_checkout / matrix_path.relative_to(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", clean_checkout)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", clean_checkout)
     errors, _ = validate_hil_qualification.validate_matrix(
         json.loads(clean_matrix.read_text(encoding="utf-8")),
         matrix_path=clean_matrix,
@@ -6335,7 +6315,6 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli, review_wizard
     from scripts.hil.cli import _verified_review_stage_paths
     from scripts.hil.importer import _build_proposal
@@ -6356,7 +6335,6 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
         template_dir / "PULL_REQUEST_TEMPLATE.md",
     )
 
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
     matrix_path = _matrix(repo_root / "tests" / "hil")
     matrix_path = matrix_path.with_name("custom qualification matrix.json")
     (repo_root / "tests" / "hil" / "qualification_matrix.json").rename(matrix_path)
@@ -6407,7 +6385,11 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
     proposal = _build_proposal(archive, matrix_path, repo_root=repo_root)
 
     assert (
-        cli.main(["import", str(archive), "--matrix", str(matrix_path), "--apply"]) == 2
+        cli.main(
+            ["import", str(archive), "--matrix", str(matrix_path), "--apply"],
+            repo_root=repo_root,
+        )
+        == 2
     )
     handoff_output = capsys.readouterr().out
     assert "The evidence ZIP is preserved" in handoff_output
@@ -6465,7 +6447,8 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
                 "--interactive",
                 "--archive",
                 str(previous_archive),
-            ]
+            ],
+            repo_root=worktree,
         )
         == 2
     )
@@ -6487,12 +6470,11 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
 
     monkeypatch.chdir(worktree)
     monkeypatch.setattr(review_wizard.sys, "stdin", TTY())
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", worktree)
     answers = iter(
         ["1", *_operator_review_answers(reviewer="HIL operator", apply=True)]
     )
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
-    assert cli.main(review_command[3:]) == 0
+    assert cli.main(review_command[3:], repo_root=worktree) == 0
     review_handoff_output = capsys.readouterr().out
     assert "READY FOR QUALIFICATION PR" in review_handoff_output
     assert "Exact allowlisted Git/gh commands:" in review_handoff_output
@@ -6517,6 +6499,7 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
         run_id=current_run["run_id"],
         firmware="1.1",
         route="local_adapter",
+        repo_root=worktree,
     )
     assert isolated is not None
     assert isolated["tier"] == "bronze"
@@ -6550,7 +6533,6 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
 
     repo_root = tmp_path / "checkout"
@@ -6558,10 +6540,10 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
-    monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
-    archive = _captured_archive(
+    source_matrix = Path(__file__).parents[1] / "tests/hil/qualification_matrix.json"
+    source_matrix_before = source_matrix.read_bytes()
+    _captured_archive(
         tmp_path / "source",
         "local_adapter",
         "1.1",
@@ -6570,20 +6552,20 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
         bronze_decoded_packet_types=("StatusData",),
         bronze_protocol_outcome="pass",
     )
-    output_dir = tmp_path / "operator-run"
-    output_dir.mkdir()
-    answers = iter(["yes", "APPLY IMPORT", "2", ""])
+    output_dir = tmp_path / "source/run-0123456789abcdef/private"
+    monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
+    answers = iter(["yes", "EXPORT", "yes", "APPLY IMPORT", "2", ""])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
 
-    assert not cli._onboard_import_review(
-        archive,
-        output_dir,
-        "bronze",
-        repo_root=repo_root,
-        matrix_path=matrix_path,
-    )
+    assert cli._onboard_export(output_dir, 0, repo_root=repo_root) == 2
 
     output = capsys.readouterr().out
+    imported = json.loads(matrix_path.read_text(encoding="utf-8"))["revisions"][0][
+        "runs"
+    ]
+    assert len(imported) == 1
+    assert imported[0]["qualification_status"] == "inconclusive"
+    assert source_matrix.read_bytes() == source_matrix_before
     assert "An independent reviewer must be available" not in output
     assert "To continue the offline review, run these commands in order:" in output
     assert "python -m scripts.hil review --matrix " in output
@@ -6602,7 +6584,6 @@ def test_onboard_silver_gold_before_review_prints_ordered_resume_commands(
     tier: str,
     review_choice: str,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
     from scripts.hil.importer import _build_proposal
 
@@ -6611,7 +6592,7 @@ def test_onboard_silver_gold_before_review_prints_ordered_resume_commands(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6665,7 +6646,6 @@ def test_onboard_silver_gold_bronze_review_exception_resumes_in_order(
     capsys: pytest.CaptureFixture[str],
     tier: str,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli, review_wizard
     from scripts.hil.importer import _build_proposal
 
@@ -6674,7 +6654,7 @@ def test_onboard_silver_gold_bronze_review_exception_resumes_in_order(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6727,7 +6707,6 @@ def test_onboard_higher_tier_exception_resumes_only_pending_tier(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli, review_wizard
     from scripts.hil.importer import _build_proposal
 
@@ -6736,7 +6715,7 @@ def test_onboard_higher_tier_exception_resumes_only_pending_tier(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6844,7 +6823,7 @@ def test_onboard_silver_and_gold_review_reach_self_contained_handoff(
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
 
@@ -6969,7 +6948,7 @@ def test_onboard_silver_and_gold_review_reach_self_contained_handoff(
         check=True,
     )
     clean_matrix = clean_checkout / matrix_path.relative_to(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", clean_checkout)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", clean_checkout)
     errors, _ = validate_hil_qualification.validate_matrix(
         json.loads(clean_matrix.read_text(encoding="utf-8")),
         matrix_path=clean_matrix,
@@ -6986,7 +6965,6 @@ def test_inconclusive_silver_review_does_not_generate_handoff(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
 
     repo_root = tmp_path / "checkout"
@@ -6999,7 +6977,7 @@ def test_inconclusive_silver_review_does_not_generate_handoff(
         template_target,
     )
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _standard_tier_suite_archive(
@@ -7043,7 +7021,6 @@ def test_prior_scope_bronze_does_not_unlock_unreviewed_imported_run(
     capsys: pytest.CaptureFixture[str],
     review_end: str,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import importer
     from scripts.hil import cli
     from scripts.hil.review_wizard import interactive_review
@@ -7054,7 +7031,7 @@ def test_prior_scope_bronze_does_not_unlock_unreviewed_imported_run(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     first_archive = _captured_archive(
@@ -7140,7 +7117,6 @@ def test_prior_scope_bronze_does_not_unlock_unreviewed_imported_run(
 def test_interactive_review_cancel_keeps_matrix_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
 
     archive = _captured_archive(
@@ -7153,7 +7129,7 @@ def test_interactive_review_cancel_keeps_matrix_unchanged(
     matrix_path = _matrix(tmp_path)
     subprocess.run(["git", "init", "-b", "feat/test", str(tmp_path)], check=True)
     _commit_checkout(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()
@@ -7191,7 +7167,6 @@ def test_interactive_review_requires_a_tty(
 def test_interactive_review_rejects_invalid_reviewer_without_mutation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.api import HAAPIError
     from scripts.hil.review_wizard import interactive_review
 
@@ -7199,7 +7174,7 @@ def test_interactive_review_rejects_invalid_reviewer_without_mutation(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()
@@ -7252,14 +7227,13 @@ def test_nonreviewable_interactive_archive_stays_inconclusive_after_yes(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
 
     archive = _captured_archive(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -7288,7 +7262,6 @@ def test_nonreviewable_interactive_archive_stays_inconclusive_after_yes(
 def test_interactive_review_conflicting_generated_artifact_is_atomic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.api import HAAPIError
     from scripts.hil.review_wizard import interactive_review
 
@@ -7302,7 +7275,7 @@ def test_interactive_review_conflicting_generated_artifact_is_atomic(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     revision = json.loads(matrix_path.read_text())["revisions"][0]
     run = revision["runs"][0]
@@ -7356,7 +7329,6 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.api import HAAPIError
     from scripts.hil import review as review_module
     from scripts.hil.review_wizard import interactive_review
@@ -7371,7 +7343,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     matrix_before = matrix_path.read_bytes()
@@ -7489,6 +7461,55 @@ def test_archive_rejects_capture_route_conflicting_with_event_metadata(
         verify_public_archive(tampered)
 
 
+def test_higher_tier_trace_metadata_route_mismatch_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """An otherwise valid tier trace cannot contradict its event route."""
+    from scripts.hil.evidence import verify_public_archive
+
+    matrix_path = _matrix(tmp_path)
+    matrix_before = matrix_path.read_bytes()
+
+    positive = _standard_tier_suite_archive(tmp_path / "positive")
+    verify_public_archive(positive)
+    with zipfile.ZipFile(positive) as archive:
+        artifacts = json.loads(archive.read("public/tier-artifacts.json"))
+    trace = next(
+        item["content"]
+        for item in artifacts["artifacts"]
+        if item.get("content", {}).get("kind") == "gatt_trace_metadata"
+    )
+    assert trace["observed_route"] == "local_adapter"
+    assert {event["observed_route"] for event in trace["events"]} == {"local_adapter"}
+
+    with pytest.raises(
+        HAAPIError, match="Guided child GATT trace failed validation"
+    ) as exc:
+        _standard_tier_suite_archive(
+            tmp_path / "metadata-mismatch", trace_metadata_route="active_proxy"
+        )
+    trace_paths = list(
+        (tmp_path / "metadata-mismatch" / "source").glob(
+            "tier_*/private/traces/action_*/trace.json"
+        )
+    )
+    assert trace_paths
+    mismatched_trace = json.loads(trace_paths[0].read_text(encoding="utf-8"))
+    assert mismatched_trace["requested_route"] == "local_adapter"
+    assert mismatched_trace["observed_route"] == "active_proxy"
+    event_rows = [
+        json.loads(line)
+        for line in (trace_paths[0].parent / "events.jsonl").read_text().splitlines()
+    ]
+    assert {event["observed_route"] for event in event_rows} == {"local_adapter"}
+    assert isinstance(exc.value.__cause__, HAAPIError)
+    assert (
+        str(exc.value.__cause__)
+        == "Connected route summary disagrees with its evidence"
+    )
+    assert matrix_path.read_bytes() == matrix_before
+
+
 def test_interactive_review_repeat_apply_keeps_evidence_idempotent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7505,7 +7526,7 @@ def test_interactive_review_repeat_apply_keeps_evidence_idempotent(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
 
@@ -7557,7 +7578,6 @@ def test_interactive_review_interruption_never_applies(
     monkeypatch: pytest.MonkeyPatch,
     interruption: type[BaseException],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil.cli import main
     from scripts.hil.review_wizard import interactive_review as run_interactive_review
 
@@ -7571,7 +7591,7 @@ def test_interactive_review_interruption_never_applies(
     matrix_path = _matrix(tmp_path)
     subprocess.run(["git", "init", "-b", "feat/test", str(tmp_path)], check=True)
     _commit_checkout(tmp_path)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()

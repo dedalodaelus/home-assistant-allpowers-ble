@@ -15,13 +15,11 @@ from typing import Any
 from .api import HAAPIError
 from .discovery import safe_model, safe_version
 from .evidence import PUBLIC_NAMES, verify_public_archive
-from scripts.validate_hil_qualification import (
-    REQUIRED_WRITE_CAPABILITIES,
-    validate_matrix,
-)
+from scripts.hil._qualification.context import DEFAULT_ROOT, resolve_root
+from scripts.hil._qualification.schema import REQUIRED_WRITE_CAPABILITIES
+from scripts.hil._qualification.validation.matrix import validate_matrix
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_MATRIX = ROOT / "tests" / "hil" / "qualification_matrix.json"
+DEFAULT_MATRIX = DEFAULT_ROOT / "tests" / "hil" / "qualification_matrix.json"
 SCENARIOS = (
     "golden_vector_replay",
     "reconnect_failover",
@@ -126,7 +124,7 @@ def _build_proposal(
     archive_path: Path,
     matrix_path: Path,
     *,
-    repo_root: Path = ROOT,
+    repo_root: Path = DEFAULT_ROOT,
 ) -> dict[str, Any]:
     matrix_path = matrix_path.absolute()
     try:
@@ -150,11 +148,11 @@ def _build_proposal(
     matrix_errors, _ = validate_matrix(
         matrix,
         matrix_path=matrix_path,
+        repo_root=repo_root,
         require_pass=False,
         max_age_days=30,
-        # Preserve the importer's more specific source and file conflict
-        # diagnostics. The proposed matrix is fully provenance-validated
-        # before any write in _apply_proposal.
+        # Keep importer-specific conflict diagnostics; _apply_proposal
+        # validates provenance before writing.
         check_archive_provenance=False,
     )
     if matrix_errors:
@@ -315,8 +313,7 @@ def _build_proposal(
         ),
         "capture_completeness": completeness,
         "qualification_status": "inconclusive",
-        # The source session identifier is intentionally not exported. Use a
-        # stable pseudonym so later review artifacts can bind to this import.
+        # Use a stable pseudonym so review artifacts can bind the import.
         "session_id": f"archive-session-{content_sha256[:32]}",
         "build_fingerprint": manifest["build_provenance"].get("checkout_fingerprint")
         or "unknown",
@@ -582,6 +579,7 @@ def _apply_proposal(proposal: dict[str, Any]) -> bool:
         errors, _ = validate_matrix(
             proposal["matrix"],
             matrix_path=matrix_path,
+            repo_root=repo_root,
             require_pass=False,
             max_age_days=30,
         )
@@ -610,11 +608,13 @@ def _apply_proposal(proposal: dict[str, Any]) -> bool:
 def import_archive(
     archive_path: Path,
     *,
-    matrix_path: Path = DEFAULT_MATRIX,
+    matrix_path: Path | None = None,
     apply: bool = False,
-    repo_root: Path = ROOT,
+    repo_root: Path | None = None,
 ) -> int:
-    proposal = _build_proposal(archive_path, matrix_path, repo_root=repo_root)
+    root = resolve_root(repo_root)
+    matrix_path = matrix_path or root / "tests" / "hil" / "qualification_matrix.json"
+    proposal = _build_proposal(archive_path, matrix_path, repo_root=root)
     _print_preview(proposal)
     if not apply:
         print("Dry run only. Rerun with --apply after reviewing the proposed changes.")

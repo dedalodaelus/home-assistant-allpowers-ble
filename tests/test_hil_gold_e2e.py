@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from scripts.hil._qualification import context as qualification_context
+
 import builtins
 from datetime import UTC, datetime
 import hashlib
@@ -184,7 +186,7 @@ def _run_gold_onboard(
 ) -> tuple[int, Path, Path, dict[str, Any]]:
     repo_root, matrix_path = _temporary_checkout(tmp_path / "gold-checkout")
     monkeypatch.setattr(environment, "ROOT", repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     real_build_tier_plan = guided.build_tier_plan
 
@@ -198,7 +200,13 @@ def _run_gold_onboard(
     _gold_onboard_answers(monkeypatch, fake)
     real_import_review = cli._onboard_import_review
 
-    def import_review(archive: Path, output_dir: Path, requested_tier: str) -> bool:
+    def import_review(
+        archive: Path,
+        output_dir: Path,
+        requested_tier: str,
+        *,
+        repo_root: Path | None = None,
+    ) -> bool:
         return real_import_review(
             archive,
             output_dir,
@@ -643,7 +651,7 @@ def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
         check=True,
     )
     staged_matrix_path = staged_tree / matrix_path.relative_to(repo_root)
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", staged_tree)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", staged_tree)
     staged_errors, _ = validate_hil_qualification.validate_matrix(
         json.loads(staged_matrix_path.read_text(encoding="utf-8")),
         matrix_path=staged_matrix_path,

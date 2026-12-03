@@ -9,6 +9,7 @@ import re
 import sys
 from typing import Any
 from .api import HAAPIError
+from .guided import capability_identity_matches_session
 from .importer import _canonical_model, _reject_symlink_components
 from .review import (
     CLAIMS,
@@ -225,6 +226,7 @@ def _load_run(
         max_age_days=None,
         allow_legacy_bronze_review=allow_legacy_bronze_review,
         allow_legacy_tier_review=allow_legacy_tier_review,
+        repo_root=root,
     )
     if errors:
         raise HAAPIError("Qualification matrix validation failed: " + "; ".join(errors))
@@ -532,8 +534,6 @@ def _interactive_higher_tier_review(
             ]
             runtime = session_data.get("runtime_capabilities", {})
             runtime = runtime if isinstance(runtime, dict) else {}
-            from .guided import capability_identity_matches_session
-
             runtime_options = runtime.get("capabilities", {})
             runtime_options = (
                 runtime_options if isinstance(runtime_options, dict) else {}

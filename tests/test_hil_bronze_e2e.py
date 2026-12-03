@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from scripts.hil._qualification import context as qualification_context
+
 import builtins
 from datetime import UTC, datetime
 import json
@@ -258,7 +260,7 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )
     original_workspace_matrix = workspace_matrix.read_bytes()
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     fake = SyntheticHILHA(correlated_status=correlated_status)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
@@ -266,7 +268,13 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
 
     real_import_review = cli._onboard_import_review
 
-    def import_review(archive: Path, output_dir: Path, requested_tier: str) -> bool:
+    def import_review(
+        archive: Path,
+        output_dir: Path,
+        requested_tier: str,
+        *,
+        repo_root: Path | None = None,
+    ) -> bool:
         return real_import_review(
             archive,
             output_dir,
@@ -393,7 +401,7 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )
     original_workspace_matrix = workspace_matrix.read_bytes()
-    monkeypatch.setattr(validate_hil_qualification, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     fake = SyntheticHILHA(silver=True)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
@@ -463,7 +471,13 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
     monkeypatch.setattr(builtins, "input", answer)
     real_import_review = cli._onboard_import_review
 
-    def import_review(archive: Path, output_dir: Path, requested_tier: str) -> bool:
+    def import_review(
+        archive: Path,
+        output_dir: Path,
+        requested_tier: str,
+        *,
+        repo_root: Path | None = None,
+    ) -> bool:
         return real_import_review(
             archive,
             output_dir,
