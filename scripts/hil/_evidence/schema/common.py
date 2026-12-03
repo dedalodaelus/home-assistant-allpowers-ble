@@ -195,19 +195,6 @@ def _declared_public_target_expected(
     return target, expected
 
 
-def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    value: dict[str, Any] = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError(f"Duplicate JSON object key: {key}")
-        value[key] = item
-    return value
-
-
-def _load_public_json(raw: bytes) -> Any:
-    return json.loads(raw, object_pairs_hook=_reject_duplicate_json_keys)
-
-
 def _safe_fact_value(key: str, value: Any) -> bool:
     if not isinstance(value, str):
         return False
