@@ -6475,12 +6475,11 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
 
     monkeypatch.chdir(worktree)
     monkeypatch.setattr(review_wizard.sys, "stdin", TTY())
-    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", worktree)
     answers = iter(
         ["1", *_operator_review_answers(reviewer="HIL operator", apply=True)]
     )
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
-    assert cli.main(review_command[3:]) == 0
+    assert cli.main(review_command[3:], repo_root=worktree) == 0
     review_handoff_output = capsys.readouterr().out
     assert "READY FOR QUALIFICATION PR" in review_handoff_output
     assert "Exact allowlisted Git/gh commands:" in review_handoff_output
@@ -6505,6 +6504,7 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
         run_id=current_run["run_id"],
         firmware="1.1",
         route="local_adapter",
+        repo_root=worktree,
     )
     assert isolated is not None
     assert isolated["tier"] == "bronze"

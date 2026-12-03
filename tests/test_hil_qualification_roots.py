@@ -2,57 +2,107 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, datetime
+import importlib.util
 import json
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from scripts.hil import cli
 from scripts.hil._qualification.context import resolve_root
 from scripts.validate_hil_qualification import validate_matrix
+from scripts.hil.tiers import evaluate_tiers
 
 
-def test_validation_uses_explicit_roots_for_interleaved_repositories(
-    tmp_path: Path,
+def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first_root, second_root = tmp_path / "first", tmp_path / "second"
-    evidence = "tests/hil/fixtures/shared.txt"
-    payload = {
-        "schema_version": 3,
-        "generated_at": date.today().isoformat(),
-        "revisions": [
-            {
-                "id": "same-revision",
-                "model": "same-model",
-                "hardware_version": "1",
-                "raw_hardware_version": "1",
-                "privacy_review": "pass",
-                "runs": [{"run_id": "same-run", "evidence": [evidence]}],
-            }
-        ],
-    }
-    for root, content in (
-        (first_root, "clean evidence\n"),
-        (second_root, "MAC 00:11:22:33:44:55\n"),
-    ):
-        target = root / evidence
-        target.parent.mkdir(parents=True)
-        target.write_text(content, encoding="utf-8")
-        (root / "matrix.json").write_text(json.dumps(payload), encoding="utf-8")
+    """A root's valid Bronze proof cannot borrow same-path bytes from another root."""
+    spec = importlib.util.spec_from_file_location(
+        "qualification_root_bronze_fixture",
+        Path(__file__).with_name("test_hil_tiers.py"),
+    )
+    assert spec is not None and spec.loader is not None
+    fixture_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture_module)
 
-    def errors(root: Path) -> list[str]:
+    review_time = datetime(2026, 12, 3, 12, tzinfo=UTC)
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return review_time if tz is not None else review_time.replace(tzinfo=None)
+
+    monkeypatch.setattr(fixture_module, "datetime", FrozenDateTime)
+    first_root, second_root = tmp_path / "first", tmp_path / "second"
+    run_id = "same-relative-evidence-run"
+    first = fixture_module._matrix_fixture(
+        first_root,
+        "bronze",
+        run_id=run_id,
+        captured_at=datetime(2026, 12, 1, 12, tzinfo=UTC),
+    )
+    second = fixture_module._matrix_fixture(
+        second_root,
+        "bronze",
+        run_id=run_id,
+        captured_at=datetime(2026, 12, 2, 12, tzinfo=UTC),
+    )
+    first_run = first["revisions"][0]["runs"][0]
+    second_run = second["revisions"][0]["runs"][0]
+    assert first_run["evidence"] == second_run["evidence"]
+    evidence = first_run["evidence"][0]
+    first_bytes = (first_root / evidence).read_bytes()
+    second_bytes = (second_root / evidence).read_bytes()
+    assert first_bytes != second_bytes
+
+    first_matrix = first_root / "matrix.json"
+    second_matrix = second_root / "matrix.json"
+    first_matrix.write_text(json.dumps(first), encoding="utf-8")
+    second_matrix.write_text(json.dumps(second), encoding="utf-8")
+
+    def validate(payload: dict[str, Any], matrix_path: Path, root: Path) -> list[str]:
         return validate_matrix(
             payload,
-            matrix_path=root / "matrix.json",
+            matrix_path=matrix_path,
             require_pass=False,
             max_age_days=None,
             repo_root=root,
         )[0]
 
-    first_errors = errors(first_root)
-    second_errors = errors(second_root)
-    assert any("Bluetooth MAC address" in error for error in second_errors)
-    assert not any("Bluetooth MAC address" in error for error in first_errors)
-    assert errors(first_root) == first_errors
+    def tier(payload: dict[str, Any], root: Path) -> str:
+        return evaluate_tiers(payload, repo_root=root)["tiers"][0]["tier"]
+
+    assert validate(first, first_matrix, first_root) == []
+    assert tier(first, first_root) == "bronze"
+    assert validate(second, second_matrix, second_root) == []
+    assert tier(second, second_root) == "bronze"
+
+    # The matrix from root one has the same relative names but root two's
+    # different bytes. Validation and evaluation must reject that cross-root use.
+    cross_root_errors = validate(first, second_matrix, second_root)
+    assert cross_root_errors
+    assert tier(first, second_root) == "unqualified"
+
+    for damage in ("tamper", "missing"):
+        target = second_root / evidence
+        if damage == "tamper":
+            target.write_bytes(first_bytes)
+        else:
+            target.unlink()
+        errors = validate(second, second_matrix, second_root)
+        assert errors
+        assert tier(second, second_root) == "unqualified"
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(second_bytes)
+        assert validate(second, second_matrix, second_root) == []
+        assert tier(second, second_root) == "bronze"
+
+    assert validate(first, first_matrix, first_root) == []
+    assert tier(first, first_root) == "bronze"
 
 
 def test_cli_root_does_not_follow_arbitrary_matrix_path(tmp_path: Path) -> None:
