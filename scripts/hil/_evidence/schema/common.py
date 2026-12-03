@@ -8,8 +8,8 @@ import math
 import re
 from typing import Any
 
-from .discovery import BINARY_KEYS, SENSOR_KEYS, safe_model, safe_version
-from .scenarios import load_scenarios
+from ...discovery import BINARY_KEYS, SENSOR_KEYS, safe_model, safe_version
+from ...scenarios import load_scenarios
 
 
 PUBLIC_SCHEMA = 2

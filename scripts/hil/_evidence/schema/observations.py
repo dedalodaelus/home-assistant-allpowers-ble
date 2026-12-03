@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any
 
-from .discovery import safe_model, safe_version
+from ...discovery import safe_model, safe_version
 
 
 def _valid_public_observation(value: Any, *, nested: bool = False) -> bool:

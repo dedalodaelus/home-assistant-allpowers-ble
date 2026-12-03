@@ -7,9 +7,15 @@ import math
 import re
 from typing import Any
 
-from .discovery import BINARY_KEYS, KNOWN_MODELS, SENSOR_KEYS, safe_model, safe_version
-from .evidence_projection_plan import _public_tier_plan
-from .evidence_schema import (
+from ...discovery import (
+    BINARY_KEYS,
+    KNOWN_MODELS,
+    SENSOR_KEYS,
+    safe_model,
+    safe_version,
+)
+from .plan import _public_tier_plan
+from ..schema.common import (
     PREFLIGHT_CHECKS,
     PREFLIGHT_RESULTS,
     PUBLIC_SCHEMA,

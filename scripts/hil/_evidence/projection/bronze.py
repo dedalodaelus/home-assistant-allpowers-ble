@@ -8,22 +8,22 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_contract_proofs import (
+from ...api import HAAPIError
+from ..contract_proofs import (
     _bronze_capture_bounds,
     _bronze_samples_fresh,
     _bronze_samples_have_numeric_rest_measurement,
     _safe_utc,
 )
-from .evidence_projection_privacy import _safe_read_only_value
-from .evidence_projection_sources import _read_json, _read_jsonl
-from .evidence_schema import (
+from .privacy import _safe_read_only_value
+from .sources import _read_json, _read_jsonl
+from ..schema.common import (
     BINARY_KEYS,
     BRONZE_STATUS_REQUEST,
     PUBLIC_SCHEMA,
     SENSOR_KEYS,
 )
-from .trace import _validate_trace_result
+from ...trace import _validate_trace_result
 
 
 def _project_bronze_read_only(private: Path, raw_run_id: Any) -> dict[str, bytes]:

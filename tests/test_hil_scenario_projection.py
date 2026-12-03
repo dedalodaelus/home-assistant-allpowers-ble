@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -11,6 +13,20 @@ import pytest
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import build_public, export_archive, verify_public_archive
 from tests.test_hil_import import _captured_archive, _matrix
+
+
+def test_standalone_verifier_import_does_not_load_projections() -> None:
+    code = """
+import sys
+from scripts.hil._evidence.archive_reader import verify_public_archive
+
+assert callable(verify_public_archive)
+assert "scripts.hil.evidence" not in sys.modules
+assert not any(
+    name.startswith("scripts.hil._evidence.projection") for name in sys.modules
+)
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @pytest.mark.parametrize(

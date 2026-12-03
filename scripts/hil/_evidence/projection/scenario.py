@@ -7,14 +7,14 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_contract_proofs import (
+from ...api import HAAPIError
+from ..contract_proofs import (
     _safe_utc,
     _verified_transaction_references,
 )
-from .evidence_projection_observation import _public_observation
-from .evidence_projection_sources import _read_json
-from .evidence_schema import (
+from .observation import _public_observation
+from .sources import _read_json
+from ..schema.common import (
     OUTCOMES,
     PUBLIC_SCHEMA,
     SCENARIO_IDS,

@@ -7,10 +7,10 @@ import math
 import re
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_contract_proofs import _safe_utc
-from .evidence_projection_observation import _public_observation
-from .evidence_schema import (
+from ...api import HAAPIError
+from ..contract_proofs import _safe_utc
+from .observation import _public_observation
+from ..schema.common import (
     EVENT_NAMES,
     OUTCOMES,
     REQUESTED_ROUTES,

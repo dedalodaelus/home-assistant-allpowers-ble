@@ -6,14 +6,14 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_archive_io import _read_public_archive
-from .evidence_schema import _load_public_json
-from .evidence_verify_cross_evidence import _validate_cross_evidence
-from .evidence_verify_manifest import _validate_archive_manifest
-from .evidence_verify_members import _validate_public_json_member
-from .evidence_verify_report import _validate_public_report
-from .evidence_verify_trace_rows import _validate_public_jsonl
+from ..api import HAAPIError
+from .archive_io import _read_public_archive
+from .schema.common import _load_public_json
+from .verification.cross_evidence import _validate_cross_evidence
+from .verification.manifest import _validate_archive_manifest
+from .verification.members import _validate_public_json_member
+from .verification.report import _validate_public_report
+from .verification.trace_rows import _validate_public_jsonl
 
 
 def verify_public_archive(

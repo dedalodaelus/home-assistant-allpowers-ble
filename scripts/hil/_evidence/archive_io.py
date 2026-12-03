@@ -8,8 +8,8 @@ from pathlib import Path
 import stat
 import zipfile
 
-from .api import HAAPIError
-from .evidence_schema import MAX_ARCHIVE, MAX_FILE, MAX_MEMBERS, PUBLIC_NAMES
+from ..api import HAAPIError
+from .schema.common import MAX_ARCHIVE, MAX_FILE, MAX_MEMBERS, PUBLIC_NAMES
 
 
 def _read_public_archive(path: Path) -> tuple[dict[str, bytes], str]:

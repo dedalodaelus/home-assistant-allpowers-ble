@@ -6,8 +6,8 @@ import math
 import re
 from typing import Any
 
-from .discovery import safe_model, safe_version
-from .evidence_schema import DECLARATION_BY_ID
+from ...discovery import safe_model, safe_version
+from ..schema.common import DECLARATION_BY_ID
 
 
 def _public_observation(scenario_id: str, step: dict[str, Any]) -> dict[str, Any]:

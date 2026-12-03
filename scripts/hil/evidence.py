@@ -6,14 +6,14 @@
 from __future__ import annotations
 
 from .discovery import KNOWN_MODELS
-from .evidence_archive_reader import verify_public_archive
-from .evidence_archive_writer import (
+from ._evidence.archive_reader import verify_public_archive
+from ._evidence.archive_writer import (
     _atomic_write,
     _write_manifest,
     export_archive,
     write_report,
 )
-from .evidence_contract_proofs import (
+from ._evidence.contract_proofs import (
     _bronze_capture_bounds,
     _bronze_numeric_measurements,
     _bronze_samples_fresh,
@@ -22,21 +22,21 @@ from .evidence_contract_proofs import (
     _safe_utc,
     _verified_transaction_references,
 )
-from .evidence_projection import build_public
-from .evidence_projection_artifacts import (
+from ._evidence.projection.builder import build_public
+from ._evidence.projection.artifacts import (
     _public_output_states,
     _public_setting_states,
     _public_tier_artifact,
 )
-from .evidence_projection_observation import _public_observation
-from .evidence_projection_plan import _public_tier_plan
-from .evidence_projection_privacy import (
+from ._evidence.projection.observation import _public_observation
+from ._evidence.projection.plan import _public_tier_plan
+from ._evidence.projection.privacy import (
     _public_read_only_telemetry,
     _safe_read_only_value,
     _safe_versioned,
 )
-from .evidence_report import _render_report
-from .evidence_schema import (
+from ._evidence.report import _render_report
+from ._evidence.schema.common import (
     BINARY_KEYS,
     BRONZE_STATUS_REQUEST,
     DECLARATION_BY_ID,
@@ -67,7 +67,7 @@ from .evidence_schema import (
     _valid_public_facts,
     _valid_status_measurement,
 )
-from .evidence_schema_observations import _valid_public_observation
-from .evidence_schema_plan import _valid_public_tier_plan
-from .evidence_schema_steps import _valid_guided_state, _valid_public_transaction
-from .evidence_schema_tiers import _valid_public_tier_artifact
+from ._evidence.schema.observations import _valid_public_observation
+from ._evidence.schema.plan import _valid_public_tier_plan
+from ._evidence.schema.steps import _valid_guided_state, _valid_public_transaction
+from ._evidence.schema.tiers import _valid_public_tier_artifact

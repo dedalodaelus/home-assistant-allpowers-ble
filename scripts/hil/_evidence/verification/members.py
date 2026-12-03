@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_schema import PUBLIC_SCHEMA, _load_public_json
-from .evidence_verify_records import (
+from ...api import HAAPIError
+from ..schema.common import PUBLIC_SCHEMA, _load_public_json
+from .records import (
     _validate_environment_session,
     _validate_scenario_member,
 )
-from .evidence_verify_tiers import (
+from .tiers import (
     _validate_bronze_member,
     _validate_tier_artifact_member,
     _validate_tier_execution_member,

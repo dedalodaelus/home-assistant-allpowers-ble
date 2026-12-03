@@ -5,9 +5,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_contract_proofs import _bronze_samples_fresh, _safe_utc
-from .evidence_schema import (
+from ...api import HAAPIError
+from ..contract_proofs import _bronze_samples_fresh, _safe_utc
+from ..schema.common import (
     BINARY_KEYS,
     BRONZE_STATUS_REQUEST,
     OUTCOMES,
@@ -17,7 +17,7 @@ from .evidence_schema import (
     _load_public_json,
     _valid_status_measurement,
 )
-from .evidence_schema_tiers import _valid_public_tier_artifact
+from ..schema.tiers import _valid_public_tier_artifact
 
 
 def _validate_tier_execution_member(value: dict[str, Any]) -> None:

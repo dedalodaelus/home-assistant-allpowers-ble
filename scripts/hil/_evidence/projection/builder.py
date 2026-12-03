@@ -8,17 +8,17 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_projection_bronze import _project_bronze_read_only
-from .evidence_projection_bronze_binding import _bind_bronze_protocol_evidence
-from .evidence_projection_guided import _project_guided_tier_execution
-from .evidence_projection_privacy import _safe_versioned
-from .evidence_projection_scenario import (
+from ...api import HAAPIError
+from .bronze import _project_bronze_read_only
+from .bronze_binding import _bind_bronze_protocol_evidence
+from .guided import _project_guided_tier_execution
+from .privacy import _safe_versioned
+from .scenario import (
     _load_private_scenario_checkpoint,
     _project_scenario_records,
 )
-from .evidence_projection_sources import _read_json, _safe_directory
-from .evidence_projection_traces import _project_private_traces
+from .sources import _read_json, _safe_directory
+from .traces import _project_private_traces
 
 
 def build_public(run_path: Path) -> tuple[Path, dict[str, bytes], dict[str, Any]]:

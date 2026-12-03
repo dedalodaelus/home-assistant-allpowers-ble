@@ -8,8 +8,8 @@ from pathlib import Path
 import stat
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_schema import MAX_FILE
+from ...api import HAAPIError
+from ..schema.common import MAX_FILE
 
 
 def _regular(path: Path) -> bytes:

@@ -11,12 +11,12 @@ import stat
 from typing import Any
 import zipfile
 
-from .api import HAAPIError
-from .evidence_archive_reader import verify_public_archive
-from .evidence_projection import build_public
-from .evidence_projection_sources import _regular
-from .evidence_report import _render_report
-from .evidence_schema import PUBLIC_SCHEMA, _load_public_json
+from ..api import HAAPIError
+from .archive_reader import verify_public_archive
+from .projection.builder import build_public
+from .projection.sources import _regular
+from .report import _render_report
+from .schema.common import PUBLIC_SCHEMA, _load_public_json
 
 
 def write_report(run_path: Path) -> Path:

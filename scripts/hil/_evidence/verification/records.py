@@ -6,10 +6,10 @@ import math
 import re
 from typing import Any
 
-from .api import HAAPIError
-from .discovery import KNOWN_MODELS
-from .evidence_contract_proofs import _safe_utc
-from .evidence_schema import (
+from ...api import HAAPIError
+from ...discovery import KNOWN_MODELS
+from ..contract_proofs import _safe_utc
+from ..schema.common import (
     BINARY_KEYS,
     OUTCOMES,
     PREFLIGHT_CHECKS,
@@ -24,8 +24,8 @@ from .evidence_schema import (
     _is_public_version,
     _valid_public_facts,
 )
-from .evidence_schema_observations import _valid_public_observation
-from .evidence_schema_plan import _valid_public_tier_plan
+from ..schema.observations import _valid_public_observation
+from ..schema.plan import _valid_public_tier_plan
 
 
 def _validate_environment_session(name: str, value: dict[str, Any]) -> None:

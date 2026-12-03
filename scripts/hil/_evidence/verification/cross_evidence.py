@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_schema import _declared_public_target_expected, _load_public_json
+from ...api import HAAPIError
+from ..schema.common import _declared_public_target_expected, _load_public_json
 
 
 def _validate_cross_evidence(

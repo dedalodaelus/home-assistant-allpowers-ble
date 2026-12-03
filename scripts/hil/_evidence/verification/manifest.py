@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_schema import PUBLIC_SCHEMA, _load_public_json, _safe_fact_value
+from ...api import HAAPIError
+from ..schema.common import PUBLIC_SCHEMA, _load_public_json, _safe_fact_value
 
 
 def _validate_archive_manifest(

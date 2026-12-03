@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .evidence_schema import _is_public_model, _is_public_version
+from .common import _is_public_model, _is_public_version
 
 
 _PUBLIC_STEP_IDS = {

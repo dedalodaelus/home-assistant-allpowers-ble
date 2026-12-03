@@ -7,16 +7,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError
-from .evidence_contract_proofs import (
+from ...api import HAAPIError
+from ..contract_proofs import (
     _verified_transaction_references,
 )
-from .evidence_projection_sources import _read_json, _read_jsonl
-from .evidence_schema import (
+from .sources import _read_json, _read_jsonl
+from ..schema.common import (
     EVENT_NAMES,
     PUBLIC_SCHEMA,
 )
-from .trace import _validate_trace_result
+from ...trace import _validate_trace_result
 
 
 def _project_private_traces(

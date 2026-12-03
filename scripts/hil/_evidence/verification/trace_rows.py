@@ -6,8 +6,8 @@ from datetime import datetime
 import math
 import re
 
-from .api import HAAPIError
-from .evidence_schema import (
+from ...api import HAAPIError
+from ..schema.common import (
     PUBLIC_EVENT_NAMES,
     PUBLIC_SCHEMA,
     _load_public_json,

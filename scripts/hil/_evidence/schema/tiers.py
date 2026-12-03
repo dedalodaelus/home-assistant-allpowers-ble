@@ -6,8 +6,8 @@ import math
 import re
 from typing import Any
 
-from .evidence_contract_proofs import _safe_utc
-from .evidence_schema import (
+from ..contract_proofs import _safe_utc
+from .common import (
     EVENT_NAMES,
     OUTCOMES,
     REQUESTED_ROUTES,
@@ -16,8 +16,8 @@ from .evidence_schema import (
     TIER_STEP_IDS,
     _valid_status_measurement,
 )
-from .evidence_schema_observations import _valid_public_observation
-from .evidence_schema_steps import _valid_guided_state, _valid_public_transaction
+from .observations import _valid_public_observation
+from .steps import _valid_guided_state, _valid_public_transaction
 
 
 def _valid_public_tier_artifact(value: dict[str, Any]) -> bool:

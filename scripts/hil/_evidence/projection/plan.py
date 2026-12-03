@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .discovery import safe_model, safe_version
+from ...discovery import safe_model, safe_version
 
 
 def _public_tier_plan(value: dict[str, Any]) -> dict[str, Any] | None:
