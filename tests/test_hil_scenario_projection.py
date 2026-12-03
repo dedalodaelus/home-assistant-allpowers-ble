@@ -43,6 +43,10 @@ def test_export_rejects_invalid_private_scenario_checkpoint(
     with pytest.raises(HAAPIError, match=error):
         export_archive(archive.parent, confirmed=True)
     assert archive.read_bytes() == original_archive
+    archive.unlink()
+    with pytest.raises(HAAPIError, match=error):
+        export_archive(archive.parent, confirmed=True)
+    assert not archive.exists()
 
 
 def test_export_accepts_unchanged_private_scenario_checkpoint(tmp_path: Path) -> None:
