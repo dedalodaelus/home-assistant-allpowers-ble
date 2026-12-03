@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from scripts.hil.qualification_tier_evidence import (
+from scripts.hil._qualification.evaluation.evidence import (
     ALL_FEATURES,
     BASIC_OUTPUTS,
     GOLD_SCENARIOS,
@@ -17,17 +17,19 @@ from scripts.hil.qualification_tier_evidence import (
     _presence,
     _presence_item,
     _proof,
-    _read_artifact,
     _result,
     _review_record,
     _reviewed_fail,
-    _scope_artifact,
-    _scope_matches,
     _scope_run,
     _stamp,
-    normalize_soak_evidence,
 )
-from scripts.hil.qualification_tier_gates import (
+from scripts.hil._qualification.evaluation.artifacts import (
+    _read_artifact,
+    _scope_artifact,
+    _scope_matches,
+)
+from scripts.hil._qualification.proofs.soak import normalize_soak_evidence
+from scripts.hil._qualification.evaluation.gates import (
     _bound_capture,
     _bound_restoration,
     _bronze_proof,
@@ -37,7 +39,9 @@ from scripts.hil.qualification_tier_gates import (
     _scenario_pass,
     _soak_pass,
 )
-from scripts.hil.qualification_tier_calculation import _report, _tier_for_scope
+from scripts.hil._qualification.evaluation.calculation import _report, _tier_for_scope
+from pathlib import Path
+from scripts.hil._qualification.context import resolve_root
 
 __all__ = [
     "ALL_FEATURES",
@@ -75,20 +79,25 @@ __all__ = [
 ]
 
 
-def evaluate_tiers(matrix: dict[str, Any]) -> dict[str, Any]:
+def evaluate_tiers(
+    matrix: dict[str, Any], *, repo_root: Path | None = None
+) -> dict[str, Any]:
     """Calculate the highest evidence-supported tier independently per exact scope."""
+    root = resolve_root(repo_root)
     results: list[dict[str, Any]] = []
     for revision in matrix.get("revisions", []):
         if not isinstance(revision, dict):
             continue
         grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for run in revision.get("runs", []):
-            if _scope_run(run):
+            if _scope_run(run, repo_root=root):
                 grouped.setdefault((run["firmware_version"], run["route"]), []).append(
                     run
                 )
         for (firmware, route), runs in sorted(grouped.items()):
-            results.append(_tier_for_scope(revision, firmware, route, runs))
+            results.append(
+                _tier_for_scope(revision, firmware, route, runs, repo_root=root)
+            )
         if not grouped:
             results.append(
                 {

@@ -19,9 +19,9 @@ from .importer import (
     _canonical_content_sha256,
     _reject_symlink_components,
 )
+from scripts.hil._qualification.context import DEFAULT_ROOT
 from scripts import validate_hil_qualification as validation
 
-ROOT = Path(__file__).resolve().parents[2]
 CLAIMS = ("identity", "protocol_probe", "fresh_telemetry")
 STATUS_REQUEST_HEX = validation.STATUS_REQUEST.hex()
 
@@ -678,17 +678,13 @@ def _validate_review_matrix(
             target.write_bytes(content)
         candidate = validation_root / "qualification_matrix.json"
         candidate.write_text(json.dumps(matrix), encoding="utf-8")
-        previous_root = validation.qualification_context.ROOT
-        validation.qualification_context.ROOT = validation_root
-        try:
-            errors, _ = validation.validate_matrix(
-                matrix,
-                matrix_path=candidate,
-                require_pass=False,
-                max_age_days=None,
-            )
-        finally:
-            validation.qualification_context.ROOT = previous_root
+        errors, _ = validation.validate_matrix(
+            matrix,
+            matrix_path=candidate,
+            require_pass=False,
+            max_age_days=None,
+            repo_root=validation_root,
+        )
     return errors
 
 
@@ -1065,7 +1061,7 @@ def review_imported_run(
     run_id: str,
     review_file: Path,
     apply: bool = False,
-    repo_root: Path = ROOT,
+    repo_root: Path = DEFAULT_ROOT,
 ) -> int:
     """Preview/apply digest-bound Bronze claims for a previously imported archive."""
     root = repo_root.absolute()
@@ -1084,6 +1080,7 @@ def review_imported_run(
         matrix_path=matrix_path,
         require_pass=False,
         max_age_days=None,
+        repo_root=root,
         allow_legacy_bronze_review=True,
         allow_legacy_tier_review=True,
     )
@@ -1395,7 +1392,7 @@ def review_imported_run(
         "applied": apply,
     }
     if not apply:
-        current_tier_result = evaluate_tiers(matrix)
+        current_tier_result = evaluate_tiers(matrix, repo_root=root)
         summary["current_attained_tier"] = _attained_tier(
             current_tier_result, revision, run
         )
@@ -1420,10 +1417,11 @@ def review_imported_run(
             matrix_path=matrix_path,
             require_pass=False,
             max_age_days=None,
+            repo_root=root,
         )
         if errors:
             raise HAAPIError("Reviewed matrix failed validation: " + "; ".join(errors))
-        tier_result = evaluate_tiers(proposed)
+        tier_result = evaluate_tiers(proposed, repo_root=root)
         summary["attained_tier"] = _attained_tier(tier_result, revision, run)
         summary["attained_assurance"] = _attained_assurance(tier_result, revision, run)
         if matrix_path.is_symlink() or matrix_path.read_bytes() != before:
@@ -1448,7 +1446,7 @@ def review_imported_tier_run(
     review_file: Path,
     tier: str,
     apply: bool = False,
-    repo_root: Path = ROOT,
+    repo_root: Path = DEFAULT_ROOT,
 ) -> int:
     """Dry-run or atomically apply trace-bound Silver/Gold physical review."""
     if tier not in {"silver", "gold"}:
@@ -1469,6 +1467,7 @@ def review_imported_tier_run(
         matrix_path=matrix_path,
         require_pass=False,
         max_age_days=None,
+        repo_root=root,
         allow_legacy_bronze_review=True,
         allow_legacy_tier_review=True,
     )
@@ -2146,7 +2145,7 @@ def review_imported_tier_run(
         raise HAAPIError(
             "Tier review failed schema-v3 validation: " + "; ".join(validation_errors)
         )
-    tier_result = evaluate_tiers(proposed)
+    tier_result = evaluate_tiers(proposed, repo_root=root)
     summary = {
         "run_id": run_id,
         "tier": tier,
@@ -2177,6 +2176,7 @@ def review_imported_tier_run(
             matrix_path=matrix_path,
             require_pass=False,
             max_age_days=None,
+            repo_root=root,
             allow_legacy_bronze_review=True,
         )
         if errors:

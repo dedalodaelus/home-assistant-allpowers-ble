@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
-from scripts.hil.qualification_tier_evidence import (
+from scripts.hil._qualification.evaluation.evidence import (
     ALL_FEATURES,
     BASIC_OUTPUTS,
     GOLD_SCENARIOS,
@@ -17,7 +18,7 @@ from scripts.hil.qualification_tier_evidence import (
     _result,
     _stamp,
 )
-from scripts.hil.qualification_tier_gates import (
+from scripts.hil._qualification.evaluation.gates import (
     _bronze_proof,
     _feature_pass,
     _scenario_pass,
@@ -38,7 +39,9 @@ class _ScopeEvidence:
 
 
 def _collect_scope_evidence(
-    revision: dict[str, Any], runs: list[dict[str, Any]]
+    revision: dict[str, Any],
+    runs: list[dict[str, Any]],
+    repo_root: Path | None = None,
 ) -> tuple[_ScopeEvidence, list[str]]:
     reasons: list[str] = []
     links: set[str] = set()
@@ -47,7 +50,9 @@ def _collect_scope_evidence(
     for requirement in ("identity", "protocol_probe", "fresh_telemetry"):
         proof: dict[str, Any] = {}
         for candidate in sorted(runs, key=_stamp, reverse=True):
-            candidate_proof = _bronze_proof(candidate, revision, requirement)
+            candidate_proof = _bronze_proof(
+                candidate, revision, requirement, repo_root=repo_root
+            )
             if candidate_proof:
                 proof = candidate_proof
                 bronze_reviews.append(_proof(candidate, requirement))
@@ -66,28 +71,32 @@ def _collect_scope_evidence(
     qualified: list[str] = []
     exclusions: list[str] = []
     for scenario in ("reconnect_failover", *GOLD_SCENARIOS, "soak_24h"):
-        result = _latest_outcome(runs, "scenarios", scenario)
+        result = _latest_outcome(runs, "scenarios", scenario, repo_root=repo_root)
         links.update(
             item for item in result.get("evidence", []) if isinstance(item, str)
         )
     for feature in ALL_FEATURES:
-        feature_presence[feature] = _presence(runs, feature)
-        latest_features[feature] = _latest_outcome(runs, "write_capabilities", feature)
+        feature_presence[feature] = _presence(runs, feature, repo_root=repo_root)
+        latest_features[feature] = _latest_outcome(
+            runs, "write_capabilities", feature, repo_root=repo_root
+        )
         latest_feature_runs[feature] = (
-            _latest_run(runs, "write_capabilities", feature) or {}
+            _latest_run(runs, "write_capabilities", feature, repo_root=repo_root) or {}
         )
         result = latest_features[feature]
         links.update(
             item for item in result.get("evidence", []) if isinstance(item, str)
         )
-        if _feature_pass(result, latest_feature_runs[feature], revision, feature):
+        if _feature_pass(
+            result, latest_feature_runs[feature], revision, feature, repo_root=repo_root
+        ):
             qualified.append(feature)
         if feature_presence[feature] == "absent":
             exclusions.append(feature)
         elif (
             feature in ALL_FEATURES[3:]
             and feature_presence[feature] == "unknown"
-            and _contract_excluded(revision, feature)
+            and _contract_excluded(revision, feature, repo_root=repo_root)
         ):
             exclusions.append(f"{feature} (excluded/unverified; safely disabled)")
     return (
@@ -109,11 +118,16 @@ def _silver_decision(
     revision: dict[str, Any],
     runs: list[dict[str, Any]],
     evidence: _ScopeEvidence,
+    repo_root: Path | None = None,
 ) -> tuple[bool, list[str], list[dict[str, Any]]]:
     reasons: list[str] = []
-    reconnect_run = _latest_run(runs, "scenarios", "reconnect_failover") or {}
+    reconnect_run = (
+        _latest_run(runs, "scenarios", "reconnect_failover", repo_root=repo_root) or {}
+    )
     reconnect = _result(reconnect_run, "scenarios", "reconnect_failover")
-    silver = _scenario_pass(reconnect, reconnect_run, revision, "reconnect_failover")
+    silver = _scenario_pass(
+        reconnect, reconnect_run, revision, "reconnect_failover", repo_root=repo_root
+    )
     applicable_basic = [
         feature
         for feature in BASIC_OUTPUTS
@@ -127,6 +141,7 @@ def _silver_decision(
             evidence.latest_feature_runs[feature],
             revision,
             feature,
+            repo_root=repo_root,
         )
     ]
     for feature in BASIC_OUTPUTS:
@@ -142,6 +157,7 @@ def _silver_decision(
             evidence.latest_feature_runs.get(feature, {}),
             revision,
             feature,
+            repo_root=repo_root,
         ):
             silver = False
             reasons.append(
@@ -175,6 +191,7 @@ def _silver_decision(
             evidence.latest_feature_runs[feature],
             revision,
             feature,
+            repo_root=repo_root,
         )
     )
     return True, reasons, reviews
@@ -185,6 +202,7 @@ def _gold_decision(
     runs: list[dict[str, Any]],
     evidence: _ScopeEvidence,
     silver_reviews: list[dict[str, Any]],
+    repo_root: Path | None = None,
 ) -> tuple[bool, list[str], list[dict[str, Any]]]:
     reasons: list[str] = []
     gold = True
@@ -194,7 +212,7 @@ def _gold_decision(
         if (
             feature in ALL_FEATURES[3:]
             and state == "unknown"
-            and _contract_excluded(revision, feature)
+            and _contract_excluded(revision, feature, repo_root=repo_root)
         ):
             continue
         if state == "unknown":
@@ -207,6 +225,7 @@ def _gold_decision(
             evidence.latest_feature_runs[feature],
             revision,
             feature,
+            repo_root=repo_root,
         ):
             gold = False
             reasons.append(
@@ -216,12 +235,15 @@ def _gold_decision(
             gold = False
             reasons.append(f"Gold has conflicting PASS for reviewed-absent {feature}")
     for scenario in GOLD_SCENARIOS:
-        scenario_run = _latest_run(runs, "scenarios", scenario) or {}
+        scenario_run = (
+            _latest_run(runs, "scenarios", scenario, repo_root=repo_root) or {}
+        )
         if not _scenario_pass(
             _result(scenario_run, "scenarios", scenario),
             scenario_run,
             revision,
             scenario,
+            repo_root=repo_root,
         ):
             gold = False
             reasons.append(f"Gold requires reviewed {scenario} PASS")
@@ -242,10 +264,15 @@ def _gold_decision(
             evidence.latest_feature_runs[feature],
             revision,
             feature,
+            repo_root=repo_root,
         )
     )
     reviews.extend(
-        _result(_latest_run(runs, "scenarios", scenario) or {}, "scenarios", scenario)
+        _result(
+            _latest_run(runs, "scenarios", scenario, repo_root=repo_root) or {},
+            "scenarios",
+            scenario,
+        )
         for scenario in GOLD_SCENARIOS
     )
     contracts = revision.get("feature_contract")
@@ -253,7 +280,7 @@ def _gold_decision(
         contracts[feature]
         for feature in ALL_FEATURES[3:]
         if evidence.feature_presence[feature] == "unknown"
-        and _contract_excluded(revision, feature)
+        and _contract_excluded(revision, feature, repo_root=repo_root)
         and isinstance(contracts, dict)
     )
     return True, reasons, reviews
@@ -264,8 +291,9 @@ def _tier_for_scope(
     firmware: str,
     route: str,
     runs: list[dict[str, Any]],
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    evidence, reasons = _collect_scope_evidence(revision, runs)
+    evidence, reasons = _collect_scope_evidence(revision, runs, repo_root=repo_root)
     if not evidence.bronze:
         return _report(
             revision,
@@ -281,7 +309,9 @@ def _tier_for_scope(
         )
 
     bronze_assurance = _assurance_label(evidence.bronze_reviews)
-    silver, silver_reasons, silver_reviews = _silver_decision(revision, runs, evidence)
+    silver, silver_reasons, silver_reviews = _silver_decision(
+        revision, runs, evidence, repo_root=repo_root
+    )
     reasons.extend(silver_reasons)
     if not silver:
         return _report(
@@ -303,7 +333,7 @@ def _tier_for_scope(
 
     silver_assurance = _assurance_label(silver_reviews)
     gold, gold_reasons, gold_reviews = _gold_decision(
-        revision, runs, evidence, silver_reviews
+        revision, runs, evidence, silver_reviews, repo_root=repo_root
     )
     reasons.extend(gold_reasons)
     if not gold:
@@ -324,9 +354,9 @@ def _tier_for_scope(
             },
         )
 
-    soak = _latest_outcome(runs, "scenarios", "soak_24h")
-    soak_run = _latest_run(runs, "scenarios", "soak_24h") or {}
-    if _soak_pass(soak, soak_run, revision):
+    soak = _latest_outcome(runs, "scenarios", "soak_24h", repo_root=repo_root)
+    soak_run = _latest_run(runs, "scenarios", "soak_24h", repo_root=repo_root) or {}
+    if _soak_pass(soak, soak_run, revision, repo_root=repo_root):
         evidence.links.update(
             item for item in soak.get("evidence", []) if isinstance(item, str)
         )

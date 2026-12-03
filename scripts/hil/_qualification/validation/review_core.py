@@ -2,22 +2,23 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+from pathlib import Path
 from typing import Any
-from scripts.hil.qualification_capture_public import _has_bound_capture
-from scripts.hil.qualification_provenance import _evidence_digests
-from scripts.hil.qualification_schema import (
+from scripts.hil._qualification.proofs.captures import _has_bound_capture
+from scripts.hil._qualification.provenance import _evidence_digests
+from scripts.hil._qualification.schema import (
     STATUSES,
     STRICT_CAPABILITY_STATUSES,
     STRICT_SCENARIO_STATUSES,
-    _check_evidence,
     _error,
 )
-from scripts.hil.qualification_tier_proofs import (
+from scripts.hil._qualification.provenance import _check_evidence
+from scripts.hil._qualification.proofs.restoration import (
     _check_feature_restoration,
     _check_output_transitions,
-    _valid_tier_soak,
 )
-from scripts.hil import qualification_context
+from scripts.hil._qualification.proofs.soak import _valid_tier_soak
+from scripts.hil._qualification.context import resolve_root
 
 
 def _check_physical_review(
@@ -27,6 +28,7 @@ def _check_physical_review(
     errors: list[str],
     *,
     allow_legacy_unknown_assurance: bool = False,
+    repo_root: Path | None = None,
 ) -> None:
     review = item.get("physical_review")
     if not isinstance(review, dict):
@@ -38,7 +40,7 @@ def _check_physical_review(
         parsed = datetime.fromisoformat(reviewed_at.replace("Z", "+00:00"))
     except AttributeError, ValueError:
         parsed = None
-    digest_manifest = _evidence_digests(item.get("evidence"))
+    digest_manifest = _evidence_digests(item.get("evidence"), repo_root=repo_root)
     legacy_unknown_assurance = (
         allow_legacy_unknown_assurance and "assurance" not in review
     )
@@ -85,6 +87,7 @@ def _valid_reviewed_absence(
     hardware_revision: str,
     *,
     allow_legacy_unknown_assurance: bool = False,
+    repo_root: Path | None = None,
 ) -> bool:
     reviewer = item.get("reviewed_by")
     reviewed_at = item.get("reviewed_at")
@@ -107,7 +110,7 @@ def _valid_reviewed_absence(
     ):
         return False
     evidence = item.get("evidence")
-    digest_manifest = _evidence_digests(evidence)
+    digest_manifest = _evidence_digests(evidence, repo_root=repo_root)
     if (
         digest_manifest is None
         or (
@@ -131,10 +134,11 @@ def _valid_reviewed_absence(
     }
     proof = None
     session = None
+    root = resolve_root(repo_root)
     for relative in evidence:
         try:
-            path = (qualification_context.ROOT / relative).resolve()
-            path.relative_to(qualification_context.ROOT.resolve())
+            path = (root / relative).resolve()
+            path.relative_to(root)
             payload = json.loads(path.read_text(encoding="utf-8"))
         except OSError, UnicodeError, ValueError, TypeError:
             continue
@@ -223,6 +227,7 @@ def _check_result_map(
     tier_evidence: bool = False,
     require_final_restoration: bool = False,
     allow_legacy_tier_review: bool = False,
+    repo_root: Path | None = None,
 ) -> None:
     if not isinstance(results, dict):
         _error(errors, f"{context} must be an object")
@@ -242,6 +247,7 @@ def _check_result_map(
             errors,
             required=status in {"pass", "fail"}
             or (require_pass and capability and status == "not_applicable"),
+            repo_root=repo_root,
         )
         if status in {"pass", "fail"}:
             _check_physical_review(
@@ -250,6 +256,7 @@ def _check_result_map(
                 item_context,
                 errors,
                 allow_legacy_unknown_assurance=allow_legacy_tier_review,
+                repo_root=repo_root,
             )
         if status == "not_applicable" and not (
             isinstance(item.get("rationale"), str) and item["rationale"].strip()
@@ -274,12 +281,20 @@ def _check_result_map(
                     scope=item_scope,
                     require_final_restoration=require_final_restoration,
                     allow_legacy_tier_review=allow_legacy_tier_review,
+                    repo_root=repo_root,
                 )
             elif capability:
                 _check_feature_restoration(
-                    item, item_context, key, errors, scope=item_scope
+                    item,
+                    item_context,
+                    key,
+                    errors,
+                    scope=item_scope,
+                    repo_root=repo_root,
                 )
-            elif key == "soak_24h" and not _valid_tier_soak(item, item_scope):
+            elif key == "soak_24h" and not _valid_tier_soak(
+                item, item_scope, repo_root
+            ):
                 _error(
                     errors,
                     f"{item_context} PASS requires a complete uninterrupted 24-hour soak artifact",

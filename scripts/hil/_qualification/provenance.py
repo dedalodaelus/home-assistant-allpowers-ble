@@ -5,11 +5,16 @@ import json
 from pathlib import Path
 import re
 from typing import Any
-from scripts.hil import qualification_context
+
+from scripts.hil._qualification.context import resolve_root
+from scripts.hil._qualification.schema import MAC_ADDRESS, _error
 
 
-def _capture_rows(values: Any) -> list[dict[str, Any]] | None:
+def _capture_rows(
+    values: Any, *, repo_root: Path | None = None
+) -> list[dict[str, Any]] | None:
     """Load scoped JSONL rows, returning None if any capture is malformed."""
+    root = resolve_root(repo_root)
     if not isinstance(values, list):
         return []
     rows: list[dict[str, Any]] = []
@@ -20,9 +25,9 @@ def _capture_rows(values: Any) -> list[dict[str, Any]] | None:
             or ".sample." in Path(value).name
         ):
             continue
-        path = (qualification_context.ROOT / value).resolve()
+        path = (root / value).resolve()
         try:
-            path.relative_to(qualification_context.ROOT)
+            path.relative_to(root)
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError, UnicodeError, ValueError:
             return None
@@ -39,17 +44,20 @@ def _capture_rows(values: Any) -> list[dict[str, Any]] | None:
     return rows
 
 
-def _evidence_digests(references: Any) -> dict[str, str] | None:
+def _evidence_digests(
+    references: Any, *, repo_root: Path | None = None
+) -> dict[str, str] | None:
     """Return a stable path-to-SHA256 manifest for every referenced file."""
+    root = resolve_root(repo_root)
     if not isinstance(references, list) or not references:
         return None
     digests: dict[str, str] = {}
     for value in references:
         if not isinstance(value, str) or not value:
             return None
-        path = (qualification_context.ROOT / value).resolve()
+        path = (root / value).resolve()
         try:
-            path.relative_to(qualification_context.ROOT)
+            path.relative_to(root)
             digests[value] = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError, ValueError:
             return None
@@ -81,6 +89,7 @@ def _valid_archive_provenance(
     hardware_revision: str,
     firmware_version: Any,
     route: Any,
+    repo_root: Path | None = None,
 ) -> bool:
     """Rebuild the imported content identity from its retained public members."""
     archive_sha = run.get("archive_sha256")
@@ -99,6 +108,7 @@ def _valid_archive_provenance(
     ):
         return False
 
+    root = resolve_root(repo_root)
     try:
         from scripts.hil.evidence import PUBLIC_NAMES
         from scripts.hil.importer import (
@@ -114,8 +124,8 @@ def _valid_archive_provenance(
             name = Path(value).name
             if name in members:
                 return False
-            path = (qualification_context.ROOT / value).resolve()
-            path.relative_to(qualification_context.ROOT.resolve())
+            path = (root / value).resolve()
+            path.relative_to(root)
             members[name] = path.read_bytes()
         if "manifest.json" not in members or "session.json" not in members:
             return False
@@ -143,3 +153,49 @@ def _valid_archive_provenance(
         return run.get("run_id") == expected_run_id
     except OSError, ValueError, TypeError, KeyError:
         return False
+
+
+def _check_evidence(
+    values: Any,
+    context: str,
+    errors: list[str],
+    *,
+    required: bool = False,
+    repo_root: Path | None = None,
+) -> None:
+    root = resolve_root(repo_root)
+    if not isinstance(values, list) or (required and not values):
+        _error(
+            errors,
+            f"{context} evidence must be {'a non-empty' if required else 'a'} list",
+        )
+        return
+    for index, value in enumerate(values, 1):
+        if (
+            not isinstance(value, str)
+            or not value
+            or "\\" in value
+            or Path(value).is_absolute()
+            or ".." in Path(value).parts
+        ):
+            _error(
+                errors,
+                f"{context} evidence[{index}] must be a safe repository-relative path",
+            )
+            continue
+        path = (root / value).resolve()
+        try:
+            path.relative_to(root)
+        except ValueError:
+            _error(errors, f"{context} evidence[{index}] escapes the repository")
+            continue
+        if not path.is_file():
+            _error(errors, f"{context} evidence file not found: {value}")
+            continue
+        try:
+            contents = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            _error(errors, f"{context} evidence file unreadable {value}: {exc}")
+            continue
+        if MAC_ADDRESS.search(contents):
+            _error(errors, f"{value} contains a Bluetooth MAC address")

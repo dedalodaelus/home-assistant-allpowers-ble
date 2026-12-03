@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from scripts.hil.qualification_provenance import _capture_rows
-from scripts.hil.qualification_schema import STATUS_REQUEST
+from scripts.hil._qualification.provenance import _capture_rows
+from scripts.hil._qualification.schema import STATUS_REQUEST
 
 
 def _has_bound_bronze_probe(
@@ -17,9 +17,10 @@ def _has_bound_bronze_probe(
     captured_at: Any,
     session_id: Any,
     build_fingerprint: Any,
+    repo_root: Path | None = None,
 ) -> bool:
     """Require a scoped status write, successful GATT completion, and response."""
-    rows = _capture_rows(values)
+    rows = _capture_rows(values, repo_root=repo_root)
     if rows is None:
         return False
     scope = {

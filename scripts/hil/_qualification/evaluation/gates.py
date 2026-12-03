@@ -1,40 +1,45 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
-from scripts.hil.qualification_capture_bronze import (
+from scripts.hil._qualification.proofs.bronze import (
     _capture_bound_fresh_telemetry,
     _has_bound_bronze_probe,
 )
-from scripts.hil.qualification_capture_public import (
+from scripts.hil._qualification.proofs.captures import (
     _has_bound_capture,
     _valid_tier_capture_row,
 )
-from scripts.hil.qualification_provenance import _archive_backed_run, _capture_rows
-from scripts.hil.qualification_tier_evidence import (
+from scripts.hil._qualification.provenance import _archive_backed_run, _capture_rows
+from scripts.hil._qualification.evaluation.evidence import (
     BASIC_OUTPUTS,
     _pass,
     _proof,
-    _scope_artifact,
 )
-from scripts.hil.qualification_tier_proofs import (
+from scripts.hil._qualification.evaluation.artifacts import _scope_artifact
+from scripts.hil._qualification.proofs.restoration import (
     _valid_final_output_restoration,
     _valid_restoration_capture,
-    _valid_tier_soak,
 )
-from scripts.hil import qualification_context
+from scripts.hil._qualification.proofs.soak import _valid_tier_soak
+from scripts.hil._qualification.context import resolve_root
 
 
 def _bronze_proof(
-    run: dict[str, Any], revision: dict[str, Any], claim: str
+    run: dict[str, Any],
+    revision: dict[str, Any],
+    claim: str,
+    repo_root: Path | None = None,
 ) -> dict[str, Any] | None:
     item = _proof(run, claim)
-    if not _pass(item) or not item.get("evidence"):
+    if not _pass(item, repo_root=repo_root) or not item.get("evidence"):
         return None
     artifact = _scope_artifact(
         item.get("claim_artifact"),
         run,
         revision,
         artifact_type="bronze_evidence",
+        repo_root=repo_root,
     )
     if (
         artifact is None
@@ -61,7 +66,7 @@ def _bronze_proof(
                 and age <= 60
                 or basis == "capture_bound_status"
                 and age > 60
-                and _capture_bound_fresh_telemetry(item, qualification_context.ROOT)
+                and _capture_bound_fresh_telemetry(item, resolve_root(repo_root))
             )
         ):
             return None
@@ -78,6 +83,7 @@ def _bronze_proof(
         captured_at=run["captured_at"],
         session_id=run["session_id"],
         build_fingerprint=run["build_fingerprint"],
+        repo_root=repo_root,
     ):
         return None
     return {**artifact, "evidence": item["evidence"]}
@@ -92,11 +98,12 @@ def _bound_capture(
     *,
     action_stage: str = "transition",
     evidence: Any = None,
+    repo_root: Path | None = None,
 ) -> bool:
     if not isinstance(path, str) or path not in run.get("evidence", []):
         return False
     requested_state = state == "on" if isinstance(state, str) else state
-    rows = _capture_rows([path])
+    rows = _capture_rows([path], repo_root=repo_root)
     return bool(
         rows
         and any(
@@ -116,6 +123,7 @@ def _bound_capture(
                 action_stage,
                 evidence,
                 require_source_graph=_archive_backed_run(run),
+                repo_root=repo_root,
             )
             for row in rows
         )
@@ -123,10 +131,14 @@ def _bound_capture(
 
 
 def _output_pass(
-    item: dict[str, Any], run: dict[str, Any], revision: dict[str, Any], feature: str
+    item: dict[str, Any],
+    run: dict[str, Any],
+    revision: dict[str, Any],
+    feature: str,
+    repo_root: Path | None = None,
 ) -> bool:
     review = item.get("physical_review")
-    if not _pass(item) or not isinstance(review, dict):
+    if not _pass(item, repo_root=repo_root) or not isinstance(review, dict):
         return False
     transitions = review.get("output_transitions")
     if not isinstance(transitions, list) or len(transitions) != 2:
@@ -143,6 +155,7 @@ def _output_pass(
             "session_id": run.get("session_id"),
             "build_fingerprint": run.get("build_fingerprint"),
         },
+        repo_root=repo_root,
     ):
         return False
     states: set[str] = set()
@@ -155,6 +168,7 @@ def _output_pass(
             run,
             revision,
             artifact_type="output_transition",
+            repo_root=repo_root,
         )
         if (
             state in states
@@ -174,6 +188,7 @@ def _output_pass(
                 feature,
                 state,
                 evidence=item.get("evidence"),
+                repo_root=repo_root,
             )
             or not _bound_restoration(
                 entry.get("restoration_capture"),
@@ -182,6 +197,7 @@ def _output_pass(
                 revision,
                 feature,
                 artifact.get("initial_state") == "on" if artifact else None,
+                repo_root=repo_root,
             )
         ):
             return False
@@ -194,6 +210,7 @@ def _restoration_pass(
     run: dict[str, Any],
     revision: dict[str, Any],
     feature: str,
+    repo_root: Path | None = None,
 ) -> bool:
     review = item.get("physical_review")
     scope = {
@@ -210,9 +227,10 @@ def _restoration_pass(
         run,
         revision,
         artifact_type="feature_restoration",
+        repo_root=repo_root,
     )
     return bool(
-        _pass(item)
+        _pass(item, repo_root=repo_root)
         and _has_bound_capture(
             item.get("evidence"),
             route=run.get("route"),
@@ -225,6 +243,7 @@ def _restoration_pass(
             result_key=feature,
             capability=True,
             expected_verdict="ok",
+            repo_root=repo_root,
         )
         and artifact
         and review.get("restoration_evidence") in item.get("evidence", [])
@@ -239,6 +258,7 @@ def _restoration_pass(
             revision,
             feature,
             artifact.get("pre_state"),
+            repo_root=repo_root,
         )
         and (
             not _archive_backed_run(run)
@@ -249,6 +269,7 @@ def _restoration_pass(
                 feature,
                 artifact.get("pre_state"),
                 require_change=True,
+                repo_root=repo_root,
             )
         )
     )
@@ -261,10 +282,11 @@ def _bound_restoration(
     revision: dict[str, Any],
     feature: str,
     restored_state: Any,
+    repo_root: Path | None = None,
 ) -> bool:
     if not isinstance(capture, str) or capture not in item.get("evidence", []):
         return False
-    rows = _capture_rows([capture])
+    rows = _capture_rows([capture], repo_root=repo_root)
     return bool(
         rows
         and _bound_capture(
@@ -275,12 +297,17 @@ def _bound_restoration(
             restored_state,
             action_stage="restoration",
             evidence=item.get("evidence"),
+            repo_root=repo_root,
         )
     )
 
 
 def _feature_pass(
-    item: dict[str, Any], run: dict[str, Any], revision: dict[str, Any], feature: str
+    item: dict[str, Any],
+    run: dict[str, Any],
+    revision: dict[str, Any],
+    feature: str,
+    repo_root: Path | None = None,
 ) -> bool:
     # Experimental HIL grants authorize one guarded operator action; they do
     # not authorize production qualification. Keep this check at the evaluator
@@ -289,8 +316,8 @@ def _feature_pass(
     if run.get("authorization_context") != "production":
         return False
     if feature in BASIC_OUTPUTS:
-        return _output_pass(item, run, revision, feature)
-    return _restoration_pass(item, run, revision, feature)
+        return _output_pass(item, run, revision, feature, repo_root=repo_root)
+    return _restoration_pass(item, run, revision, feature, repo_root=repo_root)
 
 
 def _scenario_pass(
@@ -298,8 +325,9 @@ def _scenario_pass(
     run: dict[str, Any],
     revision: dict[str, Any],
     scenario: str,
+    repo_root: Path | None = None,
 ) -> bool:
-    return _pass(item) and _has_bound_capture(
+    return _pass(item, repo_root=repo_root) and _has_bound_capture(
         item.get("evidence"),
         route=run.get("route"),
         revision_id=revision.get("id"),
@@ -311,11 +339,15 @@ def _scenario_pass(
         result_key=scenario,
         capability=False,
         expected_verdict="ok",
+        repo_root=repo_root,
     )
 
 
 def _soak_pass(
-    item: dict[str, Any], run: dict[str, Any], revision: dict[str, Any]
+    item: dict[str, Any],
+    run: dict[str, Any],
+    revision: dict[str, Any],
+    repo_root: Path | None = None,
 ) -> bool:
     scope = {
         "route": run.get("route"),
@@ -326,4 +358,6 @@ def _soak_pass(
         "session_id": run.get("session_id"),
         "build_fingerprint": run.get("build_fingerprint"),
     }
-    return _pass(item) and _valid_tier_soak(item, scope)
+    return _pass(item, repo_root=repo_root) and _valid_tier_soak(
+        item, scope, repo_root=repo_root
+    )

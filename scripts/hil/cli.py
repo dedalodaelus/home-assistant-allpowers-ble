@@ -24,6 +24,7 @@ from .capabilities import feature_write_authorized
 from .evidence import export_archive, write_report
 from . import importer
 from .importer import DEFAULT_MATRIX, import_archive
+from .tier_reviews import _isolated_run_summary, _isolated_run_tier  # noqa: F401
 from .discovery import Device, choose_device, find_devices
 from scripts.git import run_git_process
 from .environment import (
@@ -2857,8 +2858,11 @@ def _execute_soak_suite(
     )
 
 
-def execute(args: argparse.Namespace) -> int:
+def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
     """Execute a validated command; credentials stay in memory for live commands."""
+    from scripts.hil._qualification.context import resolve_root
+
+    root = resolve_root(repo_root)
     if args.command == "onboard":
         if args.non_interactive or not sys.stdin.isatty():
             raise HAAPIError("Onboarding requires an interactive terminal")
@@ -2874,7 +2878,9 @@ def execute(args: argparse.Namespace) -> int:
         args.allow_keepalive_disabled = False
     if args.command == "import":
         if args.apply:
-            repo_root = _matrix_repo_root(args.matrix)
+            repo_root = (
+                root if repo_root is not None else _matrix_repo_root(args.matrix)
+            )
             try:
                 proposal = importer._build_proposal(
                     args.archive, args.matrix, repo_root=repo_root
@@ -2894,7 +2900,12 @@ def execute(args: argparse.Namespace) -> int:
                 return 2
             importer._apply_proposal(proposal)
             return 0
-        return import_archive(args.archive, matrix_path=args.matrix, apply=args.apply)
+        return import_archive(
+            args.archive,
+            matrix_path=args.matrix,
+            apply=args.apply,
+            repo_root=root,
+        )
     if args.command == "review":
         if args.interactive:
             if args.dry_run or args.apply:
@@ -2904,7 +2915,9 @@ def execute(args: argparse.Namespace) -> int:
                 )
             from .review_wizard import interactive_review
 
-            repo_root = _matrix_repo_root(args.matrix)
+            repo_root = (
+                root if repo_root is not None else _matrix_repo_root(args.matrix)
+            )
             run_evidence = _review_evidence_paths(args.matrix, args.run_id)
             if run_evidence is None or not _review_checkout_safe(
                 repo_root, args.matrix, run_evidence
@@ -2969,8 +2982,8 @@ def execute(args: argparse.Namespace) -> int:
             raise HAAPIError("--tier applies only to --interactive review")
         from .review import review_imported_run
 
+        repo_root = root if repo_root is not None else _matrix_repo_root(args.matrix)
         if args.apply:
-            repo_root = _matrix_repo_root(args.matrix)
             run_evidence = _review_evidence_paths(args.matrix, args.run_id)
             if run_evidence is None or not _review_checkout_safe(
                 repo_root, args.matrix, run_evidence
@@ -2984,10 +2997,13 @@ def execute(args: argparse.Namespace) -> int:
             run_id=args.run_id,
             review_file=args.review_file,
             apply=args.apply,
+            repo_root=repo_root,
         )
     if args.command == "tiers":
         from .tiers import evaluate_tiers
         from scripts.validate_hil_qualification import validate_matrix
+
+        repo_root = root
 
         try:
             payload = json.loads(args.matrix.read_text(encoding="utf-8"))
@@ -2998,12 +3014,17 @@ def execute(args: argparse.Namespace) -> int:
             matrix_path=args.matrix,
             require_pass=False,
             max_age_days=None,
+            repo_root=repo_root,
         )
         if errors:
             raise HAAPIError(
                 "Qualification matrix validation failed: " + "; ".join(errors)
             )
-        print(json.dumps(evaluate_tiers(payload), indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                evaluate_tiers(payload, repo_root=repo_root), indent=2, sort_keys=True
+            )
+        )
         return 0
     if args.command == "report":
         write_report(args.run_directory)
@@ -3742,22 +3763,11 @@ def _review_checkout_safe(
     return changed_paths <= allowed
 
 
-def _matrix_repo_root(matrix_path: Path) -> Path:
-    """Resolve the repository root that owns the selected HIL matrix."""
-    matrix = matrix_path.resolve()
-    try:
-        root = run_git_process(
-            ["rev-parse", "--show-toplevel"],
-            cwd=matrix.parent,
-            text=True,
-            check=True,
-            timeout=3,
-        ).stdout.strip()
-    except OSError, subprocess.SubprocessError:
-        root = ""
-    if root:
-        return Path(root)
-    return Path(__file__).resolve().parents[2]
+def _matrix_repo_root(_matrix_path: Path, *, repo_root: Path | None = None) -> Path:
+    """Return this checkout's explicit root; matrix location is not authority."""
+    from scripts.hil._qualification.context import resolve_root
+
+    return resolve_root(repo_root)
 
 
 def _review_evidence_paths(matrix_path: Path, run_id: str) -> list[Any] | None:
@@ -4219,47 +4229,6 @@ def _verified_review_stage_paths(
     return [matrix_relative, *sorted(stage_references)]
 
 
-def _isolated_run_tier(
-    matrix: dict[str, Any], *, revision_id: str, run_id: str, firmware: str, route: str
-) -> str:
-    """Evaluate one reviewed run without letting older scope evidence fill gaps."""
-    item = _isolated_run_summary(
-        matrix,
-        revision_id=revision_id,
-        run_id=run_id,
-        firmware=firmware,
-        route=route,
-    )
-    return item.get("tier", "unqualified") if item is not None else "unqualified"
-
-
-def _isolated_run_summary(
-    matrix: dict[str, Any], *, revision_id: str, run_id: str, firmware: str, route: str
-) -> dict[str, Any] | None:
-    """Return the evaluated exact scope with every other run removed."""
-    isolated = json.loads(json.dumps(matrix))
-    for revision in isolated.get("revisions", []):
-        if isinstance(revision, dict):
-            revision["runs"] = [
-                item
-                for item in revision.get("runs", [])
-                if isinstance(item, dict) and item.get("run_id") == run_id
-            ]
-    from .tiers import evaluate_tiers
-
-    result = evaluate_tiers(isolated)
-    return next(
-        (
-            item
-            for item in result.get("tiers", [])
-            if item.get("scope", {}).get("revision_id") == revision_id
-            and item.get("scope", {}).get("firmware") == firmware
-            and item.get("scope", {}).get("observed_route") == route
-        ),
-        None,
-    )
-
-
 def _onboard_import_review(
     archive_path: Path,
     output_dir: Path,
@@ -4499,13 +4468,14 @@ def _onboard_import_review(
         matrix_path=matrix_path,
         require_pass=False,
         max_age_days=None,
+        repo_root=repo_root,
     )
     if errors:
         print("Schema-v3 validation failed:", "; ".join(errors))
         return False
     from .tiers import evaluate_tiers
 
-    tier_result = evaluate_tiers(matrix)
+    tier_result = evaluate_tiers(matrix, repo_root=repo_root)
     selected = next(
         (
             item
@@ -4523,6 +4493,7 @@ def _onboard_import_review(
         firmware=proposal["firmware_version"],
         route=proposal["route"],
         run_id=run_id,
+        repo_root=repo_root,
     )
     assurance_by_tier = (
         isolated_summary.get("assurance", {}) if isolated_summary else {}
@@ -5035,11 +5006,13 @@ def _onboard_import_review(
     return True
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int:
     """Parse and execute, with transport details never printed on failure."""
     args = make_parser().parse_args(argv)
     try:
-        return execute(args)
+        return (
+            execute(args) if repo_root is None else execute(args, repo_root=repo_root)
+        )
     except (HAAPIError, KeyboardInterrupt, EOFError) as ex:
         if isinstance(ex, HAAPIError):
             print(f"HIL preflight failed: {ex}", file=sys.stderr)

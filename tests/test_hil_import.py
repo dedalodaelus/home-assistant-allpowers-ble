@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.hil import qualification_context
+from scripts.hil._qualification import context as qualification_context
 
 import argparse
 from datetime import UTC, datetime, timedelta
@@ -1686,7 +1686,7 @@ def test_bronze_review_stays_inconclusive_without_successful_status_write(
         bronze_write_completion=write_completion,
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -1736,7 +1736,7 @@ def test_import_defaults_to_preview_and_apply_is_idempotent(
 
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert import_archive(archive, matrix_path=matrix_path, repo_root=tmp_path) == 0
     preview = capsys.readouterr().out
@@ -1813,7 +1813,7 @@ def test_guided_tier_export_is_imported_as_unqualified_review_evidence(
         guided_authorization_context="production",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
@@ -2042,7 +2042,7 @@ def test_reconnect_capture_is_bound_to_source_status_frame(
 ) -> None:
     from scripts import validate_hil_qualification as validation
 
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     trace_sha = "a" * 64
     frame = {
         "seq": 5,
@@ -2598,7 +2598,7 @@ def test_schema_v3_validates_normalized_frame_against_imported_artifact_graph(
         path = tmp_path / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(content), encoding="utf-8")
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     scope = {
         "route": "local_adapter",
         "revision_id": "sample",
@@ -2699,7 +2699,7 @@ def test_higher_tier_review_fails_closed_when_public_proof_is_unavailable(
 
     archive = _public_archive(tmp_path / "source", guided_tier=True)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -2919,7 +2919,7 @@ def test_import_review_and_apply_generates_scoped_gold_setting_evidence(
 
     archive = _guided_setting_review_archive(tmp_path / "archive")
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -2974,7 +2974,7 @@ def test_reviewed_safe_disabled_car_charger_is_excluded_unverified(
         tmp_path / "archive", safe_disabled_car_charger=True
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -3255,7 +3255,7 @@ def test_safe_disabled_car_charger_public_export_review_and_gold_are_end_to_end(
     }
 
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -3545,7 +3545,7 @@ def test_inventory_preflight_survives_public_archive_and_import(
     assert _public_tier_plan(exported_plan) == exported_plan
 
     matrix_path = _matrix(tmp_path / "imported")
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -3643,7 +3643,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
     archive = make_archive(tmp_path / "positive-source", plan_model="R600")
     positive_root = tmp_path / "positive"
     matrix_path = _matrix(positive_root)
-    monkeypatch.setattr(qualification_context, "ROOT", positive_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", positive_root)
     assert (
         import_archive(
             archive, matrix_path=matrix_path, apply=True, repo_root=positive_root
@@ -3680,7 +3680,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
 
     independent_root = tmp_path / "not-independent"
     independent_matrix = _matrix(independent_root)
-    monkeypatch.setattr(qualification_context, "ROOT", independent_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", independent_root)
     assert (
         import_archive(
             archive,
@@ -3716,7 +3716,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
     )
     mismatched_root = tmp_path / "mismatched"
     mismatched_matrix = _matrix(mismatched_root)
-    monkeypatch.setattr(qualification_context, "ROOT", mismatched_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", mismatched_root)
     assert (
         import_archive(
             mismatched_archive,
@@ -3781,7 +3781,7 @@ def test_standard_tier_export_review_apply_reaches_silver_and_gold(
     archive = _standard_tier_suite_archive(tmp_path / "standard")
     archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4307,7 +4307,7 @@ def test_route_failover_runner_export_import_cannot_offer_silver_candidate(
         reconnect_route="local_adapter",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
@@ -4343,7 +4343,7 @@ def test_bronze_re_review_preserves_verified_silver_authorization_and_evidence(
     archive = _standard_tier_suite_archive(tmp_path / "standard")
     archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4490,7 +4490,7 @@ def test_partial_bronze_reviews_with_mixed_assurance_generate_handoff(
         ["git", "init", "-b", "feat/mixed-bronze", str(tmp_path)], check=True
     )
     _commit_checkout(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     _tty(monkeypatch)
 
     assert (
@@ -4570,7 +4570,7 @@ def test_output_review_without_final_restoration_confirmation_stays_unqualified(
 
     archive = _standard_tier_suite_archive(tmp_path / "standard")
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4630,7 +4630,7 @@ def test_higher_tier_review_requires_reviewer_independence_confirmation(
 
     archive = _guided_setting_review_archive(tmp_path / "archive")
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4712,7 +4712,7 @@ def test_higher_tier_review_rejects_trace_from_another_route(
         tmp_path / "archive", observed_route="active_proxy"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -4735,7 +4735,7 @@ def test_verified_build_provenance_is_retained_in_imported_matrix(
 
     archive = _public_archive(tmp_path, verified_build=True)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
 
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
@@ -4858,7 +4858,7 @@ def test_conflicting_run_identity_fails_before_writing_fixtures(
 
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     proposal = importer._build_proposal(archive, matrix_path, repo_root=tmp_path)
     matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
     conflicting_run = dict(proposal["run"])
@@ -5091,7 +5091,7 @@ def test_modified_contents_for_same_source_run_fail_without_changes(
 
     repo_root = tmp_path / "repo"
     matrix_path = _matrix(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     first = _public_archive(tmp_path / "first")
     changed = _public_archive(tmp_path / "changed", installed_version="1.2.4")
     changed_scope = _public_archive(tmp_path / "changed-scope", firmware_version="1.2")
@@ -5139,7 +5139,7 @@ def test_missing_source_run_id_uses_canonical_member_content_identity(
 
     repo_root = tmp_path / "repo"
     matrix_path = _matrix(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     archive = _public_archive(tmp_path / "source-unavailable", source_run_id=None)
     repackaged = _repack_archive(
         archive,
@@ -5174,7 +5174,7 @@ def test_fixture_collision_does_not_overwrite_or_leave_partial_files(
 
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     proposal = importer._build_proposal(archive, matrix_path, repo_root=tmp_path)
     destinations = list(proposal["destination_files"].items())
     first_path = destinations[0][0]
@@ -5198,7 +5198,7 @@ def test_failed_matrix_validation_rolls_back_imported_evidence(
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path)
     before = matrix_path.read_bytes()
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     validate_original = importer.validate_matrix
     validation_calls = 0
 
@@ -5225,7 +5225,7 @@ def test_exported_captures_import_with_route_firmware_and_steps_scoped(
     from scripts.hil.cli import main
 
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     archives = [
         _captured_archive(tmp_path, "local_adapter", "1.1", "0123456789abcdef"),
         _captured_archive(tmp_path, "active_proxy", "1.2", "fedcba9876543210"),
@@ -5334,7 +5334,7 @@ def test_export_import_and_independent_bronze_review_requires_status_data(
         assert bronze_public["protocol_probe"] == "inconclusive"
         assert decoded_event["event"] == "notification_decoded"
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5476,7 +5476,7 @@ def test_review_cannot_upgrade_archive_with_missing_machine_evidence(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5547,7 +5547,7 @@ def test_interactive_review_imports_reviews_and_qualifies_bronze(
     )
     original_archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5629,7 +5629,7 @@ def test_legacy_bronze_review_without_assurance_stays_inconclusive(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5692,7 +5692,7 @@ def test_existing_legacy_bronze_pass_can_be_reattested_offline(
     )
     archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -5864,7 +5864,7 @@ def test_multi_run_legacy_bronze_reviews_can_be_reattested_sequentially(
         for route, path in archives.items()
     }
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     runs = {}
     for route, archive in archives.items():
         assert (
@@ -6123,7 +6123,7 @@ def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     output_dir = tmp_path / "operator-run"
@@ -6287,7 +6287,7 @@ def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
         check=True,
     )
     clean_matrix = clean_checkout / matrix_path.relative_to(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", clean_checkout)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", clean_checkout)
     errors, _ = validate_hil_qualification.validate_matrix(
         json.loads(clean_matrix.read_text(encoding="utf-8")),
         matrix_path=clean_matrix,
@@ -6340,7 +6340,6 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
         template_dir / "PULL_REQUEST_TEMPLATE.md",
     )
 
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
     matrix_path = _matrix(repo_root / "tests" / "hil")
     matrix_path = matrix_path.with_name("custom qualification matrix.json")
     (repo_root / "tests" / "hil" / "qualification_matrix.json").rename(matrix_path)
@@ -6391,7 +6390,11 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
     proposal = _build_proposal(archive, matrix_path, repo_root=repo_root)
 
     assert (
-        cli.main(["import", str(archive), "--matrix", str(matrix_path), "--apply"]) == 2
+        cli.main(
+            ["import", str(archive), "--matrix", str(matrix_path), "--apply"],
+            repo_root=repo_root,
+        )
+        == 2
     )
     handoff_output = capsys.readouterr().out
     assert "The evidence ZIP is preserved" in handoff_output
@@ -6449,7 +6452,8 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
                 "--interactive",
                 "--archive",
                 str(previous_archive),
-            ]
+            ],
+            repo_root=worktree,
         )
         == 2
     )
@@ -6471,7 +6475,7 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
 
     monkeypatch.chdir(worktree)
     monkeypatch.setattr(review_wizard.sys, "stdin", TTY())
-    monkeypatch.setattr(qualification_context, "ROOT", worktree)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", worktree)
     answers = iter(
         ["1", *_operator_review_answers(reviewer="HIL operator", apply=True)]
     )
@@ -6541,7 +6545,7 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6593,7 +6597,7 @@ def test_onboard_silver_gold_before_review_prints_ordered_resume_commands(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6655,7 +6659,7 @@ def test_onboard_silver_gold_bronze_review_exception_resumes_in_order(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6716,7 +6720,7 @@ def test_onboard_higher_tier_exception_resumes_only_pending_tier(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _captured_archive(
@@ -6824,7 +6828,7 @@ def test_onboard_silver_and_gold_review_reach_self_contained_handoff(
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
 
@@ -6949,7 +6953,7 @@ def test_onboard_silver_and_gold_review_reach_self_contained_handoff(
         check=True,
     )
     clean_matrix = clean_checkout / matrix_path.relative_to(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", clean_checkout)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", clean_checkout)
     errors, _ = validate_hil_qualification.validate_matrix(
         json.loads(clean_matrix.read_text(encoding="utf-8")),
         matrix_path=clean_matrix,
@@ -6978,7 +6982,7 @@ def test_inconclusive_silver_review_does_not_generate_handoff(
         template_target,
     )
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     archive = _standard_tier_suite_archive(
@@ -7032,7 +7036,7 @@ def test_prior_scope_bronze_does_not_unlock_unreviewed_imported_run(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
     first_archive = _captured_archive(
@@ -7130,7 +7134,7 @@ def test_interactive_review_cancel_keeps_matrix_unchanged(
     matrix_path = _matrix(tmp_path)
     subprocess.run(["git", "init", "-b", "feat/test", str(tmp_path)], check=True)
     _commit_checkout(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()
@@ -7175,7 +7179,7 @@ def test_interactive_review_rejects_invalid_reviewer_without_mutation(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()
@@ -7234,7 +7238,7 @@ def test_nonreviewable_interactive_archive_stays_inconclusive_after_yes(
         tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
         import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
         == 0
@@ -7276,7 +7280,7 @@ def test_interactive_review_conflicting_generated_artifact_is_atomic(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     revision = json.loads(matrix_path.read_text())["revisions"][0]
     run = revision["runs"][0]
@@ -7344,7 +7348,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     matrix_before = matrix_path.read_bytes()
@@ -7527,7 +7531,7 @@ def test_interactive_review_repeat_apply_keeps_evidence_idempotent(
         bronze_protocol_outcome="pass",
     )
     matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
 
@@ -7592,7 +7596,7 @@ def test_interactive_review_interruption_never_applies(
     matrix_path = _matrix(tmp_path)
     subprocess.run(["git", "init", "-b", "feat/test", str(tmp_path)], check=True)
     _commit_checkout(tmp_path)
-    monkeypatch.setattr(qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()

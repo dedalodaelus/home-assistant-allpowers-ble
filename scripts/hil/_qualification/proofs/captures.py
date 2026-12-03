@@ -5,10 +5,13 @@ import json
 from pathlib import Path
 import re
 from typing import Any
-from scripts.hil.qualification_provenance import _capture_rows
-from scripts.hil.qualification_frame_proofs import _valid_public_frame_capture
-from scripts.hil.qualification_schema import STATUS_REQUEST, _valid_protocol_frame
-from scripts.hil import qualification_context
+from scripts.hil._qualification.provenance import _capture_rows
+from scripts.hil._qualification.context import resolve_root
+from scripts.hil._qualification.schema import STATUS_REQUEST
+from scripts.hil._qualification.proofs.frames import (
+    _valid_protocol_frame,
+    _valid_public_frame_capture,
+)
 
 
 def _has_bound_capture(
@@ -24,8 +27,9 @@ def _has_bound_capture(
     result_key: str,
     capability: bool,
     expected_verdict: str,
+    repo_root: Path | None = None,
 ) -> bool:
-    rows = _capture_rows(values)
+    rows = _capture_rows(values, repo_root=repo_root)
     if rows is None:
         return False
     for row in rows:
@@ -54,7 +58,11 @@ def _has_bound_capture(
             and run_id.startswith("archive-")
         ):
             capture_valid = _valid_public_scenario_capture(
-                row, values, scope=capture_scope, scenario=result_key
+                row,
+                values,
+                scope=capture_scope,
+                scenario=result_key,
+                repo_root=repo_root,
             )
         else:
             capture_valid = bool(
@@ -72,6 +80,7 @@ def _has_bound_capture(
                     scope=capture_scope,
                     feature=result_key,
                     requested_state=row.get("requested_state") if capability else None,
+                    repo_root=repo_root,
                 )
             )
         if (
@@ -113,10 +122,12 @@ def _valid_public_scenario_capture(
     *,
     scope: dict[str, Any],
     scenario: str,
+    repo_root: Path | None = None,
 ) -> bool:
     """Bind a reconnect row to its exact exported status-request trace and frame."""
     if scenario != "reconnect_failover" or not isinstance(row, dict):
         return False
+    root = resolve_root(repo_root)
     try:
         bundle_paths = [
             value
@@ -130,14 +141,8 @@ def _valid_public_scenario_capture(
         ]
         if len(bundle_paths) != 1 or len(execution_paths) != 1:
             return False
-        bundle = json.loads(
-            (qualification_context.ROOT / bundle_paths[0]).read_text(encoding="utf-8")
-        )
-        execution = json.loads(
-            (qualification_context.ROOT / execution_paths[0]).read_text(
-                encoding="utf-8"
-            )
-        )
+        bundle = json.loads((root / bundle_paths[0]).read_text(encoding="utf-8"))
+        execution = json.loads((root / execution_paths[0]).read_text(encoding="utf-8"))
         trace_sha = row.get("source_trace_sha256")
         frame_sha = row.get("source_frame_sha256")
         transaction_sha = row.get("source_transaction_sha256")
@@ -323,6 +328,7 @@ def _valid_tier_capture_row(
     *,
     final_restoration: bool = False,
     require_source_graph: bool = False,
+    repo_root: Path | None = None,
 ) -> bool:
     """Validate one physical write row, including its encoded target state."""
     if not isinstance(row, dict):
@@ -351,6 +357,7 @@ def _valid_tier_capture_row(
                 requested_state=requested_state,
                 action_stage=action_stage,
                 final_restoration=final_restoration,
+                repo_root=repo_root,
             )
         )
     )

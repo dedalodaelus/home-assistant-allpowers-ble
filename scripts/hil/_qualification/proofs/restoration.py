@@ -1,22 +1,26 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 import json
-import math
+from pathlib import Path
 import re
 from typing import Any
-from scripts.hil.qualification_frame_proofs import _valid_public_frame_capture
-from scripts.hil.qualification_capture_public import (
+from scripts.hil._qualification.proofs.frames import _valid_public_frame_capture
+from scripts.hil._qualification.proofs.captures import (
     _has_bound_capture,
     _valid_tier_capture_row,
 )
-from scripts.hil.qualification_provenance import _archive_backed_run, _capture_rows
-from scripts.hil.qualification_schema import _error
-from scripts.hil import qualification_context
+from scripts.hil._qualification.provenance import _archive_backed_run, _capture_rows
+from scripts.hil._qualification.context import resolve_root
+from scripts.hil._qualification.schema import _error
 
 
 def _tier_artifact(
-    path: Any, evidence: Any, artifact_type: str, scope: dict[str, Any]
+    path: Any,
+    evidence: Any,
+    artifact_type: str,
+    scope: dict[str, Any],
+    *,
+    repo_root: Path | None = None,
 ) -> dict[str, Any] | None:
     if (
         not isinstance(path, str)
@@ -24,9 +28,10 @@ def _tier_artifact(
         or path not in evidence
     ):
         return None
-    target = (qualification_context.ROOT / path).resolve()
+    root = resolve_root(repo_root)
+    target = (root / path).resolve()
     try:
-        target.relative_to(qualification_context.ROOT)
+        target.relative_to(root)
         value = json.loads(target.read_text(encoding="utf-8"))
     except OSError, UnicodeError, ValueError:
         return None
@@ -48,6 +53,7 @@ def _check_output_transitions(
     scope: dict[str, Any],
     require_final_restoration: bool,
     allow_legacy_tier_review: bool = False,
+    repo_root: Path | None = None,
 ) -> None:
     review = item.get("physical_review")
     transitions = review.get("output_transitions") if isinstance(review, dict) else None
@@ -64,10 +70,18 @@ def _check_output_transitions(
             continue
         state = transition["state"]
         artifact = _tier_artifact(
-            transition.get("evidence"), item.get("evidence"), "output_transition", scope
+            transition.get("evidence"),
+            item.get("evidence"),
+            "output_transition",
+            scope,
+            repo_root=repo_root,
         )
         capture = transition.get("capture_evidence")
-        rows = _capture_rows([capture]) if isinstance(capture, str) else None
+        rows = (
+            _capture_rows([capture], repo_root=repo_root)
+            if isinstance(capture, str)
+            else None
+        )
         expected_request = state == "on"
         bound_capture = bool(
             isinstance(capture, str)
@@ -85,6 +99,7 @@ def _check_output_transitions(
                 result_key=feature,
                 capability=True,
                 expected_verdict="ok",
+                repo_root=repo_root,
             )
             and any(
                 _valid_tier_capture_row(
@@ -97,6 +112,7 @@ def _check_output_transitions(
                     require_source_graph=_archive_backed_run(
                         {"run_id": scope["run_id"]}
                     ),
+                    repo_root=repo_root,
                 )
                 for row in rows
             )
@@ -118,6 +134,7 @@ def _check_output_transitions(
                 scope,
                 feature,
                 initial == "on",
+                repo_root=repo_root,
             )
         ):
             _error(
@@ -128,7 +145,11 @@ def _check_output_transitions(
     if states != {"on", "off"}:
         _error(errors, f"{context} requires both on and off transition evidence")
     if require_final_restoration and not _valid_final_output_restoration(
-        item, feature, scope, allow_legacy_tier_review=allow_legacy_tier_review
+        item,
+        feature,
+        scope,
+        allow_legacy_tier_review=allow_legacy_tier_review,
+        repo_root=repo_root,
     ):
         _error(
             errors,
@@ -142,6 +163,7 @@ def _valid_final_output_restoration(
     scope: dict[str, Any],
     *,
     allow_legacy_tier_review: bool = False,
+    repo_root: Path | None = None,
 ) -> bool:
     """Require persisted proof of the separate final output restoration action."""
     review = item.get("physical_review")
@@ -237,7 +259,7 @@ def _valid_final_output_restoration(
         or reference["session_generation"] < 1
     ):
         return False
-    rows = _capture_rows([final["capture_evidence"]])
+    rows = _capture_rows([final["capture_evidence"]], repo_root=repo_root)
     if not rows or len(rows) != 1:
         return False
     row = rows[0]
@@ -269,6 +291,7 @@ def _valid_final_output_restoration(
             result_key=feature,
             capability=True,
             expected_verdict="ok",
+            repo_root=repo_root,
         )
         and all(row.get(key) == value for key, value in scope.items())
         and row.get("capability") == feature
@@ -287,6 +310,7 @@ def _valid_final_output_restoration(
             requested_state=requested_state,
             action_stage="restoration",
             final_restoration=True,
+            repo_root=repo_root,
         )
     )
 
@@ -298,10 +322,17 @@ def _check_feature_restoration(
     errors: list[str],
     *,
     scope: dict[str, Any],
+    repo_root: Path | None = None,
 ) -> None:
     review = item.get("physical_review")
     path = review.get("restoration_evidence") if isinstance(review, dict) else None
-    artifact = _tier_artifact(path, item.get("evidence"), "feature_restoration", scope)
+    artifact = _tier_artifact(
+        path,
+        item.get("evidence"),
+        "feature_restoration",
+        scope,
+        repo_root=repo_root,
+    )
     archive_backed = _archive_backed_run({"run_id": scope.get("run_id")})
     if not artifact or (
         artifact.get("feature") != feature
@@ -315,6 +346,7 @@ def _check_feature_restoration(
             feature,
             artifact.get("pre_state"),
             require_change=archive_backed,
+            repo_root=repo_root,
         )
     ):
         _error(errors, f"{context} requires scope-bound safe-restoration evidence")
@@ -328,13 +360,14 @@ def _valid_restoration_capture(
     restored_state: Any,
     *,
     require_change: bool = False,
+    repo_root: Path | None = None,
 ) -> bool:
     require_source_graph = require_change or _archive_backed_run(
         {"run_id": scope.get("run_id")}
     )
     if not isinstance(capture, str) or capture not in item.get("evidence", []):
         return False
-    rows = _capture_rows([capture])
+    rows = _capture_rows([capture], repo_root=repo_root)
     return bool(
         rows
         and _has_bound_capture(
@@ -349,6 +382,7 @@ def _valid_restoration_capture(
             result_key=feature,
             capability=True,
             expected_verdict="ok",
+            repo_root=repo_root,
         )
         and any(
             _valid_tier_capture_row(
@@ -359,6 +393,7 @@ def _valid_restoration_capture(
                 "restoration",
                 item.get("evidence"),
                 require_source_graph=require_source_graph,
+                repo_root=repo_root,
             )
             for row in rows
         )
@@ -373,136 +408,11 @@ def _valid_restoration_capture(
                     "transition",
                     item.get("evidence"),
                     require_source_graph=True,
+                    repo_root=repo_root,
                 )
                 and type(row.get("requested_state")) is type(restored_state)
                 and row.get("requested_state") != restored_state
                 for row in rows
             )
-        )
-    )
-
-
-def _valid_tier_soak(item: dict[str, Any], scope: dict[str, Any]) -> bool:
-    review = item.get("physical_review")
-    path = review.get("soak_artifact") if isinstance(review, dict) else None
-    if not isinstance(path, str) or path not in item.get("evidence", []):
-        return False
-    target = (qualification_context.ROOT / path).resolve()
-    try:
-        target.relative_to(qualification_context.ROOT)
-        rows = [
-            json.loads(line)
-            for line in target.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-    except OSError, UnicodeError, ValueError, TypeError:
-        return False
-    if not rows or any(not isinstance(row, dict) for row in rows):
-        return False
-    summaries = [row for row in rows if row.get("event") == "segment_summary"]
-    if len(summaries) != 1:
-        return False
-    summary = summaries[0]
-    if not isinstance(summary, dict) or any(
-        summary.get(key) != value for key, value in scope.items()
-    ):
-        return False
-    samples = [row for row in rows if row.get("event") == "sample"]
-    traces = [row for row in rows if row.get("event") == "trace_window"]
-    try:
-        started = datetime.fromisoformat(
-            summary["segment_started_utc"].replace("Z", "+00:00")
-        )
-        ended = datetime.fromisoformat(
-            summary["segment_ended_utc"].replace("Z", "+00:00")
-        )
-    except KeyError, AttributeError, ValueError:
-        return False
-    elapsed = [
-        row.get("elapsed_seconds")
-        for row in samples
-        if type(row.get("elapsed_seconds")) in (int, float)
-        and math.isfinite(row.get("elapsed_seconds"))
-    ]
-    elapsed.sort()
-    gap = summary.get("allowed_gap_seconds")
-    max_gap = summary.get("maximum_gap_seconds")
-    measured = summary.get("measured_seconds")
-    trace_times: list[datetime] = []
-    for row in traces:
-        try:
-            trace_time = datetime.fromisoformat(
-                row.get("utc", "").replace("Z", "+00:00")
-            )
-        except AttributeError, ValueError:
-            return False
-        if trace_time.tzinfo is None:
-            return False
-        trace_times.append(trace_time.astimezone(UTC))
-    trace_times.sort()
-    return bool(
-        started.tzinfo is not None
-        and ended.tzinfo is not None
-        and type(gap) in (int, float)
-        and 0 < gap <= 600
-        and type(max_gap) in (int, float)
-        and math.isfinite(max_gap)
-        and max_gap <= gap
-        and type(measured) in (int, float)
-        and math.isfinite(measured)
-        and measured >= 86400
-        and len(samples) >= 289
-        and type(summary.get("sample_count")) is int
-        and len(samples) == summary.get("sample_count")
-        and len(elapsed) == len(samples)
-        and elapsed[0] <= 1
-        and elapsed[-1] >= 86400
-        and all(b - a <= gap for a, b in zip(elapsed, elapsed[1:], strict=False))
-        and all(
-            row.get("status_fresh") is True
-            and isinstance(row.get("telemetry"), dict)
-            and any(
-                isinstance(value, dict) and value.get("verified") is True
-                for value in row["telemetry"].values()
-            )
-            for row in samples
-        )
-        and len(traces) >= 24
-        and type(summary.get("trace_count")) is int
-        and len(traces) == summary.get("trace_count")
-        and type(summary.get("minimum_samples")) is int
-        and summary["minimum_samples"] >= 289
-        and type(summary.get("minimum_traces")) is int
-        and summary["minimum_traces"] >= 24
-        and all(
-            row.get("saved") is True
-            and row.get("complete") is True
-            and row.get("capture_id_present") is True
-            and row.get("observed_route") == scope["route"]
-            for row in traces
-        )
-        and len(trace_times) == len(traces)
-        and trace_times[0] >= started.astimezone(UTC)
-        and trace_times[-1] <= ended.astimezone(UTC)
-        and trace_times[0] - started.astimezone(UTC) <= timedelta(seconds=4500)
-        and ended.astimezone(UTC) - trace_times[-1] <= timedelta(seconds=4500)
-        and all(
-            b - a <= timedelta(seconds=4500)
-            for a, b in zip(trace_times, trace_times[1:], strict=False)
-        )
-        and summary.get("outcome") == "pass"
-        and summary.get("resumed") is False
-        and summary.get("interrupted") is False
-        and summary.get("uninterrupted") is True
-        and ended.astimezone(UTC) - started.astimezone(UTC) >= timedelta(seconds=86400)
-        and ended.astimezone(UTC) - started.astimezone(UTC) >= timedelta(seconds=86400)
-        and type(summary.get("dropped_traces")) is int
-        and summary["dropped_traces"] == 0
-        and type(summary.get("clock_discontinuities")) is int
-        and summary["clock_discontinuities"] == 0
-        and not any(
-            row.get("event")
-            in {"sample_gap", "clock_discontinuity", "session_generation_change"}
-            for row in rows
         )
     )

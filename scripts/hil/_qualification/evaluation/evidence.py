@@ -3,10 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
-from scripts.hil import qualification_context
-from scripts.hil.qualification_provenance import _archive_backed_run, _evidence_digests
-from scripts.hil.qualification_schema import VERIFIED_ROUTES
+from scripts.hil._qualification.context import resolve_root
+from scripts.hil._qualification.provenance import _archive_backed_run, _evidence_digests
+from scripts.hil._qualification.schema import VERIFIED_ROUTES
+from scripts.hil._qualification.evaluation.artifacts import (
+    _read_artifact,
+)
 
 BASIC_OUTPUTS = ("ac_output", "dc_output", "light_output")
 
@@ -38,7 +42,7 @@ def _stamp(run: dict[str, Any]) -> float:
         return float("-inf")
 
 
-def _scope_run(run: Any) -> bool:
+def _scope_run(run: Any, repo_root: Path | None = None) -> bool:
     if not isinstance(run, dict):
         return False
     authorization = run.get("authorization_context")
@@ -65,7 +69,7 @@ def _scope_run(run: Any) -> bool:
         and run.get("capture_completeness") == "complete"
         and isinstance(run.get("evidence"), list)
         and bool(run["evidence"])
-        and _evidence_digests(run["evidence"]) is not None
+        and _evidence_digests(run["evidence"], repo_root=repo_root) is not None
         and run.get("build_verification") == "verified"
         and isinstance(run.get("run_id"), str)
         and bool(run["run_id"].strip())
@@ -92,21 +96,27 @@ def _result(run: dict[str, Any], section: str, key: str) -> dict[str, Any]:
 
 
 def _latest_outcome(
-    runs: list[dict[str, Any]], section: str, key: str
+    runs: list[dict[str, Any]],
+    section: str,
+    key: str,
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    run = _latest_run(runs, section, key)
+    run = _latest_run(runs, section, key, repo_root=repo_root)
     return _result(run, section, key) if run else {}
 
 
 def _latest_run(
-    runs: list[dict[str, Any]], section: str, key: str
+    runs: list[dict[str, Any]],
+    section: str,
+    key: str,
+    repo_root: Path | None = None,
 ) -> dict[str, Any] | None:
     candidates = []
     for run in runs:
         item = _result(run, section, key)
-        if item.get("status") == "pass" and _pass(item):
+        if item.get("status") == "pass" and _pass(item, repo_root=repo_root):
             candidates.append((run, item))
-        elif item.get("status") == "fail" and _reviewed_fail(item):
+        elif item.get("status") == "fail" and _reviewed_fail(item, repo_root=repo_root):
             candidates.append((run, item))
     if not candidates:
         return None
@@ -159,7 +169,9 @@ def _presence_item(runs: list[dict[str, Any]], feature: str) -> dict[str, Any]:
     return item
 
 
-def _presence(runs: list[dict[str, Any]], feature: str) -> str:
+def _presence(
+    runs: list[dict[str, Any]], feature: str, repo_root: Path | None = None
+) -> str:
     entries = []
     for run in runs:
         presence = run.get("feature_presence")
@@ -195,7 +207,7 @@ def _presence(runs: list[dict[str, Any]], feature: str) -> str:
             return "unknown"
         evidence = item.get("evidence")
         digests = item.get("evidence_sha256")
-        actual_digests = _evidence_digests(evidence)
+        actual_digests = _evidence_digests(evidence, repo_root=repo_root)
         if (
             not item.get("reviewed_by")
             or item.get("assurance")
@@ -217,53 +229,9 @@ def _proof(run: dict[str, Any], name: str) -> dict[str, Any]:
     return item if isinstance(item, dict) else {}
 
 
-def _read_artifact(path: Any) -> dict[str, Any] | None:
-    if not isinstance(path, str) or not path:
-        return None
-    try:
-        resolved = (qualification_context.ROOT / path).resolve()
-        resolved.relative_to(qualification_context.ROOT)
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
-    except OSError, UnicodeError, ValueError, TypeError:
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
-def _scope_matches(
-    artifact: dict[str, Any], run: dict[str, Any], revision: dict[str, Any]
+def _contract_excluded(
+    revision: dict[str, Any], feature: str, repo_root: Path | None = None
 ) -> bool:
-    expected = {
-        "revision_id": revision.get("id"),
-        "model": revision.get("model"),
-        "hardware_revision": revision.get("hardware_version"),
-        "firmware_version": run.get("firmware_version"),
-        "route": run.get("route"),
-        "run_id": run.get("run_id"),
-        "session_id": run.get("session_id"),
-        "build_fingerprint": run.get("build_fingerprint"),
-        "captured_at": run.get("captured_at"),
-    }
-    return all(artifact.get(key) == value for key, value in expected.items())
-
-
-def _scope_artifact(
-    path: Any,
-    run: dict[str, Any],
-    revision: dict[str, Any],
-    *,
-    artifact_type: str,
-) -> dict[str, Any] | None:
-    artifact = _read_artifact(path)
-    if (
-        artifact is None
-        or artifact.get("artifact_type") != artifact_type
-        or not _scope_matches(artifact, run, revision)
-    ):
-        return None
-    return artifact
-
-
-def _contract_excluded(revision: dict[str, Any], feature: str) -> bool:
     item = revision.get("feature_contract")
     item = item.get(feature) if isinstance(item, dict) else None
     if not isinstance(item, dict) or (
@@ -273,9 +241,11 @@ def _contract_excluded(revision: dict[str, Any], feature: str) -> bool:
         or not item["rationale"].strip()
     ):
         return False
-    if len(item.get("evidence", [])) != 1 or not _review_record(item, "confirmed_pass"):
+    if len(item.get("evidence", [])) != 1 or not _review_record(
+        item, "confirmed_pass", repo_root=repo_root
+    ):
         return False
-    artifact = _read_artifact(item["evidence"][0])
+    artifact = _read_artifact(item["evidence"][0], repo_root=repo_root)
     valid = bool(
         artifact
         and artifact.get("artifact_type") == "feature_contract"
@@ -319,15 +289,16 @@ def _contract_excluded(revision: dict[str, Any], feature: str) -> bool:
     ):
         return False
     try:
-        content = (qualification_context.ROOT / session_path).read_bytes()
+        root = resolve_root(repo_root)
+        content = (root / session_path).read_bytes()
         session = json.loads(content)
-        execution_content = (qualification_context.ROOT / execution_path).read_bytes()
+        execution_content = (root / execution_path).read_bytes()
         execution = json.loads(execution_content)
     except OSError, UnicodeError, ValueError:
         return False
     data = session.get("data", {}) if isinstance(session, dict) else {}
     runtime = data.get("runtime_capabilities", {}) if isinstance(data, dict) else {}
-    from .guided import capability_identity_matches_session
+    from scripts.hil.guided import capability_identity_matches_session
 
     flags = runtime.get("capabilities", {}) if isinstance(runtime, dict) else {}
     runtime_features = runtime.get("features", {}) if isinstance(runtime, dict) else {}
@@ -399,118 +370,9 @@ def _contract_excluded(revision: dict[str, Any], feature: str) -> bool:
     )
 
 
-def normalize_soak_evidence(
-    scope: dict[str, Any],
-    checkpoint: dict[str, Any],
-    sample_rows: list[dict[str, Any]],
-    trace_windows: list[dict[str, Any]],
-    saved_traces: list[dict[str, Any]],
-    *,
-    allowed_gap_seconds: int = 600,
-) -> list[dict[str, Any]]:
-    """Normalize a completed runner checkpoint and its private soak files."""
-    steps = checkpoint.get("steps")
-    if (
-        checkpoint.get("schema_version") != 2
-        or checkpoint.get("scenario_id") != "soak_24h_observation"
-        or not isinstance(steps, list)
-        or len(steps) != 1
-    ):
-        raise ValueError("soak checkpoint must contain one uninterrupted segment")
-    step = steps[0]
-    if (
-        not isinstance(step, dict)
-        or step.get("step_id") != "soak_segment"
-        or step.get("outcome") != "pass"
-        or step.get("restart_discontinuity") is True
-        or step.get("data_limit_hit") is True
-        or step.get("dropped_traces") != 0
-        or step.get("clock_discontinuities") != 0
-    ):
-        raise ValueError("soak checkpoint does not prove a clean passing segment")
-    started = datetime.fromisoformat(step["segment_started_utc"].replace("Z", "+00:00"))
-    ended = datetime.fromisoformat(step["ended_utc"].replace("Z", "+00:00"))
-    if started.tzinfo is None or ended.tzinfo is None:
-        raise ValueError("soak checkpoint timestamps must include a timezone")
-    duration = (ended.astimezone(UTC) - started.astimezone(UTC)).total_seconds()
-    samples = [row for row in sample_rows if row.get("event") == "sample"]
-    windows = [row for row in trace_windows if row.get("event") == "trace_window"]
-    elapsed = [row.get("elapsed_seconds") for row in samples]
-    if (
-        duration < 86400
-        or step.get("measured_seconds", 0) < 86400
-        or step.get("sample_count") != len(samples)
-        or step.get("trace_count") != len(windows)
-        or len(samples) < 289
-        or len(windows) < 24
-        or any(
-            row.get("event")
-            in {
-                "process_restart_gap",
-                "session_generation_change",
-                "clock_discontinuity",
-                "trace_window_dropped",
-            }
-            for row in [*sample_rows, *trace_windows]
-        )
-        or any(type(value) not in (int, float) for value in elapsed)
-        or any(
-            later - earlier > allowed_gap_seconds
-            for earlier, later in zip(elapsed, elapsed[1:], strict=False)
-        )
-        or len(saved_traces) != len(windows)
-        or any(
-            row.get("saved") is not True
-            or row.get("complete") is not True
-            or row.get("capture_id_present") is not True
-            or row.get("observed_route") != scope["route"]
-            for row in windows
-        )
-        or any(
-            trace.get("complete") is not True
-            or trace.get("observed_route") != scope["route"]
-            or not isinstance(trace.get("capture_id"), str)
-            or not trace["capture_id"]
-            for trace in saved_traces
-        )
-    ):
-        raise ValueError("runner files do not substantiate the passing soak checkpoint")
-    scoped_samples = []
-    for row in samples:
-        if (
-            row.get("status_fresh") is not True
-            or not isinstance(row.get("telemetry"), dict)
-            or not any(
-                isinstance(value, dict) and value.get("verified") is True
-                for value in row["telemetry"].values()
-            )
-        ):
-            raise ValueError("soak contains a stale or unverified telemetry sample")
-        scoped_samples.append({**scope, **row})
-    scoped_windows = [{**scope, **window} for window in windows]
-    summary = {
-        **scope,
-        "event": "segment_summary",
-        "segment_started_utc": started.isoformat(),
-        "segment_ended_utc": ended.isoformat(),
-        "measured_seconds": duration,
-        "sample_count": len(scoped_samples),
-        "minimum_samples": 289,
-        "trace_count": len(scoped_windows),
-        "minimum_traces": 24,
-        "maximum_gap_seconds": step.get("maximum_gap_seconds"),
-        "allowed_gap_seconds": allowed_gap_seconds,
-        "dropped_traces": 0,
-        "clock_discontinuities": 0,
-        "outcome": "pass",
-        "resumed": False,
-        "interrupted": False,
-        "uninterrupted": True,
-    }
-    return [summary, *scoped_samples, *scoped_windows]
-
-
-def _review_record(item: dict[str, Any], outcome: str) -> bool:
+def _review_record(
+    item: dict[str, Any], outcome: str, repo_root: Path | None = None
+) -> bool:
     review = item.get("physical_review")
     if not isinstance(review, dict) or review.get("outcome") != outcome:
         return False
@@ -521,7 +383,7 @@ def _review_record(item: dict[str, Any], outcome: str) -> bool:
     except AttributeError, ValueError:
         return False
     evidence = item.get("evidence")
-    actual_digests = _evidence_digests(evidence)
+    actual_digests = _evidence_digests(evidence, repo_root=repo_root)
     return bool(
         isinstance(review.get("reviewed_by"), str)
         and review["reviewed_by"].strip()
@@ -537,9 +399,13 @@ def _review_record(item: dict[str, Any], outcome: str) -> bool:
     )
 
 
-def _pass(item: dict[str, Any]) -> bool:
-    return item.get("status") == "pass" and _review_record(item, "confirmed_pass")
+def _pass(item: dict[str, Any], repo_root: Path | None = None) -> bool:
+    return item.get("status") == "pass" and _review_record(
+        item, "confirmed_pass", repo_root=repo_root
+    )
 
 
-def _reviewed_fail(item: dict[str, Any]) -> bool:
-    return item.get("status") == "fail" and _review_record(item, "confirmed_fail")
+def _reviewed_fail(item: dict[str, Any], repo_root: Path | None = None) -> bool:
+    return item.get("status") == "fail" and _review_record(
+        item, "confirmed_fail", repo_root=repo_root
+    )

@@ -598,7 +598,7 @@ def _validate_and_evaluate(
     *,
     check_archive_provenance: bool = True,
 ) -> tuple[list[str], dict[str, Any]]:
-    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "DEFAULT_ROOT", tmp_path)
     matrix_path = tmp_path / "matrix.json"
     matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
     errors, _ = validator.validate_matrix(
@@ -1092,7 +1092,7 @@ def test_legacy_reviewed_absence_is_loadable_only_for_explicit_tier_rereview(
     absence.pop("assurance")
     absence.pop("evidence_sha256")
     matrix_path = tmp_path / "matrix.json"
-    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "DEFAULT_ROOT", tmp_path)
     matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
 
     strict_errors, _ = validator.validate_matrix(
@@ -1216,7 +1216,7 @@ def test_later_reviewed_failure_supersedes_prior_feature_pass(
         "confirmed_fail"
     )
     older["revisions"][0]["runs"] = [older_run, newer_run]
-    monkeypatch.setattr(validator.qualification_context, "ROOT", tmp_path)
+    monkeypatch.setattr(validator.qualification_context, "DEFAULT_ROOT", tmp_path)
     result = evaluate_tiers(older)["tiers"][0]
     assert "eco_mode" not in result["qualified_features"]
 

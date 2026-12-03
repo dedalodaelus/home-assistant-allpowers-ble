@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.hil import qualification_context
+from scripts.hil._qualification import context as qualification_context
 
 import builtins
 from datetime import UTC, datetime
@@ -186,7 +186,7 @@ def _run_gold_onboard(
 ) -> tuple[int, Path, Path, dict[str, Any]]:
     repo_root, matrix_path = _temporary_checkout(tmp_path / "gold-checkout")
     monkeypatch.setattr(environment, "ROOT", repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     real_build_tier_plan = guided.build_tier_plan
 
@@ -645,7 +645,7 @@ def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
         check=True,
     )
     staged_matrix_path = staged_tree / matrix_path.relative_to(repo_root)
-    monkeypatch.setattr(qualification_context, "ROOT", staged_tree)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", staged_tree)
     staged_errors, _ = validate_hil_qualification.validate_matrix(
         json.loads(staged_matrix_path.read_text(encoding="utf-8")),
         matrix_path=staged_matrix_path,

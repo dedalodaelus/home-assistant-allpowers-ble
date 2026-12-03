@@ -23,8 +23,8 @@ def test_tier_evaluator_does_not_import_the_validator_peer() -> None:
 
 def test_validator_facade_retains_matrix_and_shared_proof_imports() -> None:
     from scripts import validate_hil_qualification as validator
-    from scripts.hil.qualification_matrix import validate_matrix
-    from scripts.hil.qualification_provenance import _evidence_digests
+    from scripts.hil._qualification.validation.matrix import validate_matrix
+    from scripts.hil._qualification.provenance import _evidence_digests
 
     assert validator.validate_matrix is validate_matrix
     assert validator._evidence_digests is _evidence_digests

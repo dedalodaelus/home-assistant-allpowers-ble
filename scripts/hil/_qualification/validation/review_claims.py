@@ -4,19 +4,20 @@ import hashlib
 import json
 import re
 from typing import Any
-from scripts.hil.qualification_capture_bronze import (
+from pathlib import Path
+from scripts.hil._qualification.proofs.bronze import (
     _capture_bound_fresh_telemetry,
     _has_bound_bronze_probe,
 )
-from scripts.hil.qualification_review_core import _check_physical_review
-from scripts.hil.qualification_schema import (
+from scripts.hil._qualification.validation.review_core import _check_physical_review
+from scripts.hil._qualification.schema import (
     REQUIRED_WRITE_CAPABILITIES,
     STATUSES,
     VERIFIED_ROUTES,
-    _check_evidence,
     _error,
 )
-from scripts.hil import qualification_context
+from scripts.hil._qualification.provenance import _check_evidence
+from scripts.hil._qualification.context import resolve_root
 
 
 def _check_bronze_evidence(
@@ -28,7 +29,9 @@ def _check_bronze_evidence(
     errors: list[str],
     *,
     allow_legacy_unknown_assurance: bool = False,
+    repo_root: Path | None = None,
 ) -> None:
+    root = resolve_root(repo_root)
     records = run.get("bronze_evidence")
     if records is None:
         return
@@ -62,13 +65,16 @@ def _check_bronze_evidence(
                     errors, f"{claim_context} status must be one of {sorted(STATUSES)}"
                 )
             continue
-        _check_evidence(item.get("evidence"), claim_context, errors, required=True)
+        _check_evidence(
+            item.get("evidence"), claim_context, errors, required=True, repo_root=root
+        )
         _check_physical_review(
             item,
             status,
             claim_context,
             errors,
             allow_legacy_unknown_assurance=allow_legacy_unknown_assurance,
+            repo_root=root,
         )
         paths = item.get("evidence")
         artifact_path = item.get("claim_artifact")
@@ -79,9 +85,7 @@ def _check_bronze_evidence(
             )
             continue
         try:
-            artifact = json.loads(
-                (qualification_context.ROOT / artifact_path).read_text(encoding="utf-8")
-            )
+            artifact = json.loads((root / artifact_path).read_text(encoding="utf-8"))
         except OSError, UnicodeError, ValueError, TypeError:
             _error(errors, f"{claim_context} claim_artifact must be valid JSON")
             continue
@@ -111,7 +115,7 @@ def _check_bronze_evidence(
                     and age <= 60
                     or basis == "capture_bound_status"
                     and age > 60
-                    and _capture_bound_fresh_telemetry(item, qualification_context.ROOT)
+                    and _capture_bound_fresh_telemetry(item, root)
                 )
             )
             if not valid:
@@ -129,6 +133,7 @@ def _check_bronze_evidence(
                 captured_at=run.get("captured_at"),
                 session_id=run.get("session_id"),
                 build_fingerprint=run.get("build_fingerprint"),
+                repo_root=root,
             ):
                 _error(
                     errors,
@@ -137,8 +142,13 @@ def _check_bronze_evidence(
 
 
 def _check_feature_contract(
-    revision: dict[str, Any], context: str, errors: list[str]
+    revision: dict[str, Any],
+    context: str,
+    errors: list[str],
+    *,
+    repo_root: Path | None = None,
 ) -> None:
+    root = resolve_root(repo_root)
     from scripts.hil.guided import capability_identity_matches_session
 
     contracts = revision.get("feature_contract")
@@ -168,21 +178,23 @@ def _check_feature_contract(
                 f"{item_context} requires reviewed unavailable and safely-disabled declaration",
             )
             continue
-        _check_evidence(item.get("evidence"), item_context, errors, required=True)
+        _check_evidence(
+            item.get("evidence"), item_context, errors, required=True, repo_root=root
+        )
         review_subject = {
             "status": "pass",
             "evidence": item.get("evidence"),
             "physical_review": item.get("physical_review"),
         }
-        _check_physical_review(review_subject, "pass", item_context, errors)
+        _check_physical_review(
+            review_subject, "pass", item_context, errors, repo_root=root
+        )
         paths = item.get("evidence")
         if not isinstance(paths, list) or len(paths) != 1:
             _error(errors, f"{item_context} must cite one contract artifact")
             continue
         try:
-            artifact = json.loads(
-                (qualification_context.ROOT / paths[0]).read_text(encoding="utf-8")
-            )
+            artifact = json.loads((root / paths[0]).read_text(encoding="utf-8"))
         except OSError, UnicodeError, ValueError, TypeError:
             _error(errors, f"{item_context} artifact must be valid JSON")
             continue
@@ -235,9 +247,9 @@ def _check_feature_contract(
             _error(errors, f"{item_context} must bind the source acquisition archive")
             continue
         try:
-            session_bytes = (qualification_context.ROOT / session_path).read_bytes()
+            session_bytes = (root / session_path).read_bytes()
             session = json.loads(session_bytes)
-            execution_bytes = (qualification_context.ROOT / execution_path).read_bytes()
+            execution_bytes = (root / execution_path).read_bytes()
             execution = json.loads(execution_bytes)
         except OSError, UnicodeError, ValueError:
             _error(errors, f"{item_context} source session is unavailable")

@@ -5,7 +5,12 @@ from pathlib import Path
 import re
 from typing import Any
 
-from scripts.hil import qualification_context
+from scripts.hil._qualification.context import resolve_root
+from scripts.hil._qualification.schema import (
+    PROTOCOL_HEADER,
+    STATUS_REQUEST,
+    VALID_ECO_TIMEOUTS,
+)
 
 
 def _valid_public_frame_capture(
@@ -17,10 +22,12 @@ def _valid_public_frame_capture(
     requested_state: Any,
     action_stage: str | None = None,
     final_restoration: bool = False,
+    repo_root: Path | None = None,
 ) -> bool:
     """Validate a payload-free capture against its imported source artifact graph."""
     if not isinstance(row, dict):
         return False
+    root = resolve_root(repo_root)
     try:
         bundle_paths = [
             value
@@ -34,14 +41,8 @@ def _valid_public_frame_capture(
         ]
         if len(bundle_paths) != 1 or len(execution_paths) != 1:
             return False
-        bundle = json.loads(
-            (qualification_context.ROOT / bundle_paths[0]).read_text(encoding="utf-8")
-        )
-        execution = json.loads(
-            (qualification_context.ROOT / execution_paths[0]).read_text(
-                encoding="utf-8"
-            )
-        )
+        bundle = json.loads((root / bundle_paths[0]).read_text(encoding="utf-8"))
+        execution = json.loads((root / execution_paths[0]).read_text(encoding="utf-8"))
         trace_sha = row.get("source_trace_sha256")
         frame_sha = row.get("source_frame_sha256")
         transaction_sha = row.get("source_transaction_sha256")
@@ -288,3 +289,120 @@ def _valid_public_frame_capture(
         return action_stage is None or row.get("action_stage") == action_stage
     except OSError, UnicodeError, ValueError, TypeError, KeyError:
         return False
+
+
+def _valid_protocol_frame(
+    frame_hex: str,
+    direction: Any,
+    operation: str,
+    requested_state: Any = None,
+) -> bool:
+    """Validate documented R600 notification and outbound GATT frame forms."""
+    try:
+        frame = bytes.fromhex(frame_hex)
+    except ValueError:
+        return False
+    if len(frame) < 8 or frame[:2] != PROTOCOL_HEADER:
+        return False
+
+    if direction == "write" and frame == STATUS_REQUEST:
+        return operation in {"stale_timeout_recovery", "reconnect_failover"}
+    if _xor(frame) != 0:
+        return False
+
+    if direction == "notify":
+        if frame[5] > 128 or len(frame) != 8 + frame[5]:
+            return False
+        command, payload = frame[6], frame[7:-1]
+        if command == 0x01:
+            valid = len(payload) >= 8 and payload[1] <= 100
+        elif command == 0x03:
+            valid = len(payload) >= 6
+        elif command == 0x35:
+            try:
+                payload.rstrip(b"\x00").decode("utf-8")
+                valid = True
+            except UnicodeDecodeError:
+                valid = False
+        else:
+            return False
+        return valid and operation in {
+            "golden_vector_replay",
+            "reconnect_failover",
+            "stale_timeout_recovery",
+            "soak_24h",
+            "upgrade_reload",
+            "vendor_app_contention",
+        }
+
+    if direction != "write":
+        return False
+    # The observed status request is a special outbound envelope, distinct
+    # from notification frames and the normal command-write envelope.
+    if frame[2:5] != bytes((0x00, 0xB1, 0x01)):
+        return False
+    command, payload_length, payload = frame[5], frame[6], frame[7:-1]
+    if command == 0x01:
+        # Combined output control has an empty encoded payload length and one
+        # flags byte, as documented by encode_output_control().
+        if not (
+            len(frame) == 9
+            and payload_length == 0
+            and len(payload) == 1
+            and payload[0] & ~0x23 == 0
+        ):
+            return False
+        if operation not in {
+            "rapid_consecutive_writes",
+            "ac_output",
+            "dc_output",
+            "light_output",
+        }:
+            return False
+        if operation == "rapid_consecutive_writes":
+            return True
+        mask = {"ac_output": 0x02, "dc_output": 0x01, "light_output": 0x20}[operation]
+        return (
+            type(requested_state) is bool and bool(payload[0] & mask) is requested_state
+        )
+    if command == 0x02:
+        if not (
+            len(frame) == 8 + payload_length
+            and payload_length == 2
+            and len(payload) == 2
+            and ((payload[0] & 0x06) >> 1) != 0x03
+            and payload[1] in VALID_ECO_TIMEOUTS
+        ):
+            return False
+        if operation == "rapid_consecutive_writes":
+            return True
+        if operation == "eco_mode":
+            return (
+                type(requested_state) is bool
+                and bool(payload[0] & 0x01) is requested_state
+            )
+        if operation == "car_charger":
+            return (
+                type(requested_state) is bool
+                and bool(payload[0] & 0x10) is requested_state
+            )
+        if operation == "work_mode":
+            return (
+                type(requested_state) is int
+                and requested_state in {0, 1, 2}
+                and ((payload[0] & 0x06) >> 1) == requested_state
+            )
+        if operation == "eco_timeout":
+            return (
+                type(requested_state) is int
+                and requested_state in VALID_ECO_TIMEOUTS
+                and payload[1] == requested_state
+            )
+    return False
+
+
+def _xor(frame: bytes) -> int:
+    checksum = 0
+    for byte in frame:
+        checksum ^= byte
+    return checksum

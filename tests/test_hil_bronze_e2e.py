@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from scripts.hil import qualification_context
+from scripts.hil._qualification import context as qualification_context
 
 import builtins
 from datetime import UTC, datetime
@@ -260,7 +260,7 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )
     original_workspace_matrix = workspace_matrix.read_bytes()
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     fake = SyntheticHILHA(correlated_status=correlated_status)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
@@ -395,7 +395,7 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
         Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
     )
     original_workspace_matrix = workspace_matrix.read_bytes()
-    monkeypatch.setattr(qualification_context, "ROOT", repo_root)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     fake = SyntheticHILHA(silver=True)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")

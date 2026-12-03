@@ -3,16 +3,17 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 import re
 from typing import Any
-from scripts.hil.qualification_provenance import (
+from pathlib import Path
+from scripts.hil._qualification.provenance import (
     _archive_backed_run,
     _valid_archive_provenance,
 )
-from scripts.hil.qualification_review_claims import _check_bronze_evidence
-from scripts.hil.qualification_review_core import (
+from scripts.hil._qualification.validation.review_claims import _check_bronze_evidence
+from scripts.hil._qualification.validation.review_core import (
     _check_result_map,
     _valid_reviewed_absence,
 )
-from scripts.hil.qualification_schema import (
+from scripts.hil._qualification.schema import (
     BUILD_VERIFICATION,
     CAPTURE_COMPLETENESS,
     REQUIRED_SCENARIOS,
@@ -20,9 +21,148 @@ from scripts.hil.qualification_schema import (
     RUN_ROUTES,
     STATUSES,
     VERIFIED_ROUTES,
-    _check_evidence,
     _error,
 )
+from scripts.hil._qualification.provenance import (
+    _check_evidence,
+)
+
+
+def _validate_feature_presence(
+    run: dict[str, Any],
+    context: str,
+    errors: list[str],
+    *,
+    revision_id: str,
+    revision_model: str,
+    hardware_revision: str,
+    allow_legacy_tier_review: bool,
+    repo_root: Path | None,
+) -> None:
+    """Enforce absent/unknown feature semantics against reviewed outcomes."""
+    presence = run.get("feature_presence")
+    if not isinstance(presence, dict):
+        _error(errors, f"{context} feature_presence must be an object")
+        return
+    for feature in REQUIRED_WRITE_CAPABILITIES:
+        item = presence.get(feature)
+        if not isinstance(item, dict) or item.get("status") not in {
+            "present",
+            "absent",
+            "unknown",
+        }:
+            _error(
+                errors,
+                f"{context} feature_presence {feature} status must be present, absent, or unknown",
+            )
+        elif item.get("status") == "absent":
+            _check_evidence(
+                item.get("evidence"),
+                f"{context} feature_presence {feature}",
+                errors,
+                required=True,
+                repo_root=repo_root,
+            )
+            if not _valid_reviewed_absence(
+                item,
+                feature,
+                run,
+                revision_id,
+                revision_model,
+                hardware_revision,
+                allow_legacy_unknown_assurance=allow_legacy_tier_review,
+                repo_root=repo_root,
+            ):
+                _error(
+                    errors,
+                    f"{context} absent feature {feature} requires reviewed evidence and reviewer",
+                )
+            outcome = run.get("write_capabilities", {}).get(feature, {})
+            if isinstance(outcome, dict) and outcome.get("status") == "not_applicable":
+                presence_evidence = item.get("evidence", [])
+                result_evidence = outcome.get("evidence", [])
+                if not isinstance(result_evidence, list) or not set(
+                    result_evidence
+                ).issubset(set(presence_evidence)):
+                    _error(
+                        errors,
+                        f"{context} not_applicable {feature} must cite its reviewed absence evidence",
+                    )
+            if isinstance(outcome, dict) and outcome.get("status") == "pass":
+                _error(
+                    errors,
+                    f"{context} absent feature {feature} cannot have a pass outcome",
+                )
+        elif isinstance(item, dict) and item.get("status") in {"present", "unknown"}:
+            outcome = run.get("write_capabilities", {}).get(feature, {})
+            if isinstance(outcome, dict) and outcome.get("status") == "not_applicable":
+                _error(
+                    errors,
+                    f"{context} feature {feature} cannot be not_applicable unless reviewed absent",
+                )
+            if (
+                item.get("status") == "unknown"
+                and isinstance(outcome, dict)
+                and outcome.get("status") == "pass"
+            ):
+                _error(
+                    errors,
+                    f"{context} unknown feature {feature} cannot have a pass outcome",
+                )
+
+
+def _validate_authorization_context(
+    run: dict[str, Any], context: str, errors: list[str], *, require_pass: bool
+) -> None:
+    """Bind run authorization labels to their declared provenance and verdicts."""
+    authorization_context = run.get("authorization_context")
+    authorization_context_source = run.get("authorization_context_source")
+    if authorization_context not in {
+        "unknown",
+        "read_only",
+        "production",
+        "experimental_hil",
+    }:
+        _error(
+            errors,
+            f"{context} authorization_context must be unknown, read_only, production, or experimental_hil",
+        )
+    if (
+        authorization_context == "experimental_hil"
+        and run.get("qualification_status") == "pass"
+    ):
+        _error(
+            errors,
+            f"{context} experimental_hil run cannot claim production qualification pass",
+        )
+    if require_pass and authorization_context != "production":
+        _error(
+            errors,
+            f"{context} qualification requires explicit production authorization_context",
+        )
+    expected_context_source = {
+        "read_only": "verified_read_only_session",
+        "production": "reviewed_production_session",
+        "experimental_hil": "experimental_hil_grant",
+        "unknown": "archive_unverified",
+    }.get(authorization_context)
+    if authorization_context_source != expected_context_source:
+        _error(
+            errors,
+            f"{context} authorization_context_source does not verify its authorization_context",
+        )
+    if authorization_context == "read_only" and any(
+        isinstance(item, dict) and item.get("status") in {"pass", "fail"}
+        for item in (
+            run.get("write_capabilities", {}).values()
+            if isinstance(run.get("write_capabilities"), dict)
+            else []
+        )
+    ):
+        _error(
+            errors,
+            f"{context} read_only authorization cannot contain write-capability verdicts",
+        )
 
 
 def _validate_run(
@@ -40,6 +180,7 @@ def _validate_run(
     check_archive_provenance: bool = True,
     allow_legacy_bronze_review: bool = False,
     allow_legacy_tier_review: bool = False,
+    repo_root: Path | None = None,
 ) -> str | None:
     if not isinstance(run, dict):
         _error(errors, f"{context} must be an object")
@@ -116,7 +257,7 @@ def _validate_run(
             f"{context} capture_completeness must be one of {sorted(CAPTURE_COMPLETENESS)}",
         )
     run_evidence = run.get("evidence")
-    _check_evidence(run_evidence, context, errors)
+    _check_evidence(run_evidence, context, errors, repo_root=repo_root)
     archive_backed = _archive_backed_run(run)
     if (
         archive_backed
@@ -128,6 +269,7 @@ def _validate_run(
             hardware_revision=hardware_revision,
             firmware_version=firmware,
             route=route,
+            repo_root=repo_root,
         )
     ):
         _error(errors, f"{context} has invalid imported archive provenance")
@@ -183,6 +325,7 @@ def _validate_run(
         strict_keys=set() if feature_scope is not None else None,
         tier_evidence=isinstance(run.get("bronze_evidence"), dict),
         allow_legacy_tier_review=allow_legacy_tier_review,
+        repo_root=repo_root,
     )
     _check_result_map(
         run.get("write_capabilities"),
@@ -202,6 +345,7 @@ def _validate_run(
         tier_evidence=isinstance(run.get("bronze_evidence"), dict),
         require_final_restoration=archive_backed,
         allow_legacy_tier_review=allow_legacy_tier_review,
+        repo_root=repo_root,
     )
     if qualification == "pass":
         result_maps = (run.get("scenarios"), run.get("write_capabilities"))
@@ -218,129 +362,17 @@ def _validate_run(
                 errors,
                 f"{context} qualification_status pass requires at least one reviewed scenario or capability PASS",
             )
-    presence = run.get("feature_presence")
-    if not isinstance(presence, dict):
-        _error(errors, f"{context} feature_presence must be an object")
-    else:
-        for feature in REQUIRED_WRITE_CAPABILITIES:
-            item = presence.get(feature)
-            if not isinstance(item, dict) or item.get("status") not in {
-                "present",
-                "absent",
-                "unknown",
-            }:
-                _error(
-                    errors,
-                    f"{context} feature_presence {feature} status must be present, absent, or unknown",
-                )
-            elif item.get("status") == "absent":
-                _check_evidence(
-                    item.get("evidence"),
-                    f"{context} feature_presence {feature}",
-                    errors,
-                    required=True,
-                )
-                if not _valid_reviewed_absence(
-                    item,
-                    feature,
-                    run,
-                    revision_id,
-                    revision_model,
-                    hardware_revision,
-                    allow_legacy_unknown_assurance=allow_legacy_tier_review,
-                ):
-                    _error(
-                        errors,
-                        f"{context} absent feature {feature} requires reviewed evidence and reviewer",
-                    )
-                outcome = run.get("write_capabilities", {}).get(feature, {})
-                if (
-                    isinstance(outcome, dict)
-                    and outcome.get("status") == "not_applicable"
-                ):
-                    presence_evidence = item.get("evidence", [])
-                    result_evidence = outcome.get("evidence", [])
-                    if not isinstance(result_evidence, list) or not set(
-                        result_evidence
-                    ).issubset(set(presence_evidence)):
-                        _error(
-                            errors,
-                            f"{context} not_applicable {feature} must cite its reviewed absence evidence",
-                        )
-                if isinstance(outcome, dict) and outcome.get("status") == "pass":
-                    _error(
-                        errors,
-                        f"{context} absent feature {feature} cannot have a pass outcome",
-                    )
-            elif isinstance(item, dict) and item.get("status") in {
-                "present",
-                "unknown",
-            }:
-                outcome = run.get("write_capabilities", {}).get(feature, {})
-                if (
-                    isinstance(outcome, dict)
-                    and outcome.get("status") == "not_applicable"
-                ):
-                    _error(
-                        errors,
-                        f"{context} feature {feature} cannot be not_applicable unless reviewed absent",
-                    )
-                if (
-                    item.get("status") == "unknown"
-                    and isinstance(outcome, dict)
-                    and outcome.get("status") == "pass"
-                ):
-                    _error(
-                        errors,
-                        f"{context} unknown feature {feature} cannot have a pass outcome",
-                    )
-    authorization_context = run.get("authorization_context")
-    authorization_context_source = run.get("authorization_context_source")
-    if authorization_context not in {
-        "unknown",
-        "read_only",
-        "production",
-        "experimental_hil",
-    }:
-        _error(
-            errors,
-            f"{context} authorization_context must be unknown, read_only, production, or experimental_hil",
-        )
-    if authorization_context == "experimental_hil" and (
-        run.get("qualification_status") == "pass"
-    ):
-        _error(
-            errors,
-            f"{context} experimental_hil run cannot claim production qualification pass",
-        )
-    if require_pass and authorization_context != "production":
-        _error(
-            errors,
-            f"{context} qualification requires explicit production authorization_context",
-        )
-    expected_context_source = {
-        "read_only": "verified_read_only_session",
-        "production": "reviewed_production_session",
-        "experimental_hil": "experimental_hil_grant",
-        "unknown": "archive_unverified",
-    }.get(authorization_context)
-    if authorization_context_source != expected_context_source:
-        _error(
-            errors,
-            f"{context} authorization_context_source does not verify its authorization_context",
-        )
-    if authorization_context == "read_only" and any(
-        isinstance(item, dict) and item.get("status") in {"pass", "fail"}
-        for item in (
-            run.get("write_capabilities", {}).values()
-            if isinstance(run.get("write_capabilities"), dict)
-            else []
-        )
-    ):
-        _error(
-            errors,
-            f"{context} read_only authorization cannot contain write-capability verdicts",
-        )
+    _validate_feature_presence(
+        run,
+        context,
+        errors,
+        revision_id=revision_id,
+        revision_model=revision_model,
+        hardware_revision=hardware_revision,
+        allow_legacy_tier_review=allow_legacy_tier_review,
+        repo_root=repo_root,
+    )
+    _validate_authorization_context(run, context, errors, require_pass=require_pass)
     if qualification == "pass" and (
         route not in VERIFIED_ROUTES
         or firmware is None
@@ -361,5 +393,6 @@ def _validate_run(
         hardware_revision,
         errors,
         allow_legacy_unknown_assurance=allow_legacy_bronze_review,
+        repo_root=repo_root,
     )
     return run_id if isinstance(run_id, str) else None
