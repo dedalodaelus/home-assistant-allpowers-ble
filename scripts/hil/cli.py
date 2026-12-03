@@ -23,7 +23,7 @@ from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .evidence import export_archive, write_report
 from . import importer
-from .importer import DEFAULT_MATRIX, import_archive
+from .importer import import_archive
 from .tier_reviews import _isolated_run_summary, _isolated_run_tier  # noqa: F401
 from .discovery import Device, choose_device, find_devices
 from scripts.git import run_git_process
@@ -137,7 +137,7 @@ def make_parser() -> argparse.ArgumentParser:
         "import", help="Review and import a verified public HIL evidence ZIP"
     )
     import_parser.add_argument("archive", type=Path)
-    import_parser.add_argument("--matrix", type=Path, default=DEFAULT_MATRIX)
+    import_parser.add_argument("--matrix", type=Path)
     import_modes = import_parser.add_mutually_exclusive_group()
     import_modes.add_argument(
         "--dry-run",
@@ -152,11 +152,11 @@ def make_parser() -> argparse.ArgumentParser:
     tiers_parser = commands.add_parser(
         "tiers", help="Calculate evidence-backed hardware support tiers as JSON"
     )
-    tiers_parser.add_argument("--matrix", type=Path, default=DEFAULT_MATRIX)
+    tiers_parser.add_argument("--matrix", type=Path)
     review_parser = commands.add_parser(
         "review", help="Attest physical observations for an imported HIL archive"
     )
-    review_parser.add_argument("--matrix", type=Path, default=DEFAULT_MATRIX)
+    review_parser.add_argument("--matrix", type=Path)
     review_parser.add_argument("--run-id", required=True)
     review_parser.add_argument(
         "--archive",
@@ -2863,6 +2863,8 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
     from scripts.hil._qualification.context import resolve_root
 
     root = resolve_root(repo_root)
+    if args.command in {"import", "tiers", "review"} and args.matrix is None:
+        args.matrix = root / "tests" / "hil" / "qualification_matrix.json"
     if args.command == "onboard":
         if args.non_interactive or not sys.stdin.isatty():
             raise HAAPIError("Onboarding requires an interactive terminal")
@@ -2878,9 +2880,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
         args.allow_keepalive_disabled = False
     if args.command == "import":
         if args.apply:
-            repo_root = (
-                root if repo_root is not None else _matrix_repo_root(args.matrix)
-            )
+            repo_root = root
             try:
                 proposal = importer._build_proposal(
                     args.archive, args.matrix, repo_root=repo_root
@@ -2915,9 +2915,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
                 )
             from .review_wizard import interactive_review
 
-            repo_root = (
-                root if repo_root is not None else _matrix_repo_root(args.matrix)
-            )
+            repo_root = root
             run_evidence = _review_evidence_paths(args.matrix, args.run_id)
             if run_evidence is None or not _review_checkout_safe(
                 repo_root, args.matrix, run_evidence
@@ -2982,7 +2980,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
             raise HAAPIError("--tier applies only to --interactive review")
         from .review import review_imported_run
 
-        repo_root = root if repo_root is not None else _matrix_repo_root(args.matrix)
+        repo_root = root
         if args.apply:
             run_evidence = _review_evidence_paths(args.matrix, args.run_id)
             if run_evidence is None or not _review_checkout_safe(
@@ -3255,7 +3253,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
             "Before acquisition: importing evidence and preparing a PR require a "
             "clean topic branch. You can prepare a separate worktree now:"
         )
-        repo_root = Path(__file__).resolve().parents[2]
+        repo_root = root
         topic_worktree = repo_root.parent / f"{repo_root.name}-hil"
         print("  git fetch origin devel")
         print(
@@ -3427,6 +3425,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
                 route=args.route,
                 ha_url=getattr(api, "origin", args.ha_url or ""),
                 output_root=args.output_root,
+                repo_root=repo_root,
             )
         return result
     if args.command == "run" and args.suite == "outputs":
@@ -3457,6 +3456,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
                 ha_url=getattr(api, "origin", args.ha_url or ""),
                 output_root=args.output_root,
                 resume_command=resume_command,
+                repo_root=repo_root,
             )
         return result
     if args.command == "run" and args.suite == "stability-short":
@@ -3550,6 +3550,7 @@ def _onboard_export(
     ha_url: str = "",
     output_root: Path | None = None,
     resume_command: str | None = None,
+    repo_root: Path | None = None,
 ) -> int:
     """Gate the run before offering a local privacy-reviewed export."""
     execution_path = output_dir / "tier-execution.json"
@@ -3687,7 +3688,9 @@ def _onboard_export(
         print("The reviewed archive could not be created or verified:", ex)
         return 2
     print("Privacy-safe HIL evidence archive written:", archive_path.resolve())
-    if _onboard_import_review(archive_path, output_dir, requested_tier):
+    if _onboard_import_review(
+        archive_path, output_dir, requested_tier, repo_root=repo_root
+    ):
         return 0
     return 2
 
@@ -3761,13 +3764,6 @@ def _review_checkout_safe(
             changed_paths.add(records[index].decode("utf-8", errors="surrogateescape"))
             index += 1
     return changed_paths <= allowed
-
-
-def _matrix_repo_root(_matrix_path: Path, *, repo_root: Path | None = None) -> Path:
-    """Return this checkout's explicit root; matrix location is not authority."""
-    from scripts.hil._qualification.context import resolve_root
-
-    return resolve_root(repo_root)
 
 
 def _review_evidence_paths(matrix_path: Path, run_id: str) -> list[Any] | None:

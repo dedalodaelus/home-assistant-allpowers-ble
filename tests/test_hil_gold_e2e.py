@@ -200,7 +200,13 @@ def _run_gold_onboard(
     _gold_onboard_answers(monkeypatch, fake)
     real_import_review = cli._onboard_import_review
 
-    def import_review(archive: Path, output_dir: Path, requested_tier: str) -> bool:
+    def import_review(
+        archive: Path,
+        output_dir: Path,
+        requested_tier: str,
+        *,
+        repo_root: Path | None = None,
+    ) -> bool:
         return real_import_review(
             archive,
             output_dir,

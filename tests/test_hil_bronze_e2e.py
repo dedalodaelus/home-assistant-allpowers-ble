@@ -268,7 +268,13 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
 
     real_import_review = cli._onboard_import_review
 
-    def import_review(archive: Path, output_dir: Path, requested_tier: str) -> bool:
+    def import_review(
+        archive: Path,
+        output_dir: Path,
+        requested_tier: str,
+        *,
+        repo_root: Path | None = None,
+    ) -> bool:
         return real_import_review(
             archive,
             output_dir,
@@ -465,7 +471,13 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
     monkeypatch.setattr(builtins, "input", answer)
     real_import_review = cli._onboard_import_review
 
-    def import_review(archive: Path, output_dir: Path, requested_tier: str) -> bool:
+    def import_review(
+        archive: Path,
+        output_dir: Path,
+        requested_tier: str,
+        *,
+        repo_root: Path | None = None,
+    ) -> bool:
         return real_import_review(
             archive,
             output_dir,

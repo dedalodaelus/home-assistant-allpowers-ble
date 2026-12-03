@@ -15,10 +15,9 @@ from typing import Any
 from .api import HAAPIError
 from .discovery import safe_model, safe_version
 from .evidence import PUBLIC_NAMES, verify_public_archive
-from scripts.hil._qualification.validation.matrix import validate_matrix
-from scripts.hil._qualification.schema import REQUIRED_WRITE_CAPABILITIES
-
 from scripts.hil._qualification.context import DEFAULT_ROOT, resolve_root
+from scripts.hil._qualification.schema import REQUIRED_WRITE_CAPABILITIES
+from scripts.hil._qualification.validation.matrix import validate_matrix
 
 DEFAULT_MATRIX = DEFAULT_ROOT / "tests" / "hil" / "qualification_matrix.json"
 SCENARIOS = (
@@ -609,11 +608,12 @@ def _apply_proposal(proposal: dict[str, Any]) -> bool:
 def import_archive(
     archive_path: Path,
     *,
-    matrix_path: Path = DEFAULT_MATRIX,
+    matrix_path: Path | None = None,
     apply: bool = False,
     repo_root: Path | None = None,
 ) -> int:
     root = resolve_root(repo_root)
+    matrix_path = matrix_path or root / "tests" / "hil" / "qualification_matrix.json"
     proposal = _build_proposal(archive_path, matrix_path, repo_root=root)
     _print_preview(proposal)
     if not apply:

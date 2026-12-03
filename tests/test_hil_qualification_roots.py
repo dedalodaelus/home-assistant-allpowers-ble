@@ -17,7 +17,7 @@ from scripts.hil.tiers import evaluate_tiers
 
 
 def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A root's valid Bronze proof cannot borrow same-path bytes from another root."""
     spec = importlib.util.spec_from_file_location(
@@ -58,8 +58,8 @@ def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
     second_bytes = (second_root / evidence).read_bytes()
     assert first_bytes != second_bytes
 
-    first_matrix = first_root / "matrix.json"
-    second_matrix = second_root / "matrix.json"
+    first_matrix = first_root / "tests/hil/qualification_matrix.json"
+    second_matrix = second_root / "tests/hil/qualification_matrix.json"
     first_matrix.write_text(json.dumps(first), encoding="utf-8")
     second_matrix.write_text(json.dumps(second), encoding="utf-8")
 
@@ -77,6 +77,20 @@ def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
 
     assert validate(first, first_matrix, first_root) == []
     assert tier(first, first_root) == "bronze"
+
+    selected_root = tmp_path / "selected"
+    selected = {**first, "revisions": [{**first["revisions"][0], "runs": []}]}
+    selected_matrix = selected_root / "tests/hil/qualification_matrix.json"
+    selected_matrix.parent.mkdir(parents=True, exist_ok=True)
+    selected_matrix.write_text(json.dumps(selected), encoding="utf-8")
+    source_matrix = resolve_root() / "tests/hil/qualification_matrix.json"
+    source_matrix_before = source_matrix.read_bytes()
+    assert cli.main(["tiers"], repo_root=first_root) == 0
+    assert json.loads(capsys.readouterr().out)["tiers"][0]["tier"] == "bronze"
+    assert cli.main(["tiers"], repo_root=selected_root) == 0
+    selected_output = json.loads(capsys.readouterr().out)["tiers"][0]
+    assert selected_output["tier"] == "unqualified"
+    assert source_matrix.read_bytes() == source_matrix_before
     assert validate(second, second_matrix, second_root) == []
     assert tier(second, second_root) == "bronze"
 
@@ -103,9 +117,3 @@ def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
 
     assert validate(first, first_matrix, first_root) == []
     assert tier(first, first_root) == "bronze"
-
-
-def test_cli_root_does_not_follow_arbitrary_matrix_path(tmp_path: Path) -> None:
-    assert (
-        cli._matrix_repo_root(tmp_path / "external" / "matrix.json") == resolve_root()
-    )

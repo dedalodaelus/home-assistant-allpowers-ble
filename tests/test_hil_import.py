@@ -1731,24 +1731,21 @@ def test_bronze_review_stays_inconclusive_without_successful_status_write(
 
 
 def test_import_defaults_to_preview_and_apply_is_idempotent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-
     archive = _public_archive(tmp_path)
-    matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
+    matrix_path = _matrix(tmp_path / "tests" / "hil")
+    source_matrix = Path(__file__).parents[1] / "tests/hil/qualification_matrix.json"
+    source_before = source_matrix.read_bytes()
 
-    assert import_archive(archive, matrix_path=matrix_path, repo_root=tmp_path) == 0
+    assert import_archive(archive, repo_root=tmp_path) == 0
     preview = capsys.readouterr().out
     assert "no PASS results will be created" in preview
     assert "Observed route: unverified" in preview
     assert len(json.loads(matrix_path.read_text())["revisions"][0]["runs"]) == 0
     assert not (tmp_path / "tests" / "hil" / "fixtures").exists()
 
-    assert (
-        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
-        == 0
-    )
+    assert import_archive(archive, apply=True, repo_root=tmp_path) == 0
     payload = json.loads(matrix_path.read_text(encoding="utf-8"))
     revision = payload["revisions"][0]
     assert revision["id"] == "r600-hw03"
@@ -1770,11 +1767,9 @@ def test_import_defaults_to_preview_and_apply_is_idempotent(
     )
     evidence = [tmp_path / item for item in imported["evidence"]]
     assert evidence and all(item.is_file() for item in evidence)
+    assert source_matrix.read_bytes() == source_before
 
-    assert (
-        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
-        == 0
-    )
+    assert import_archive(archive, apply=True, repo_root=tmp_path) == 0
     assert len(json.loads(matrix_path.read_text())["revisions"][0]["runs"]) == 1
     matrix_after_first_import = matrix_path.read_bytes()
     repackaged = _repack_archive(
@@ -6545,10 +6540,10 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
     matrix_path = _matrix(repo_root / "tests" / "hil")
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
-    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
-    monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _tty(monkeypatch)
-    archive = _captured_archive(
+    source_matrix = Path(__file__).parents[1] / "tests/hil/qualification_matrix.json"
+    source_matrix_before = source_matrix.read_bytes()
+    _captured_archive(
         tmp_path / "source",
         "local_adapter",
         "1.1",
@@ -6557,20 +6552,20 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
         bronze_decoded_packet_types=("StatusData",),
         bronze_protocol_outcome="pass",
     )
-    output_dir = tmp_path / "operator-run"
-    output_dir.mkdir()
-    answers = iter(["yes", "APPLY IMPORT", "2", ""])
+    output_dir = tmp_path / "source/run-0123456789abcdef/private"
+    monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
+    answers = iter(["yes", "EXPORT", "yes", "APPLY IMPORT", "2", ""])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
 
-    assert not cli._onboard_import_review(
-        archive,
-        output_dir,
-        "bronze",
-        repo_root=repo_root,
-        matrix_path=matrix_path,
-    )
+    assert cli._onboard_export(output_dir, 0, repo_root=repo_root) == 2
 
     output = capsys.readouterr().out
+    imported = json.loads(matrix_path.read_text(encoding="utf-8"))["revisions"][0][
+        "runs"
+    ]
+    assert len(imported) == 1
+    assert imported[0]["qualification_status"] == "inconclusive"
+    assert source_matrix.read_bytes() == source_matrix_before
     assert "An independent reviewer must be available" not in output
     assert "To continue the offline review, run these commands in order:" in output
     assert "python -m scripts.hil review --matrix " in output
