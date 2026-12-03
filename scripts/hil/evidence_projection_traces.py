@@ -20,9 +20,11 @@ from .trace import _validate_trace_result
 
 
 def _project_private_traces(
-    private: Path, raw_run_id: Any, missing_sources: list[str]
+    private: Path,
+    raw_run_id: Any,
+    missing_sources: list[str],
+    scenario_source: dict[str, Any] | None,
 ) -> tuple[dict[str, bytes], list[str], list[dict[str, Any]], dict[str, Any]]:
-    scenario_path = private / "scenarios.json"
     files: dict[str, bytes] = {}
     omissions = [
         "raw_frame_payloads",
@@ -38,7 +40,7 @@ def _project_private_traces(
         tuple[list[str], bool, dict[int, dict[str, Any]], dict[int, dict[str, Any]]],
     ] = {}
     transaction_kind_by_trace_seq: dict[tuple[str, int], str] = {}
-    scenario_source = _read_json(scenario_path) if scenario_path.exists() else {}
+    scenario_source = scenario_source or {}
     trace_root = private / "traces"
     trace_dirs = (
         sorted(p for p in trace_root.glob("*") if p.is_dir())

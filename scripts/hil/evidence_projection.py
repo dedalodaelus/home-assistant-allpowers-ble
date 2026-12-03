@@ -13,7 +13,10 @@ from .evidence_projection_bronze import _project_bronze_read_only
 from .evidence_projection_bronze_binding import _bind_bronze_protocol_evidence
 from .evidence_projection_guided import _project_guided_tier_execution
 from .evidence_projection_privacy import _safe_versioned
-from .evidence_projection_scenario import _project_scenario_records
+from .evidence_projection_scenario import (
+    _load_private_scenario_checkpoint,
+    _project_scenario_records,
+)
 from .evidence_projection_sources import _read_json, _safe_directory
 from .evidence_projection_traces import _project_private_traces
 
@@ -54,6 +57,7 @@ def build_public(run_path: Path) -> tuple[Path, dict[str, bytes], dict[str, Any]
         or re.fullmatch(r"[a-f0-9]{16}", raw_run_id) is None
     ):
         raise HAAPIError("Invalid private HIL run identity")
+    scenario_checkpoint = _load_private_scenario_checkpoint(private, raw_run_id)
     public_session = _safe_versioned(session, "session.json")
     if isinstance(raw_run_id, str):
         public_session["data"]["run_id"] = hashlib.sha256(
@@ -73,11 +77,11 @@ def build_public(run_path: Path) -> tuple[Path, dict[str, bytes], dict[str, Any]
     files.update(_project_guided_tier_execution(private, run_dir, raw_run_id))
     files.update(_project_bronze_read_only(private, raw_run_id))
     trace_files, omissions, capture_stats, trace_references = _project_private_traces(
-        private, raw_run_id, missing_sources
+        private, raw_run_id, missing_sources, scenario_checkpoint
     )
     files.update(trace_files)
     capture_index = len(capture_stats)
-    scenario_bytes = _project_scenario_records(private, trace_references)
+    scenario_bytes = _project_scenario_records(scenario_checkpoint, trace_references)
     if scenario_bytes is not None:
         files["scenarios.json"] = scenario_bytes
     bronze_bytes = _bind_bronze_protocol_evidence(files, trace_references)

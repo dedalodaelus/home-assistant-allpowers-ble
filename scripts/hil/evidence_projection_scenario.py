@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from .api import HAAPIError
 from .evidence_contract_proofs import (
     _safe_utc,
     _verified_transaction_references,
@@ -16,16 +17,40 @@ from .evidence_projection_sources import _read_json
 from .evidence_schema import (
     OUTCOMES,
     PUBLIC_SCHEMA,
+    SCENARIO_IDS,
     STEP_IDS,
 )
 
 
-def _project_scenario_records(
-    private: Path, trace_references: dict[str, Any]
-) -> bytes | None:
+def _load_private_scenario_checkpoint(
+    private: Path, raw_run_id: Any
+) -> dict[str, Any] | None:
+    """Load a checkpoint only when its private run identity is authoritative."""
     scenario_path = private / "scenarios.json"
-    if scenario_path.exists():
-        scenario = _read_json(scenario_path)
+    if not scenario_path.exists():
+        return None
+    scenario = _read_json(scenario_path)
+    if (
+        type(scenario.get("schema_version")) is not int
+        or scenario["schema_version"] != 2
+    ):
+        raise HAAPIError("Unsupported private HIL scenario schema")
+    if (
+        scenario.get("run_id") != raw_run_id
+        or scenario.get("qualification_status") != "inconclusive"
+        or not isinstance(scenario.get("scenario_id"), str)
+        or scenario["scenario_id"] not in SCENARIO_IDS
+        or not isinstance(scenario.get("steps"), list)
+        or len(scenario["steps"]) > 128
+    ):
+        raise HAAPIError("Private scenario identity does not match its run")
+    return scenario
+
+
+def _project_scenario_records(
+    scenario: dict[str, Any] | None, trace_references: dict[str, Any]
+) -> bytes | None:
+    if scenario is not None:
         safe_steps = []
         for step in scenario["steps"]:
             if not isinstance(step, dict):
