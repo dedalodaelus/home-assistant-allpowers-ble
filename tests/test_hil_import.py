@@ -5235,6 +5235,7 @@ def test_exported_captures_import_with_route_firmware_and_steps_scoped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from scripts import validate_hil_qualification
+    from scripts.hil.cli import main
 
     matrix_path = _matrix(tmp_path)
     monkeypatch.setattr(validate_hil_qualification, "ROOT", tmp_path)
@@ -5248,6 +5249,22 @@ def test_exported_captures_import_with_route_firmware_and_steps_scoped(
             "0011223344556677",
         ),
     ]
+
+    matrix_before = matrix_path.read_bytes()
+    assert (
+        main(
+            [
+                "import",
+                str(archives[0]),
+                "--matrix",
+                str(matrix_path),
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    assert matrix_path.read_bytes() == matrix_before
+    assert not (tmp_path / "tests" / "hil" / "fixtures").exists()
 
     for archive in archives:
         assert (
@@ -7399,6 +7416,79 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
     assert not (run_dir / "bronze-protocol-capture.jsonl").exists()
 
 
+def test_public_archive_members_match_pre_refactor_baseline(tmp_path: Path) -> None:
+    """Keep representative public archive members byte-identical across refactors."""
+
+    expected = {
+        "capture": {
+            "environment.json": "b4a8b36edc4a6e28a277bf8f010fd650418f200fb46405de0ea4993cd375c6f1",
+            "events.jsonl": "8432bc46e4af4023dff74cb995f890c3160e64e9e19efadbc6ff18d2999b26cf",
+            "frames.jsonl": "72bbb150eb8067515af42230ed0135a79f38a393e53868ea301f6bd84bcbed32",
+            "manifest.json": "83cf0c385e5a36e951c7204f472bbcdc4b72b2d7cd05ff1d59b87ccd73039e37",
+            "report.md": "7538e3d97404f5d1084517f246ceda67476218cb0225f3a2adefd7ac53094ed1",
+            "scenarios.json": "b7f57d60372c6f89f7904add444d9b47e1e780c39a64c2a458b67a65f8b7c11e",
+            "session.json": "7e3a6b27d7a5a4e7289469b807e5a75380bec388124b67393c948cfbba3c4212",
+        },
+        "guided": {
+            "environment.json": "6c5a12f54265db3d46cd31a138b2586c128dc872995c29ce56a044f15b158f5f",
+            "manifest.json": "1e4e63b978faa2ec6879cb12c73f35a7bd7c2ea7e17d7f083f5ce3ccd366d0c2",
+            "report.md": "dcf414d6fa145eb710765326487a314d62f13edaf9e5a1b9f1abb0fdedb65542",
+            "session.json": "728be4dad4f38187d6d4c32e6f18c7676b79a7ac3a0bb9c750a298b7b7545bfa",
+            "tier-artifacts.json": "1651047c11a44b2133b98c3cb112c9b7097b80e29a8a8e40cd7785bcafe280ee",
+            "tier-execution.json": "d78192e5701eb6f1033fb0c009c5af525b597d4e0a7b8b43d7400a1b552bb57e",
+        },
+    }
+    archives = {
+        "capture": _captured_archive(
+            tmp_path / "capture", "local_adapter", "1.1", "0123456789abcdef"
+        ),
+        "guided": _public_archive(tmp_path / "guided", guided_tier=True),
+    }
+    for fixture, archive in archives.items():
+        with zipfile.ZipFile(archive) as archive_file:
+            actual = {
+                name.removeprefix("public/"): hashlib.sha256(
+                    archive_file.read(name)
+                ).hexdigest()
+                for name in sorted(archive_file.namelist())
+            }
+        assert actual == expected[fixture]
+
+
+def test_archive_rejects_capture_route_conflicting_with_event_metadata(
+    tmp_path: Path,
+) -> None:
+    archive = _captured_archive(
+        tmp_path / "source", "local_adapter", "1.1", "0123456789abcdef"
+    )
+    with zipfile.ZipFile(archive) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    events = [json.loads(line) for line in members["public/events.jsonl"].splitlines()]
+    assert events[0]["observed_route"] == "local_adapter"
+    events[0]["observed_route"] = "active_proxy"
+    members["public/events.jsonl"] = b"".join(
+        (json.dumps(event, sort_keys=True) + "\n").encode() for event in events
+    )
+    manifest = json.loads(members["public/manifest.json"])
+    event_file = next(
+        item for item in manifest["files"] if item["name"] == "events.jsonl"
+    )
+    event_file["size"] = len(members["public/events.jsonl"])
+    event_file["sha256"] = hashlib.sha256(members["public/events.jsonl"]).hexdigest()
+    members["public/manifest.json"] = (
+        json.dumps(manifest, sort_keys=True, indent=2) + "\n"
+    ).encode()
+    tampered = tmp_path / "route-metadata-conflict.zip"
+    with zipfile.ZipFile(tampered, "w", compression=zipfile.ZIP_DEFLATED) as target:
+        for name, payload in members.items():
+            target.writestr(name, payload)
+
+    with pytest.raises(
+        HAAPIError, match="capture route conflicts with route observations"
+    ):
+        verify_public_archive(tampered)
+
+
 def test_interactive_review_repeat_apply_keeps_evidence_idempotent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7533,3 +7623,4 @@ def test_interactive_review_interruption_never_applies(
     assert matrix_path.read_bytes() == before
     run_dir = tmp_path / "tests/hil/fixtures/r600-hw03/runs" / run_id
     assert not list(run_dir.glob("bronze-*-claim.json"))
+    assert not (run_dir / "bronze-protocol-capture.jsonl").exists()
