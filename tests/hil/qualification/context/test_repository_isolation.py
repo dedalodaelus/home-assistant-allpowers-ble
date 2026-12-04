@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+import tests.hil.support.qualification_fixtures as fixture_module
 
 from scripts.hil import cli
 from scripts.hil._qualification.context import resolve_root
@@ -20,14 +20,6 @@ def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A root's valid Bronze proof cannot borrow same-path bytes from another root."""
-    spec = importlib.util.spec_from_file_location(
-        "qualification_root_bronze_fixture",
-        Path(__file__).with_name("test_hil_tiers.py"),
-    )
-    assert spec is not None and spec.loader is not None
-    fixture_module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fixture_module)
-
     review_time = datetime(2026, 12, 3, 12, tzinfo=UTC)
 
     class FrozenDateTime(datetime):
@@ -38,6 +30,7 @@ def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
     monkeypatch.setattr(fixture_module, "datetime", FrozenDateTime)
     first_root, second_root = tmp_path / "first", tmp_path / "second"
     run_id = "same-relative-evidence-run"
+
     first = fixture_module._matrix_fixture(
         first_root,
         "bronze",

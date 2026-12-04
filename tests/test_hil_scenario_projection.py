@@ -14,7 +14,7 @@ import pytest
 
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import build_public, export_archive, verify_public_archive
-from tests.test_hil_import import _captured_archive, _matrix
+from tests.hil.support.archives import _captured_archive, _matrix
 
 
 def test_standalone_verifier_import_does_not_load_projections() -> None:
