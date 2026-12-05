@@ -6,11 +6,11 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import re
-import sys
 from typing import Any
 from .api import HAAPIError
 from .guided import capability_identity_matches_session
 from .importer import _canonical_model, _reject_symlink_components
+from .interaction import interaction_available, present, prompt_text
 from .review import (
     CLAIMS,
     _claim_support,
@@ -49,6 +49,14 @@ _FEATURE_STEPS = {
     "eco_timeout_reversal": "eco_timeout",
     "car_charger_reversal": "car_charger",
 }
+
+
+def _confirm(message: str) -> bool:
+    """Ask a closed yes/no question with a safe no default."""
+    return (
+        prompt_text(message, choices=("yes", "no"), default="no").strip().lower()
+        == "yes"
+    )
 
 
 def _trace_operation_reference(
@@ -244,26 +252,25 @@ def _load_run(
 
 def _prompt_claim(claim: str, support: bool, failures: list[str]) -> str:
     if not support:
-        print(f"  Preflight blockers: {'; '.join(failures)}")
-        print("  This claim is unavailable and will remain inconclusive.")
+        present(f"  Preflight blockers: {'; '.join(failures)}")
+        present("  This claim is unavailable and will remain inconclusive.")
         return "inconclusive"
     answer = (
-        input("  Evidence decision [inconclusive/pass] (default inconclusive): ")
+        prompt_text(
+            "  Evidence decision [inconclusive/pass] (default inconclusive): ",
+            choices=("inconclusive", "pass"),
+            default="inconclusive",
+        )
         .strip()
         .lower()
     )
     if answer in {"", "n", "no", "unknown", "inconclusive"}:
         return "inconclusive"
     if answer != "pass":
-        print("  Invalid answer; keeping claim inconclusive.")
+        present("  Invalid answer; keeping claim inconclusive.")
         return "inconclusive"
-    if (
-        input(
-            "  Confirm this claim is supported by inspected physical evidence? [no/yes]: "
-        )
-        .strip()
-        .lower()
-        != "yes"
+    if not _confirm(
+        "  Confirm this claim is supported by inspected physical evidence? [no/yes]: "
     ):
         return "inconclusive"
     return "pass"
@@ -279,7 +286,7 @@ def interactive_review(
 ) -> int:
     """Collect offline physical review decisions, dry-run them, then apply on consent."""
     root = (repo_root or Path(__file__).resolve().parents[2]).absolute()
-    if not sys.stdin.isatty():
+    if not interaction_available():
         raise HAAPIError("Interactive review requires a TTY")
     if expected_assurance not in {
         None,
@@ -305,27 +312,35 @@ def interactive_review(
             matrix_path=matrix_path,
             expected_assurance=expected_assurance,
         )
-    print(
+    present(
         "Offline physical evidence attestation (this is not cryptographic attestation)."
     )
-    print(
+    present(
         f"Model / hardware / firmware: {revision.get('model')} / {revision.get('hardware_version')} / {run.get('firmware_version')}"
     )
-    print(f"Observed BLE route: {run.get('route')}")
-    print(f"Run ID: {run_id}")
-    print(f"Archive SHA-256: {run.get('archive_sha256')}")
-    print(
+    present(f"Observed BLE route: {run.get('route')}")
+    present(f"Run ID: {run_id}")
+    present(f"Archive SHA-256: {run.get('archive_sha256')}")
+    present(
         f"Installed build: {run.get('build_verification')} ({run.get('installed_fingerprint')})"
     )
-    print(f"Capture completeness: {run.get('capture_completeness')}")
-    print("Verified public evidence files:")
+    present(f"Capture completeness: {run.get('capture_completeness')}")
+    present("Verified public evidence files:")
     for relative in sorted(
         path for path in run.get("evidence", []) if isinstance(path, str)
     ):
-        print(f"  {relative}")
+        present(f"  {relative}")
     if expected_assurance is None:
-        print("Assurance: [1] operator_attested  [2] independently_reviewed")
-        mode = input("Choose assurance (default: inconclusive): ").strip().lower()
+        present("Assurance: [1] operator_attested  [2] independently_reviewed")
+        mode = (
+            prompt_text(
+                "Choose assurance (default: inconclusive): ",
+                choices=("1", "2"),
+                default="inconclusive",
+            )
+            .strip()
+            .lower()
+        )
         assurance = {
             "1": "operator_attested",
             "operator_attested": "operator_attested",
@@ -334,27 +349,22 @@ def interactive_review(
         }.get(mode, "unknown")
     else:
         assurance = expected_assurance
-        print(f"Assurance selected by onboarding: {assurance}")
-    reviewer = input("Person attesting (public identifier): ").strip()
+        present(f"Assurance selected by onboarding: {assurance}")
+    reviewer = prompt_text("Person attesting (public identifier): ").strip()
     if re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", reviewer) is None:
         raise HAAPIError(
             "Reviewer must be a nonempty public identifier of at most 80 characters"
         )
     inspected = (
-        input(
+        "yes"
+        if _confirm(
             "Inspected the real-device evidence and can substantiate this assurance? [no/yes] (default no): "
         )
-        .strip()
-        .lower()
+        else "no"
     )
     if assurance == "independently_reviewed":
-        independent = (
-            input(
-                "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
-            )
-            .strip()
-            .lower()
-            == "yes"
+        independent = _confirm(
+            "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
         )
         if not independent:
             assurance = "unknown"
@@ -364,10 +374,10 @@ def interactive_review(
     claims: dict[str, str] = {}
     for claim in CLAIMS:
         supported, evidence, checks = _claim_support(claim, revision, run, members)
-        print(
+        present(
             f"{claim}: objective preflight {'supported' if supported else 'not supported'}"
         )
-        print(
+        present(
             f"  Evidence references checked: {', '.join(evidence) if evidence else 'none'}"
         )
         failures = [
@@ -380,7 +390,7 @@ def interactive_review(
         if can_attest:
             claims[claim] = _prompt_claim(claim, supported, failures)
         else:
-            print(
+            present(
                 "  Assurance or evidence inspection was not confirmed; keeping inconclusive."
             )
             claims[claim] = "inconclusive"
@@ -405,17 +415,18 @@ def interactive_review(
             stream.write("\n")
     except OSError as exc:
         raise HAAPIError("Unable to save local review audit copy") from exc
-    print(f"Review audit copy: {audit_path.relative_to(root)}")
+    present(f"Review audit copy: {audit_path.relative_to(root)}")
     review_imported_run(
         matrix_path, run_id=run_id, review_file=audit_path, apply=False, repo_root=root
     )
     if (
-        input(
-            "Type APPLY REVIEW to update the matrix (anything else cancels): "
+        prompt_text(
+            "Type APPLY REVIEW to update the matrix (anything else cancels): ",
+            choices=("APPLY REVIEW",),
         ).strip()
         != "APPLY REVIEW"
     ):
-        print("Review cancelled; qualification matrix unchanged.")
+        present("Review cancelled; qualification matrix unchanged.")
         return 2
     return review_imported_run(
         matrix_path, run_id=run_id, review_file=audit_path, apply=True, repo_root=root
@@ -436,24 +447,24 @@ def _interactive_higher_tier_review(
     if tier not in {"silver", "gold", "platinum"}:
         raise HAAPIError("Unsupported review tier")
     revision = revision or {}
-    print(
+    present(
         f"{expected_assurance.replace('_', ' ').title() if expected_assurance else 'Offline'} "
         f"{tier.title()} evidence review"
     )
-    print(
+    present(
         "Model / hardware revision: "
         f"{revision.get('model', 'unknown')} / "
         f"{revision.get('hardware_version', 'unknown')}"
     )
-    print("Machine evidence and physical observations are assessed separately.")
-    print(f"Run ID: {run.get('run_id')}")
-    print(f"Session ID: {run.get('session_id')}")
-    print(f"Archive SHA-256: {run.get('archive_sha256')}")
-    print(f"Observed route: {run.get('route')}")
-    print(f"Firmware: {run.get('firmware_version')}")
-    print(f"Build fingerprint: {run.get('build_fingerprint')}")
+    present("Machine evidence and physical observations are assessed separately.")
+    present(f"Run ID: {run.get('run_id')}")
+    present(f"Session ID: {run.get('session_id')}")
+    present(f"Archive SHA-256: {run.get('archive_sha256')}")
+    present(f"Observed route: {run.get('route')}")
+    present(f"Firmware: {run.get('firmware_version')}")
+    present(f"Build fingerprint: {run.get('build_fingerprint')}")
     if tier == "platinum":
-        print(
+        present(
             "Blocked: the public archive/import contract does not preserve the "
             "scoped continuous 24-hour soak evidence required by the evaluator."
         )
@@ -614,21 +625,21 @@ def _interactive_higher_tier_review(
     recorded_targets: dict[str, set[str]] = {}
     recorded_cycles: dict[str, list[dict[str, Any]]] = {}
     final_restorations: dict[str, dict[str, Any]] = {}
-    print("Imported guided evidence:")
+    present("Imported guided evidence:")
     if inventory_preflight:
-        print(
+        present(
             "Operator physical-inventory preflight (acquisition eligibility only; "
             "not qualification evidence by itself):"
         )
         for feature in sorted(inventory_preflight):
-            print(
+            present(
                 f"  {feature}: operator reported physically present; inspect and "
                 "confirm the actual transitions and restorations below."
             )
     for step in steps:
         if not isinstance(step, dict):
             continue
-        print(f"  {step.get('step_id')}: machine outcome {step.get('outcome')}")
+        present(f"  {step.get('step_id')}: machine outcome {step.get('outcome')}")
         for reference in step.get("machine_evidence", []):
             if not isinstance(reference, dict):
                 continue
@@ -638,9 +649,9 @@ def _interactive_higher_tier_review(
                 if isinstance(content, dict)
                 else "unknown"
             )
-            print(f"    {reference.get('artifact_id')}: {kind}")
+            present(f"    {reference.get('artifact_id')}: {kind}")
             if kind == "guided_step_evidence" and isinstance(content, dict):
-                print(
+                present(
                     "      physical change / restoration reported by operator: "
                     f"{content.get('physical_change_outcome', 'unavailable')} / "
                     f"{content.get('physical_restore_outcome', 'unavailable')}"
@@ -648,7 +659,7 @@ def _interactive_higher_tier_review(
                 for index, action in enumerate(content.get("actions", []), start=1):
                     if not isinstance(action, dict):
                         continue
-                    print(
+                    present(
                         f"      action {index}: {action.get('outcome')} on "
                         f"{action.get('route', 'unknown')} route, "
                         f"session generation {action.get('session_generation', 'unknown')}"
@@ -660,7 +671,7 @@ def _interactive_higher_tier_review(
                             or trace.get("kind") != "gatt_trace_metadata"
                         ):
                             continue
-                        print(
+                        present(
                             f"        capture {digest[:12]}: "
                             f"route {trace.get('observed_route')}, "
                             f"complete={trace.get('complete')}"
@@ -673,7 +684,7 @@ def _interactive_higher_tier_review(
                             decoded = frame.get(
                                 "output_states", frame.get("setting_states")
                             )
-                            print(
+                            present(
                                 f"          seq {frame.get('seq')}, "
                                 f"generation {frame.get('session_generation')}, "
                                 f"{decoded}, frame SHA-256 {frame.get('frame_sha256')}"
@@ -687,7 +698,7 @@ def _interactive_higher_tier_review(
                     == "runtime_production_authorized"
                 )
                 if not production_authorized:
-                    print(
+                    present(
                         "      This write has no verified production authorization "
                         "context; it cannot contribute to a Silver or Gold PASS."
                     )
@@ -944,18 +955,18 @@ def _interactive_higher_tier_review(
                         if cycle not in recorded_cycles.setdefault(feature, []):
                             recorded_cycles[feature].append(cycle)
     if tier in {"silver", "gold"}:
-        print("Output transition coverage recorded by machine evidence:")
+        present("Output transition coverage recorded by machine evidence:")
         for feature in ("ac_output", "dc_output", "light_output"):
             states = recorded_targets.get(feature, set())
-            print(
+            present(
                 f"  {feature}: {', '.join(sorted(states)) if states else 'none'}; "
                 "both on and off transitions, each separately restored, are required"
             )
     if tier == "gold":
-        print("Gold setting changes with a matching restoration:")
+        present("Gold setting changes with a matching restoration:")
         for feature in ("eco_mode", "work_mode", "eco_timeout", "car_charger"):
             cycles = recorded_cycles.get(feature, [])
-            print(f"  {feature}: {len(cycles)} verified cycle(s)")
+            present(f"  {feature}: {len(cycles)} verified cycle(s)")
     reviewable = [
         (feature, cycle)
         for feature, cycles in recorded_cycles.items()
@@ -975,79 +986,67 @@ def _interactive_higher_tier_review(
         or exclusion_candidates
     ):
         if expected_assurance is None:
-            print("Assurance: [1] operator_attested  [2] independently_reviewed")
+            present("Assurance: [1] operator_attested  [2] independently_reviewed")
             assurance = {
                 "1": "operator_attested",
                 "operator_attested": "operator_attested",
                 "2": "independently_reviewed",
                 "independently_reviewed": "independently_reviewed",
             }.get(
-                input("Choose assurance (default unknown): ").strip().lower(), "unknown"
+                prompt_text(
+                    "Choose assurance (default unknown): ",
+                    choices=("1", "2"),
+                    default="unknown",
+                )
+                .strip()
+                .lower(),
+                "unknown",
             )
         else:
             assurance = expected_assurance
-            print(f"Assurance selected by onboarding: {assurance}")
-        candidate = input("Person attesting (public identifier): ").strip()
+            present(f"Assurance selected by onboarding: {assurance}")
+        candidate = prompt_text("Person attesting (public identifier): ").strip()
         if re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", candidate):
             reviewed_by = candidate
-            if (
-                assurance == "independently_reviewed"
-                and input(
-                    "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                != "yes"
+            if assurance == "independently_reviewed" and not _confirm(
+                "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
             ):
                 assurance = "unknown"
         else:
-            print("Invalid reviewer identifier; all observations remain inconclusive.")
+            present(
+                "Invalid reviewer identifier; all observations remain inconclusive."
+            )
     if reviewed_by is not None:
         for feature, cycle in reviewable:
-            print(
+            present(
                 f"Physical evidence for {feature}: {cycle['step_id']}, "
                 f"{cycle['initial_state']} → {cycle['target_state']} → "
                 f"{cycle['initial_state']}"
             )
-            print(
+            present(
                 "  Change trace SHA-256 references: "
                 + (", ".join(cycle["change_trace_sha256"]) or "none")
             )
             for label in ("change", "restore"):
                 reference = cycle.get(f"{label}_frame_evidence")
                 if isinstance(reference, dict):
-                    print(
+                    present(
                         f"  {label.title()} frame: trace {reference['trace_sha256']}, "
                         f"seq {reference['frame_seq']}, "
                         f"frame SHA-256 {reference['frame_sha256']}, "
                         f"session generation {reference['session_generation']}"
                     )
-            production_authorization_confirmed = (
-                input(
-                    "  Did you verify this used the production authorization path, "
-                    "not a temporary HIL grant? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            production_authorization_confirmed = _confirm(
+                "  Did you verify this used the production authorization path, "
+                "not a temporary HIL grant? [no/yes] (default no): "
             )
-            change_confirmed = (
-                input(
-                    f"  Did you physically observe {feature} change to "
-                    f"{cycle['target_state']}? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            change_confirmed = _confirm(
+                f"  Did you physically observe {feature} change to "
+                f"{cycle['target_state']}? [no/yes] (default no): "
             )
-            restore_confirmed = (
-                input(
-                    f"  Did you physically observe {feature} restore to "
-                    f"{cycle['initial_state']}? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            restore_confirmed = _confirm(
+                f"  Did you physically observe {feature} restore to "
+                f"{cycle['initial_state']}? [no/yes] (default no): "
             )
             decisions.append(
                 {
@@ -1076,54 +1075,39 @@ def _interactive_higher_tier_review(
             final = final_restorations[feature]
             reference = final["frame_evidence"]
             final_state = "on" if reference["requested_state"] else "off"
-            print(
+            present(
                 f"Final physical restoration for {feature}: action 4 returns to "
                 f"the original {final_state} state."
             )
-            print(
+            present(
                 f"  Final frame: trace {reference['trace_sha256']}, seq "
                 f"{reference['frame_seq']}, frame SHA-256 "
                 f"{reference['frame_sha256']}, session generation "
                 f"{reference['session_generation']}"
             )
-            final_confirmed = (
-                input(
-                    "  Did you physically confirm the unit returned "
-                    "to its original safe state after this final action? "
-                    "[no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            final_confirmed = _confirm(
+                "  Did you physically confirm the unit returned "
+                "to its original safe state after this final action? "
+                "[no/yes] (default no): "
             )
             for decision in decisions:
                 if decision["step_id"] == step_id:
                     decision["final_restoration_confirmed"] = final_confirmed
         if reconnect_candidate is not None:
-            print(
+            present(
                 "Physical reconnect evidence: source step basic_reconnect, "
                 f"trace {reconnect_candidate['trace_sha256']}, frame "
                 f"{reconnect_candidate['frame_sha256']} at seq "
                 f"{reconnect_candidate['frame_seq']}, session generation "
                 f"{reconnect_candidate['session_generation']}"
             )
-            physical_action_confirmed = (
-                input(
-                    "  Did you physically confirm the route interruption and "
-                    "restoration? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            physical_action_confirmed = _confirm(
+                "  Did you physically confirm the route interruption and "
+                "restoration? [no/yes] (default no): "
             )
-            physical_recovery_confirmed = (
-                input(
-                    "  Did you confirm the recovered session and "
-                    "fresh status telemetry? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            physical_recovery_confirmed = _confirm(
+                "  Did you confirm the recovered session and "
+                "fresh status telemetry? [no/yes] (default no): "
             )
             scenario_decisions.append(
                 {
@@ -1134,25 +1118,15 @@ def _interactive_higher_tier_review(
             )
         for candidate in absence_candidates:
             feature = candidate["feature"]
-            print(
+            present(
                 f"Profile-declared physical absence for {feature}; source plan step "
                 f"{candidate['id']}. Unknown or unsupported assertions cannot exclude it."
             )
-            physically_absent = (
-                input(
-                    "  Did physical inspection confirm this control is absent? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            physically_absent = _confirm(
+                "  Did physical inspection confirm this control is absent? [no/yes] (default no): "
             )
-            safe_disable_confirmed = (
-                input(
-                    "  Did you confirm the feature is safely unavailable/disabled? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            safe_disable_confirmed = _confirm(
+                "  Did you confirm the feature is safely unavailable/disabled? [no/yes] (default no): "
             )
             absence_decisions.append(
                 {
@@ -1163,18 +1137,13 @@ def _interactive_higher_tier_review(
                 }
             )
         for candidate in exclusion_candidates:
-            print(
+            present(
                 "car_charger is not physically absent: the verified runtime option is "
                 "OFF and its normal Home Assistant control is unavailable. It will be "
                 "reported excluded/unverified, not physically tested or supported."
             )
-            scope_confirmed = (
-                input(
-                    "  Confirm this optional feature exclusion and its limits? [no/yes] (default no): "
-                )
-                .strip()
-                .lower()
-                == "yes"
+            scope_confirmed = _confirm(
+                "  Confirm this optional feature exclusion and its limits? [no/yes] (default no): "
             )
             exclusion_decisions.append(
                 {
@@ -1209,7 +1178,7 @@ def _interactive_higher_tier_review(
                 stream.write("\n")
         except OSError as exc:
             raise HAAPIError("Unable to save local higher-tier review audit") from exc
-        print(f"Inconclusive review audit: {audit_path.relative_to(repo_root)}")
+        present(f"Inconclusive review audit: {audit_path.relative_to(repo_root)}")
         if matrix_path is not None:
             from .review import review_imported_tier_run
 
@@ -1224,13 +1193,14 @@ def _interactive_higher_tier_review(
             if dry_run_result != 0:
                 return dry_run_result
             if (
-                input(
+                prompt_text(
                     "Type APPLY REVIEW to apply supported schema-v3 results "
-                    "(anything else cancels): "
+                    "(anything else cancels): ",
+                    choices=("APPLY REVIEW",),
                 ).strip()
                 != "APPLY REVIEW"
             ):
-                print("Review cancelled; qualification matrix unchanged.")
+                present("Review cancelled; qualification matrix unchanged.")
                 return 2
             return review_imported_tier_run(
                 matrix_path,
@@ -1240,8 +1210,8 @@ def _interactive_higher_tier_review(
                 apply=True,
                 repo_root=repo_root,
             )
-    print("No PASS can be recorded from these imported records yet.")
-    print(
+    present("No PASS can be recorded from these imported records yet.")
+    present(
         "Blocked: the imported machine proof did not produce a supported "
         "schema-v3 result. The physical observations above remain inconclusive "
         "and no qualification PASS was recorded."

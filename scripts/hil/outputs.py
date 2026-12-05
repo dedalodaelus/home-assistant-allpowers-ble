@@ -9,6 +9,7 @@ from typing import Any
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .discovery import Device
+from .interaction import present
 from .suite_runtime import SuiteServices
 from .storage import run_root
 
@@ -70,13 +71,13 @@ def _execute_output_suite(
             }
         )
         checkpoint()
-        print(
+        present(
             "Output scenario blocked: interactive authorization and a loaded entry are required"
         )
         return 2
 
-    print("Scenario:", scenario.title)
-    print("Device:", device.model)
+    present("Scenario:", scenario.title)
+    present("Device:", device.model)
     for index, declaration in enumerate(scenario.steps, start=1):
         key, desired = declaration["target"], declaration["expected"]
         settings_control = key in {"eco_mode", "car_charger"}
@@ -115,16 +116,18 @@ def _execute_output_suite(
             ):
                 row["reason"] = "live capability or expected pre-state check failed"
                 checkpoint()
-                print("Step", index, "blocked by live preflight")
+                present("Step", index, "blocked by live preflight")
                 break
-            print(f"Step {index}: {key} {state['state']} → {desired}")
+            present(f"Step {index}: {key} {state['state']} → {desired}")
             control_label = key.replace("_", " ")
-            print(
+            present(
                 f"Confirm only if the station is attended and {control_label} "
                 "is safe to change."
             )
             if (
-                services.prompt("Type 1 to authorize this single action: ").strip()
+                services.prompt(
+                    "Type 1 to authorize this single action: ", choices=("1",)
+                ).strip()
                 != "1"
             ):
                 row["outcome"] = "skipped"
@@ -169,7 +172,7 @@ def _execute_output_suite(
                 if not _stop_capture(api, entry_id, capture_id):
                     row["trace_stop_failed"] = True
                 checkpoint()
-                print("Step stopped: live pre-write evidence unavailable")
+                present("Step stopped: live pre-write evidence unavailable")
                 break
             if (
                 recheck_caps.get("verified") is not True
@@ -191,7 +194,7 @@ def _execute_output_suite(
                 if not _stop_capture(api, entry_id, capture_id):
                     row["trace_stop_failed"] = True
                 checkpoint()
-                print("Step stopped: live pre-write state changed")
+                present("Step stopped: live pre-write state changed")
                 break
             action_submitted = False
             observed_caps: dict[str, Any] | None = None
@@ -282,7 +285,9 @@ def _execute_output_suite(
             row["transaction"] = tx
             after_caps = observed_caps or api.hil_capabilities(entry_id)
             physical = services.prompt(
-                "Physical outcome: 1=yes, 2=no, 3=unable to observe: "
+                "Physical outcome: 1=yes, 2=no, 3=unable to observe: ",
+                choices=("1", "2", "3"),
+                default="3",
             ).strip()
             physical_outcome = {"1": "yes", "2": "no", "3": "unable_to_observe"}.get(
                 physical
@@ -316,7 +321,7 @@ def _execute_output_suite(
                 transaction_confirmed=tx is not None,
             )
             checkpoint()
-            print("Step outcome:", row["outcome"])
+            present("Step outcome:", row["outcome"])
             if row["outcome"] != "pass":
                 break
         except HAAPIError, OSError, EOFError, KeyboardInterrupt:
@@ -324,7 +329,7 @@ def _execute_output_suite(
                 "operation interrupted or evidence incomplete; no automatic retry"
             )
             checkpoint()
-            print(
+            present(
                 "Step inconclusive; inspect the station and restore it manually if needed"
             )
             break
@@ -406,7 +411,8 @@ def _execute_output_suite(
                         services.prompt(
                             f"Fresh telemetry confirms {restore_key} is "
                             f"{restore_pre_state}. Type 1 to authorize one traced "
-                            f"restoration to {restore_expected}: "
+                            f"restoration to {restore_expected}: ",
+                            choices=("1",),
                         ).strip()
                         == "1"
                     )
@@ -635,7 +641,9 @@ def _execute_output_suite(
                         )
                         physical_restore = services.prompt(
                             f"Restoration physical outcome: 1={restore_expected}, "
-                            f"2=not {restore_expected}, 3=unable to observe: "
+                            f"2=not {restore_expected}, 3=unable to observe: ",
+                            choices=("1", "2", "3"),
+                            default="3",
                         ).strip()
                         physical_restore_outcome = {
                             "1": "yes",
@@ -698,10 +706,10 @@ def _execute_output_suite(
         steps and steps[-1].get("outcome") != "pass"
     ):
         if not restoration_passed:
-            print(
+            present(
                 "Check the output physically and restore its intended state manually if needed."
             )
-    print("Private scenario results saved to:", run_root(output_dir))
+    present("Private scenario results saved to:", run_root(output_dir))
     return (
         0
         if len(steps) == len(scenario.steps)

@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from .api import HAAPIError, ReadOnlyRefreshButton
+from .interaction import present, prompt_text
 
 DOMAIN = "allpowers_ble"
 KNOWN_MODELS = {"R600", "VOLIX P1800", "BLE power station", "S500", "S700"}
@@ -355,8 +356,11 @@ def choose_device(
         return devices[0]
     if non_interactive:
         raise HAAPIError("Multiple devices; set --device to a displayed list index")
+    choices = tuple(str(index) for index in range(1, len(devices) + 1))
     while True:
-        choice = input("Select device number: ").strip()
+        choice = prompt_text(
+            "Select device number: ", choices=choices, default=None
+        ).strip()
         if choice.isdecimal() and 1 <= int(choice) <= len(devices):
             return devices[int(choice) - 1]
-        print("Invalid selection; enter a number from the device list")
+        present("Invalid selection; enter a number from the device list")

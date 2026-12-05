@@ -13,6 +13,7 @@ import stat
 from typing import Any
 
 from .api import HAAPIError
+from .interaction import present
 from .discovery import safe_model, safe_version
 from .evidence import PUBLIC_NAMES, verify_public_archive
 from scripts.hil._qualification.context import DEFAULT_ROOT, resolve_root
@@ -470,34 +471,34 @@ def _reject_symlink_components(path: Path, root: Path) -> None:
 
 
 def _print_preview(proposal: dict[str, Any]) -> None:
-    print("HIL evidence import preview")
-    print("Archive SHA-256:", proposal["archive_digest"])
-    print(f"Profile: {proposal['model']} hardware {proposal['hardware_version']}")
-    print(f"Firmware: {proposal['firmware_version']}")
-    print(f"Observed route: {proposal['route']}")
-    print(f"Capture completeness: {proposal['completeness']}")
+    present("HIL evidence import preview")
+    present("Archive SHA-256:", proposal["archive_digest"])
+    present(f"Profile: {proposal['model']} hardware {proposal['hardware_version']}")
+    present(f"Firmware: {proposal['firmware_version']}")
+    present(f"Observed route: {proposal['route']}")
+    present(f"Capture completeness: {proposal['completeness']}")
     run = proposal["run"]
-    print(
+    present(
         "Build verification / fingerprint: "
         f"{run['build_verification']} / {run['build_fingerprint']}"
     )
     capture_summary = run.get("capture_summary", {})
     if isinstance(capture_summary, dict):
-        print(
+        present(
             "Capture counts: "
             f"{capture_summary.get('count', 'unknown')} captures, "
             f"{capture_summary.get('events', 'unknown')} events, "
             f"{capture_summary.get('frames', 'unknown')} frames; "
             f"complete={capture_summary.get('complete', 'unknown')}"
         )
-    print(f"Reported guided scenario: {proposal['reported_scenario_id'] or 'none'}")
-    print(
+    present(f"Reported guided scenario: {proposal['reported_scenario_id'] or 'none'}")
+    present(
         "Reported step records: " + (", ".join(proposal["reported_step_ids"]) or "none")
     )
-    print("Qualification: inconclusive; no PASS results will be created")
-    print(f"Revision record: {proposal['revision_id']}")
-    print(f"Run record: {proposal['run_id']}")
-    print(
+    present("Qualification: inconclusive; no PASS results will be created")
+    present(f"Revision record: {proposal['revision_id']}")
+    present(f"Run record: {proposal['run_id']}")
+    present(
         "Matrix action: "
         + (
             "archive is already imported; verify idempotent evidence"
@@ -509,21 +510,23 @@ def _print_preview(proposal: dict[str, Any]) -> None:
             )
         )
     )
-    print("Matrix scenario verdicts: all inconclusive; no physical result is inferred")
-    print("Write-capability verdicts: all inconclusive")
-    print(
+    present(
+        "Matrix scenario verdicts: all inconclusive; no physical result is inferred"
+    )
+    present("Write-capability verdicts: all inconclusive")
+    present(
         "Coverage mapping: guided scenario/step records are informational and do not "
         "satisfy the required physical scenario set"
     )
-    print("Missing strict qualification evidence:")
+    present("Missing strict qualification evidence:")
     for reason in proposal["missing_reasons"] or [
         "Physical qualification requires independent reviewed evidence."
     ]:
-        print(f"  - {reason}")
-    print("Evidence files proposed:")
+        present(f"  - {reason}")
+    present("Evidence files proposed:")
     for path in sorted(proposal["destination_files"]):
-        print(f"  - {path.relative_to(proposal['repo_root'])}")
-    print(f"Matrix: {proposal['matrix_path']}")
+        present(f"  - {path.relative_to(proposal['repo_root'])}")
+    present(f"Matrix: {proposal['matrix_path']}")
 
 
 def _atomic_write(path: Path, content: bytes) -> None:
@@ -547,7 +550,7 @@ def _apply_proposal(proposal: dict[str, Any]) -> bool:
         for path, content in proposal["destination_files"].items():
             if path.is_symlink() or not path.is_file() or path.read_bytes() != content:
                 raise HAAPIError(f"Existing import evidence conflicts: {path}")
-        print("This archive is already imported; no changes needed.")
+        present("This archive is already imported; no changes needed.")
         return False
     repo_root: Path = proposal["repo_root"]
     matrix_path: Path = proposal["matrix_path"]
@@ -600,8 +603,8 @@ def _apply_proposal(proposal: dict[str, Any]) -> bool:
             except OSError:
                 pass
         raise
-    print(f"Imported inconclusive evidence to revision {proposal['revision_id']}.")
-    print("No route, scenario, or write capability was marked PASS.")
+    present(f"Imported inconclusive evidence to revision {proposal['revision_id']}.")
+    present("No route, scenario, or write capability was marked PASS.")
     return True
 
 
@@ -617,7 +620,9 @@ def import_archive(
     proposal = _build_proposal(archive_path, matrix_path, repo_root=root)
     _print_preview(proposal)
     if not apply:
-        print("Dry run only. Rerun with --apply after reviewing the proposed changes.")
+        present(
+            "Dry run only. Rerun with --apply after reviewing the proposed changes."
+        )
         return 0
     _apply_proposal(proposal)
     return 0

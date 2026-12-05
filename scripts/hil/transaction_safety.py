@@ -63,19 +63,19 @@ _REGRESSION_CASES = (
         "test_transaction_expiration_during_write_keeps_group_ambiguous",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_transactions.py",
         "test_transaction_evidence_distinguishes_submit_and_confirm",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_transactions.py",
         "test_late_matching_status_cannot_resurrect_timed_out_transaction",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_client_trace.py",
         "test_real_disconnect_records_one_terminal_pending_transaction",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_transactions.py",
         "test_new_run_inherits_pending_transaction_without_replaying_tx",
     ),
 )

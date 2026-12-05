@@ -707,7 +707,7 @@ restart as an unobserved clock interval and never repeats the disruptive
 operator action; that gap cannot count as continuous qualification time.
 
 ```bash
-python -m pytest tests/test_hil_cli.py
+python -m pytest tests/hil/cli
 ruff format --check scripts tests
 ruff check scripts tests
 ```
