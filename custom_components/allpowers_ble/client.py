@@ -25,13 +25,13 @@ from .const import (
     COMMAND_REFRESH_DELAY,
     CONNECTION_ATTEMPTS,
     NOTIFY_UUID,
-    RUNTIME_GATT_SETUP_TIMEOUT,
     SERVICE_UUID,
     WRITE_TIMEOUT,
     WRITE_UUID,
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
 from .route_attribution import ConnectedRoute, connected_route
+from .runtime_setup import RuntimeSetupDeadline
 from .model_support import (
     ModelFeature,
     ModelSupport,
@@ -1675,10 +1675,9 @@ class AllpowersBLEClient:
                 client
             )
             stage = "operation_lock"
-            async with (
-                asyncio.timeout(RUNTIME_GATT_SETUP_TIMEOUT),
-                self._operation_lock,
-            ):
+            setup_deadline = RuntimeSetupDeadline(self._invalidate_runtime_session)
+            async with setup_deadline, self._operation_lock:
+                setup_deadline.check()
                 self._client = client
                 client_published = True
                 self._write_characteristic = write_characteristic
@@ -1703,9 +1702,11 @@ class AllpowersBLEClient:
                 self._reported_freshness = (False, False)
 
                 stage = "notification_subscription"
-                await client.start_notify(
-                    notify_characteristic,
-                    self._make_notification_handler(session_generation, client),
+                notification_handler = self._make_notification_handler(
+                    session_generation, client
+                )
+                await setup_deadline.wait(
+                    client.start_notify(notify_characteristic, notification_handler)
                 )
 
                 now = self._loop_time()
@@ -1722,7 +1723,9 @@ class AllpowersBLEClient:
                 )
 
                 stage = "initial_status_request"
-                await self._write_frame_unlocked(encode_status_request())
+                await setup_deadline.wait(
+                    self._write_frame_unlocked(encode_status_request())
+                )
                 self._last_status_request_monotonic = self._loop_time()
                 self._wake_maintenance_loop()
         except BaseException as ex:
@@ -1748,11 +1751,9 @@ class AllpowersBLEClient:
                     continue
                 except Exception:
                     break
-            cleanup_error: BaseException | None = None
             try:
                 cleanup_task.result()
             except (Exception, asyncio.CancelledError) as ex:
-                cleanup_error = ex
                 _LOGGER.error(
                     "Failed to disconnect after GATT setup failure (%s)",
                     type(ex).__name__,
@@ -1771,8 +1772,6 @@ class AllpowersBLEClient:
                     "GATT cleanup failed after connection setup failure "
                     f"({type(ex).__name__})"
                 )
-            if cleanup_error is not None:
-                raise
             raise
         self._emit_update()
 
@@ -2862,6 +2861,7 @@ class AllpowersBLEClient:
     ) -> None:
         error_type = type(error).__name__
         self._last_error = f"{error_type}: {stage}"
+        _LOGGER.debug("GATT setup failed at %s (%s)", stage, error_type)
         if self._observer is not None:
             self._observer.connection_failure(generation, stage, error)
 
