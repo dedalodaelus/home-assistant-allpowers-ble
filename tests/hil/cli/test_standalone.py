@@ -17,7 +17,7 @@ from scripts.hil.api import (
     HIL_WRITE_TIMEOUT,
 )
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_cli_help_starts_without_site_packages() -> None:

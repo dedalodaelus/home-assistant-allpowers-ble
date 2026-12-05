@@ -12,7 +12,8 @@ from custom_components.allpowers_ble.protocol import encode_status_request
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli
 from scripts.hil.api import HAAPIError
-from tests.test_hil_cli import TraceHA, allpowers_registry as _registry_fixture
+from tests.hil.support.cli_fixtures import allpowers_registry as _registry_fixture
+from tests.hil.support.cli_trace_fixtures import TraceHA
 
 
 @pytest.fixture

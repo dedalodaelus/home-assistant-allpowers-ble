@@ -51,11 +51,6 @@ tests = 1000
 "tests/test_client_runtime.py" = 4995
 "tests/test_config_flow.py" = 1342
 "tests/test_coordinator_entities.py" = 1010
-"tests/test_hil_capture.py" = 2943
-"tests/test_hil_cli.py" = 9554
-"tests/test_hil_export.py" = 1980
-"tests/test_hil_import.py" = 7331
-"tests/test_hil_write.py" = 1306
 "tests/test_merge_gate.py" = 2090
 
 [tool.ruff]

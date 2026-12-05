@@ -15,7 +15,10 @@ from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli
 from scripts.hil.api import HAAPIError, HAClient
 from scripts.hil.environment import build_environment
-from tests.test_hil_cli import FakeHA, allpowers_registry as _registry_fixture
+from tests.hil.support.cli_fixtures import (
+    FakeHA,
+    allpowers_registry as _registry_fixture,
+)
 
 
 @pytest.fixture

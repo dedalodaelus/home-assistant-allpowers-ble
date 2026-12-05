@@ -178,9 +178,7 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
     ).stdout.strip()
     expected_fingerprint = environment.local_integration_fingerprint()
     assert expected_fingerprint is not None
-    workspace_matrix = (
-        Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
-    )
+    workspace_matrix = Path(__file__).resolve().parents[1] / "qualification_matrix.json"
     original_workspace_matrix = workspace_matrix.read_bytes()
     monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     fake = SyntheticHILHA(correlated_status=correlated_status)
@@ -324,9 +322,7 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
     """Exercise actual Silver acquisition, public handoff, review and tier evaluation."""
     repo_root, matrix_path = _temporary_checkout(tmp_path / "silver-checkout")
     monkeypatch.setattr(environment, "ROOT", repo_root)
-    workspace_matrix = (
-        Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
-    )
+    workspace_matrix = Path(__file__).resolve().parents[1] / "qualification_matrix.json"
     original_workspace_matrix = workspace_matrix.read_bytes()
     monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", repo_root)
     fake = SyntheticHILHA(silver=True)
