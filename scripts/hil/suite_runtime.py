@@ -26,5 +26,5 @@ class SuiteServices:
     read_only_sample: Callable[..., dict[str, Any]]
     monotonic: Callable[[], float]
     sleep: Callable[[float], None]
-    prompt: Callable[[str], str]
+    prompt: Callable[..., str]
     datetime: Any

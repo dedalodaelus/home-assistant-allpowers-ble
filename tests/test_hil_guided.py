@@ -221,7 +221,7 @@ def test_verified_r600_inventory_preflight_unlocks_acquisition_without_qualifica
     inventory = _collect_physical_inventory_preflight(
         capabilities,
         controls,
-        prompt=lambda message: prompts.append(message) or "PRESENT",
+        prompt=lambda message, **_kwargs: prompts.append(message) or "PRESENT",
     )
     assert len(prompts) == 7
     assert all("R600 0.3" in prompt for prompt in prompts)

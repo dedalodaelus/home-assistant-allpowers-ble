@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from scripts.hil._qualification import context as qualification_context
 
-import builtins
 import hashlib
 import json
 from pathlib import Path
@@ -20,19 +19,10 @@ from scripts.hil import guided
 from scripts.hil.tiers import evaluate_tiers
 from tests.hil.synthetic_hil import SyntheticHILHA
 from tests.hil.support.checkouts import _temporary_checkout
+from tests.hil.support.interactions import CallbackInteractionAdapter
 
 
-def _gold_onboard_answers(
-    monkeypatch: pytest.MonkeyPatch,
-    fake: SyntheticHILHA,
-) -> None:
-    class TTY:
-        @staticmethod
-        def isatty() -> bool:
-            return True
-
-    monkeypatch.setattr(cli.sys, "stdin", TTY())
-
+def _gold_onboard_answers(fake: SyntheticHILHA) -> CallbackInteractionAdapter:
     def answer(prompt: str = "") -> str:
         if prompt == "Desired tier: ":
             return "3"
@@ -108,7 +98,7 @@ def _gold_onboard_answers(
             return "yes"
         return "yes"
 
-    monkeypatch.setattr(builtins, "input", answer)
+    return CallbackInteractionAdapter(lambda event: answer(event.text))
 
 
 def _run_gold_onboard(
@@ -129,7 +119,12 @@ def _run_gold_onboard(
 
     monkeypatch.setattr(guided, "build_tier_plan", recording_build_tier_plan)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
-    _gold_onboard_answers(monkeypatch, fake)
+    interaction = _gold_onboard_answers(fake)
+    fake.interaction_events = interaction.events
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_args, **_kwargs: pytest.fail("direct input bypassed adapter"),
+    )
     real_import_review = cli._onboard_import_review
 
     def import_review(
@@ -150,7 +145,8 @@ def _run_gold_onboard(
     monkeypatch.setattr(cli, "_onboard_import_review", import_review)
     output_root = tmp_path / "gold-runs"
     result = cli.main(
-        ["onboard", "--ha-url", fake.origin, "--output-root", str(output_root)]
+        ["onboard", "--ha-url", fake.origin, "--output-root", str(output_root)],
+        interaction=interaction,
     )
     run_root = next(
         path for path in output_root.iterdir() if path.name.startswith("20")

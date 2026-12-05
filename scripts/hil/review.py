@@ -13,6 +13,7 @@ from typing import Any
 
 from .api import HAAPIError
 from .evidence import _bronze_samples_fresh
+from .interaction import present
 from .importer import (
     _atomic_write,
     _canonical_model,
@@ -1399,7 +1400,7 @@ def review_imported_run(
         summary["current_attained_assurance"] = _attained_assurance(
             current_tier_result, revision, run
         )
-        print(json.dumps(summary, sort_keys=True, indent=2))
+        present(json.dumps(summary, sort_keys=True, indent=2))
         return 0
     created: list[Path] = []
     try:
@@ -1434,8 +1435,8 @@ def review_imported_run(
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
-    print(json.dumps(summary, sort_keys=True, indent=2))
-    print(json.dumps(tier_result, sort_keys=True, indent=2))
+    present(json.dumps(summary, sort_keys=True, indent=2))
+    present(json.dumps(tier_result, sort_keys=True, indent=2))
     return 0
 
 
@@ -1504,7 +1505,7 @@ def review_imported_tier_run(
         exclusion_decisions,
     ) = _tier_review_file(review_file, run, tier)
     if assurance == "unknown":
-        print(
+        present(
             "This legacy review has no recorded assurance; no qualification result can be applied."
         )
         return 2
@@ -1710,7 +1711,7 @@ def review_imported_tier_run(
         and not reviewed_absences
         and not any(item.get("scope_confirmed") is True for item in exclusion_decisions)
     ):
-        print(
+        present(
             "No supported production-authorized physical result was confirmed under "
             "the selected assurance; the qualification matrix remains unchanged."
         )
@@ -2157,8 +2158,8 @@ def review_imported_tier_run(
         "applied": apply,
     }
     if not apply:
-        print(json.dumps(summary, sort_keys=True, indent=2))
-        print(json.dumps(tier_result, sort_keys=True, indent=2))
+        present(json.dumps(summary, sort_keys=True, indent=2))
+        present(json.dumps(tier_result, sort_keys=True, indent=2))
         return 0
     created: list[Path] = []
     try:
@@ -2193,8 +2194,8 @@ def review_imported_tier_run(
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
-    print(json.dumps(summary, sort_keys=True, indent=2))
-    print(json.dumps(tier_result, sort_keys=True, indent=2))
+    present(json.dumps(summary, sort_keys=True, indent=2))
+    present(json.dumps(tier_result, sort_keys=True, indent=2))
     return 0
 
 

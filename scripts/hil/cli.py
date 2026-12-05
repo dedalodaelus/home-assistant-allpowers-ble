@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime
-import getpass
 import hashlib
-import hmac
 import json  # noqa: F401 - shared module object used by trace.py and CLI tests
 import math
 import os
@@ -22,7 +20,20 @@ from typing import Any, Callable
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .evidence import export_archive, write_report
-from . import importer
+from .experimental_output import (
+    _candidate_output_state,
+    _execute_experimental_output_step,
+)
+from .interaction import (
+    InteractionAdapter,
+    interaction_available,
+    present,
+    prompt_text,
+    use_interaction,
+)
+from .offline_commands import OfflineCommandServices, execute_offline_command
+from .command_runtime import LiveCommandServices
+from .live_commands import execute_live_command as _execute_live_command
 from .importer import import_archive
 from .tier_reviews import _isolated_run_summary, _isolated_run_tier  # noqa: F401
 from .discovery import Device, choose_device, find_devices
@@ -59,6 +70,8 @@ from .trace import (
     _save_private_trace,
     _validate_trace_result,
 )
+from .tier_execution import run_tier_suite as _run_tier_suite
+from .tier_runtime import TierExecutionServices
 
 _SWITCH_CONTROLS = {"ac_output", "dc_output", "light", "eco_mode", "car_charger"}
 
@@ -85,6 +98,17 @@ def _control_value_available(key: str, state: dict[str, Any], expected: str) -> 
         return current in {"on", "off"} and expected in {"on", "off"}
     options = state.get("options")
     return isinstance(options, list) and current in options and expected in options
+
+
+def _cli_prompt(
+    message: str,
+    *,
+    choices: tuple[str, ...] = (),
+    default: str | None = None,
+    sensitive: bool = False,
+) -> str:
+    """Use typed prompts while preserving terminal and injected adapters."""
+    return prompt_text(message, choices=choices, default=default, sensitive=sensitive)
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -245,7 +269,7 @@ def make_parser() -> argparse.ArgumentParser:
 def _credential(args: argparse.Namespace) -> tuple[str, str]:
     url = args.ha_url or os.environ.get("HA_HIL_URL", "")
     if not url and getattr(args, "onboarding", False):
-        url = input(
+        url = _cli_prompt(
             "Home Assistant origin (for example https://home-assistant.local:8123): "
         ).strip()
     if not url:
@@ -254,7 +278,7 @@ def _credential(args: argparse.Namespace) -> tuple[str, str]:
     if not token:
         if args.non_interactive:
             raise HAAPIError("Set HA_HIL_TOKEN for non-interactive runs")
-        token = getpass.getpass("Home Assistant long-lived access token: ")
+        token = _cli_prompt("Home Assistant long-lived access token: ", sensitive=True)
     return url, token
 
 
@@ -265,37 +289,6 @@ def _discovery(
     check_ha_version(config.get("version"))
     entities, devices, manifest, entries = api.discovery()
     return config, manifest, find_devices(entities, devices, entries)
-
-
-def _candidate_output_state(
-    capabilities: dict[str, Any] | None, feature: str
-) -> dict[str, Any]:
-    """Read one output state from the fresh, entry-scoped HIL snapshot."""
-    snapshot = capabilities if isinstance(capabilities, dict) else {}
-    output_states = snapshot.get("output_states")
-    features = snapshot.get("features", {})
-    facts = features.get(feature, {}) if isinstance(features, dict) else {}
-    state = output_states.get(feature) if isinstance(output_states, dict) else None
-    ready = bool(
-        snapshot.get("schema_version") == 2
-        and snapshot.get("verified") is True
-        and snapshot.get("identity_conflicted") is False
-        and snapshot.get("connected") is True
-        and snapshot.get("status_fresh") is True
-        and snapshot.get("pending_transaction") is False
-        and type(snapshot.get("session_generation")) is int
-        and snapshot["session_generation"] >= 1
-        and isinstance(facts, dict)
-        and facts.get("runtime_ready") is True
-        and type(state) is bool
-    )
-    if not ready:
-        return {"available": False, "state": None, "options": []}
-    return {
-        "available": True,
-        "state": "on" if state else "off",
-        "options": ["off", "on"],
-    }
 
 
 def _scenario_controls(
@@ -512,9 +505,9 @@ def _has_verified_telemetry(snapshot: Any) -> bool:
 
 
 def _device_list(devices: list[Device]) -> None:
-    print(f"ALLPOWERS devices: {len(devices)}")
+    present(f"ALLPOWERS devices: {len(devices)}")
     for index, device in enumerate(devices, start=1):
-        print(
+        present(
             f"  [{index}] {device.model} "
             f"(hardware {device.hardware or 'unknown'}, "
             f"firmware {device.firmware or 'unknown'}, "
@@ -590,13 +583,15 @@ def _select_probe(listed: Any, args: argparse.Namespace) -> tuple[str, str]:
             "or run interactively to choose from the current listing"
         )
     if len({item[0] for item in available}) > 1:
-        print(
+        present(
             "Flow source/step metadata does not identify a device. If you "
             "cannot verify the intended form, reopen only that form."
         )
     for _, _, label, flow_number, source, step, candidate_number in available:
-        print(f"  [{candidate_number}] Flow {flow_number} — {source}/{step} — {label}")
-    choice = input(
+        present(
+            f"  [{candidate_number}] Flow {flow_number} — {source}/{step} — {label}"
+        )
+    choice = _cli_prompt(
         "Select global candidate number from this listing after verifying "
         "the intended Home Assistant form: "
     ).strip()
@@ -681,7 +676,7 @@ def _execute_probe_trace(
     except HAAPIError:
         _probe_capture_command(api, stop)
         raise
-    print("Probe armed. Submit the ordinary matching Home Assistant form.")
+    present("Probe armed. Submit the ordinary matching Home Assistant form.")
     fetch = {
         "type": "allpowers_ble/hil/probe/fetch",
         "flow_id": flow_id,
@@ -713,10 +708,10 @@ def _execute_probe_trace(
     if result["flow_id"] != flow_id:
         raise HAAPIError("Probe evidence belongs to another flow")
     _save_private_trace(output_dir, result)
-    print("Private config-flow probe saved to:", run_root(output_dir))
-    print("Probe outcome:", result["probe_outcome"])
-    print("Observed connection route:", result["observed_route"])
-    print("Physical HIL qualification: not permitted")
+    present("Private config-flow probe saved to:", run_root(output_dir))
+    present("Probe outcome:", result["probe_outcome"])
+    present("Observed connection route:", result["observed_route"])
+    present("Physical HIL qualification: not permitted")
     events = {row["event"] for row in result["events"]}
     required = {
         "probe_started",
@@ -879,1118 +874,38 @@ def _execute_tier_suite(
     plan: dict[str, Any],
     capabilities: dict[str, Any] | None,
 ) -> int:
-    """Dispatch applicable guided steps through the existing scenario runners."""
-    import copy
-    import json
-    import secrets
-
-    from .outputs import _execute_output_suite
-    from .recovery import _execute_recovery_suite
-    from .settings import _execute_settings_suite
-
-    services = _suite_services()
-    runtime_controls = _scenario_controls(api, device, capabilities)
-    features = (
-        capabilities.get("features", {}) if isinstance(capabilities, dict) else {}
+    """Keep the established CLI/test entry point for guided tier execution."""
+    tier_services = TierExecutionServices(
+        suite_services_factory=_suite_services,
+        scenario_controls=_scenario_controls,
+        execute_experimental_output_step=_execute_experimental_output_step,
+        pending_plan_status=_pending_plan_status,
+        persist_exclusion_snapshot=_persist_exclusion_snapshot,
+        bronze_status_exchange=_bronze_status_exchange,
+        bronze_status_freshness=_bronze_status_freshness,
+        bronze_status_marker=_bronze_status_marker,
+        candidate_step_needs_authorization=_candidate_step_needs_authorization,
+        collect_physical_inventory_preflight=_collect_physical_inventory_preflight,
+        reviewable_tier_step_artifact=_reviewable_tier_step_artifact,
     )
-    declarations = {item.id: item for item in load_scenarios()}
-    step_scenarios = {
-        "ac_output_cycle": ("outputs", "output_ac_cycle", "ac_output"),
-        "dc_output_cycle": ("outputs", "output_dc_cycle", "dc_output"),
-        "light_output_cycle": ("outputs", "output_light_cycle", "light_output"),
-        "eco_mode_reversal": ("settings", "settings_eco_mode", "eco_mode"),
-        "work_mode_reversal": ("settings", "settings_work_mode", "work_mode"),
-        "eco_timeout_reversal": ("settings", "settings_eco_timeout", "eco_timeout"),
-        "car_charger_reversal": ("outputs", "output_car_charger_cycle", "car_charger"),
-    }
-    execution: dict[str, Any] = {
-        "schema_version": 1,
-        "run_id": run_id,
-        "requested_tier": plan["requested_tier"],
-        "execution_tier": plan["requested_tier"],
-        "requested_route": args.route,
-        "device": {
-            "model": device.model,
-            "hardware_version": device.hardware,
-            "firmware_version": device.firmware,
-        },
-        "build_provenance": plan.get("device", {}).get("build_provenance", {})
-        if isinstance(plan.get("device"), dict)
-        else {},
-        "review_state": "pending",
-        "steps": [],
-    }
-    overall = 0
-    recovery_completed = False
-    recovery_evidence_run: str | None = None
-    stop_reason: str | None = None
-    plan_steps = plan["steps"]
-    for planned in plan_steps:
-        step_id = planned["id"]
-        facts: dict[str, Any] = {}
-        if stop_reason is not None:
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "outcome": "blocked",
-                    "reason": f"not attempted because an earlier step stopped execution: {stop_reason}",
-                }
-            )
-            continue
-        if (
-            getattr(args, "onboarding", False)
-            and planned.get("action") in {"write", "manual"}
-            and planned.get("eligibility")
-            not in (
-                {"eligible", "pending_authorization"}
-                if planned.get("action") == "write"
-                else {"eligible"}
-            )
-        ):
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "outcome": "blocked",
-                    "reason": "; ".join(planned.get("reasons", []))
-                    or "the refreshed plan does not authorize this step",
-                }
-            )
-            overall = 2
-            continue
-        if step_id == "read_only_probe":
-            if args.non_interactive:
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "inconclusive",
-                        "reason": "interactive observation is required",
-                    }
-                )
-                overall = 2
-                continue
-            try:
-                first_sample = services.read_only_sample(api, device)
-            except HAAPIError:
-                first_sample = {}
-            first_sampled_at = services.datetime.now(UTC).isoformat()
-            status_marker_before: dict[str, Any] = {}
-            status_marker_after: dict[str, Any] = {}
-            second_sampled_at = services.datetime.now(UTC).isoformat()
-            second_sample: dict[str, Any] = {}
-            protocol_probe: dict[str, Any] = {"outcome": "inconclusive"}
-            decoded_status_event: dict[str, Any] | None = None
-            capture_events: list[dict[str, Any]] = []
-            if (
-                device.entry_state == "loaded"
-                and device.config_entry_id is not None
-                and device.refresh_button is not None
-            ):
-                capture_id = None
-                failure_stage = "capture_start"
-                status_marker_before = _bronze_status_marker(
-                    api, device.config_entry_id
-                )
-                try:
-                    started = api.websocket(
-                        [
-                            {
-                                "type": "allpowers_ble/hil/start",
-                                "entry_id": device.config_entry_id,
-                                "run_id": run_id,
-                                "scenario_id": "read_only_snapshot",
-                                "requested_route": args.route,
-                            }
-                        ]
-                    )[0]
-                    if (
-                        isinstance(started, dict)
-                        and started.get("schema_version") == 2
-                        and isinstance(started.get("capture_id"), str)
-                        and type(started.get("ttl_seconds")) is int
-                        and started["ttl_seconds"] >= 2
-                    ):
-                        capture_id = started["capture_id"]
-                        failure_stage = "refresh"
-                        api.request_read_only_refresh(device.refresh_button)
-                        failure_stage = "capture"
-                        wait_budget = min(12.0, started["ttl_seconds"] - 1.0)
-                        deadline = services.monotonic() + wait_budget
-                        maximum_polls = min(25, math.ceil(wait_budget / 0.5) + 1)
-                        for poll_index in range(maximum_polls):
-                            trace_snapshot = api.websocket(
-                                [
-                                    {
-                                        "type": "allpowers_ble/hil/fetch",
-                                        "entry_id": device.config_entry_id,
-                                        "capture_id": capture_id,
-                                    }
-                                ]
-                            )[0]
-                            if (
-                                not isinstance(trace_snapshot, dict)
-                                or trace_snapshot.get("capture_id") != capture_id
-                                or not isinstance(trace_snapshot.get("events"), list)
-                                or not isinstance(trace_snapshot.get("frames"), list)
-                            ):
-                                raise HAAPIError(
-                                    "Invalid Bronze status capture snapshot"
-                                )
-                            (
-                                poll_status_tx,
-                                poll_write_ok,
-                                poll_decoded,
-                                write_failed,
-                            ) = _bronze_status_exchange(
-                                trace_snapshot["events"], trace_snapshot["frames"]
-                            )
-                            disconnected = bool(
-                                poll_status_tx is not None
-                                and any(
-                                    event.get("event") == "disconnected"
-                                    and event.get("session_generation")
-                                    == poll_status_tx.get("session_generation")
-                                    and event.get("seq", 0)
-                                    > poll_status_tx.get("seq", 0)
-                                    for event in trace_snapshot["events"]
-                                )
-                            )
-                            if (
-                                (
-                                    poll_write_ok is not None
-                                    and poll_decoded is not None
-                                    and not write_failed
-                                )
-                                or write_failed
-                                or disconnected
-                            ):
-                                break
-                            remaining = deadline - services.monotonic()
-                            if poll_index + 1 >= maximum_polls or remaining <= 0:
-                                break
-                            services.sleep(min(0.5, remaining))
-                        stop_command = {
-                            "type": "allpowers_ble/hil/stop",
-                            "entry_id": device.config_entry_id,
-                            "capture_id": capture_id,
-                        }
-                        try:
-                            trace = api.websocket([stop_command])[0]
-                        except HAAPIError:
-                            trace = api.websocket(
-                                [{**stop_command, "type": "allpowers_ble/hil/fetch"}]
-                            )[0]
-                        services.validate_trace_result(
-                            trace,
-                            run_id=run_id,
-                            scenario_id="read_only_snapshot",
-                            capture_id=capture_id,
-                            requested_route=args.route,
-                            expected_version=2,
-                        )
-                        events = trace.get("events", [])
-                        capture_events = events
-                        frames = trace.get("frames", [])
-                        status_tx, status_write_ok, decoded, write_failed = (
-                            _bronze_status_exchange(events, frames)
-                        )
-                        decoded_status_event = decoded
-                        status_marker_after = _bronze_status_marker(
-                            api, device.config_entry_id
-                        )
-                        # The sealed capture is causally between the two REST
-                        # reads. This avoids comparing Home Assistant's UTC
-                        # clock with the HIL runner's clock.
-                        second_sample = services.read_only_sample(api, device)
-                        second_sampled_at = services.datetime.now(UTC).isoformat()
-                        route = trace.get("observed_route")
-                        protocol_verified = bool(
-                            trace.get("complete") is True
-                            and trace.get("dropped_events", 0) == 0
-                            and trace.get("dropped_frames", 0) == 0
-                            and route in {"local_adapter", "active_proxy"}
-                            and services.route_matches_request(args.route, route)
-                            and status_tx is not None
-                            and status_write_ok is not None
-                            and decoded is not None
-                            and not write_failed
-                            and not any(
-                                event.get("event") == "disconnected"
-                                and event.get("session_generation")
-                                == status_tx.get("session_generation")
-                                and event.get("seq", 0) > status_tx.get("seq", 0)
-                                for event in events
-                            )
-                        )
-                        trace_dir = output_dir / "traces" / "bronze_read_only"
-                        trace_dir.parent.mkdir(mode=0o700, exist_ok=True)
-                        trace_dir.mkdir(mode=0o700, exist_ok=False)
-                        services.save_private_trace(trace_dir, trace)
-                        protocol_probe = {
-                            "outcome": "pass" if protocol_verified else "inconclusive",
-                            "capture_id": trace.get("capture_id"),
-                            "trace": str(trace_dir.relative_to(output_dir)),
-                            "trace_sha256": hashlib.sha256(
-                                (trace_dir / "trace.json").read_bytes()
-                            ).hexdigest(),
-                            "route": route
-                            if route in {"local_adapter", "active_proxy"}
-                            else "unverified",
-                            "session_generation": status_tx.get("session_generation")
-                            if status_tx
-                            else None,
-                            "status_request_seq": status_tx.get("seq")
-                            if status_tx
-                            else None,
-                            "status_write_ok_seq": status_write_ok.get("seq")
-                            if status_write_ok
-                            else None,
-                            "decoded_response_seq": decoded.get("seq")
-                            if decoded
-                            else None,
-                            "status_request_hex": status_tx.get("hex")
-                            if status_tx
-                            else None,
-                        }
-                        failure_stage = "complete"
-                    else:
-                        second_sample = services.read_only_sample(api, device)
-                        second_sampled_at = services.datetime.now(UTC).isoformat()
-                        status_marker_after = _bronze_status_marker(
-                            api, device.config_entry_id
-                        )
-                except HAAPIError, OSError, TypeError, ValueError, KeyError:
-                    second_sample = {}
-                    protocol_probe = {
-                        "outcome": "inconclusive",
-                        "stage": failure_stage,
-                        "reason": (
-                            "refresh_failed"
-                            if failure_stage == "refresh"
-                            else "capture_incomplete"
-                        ),
-                    }
-                    if capture_id is not None:
-                        try:
-                            api.websocket(
-                                [
-                                    {
-                                        "type": "allpowers_ble/hil/stop",
-                                        "entry_id": device.config_entry_id,
-                                        "capture_id": capture_id,
-                                    }
-                                ]
-                            )
-                        except HAAPIError:
-                            pass
-            elif (
-                device.entry_state == "loaded"
-                and device.config_entry_id is not None
-                and device.refresh_button is None
-            ):
-                protocol_probe = {
-                    "outcome": "inconclusive",
-                    "stage": "refresh",
-                    "reason": "refresh_unavailable",
-                }
-            else:
-                services.sleep(1)
-                try:
-                    second_sample = services.read_only_sample(api, device)
-                    second_sampled_at = services.datetime.now(UTC).isoformat()
-                    if device.config_entry_id is not None:
-                        status_marker_after = _bronze_status_marker(
-                            api, device.config_entry_id
-                        )
-                except HAAPIError:
-                    second_sampled_at = services.datetime.now(UTC).isoformat()
-                    second_sample = {}
-            from .evidence import _bronze_samples_fresh
-
-            status_freshness = (
-                _bronze_status_freshness(
-                    status_marker_before,
-                    status_marker_after,
-                    decoded_status_event,
-                    capture_events,
-                    capture_id=protocol_probe["capture_id"],
-                )
-                if protocol_probe.get("outcome") == "pass"
-                and isinstance(protocol_probe.get("capture_id"), str)
-                else None
-            )
-            samples = [
-                {"sampled_at_utc": first_sampled_at, "telemetry": first_sample},
-                {"sampled_at_utc": second_sampled_at, "telemetry": second_sample},
-            ]
-            samples_valid = _bronze_samples_fresh(
-                samples,
-                status_evidence=status_freshness,
-                status_event=decoded_status_event,
-            )
-            try:
-                physical = services.prompt(
-                    "Physical plausibility: 1=telemetry matches the attended station, 2=does not match, 3=unable to observe: "
-                ).strip()
-            except EOFError, KeyboardInterrupt:
-                physical = "3"
-            sample_hashes = [
-                hashlib.sha256(
-                    json.dumps(item, sort_keys=True, default=str).encode("utf-8")
-                ).hexdigest()
-                for item in (first_sample, second_sample)
-            ]
-            bronze_evidence = {
-                "schema_version": 1,
-                "step_id": step_id,
-                "sample_sha256": sample_hashes,
-                "samples": [
-                    {
-                        "sampled_at_utc": first_sampled_at,
-                        "telemetry": first_sample,
-                    },
-                    {
-                        "sampled_at_utc": second_sampled_at,
-                        "telemetry": second_sample,
-                    },
-                ],
-                "fresh_verified_samples": bool(samples_valid),
-                "status_freshness": status_freshness,
-                "protocol_probe": protocol_probe,
-                "physical_observation": {
-                    "1": "plausible",
-                    "2": "implausible",
-                    "3": "unable_to_observe",
-                }.get(physical, "unable_to_observe"),
-            }
-            bronze_path = output_dir / "tier-bronze-read-only.json"
-            bronze_path.write_text(
-                json.dumps(bronze_evidence, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-            bronze_path.chmod(0o600)
-            bronze_pass = (
-                samples_valid
-                and physical == "1"
-                and protocol_probe.get("outcome") == "pass"
-            )
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "outcome": "pass" if bronze_pass else "inconclusive",
-                    **(
-                        {
-                            "reason": "The read-only refresh button could not be safely "
-                            "resolved or invoked. Check that exactly one enabled "
-                            "ALLPOWERS Refresh status button is linked to the selected "
-                            "device and loaded entry.",
-                            "failure_category": protocol_probe["reason"],
-                        }
-                        if protocol_probe.get("reason")
-                        in {"refresh_failed", "refresh_unavailable"}
-                        else {}
-                    ),
-                    "observed_routes": [
-                        protocol_probe["route"]
-                        if protocol_probe.get("outcome") == "pass"
-                        else None
-                    ],
-                    "machine_evidence": [
-                        {
-                            "path": bronze_path.name,
-                            "sha256": hashlib.sha256(
-                                bronze_path.read_bytes()
-                            ).hexdigest(),
-                        }
-                    ],
-                    "human_review": "pending",
-                }
-            )
-            execution["steps"].append(
-                {
-                    "step_id": "physical_plausibility_observation",
-                    "outcome": "pass" if bronze_pass else "inconclusive",
-                    "observed_routes": [
-                        protocol_probe["route"]
-                        if protocol_probe.get("outcome") == "pass"
-                        else None
-                    ],
-                    "machine_evidence": [
-                        {
-                            "path": bronze_path.name,
-                            "sha256": hashlib.sha256(
-                                bronze_path.read_bytes()
-                            ).hexdigest(),
-                        }
-                    ],
-                    "human_review": "pending",
-                }
-            )
-            if plan.get("requested_tier") in {"silver", "gold"}:
-                from .guided import build_tier_plan
-
-                observed_route = (
-                    protocol_probe.get("route")
-                    if protocol_probe.get("outcome") == "pass"
-                    else None
-                )
-                refreshed_capabilities = None
-                if device.config_entry_id is not None:
-                    try:
-                        refreshed_capabilities = api.hil_capabilities(
-                            device.config_entry_id
-                        )
-                    except HAAPIError:
-                        pass
-                refreshed_controls = _scenario_controls(
-                    api, device, refreshed_capabilities
-                )
-                capabilities = refreshed_capabilities
-                runtime_controls = refreshed_controls
-                features = (
-                    capabilities.get("features", {})
-                    if isinstance(capabilities, dict)
-                    else {}
-                )
-                requested_tier = plan["requested_tier"]
-                build_provenance = plan.get("device", {}).get("build_provenance", {})
-                inventory_preflight = (
-                    {}
-                    if args.non_interactive
-                    else _collect_physical_inventory_preflight(
-                        refreshed_capabilities,
-                        refreshed_controls,
-                        prompt=services.prompt,
-                    )
-                )
-                refreshed_plan = build_tier_plan(
-                    requested_tier,
-                    refreshed_capabilities,
-                    refreshed_controls,
-                    observed_route=observed_route,
-                    build_provenance=build_provenance,
-                    inventory_preflight=inventory_preflight,
-                )
-                for refreshed_step in refreshed_plan["steps"]:
-                    if _candidate_step_needs_authorization(
-                        refreshed_step,
-                        refreshed_capabilities,
-                        refreshed_controls,
-                        observed_route,
-                    ):
-                        refreshed_step["eligibility"] = "pending_authorization"
-                        refreshed_step["reasons"] = [
-                            "candidate needs a fresh, single-use backend HIL grant"
-                        ]
-                print(
-                    "Updated plan after the Bronze connected-route and capability check:"
-                )
-                for refreshed_step in refreshed_plan["steps"]:
-                    status, reasons = _pending_plan_status(refreshed_step)
-                    print(
-                        f"  {status}: {refreshed_step['id']} "
-                        f"({refreshed_step['feature']}) — "
-                        f"{reasons or 'ready for the existing guided suite'}"
-                    )
-                output_steps = [
-                    step
-                    for step in refreshed_plan["steps"]
-                    if step.get("action") == "write"
-                    and step.get("feature")
-                    in {"ac_output", "dc_output", "light_output"}
-                    and step.get("eligibility") in {"eligible", "pending_authorization"}
-                ]
-                if not bronze_pass:
-                    output_steps = []
-                if not output_steps:
-                    print(
-                        f"No Silver/Gold output step is currently achievable for "
-                        f"{requested_tier.title()}; output qualification cannot be claimed."
-                    )
-                    try:
-                        continue_bronze = (
-                            not args.non_interactive
-                            and services.prompt(
-                                "Type BRONZE to keep only the read-only diagnostics, or press Enter to stop: "
-                            ).strip()
-                            == "BRONZE"
-                        )
-                    except EOFError, KeyboardInterrupt:
-                        continue_bronze = False
-                    if continue_bronze:
-                        refreshed_plan = build_tier_plan(
-                            "bronze",
-                            refreshed_capabilities,
-                            refreshed_controls,
-                            observed_route=observed_route,
-                            build_provenance=build_provenance,
-                            inventory_preflight=inventory_preflight,
-                        )
-                        execution["execution_tier"] = "bronze"
-                        print(
-                            f"Continuing as Bronze diagnostics; requested tier "
-                            f"remains {requested_tier.title()}. No Silver/Gold evidence is claimed."
-                        )
-                    else:
-                        refreshed_plan = build_tier_plan(
-                            "bronze",
-                            refreshed_capabilities,
-                            refreshed_controls,
-                            observed_route=observed_route,
-                            build_provenance=build_provenance,
-                            inventory_preflight=inventory_preflight,
-                        )
-                        execution["execution_tier"] = "bronze"
-                        overall = 2
-                        print(
-                            "Stopping after the Bronze diagnostics already collected; "
-                            "no Silver/Gold steps will run."
-                        )
-                else:
-                    try:
-                        proceed = (
-                            not args.non_interactive
-                            and services.prompt(
-                                "Type RUN after reviewing the refreshed plan to authorize proceeding to individually consented steps: "
-                            ).strip()
-                            == "RUN"
-                        )
-                    except EOFError, KeyboardInterrupt:
-                        proceed = False
-                    if not proceed:
-                        refreshed_plan = build_tier_plan(
-                            "bronze",
-                            refreshed_capabilities,
-                            refreshed_controls,
-                            observed_route=observed_route,
-                            build_provenance=build_provenance,
-                            inventory_preflight=inventory_preflight,
-                        )
-                        execution["execution_tier"] = "bronze"
-                        overall = 2
-                        print("Plan not confirmed; stopping after Bronze diagnostics.")
-                    else:
-                        print(
-                            "A pending authorization still requires the backend grant "
-                            "and a separate consent for every action and restoration."
-                        )
-                refreshed_plan["requested_tier"] = requested_tier
-                refreshed_plan["execution_tier"] = execution["execution_tier"]
-                session_path = output_dir / "session.json"
-                try:
-                    saved_session = json.loads(session_path.read_text(encoding="utf-8"))
-                    if isinstance(saved_session, dict):
-                        saved_session["test_plan"] = refreshed_plan
-                        saved_session["runtime_capabilities"] = refreshed_capabilities
-                        saved_session["controls"] = refreshed_controls
-                        session_path.write_text(
-                            json.dumps(saved_session, indent=2, sort_keys=True) + "\n",
-                            encoding="utf-8",
-                        )
-                        session_path.chmod(0o600)
-                except OSError, json.JSONDecodeError:
-                    pass
-                features = (
-                    refreshed_capabilities.get("features", {})
-                    if isinstance(refreshed_capabilities, dict)
-                    else {}
-                )
-                plan_steps[:] = refreshed_plan["steps"]
-            if not bronze_pass:
-                overall = 2
-            continue
-        if step_id == "physical_plausibility_observation":
-            continue
-        if step_id == "minimum_output_requirement":
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "outcome": "pending_review",
-                    "reason": "minimum output qualification is computed after evidence import and independent review",
-                    "human_review": "pending",
-                }
-            )
-            continue
-        if step_id == "guarded_recovery" and recovery_completed:
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "scenario_id": "recovery_reconnect",
-                    "outcome": "shared_evidence",
-                    "evidence_run": recovery_evidence_run,
-                }
-            )
-            continue
-        if planned.get("action") == "exclude":
-            from .guided import build_tier_plan
-
-            current_capabilities = None
-            current_controls = dict(runtime_controls)
-            current_step = {
-                **planned,
-                "action": "write",
-                "eligibility": "blocked",
-                "safe_disable_proof": None,
-                "reasons": ["fresh exclusion preflight could not be established"],
-            }
-            try:
-                registry_reader = getattr(api, "discovery", None)
-                capability_reader = getattr(api, "hil_capabilities", None)
-                if (
-                    device.config_entry_id is None
-                    or not callable(registry_reader)
-                    or not callable(capability_reader)
-                ):
-                    raise HAAPIError("Entry-scoped capability refresh is unavailable")
-                entities, registry_devices, _manifest, entries = registry_reader()
-                current_devices = find_devices(entities, registry_devices, entries)
-                matching_devices = [
-                    current_device
-                    for current_device in current_devices
-                    if current_device.device_id == device.device_id
-                    and current_device.config_entry_id == device.config_entry_id
-                ]
-                if len(matching_devices) != 1:
-                    raise HAAPIError(
-                        "Selected device registry mapping is no longer unique"
-                    )
-                current_device = matching_devices[0]
-                current_capabilities = capability_reader(device.config_entry_id)
-                current_controls = _scenario_controls(
-                    api, current_device, current_capabilities
-                )
-                plan_device = plan.get("device", {})
-                current_plan = build_tier_plan(
-                    plan.get("requested_tier", "gold"),
-                    current_capabilities,
-                    current_controls,
-                    observed_route=(
-                        plan_device.get("verified_route")
-                        if isinstance(plan_device, dict)
-                        else None
-                    ),
-                    build_provenance=(
-                        plan_device.get("build_provenance", {})
-                        if isinstance(plan_device, dict)
-                        else {}
-                    ),
-                    inventory_preflight=plan.get("physical_inventory_preflight"),
-                )
-                current_step = next(
-                    step
-                    for step in current_plan["steps"]
-                    if step.get("id") == "car_charger_reversal"
-                )
-            except HAAPIError, StopIteration:
-                current_capabilities = None
-                current_controls = dict(runtime_controls)
-                current_car_control = current_controls.get("car_charger")
-                if isinstance(current_car_control, dict):
-                    current_controls["car_charger"] = {
-                        **current_car_control,
-                        "available": False,
-                        "availability_verified": False,
-                        "eligible": False,
-                    }
-            capabilities = current_capabilities
-            runtime_controls = current_controls
-            features = (
-                capabilities.get("features", {})
-                if isinstance(capabilities, dict)
-                else {}
-            )
-            capability_flags = (
-                capabilities.get("capabilities", {})
-                if isinstance(capabilities, dict)
-                else {}
-            )
-            control = runtime_controls.get("car_charger")
-            facts = (
-                features.get("car_charger", {}) if isinstance(features, dict) else {}
-            )
-            from .guided import capability_identity_matches_session
-
-            try:
-                saved_session = json.loads(
-                    (output_dir / "session.json").read_text(encoding="utf-8")
-                )
-            except OSError, UnicodeError, ValueError:
-                saved_session = None
-            identity_matches = capability_identity_matches_session(
-                current_capabilities, saved_session, selected_device=device
-            )
-            if not identity_matches:
-                current_step = {
-                    **current_step,
-                    "action": "write",
-                    "eligibility": "blocked",
-                    "safe_disable_proof": None,
-                    "reasons": [
-                        "verified capability identity differs from the selected run scope"
-                    ],
-                }
-            refreshed_exclusion = bool(
-                identity_matches
-                and current_step.get("action") == "exclude"
-                and current_step.get("eligibility") == "review_required"
-                and current_step.get("safe_disable_proof")
-                == {
-                    "runtime_option_enabled": False,
-                    "normal_control_available": False,
-                }
-            )
-            snapshot_saved = _persist_exclusion_snapshot(
-                output_dir,
-                capabilities=current_capabilities,
-                controls=current_controls,
-                planned_step=current_step,
-            )
-            if (
-                step_id == "car_charger_reversal"
-                and planned.get("feature") == "car_charger"
-                and refreshed_exclusion
-                and snapshot_saved
-                and isinstance(capabilities, dict)
-                and isinstance(capability_flags, dict)
-                and capabilities.get("schema_version") == 2
-                and capabilities.get("verified") is True
-                and capabilities.get("identity_conflicted") is False
-                and capabilities.get("connected") is True
-                and capabilities.get("settings_fresh") is True
-                and capabilities.get("pending_transaction") is False
-                and type(capabilities.get("session_generation")) is int
-                and capabilities["session_generation"] >= 1
-                and capability_flags.get("car_charger_enabled") is False
-                and isinstance(control, dict)
-                and control.get("available") is False
-                and control.get("availability_verified") is True
-                and isinstance(facts, dict)
-                and facts.get("runtime_ready") is True
-                and facts.get("physical_presence") == "unknown"
-            ):
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "pending_review",
-                        "reason": "optional control is safely disabled; pending explicit reviewed exclusion",
-                        "safe_disable_proof": {
-                            "runtime_option_enabled": False,
-                            "normal_control_available": False,
-                        },
-                        "machine_evidence_sha256": [],
-                        "machine_evidence": [],
-                    }
-                )
-            else:
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "blocked",
-                        "reason": "optional-control exclusion proof is unavailable",
-                    }
-                )
-                overall = 2
-            continue
-        if step_id in {"basic_reconnect", "guarded_recovery"}:
-            scenario_id = "recovery_reconnect"
-            suite = "recovery"
-            feature = "telemetry"
-        else:
-            mapping = step_scenarios.get(step_id)
-            if mapping is None:
-                continue
-            suite, scenario_id, feature = mapping
-            facts = features.get(feature, {}) if isinstance(features, dict) else {}
-            if isinstance(facts, dict) and facts.get("physical_presence") == "absent":
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "not_applicable",
-                        "reason": "reviewed profile substantiates physical absence",
-                    }
-                )
-                continue
-            if not isinstance(facts, dict) or not (
-                facts.get("physical_presence") == "present"
-                or (
-                    facts.get("physical_presence") == "unknown"
-                    and facts.get("production_authorized") is True
-                    and planned.get("inventory_preflight")
-                    == "operator_inspected_present"
-                    and isinstance(plan.get("physical_inventory_preflight"), dict)
-                    and plan["physical_inventory_preflight"].get("source")
-                    == "operator_physical_inspection"
-                )
-            ):
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "blocked",
-                        "reason": "physical presence is unknown and no valid production-authorized inventory preflight is recorded",
-                    }
-                )
-                overall = 2
-                continue
-            if facts.get("production_authorized") is not True:
-                if (
-                    feature in {"ac_output", "dc_output", "light_output"}
-                    and facts.get("candidate_hil_eligible") is True
-                ):
-                    candidate_result = _execute_experimental_output_step(
-                        api,
-                        args,
-                        device,
-                        output_dir,
-                        run_id,
-                        step_id,
-                        feature,
-                        services,
-                    )
-                    candidate_result["authorization_context"] = "experimental_hil"
-                    candidate_result["authorization_context_source"] = (
-                        "experimental_hil_grant"
-                    )
-                    execution["steps"].append(candidate_result)
-                    if candidate_result.get("outcome") != "pass":
-                        overall = 2
-                    if (
-                        candidate_result.get("outcome") != "pass"
-                        or candidate_result.get("state_safe_to_continue") is False
-                    ):
-                        reason = candidate_result.get("reason")
-                        stop_reason = (
-                            reason.strip()
-                            if isinstance(reason, str) and reason.strip()
-                            else "candidate was denied or did not complete with confirmed restoration"
-                        )
-                    continue
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "blocked",
-                        "reason": "production capability absent; experimental grant execution unavailable for this control",
-                    }
-                )
-                overall = 2
-                continue
-        declaration = declarations.get(scenario_id)
-        if declaration is None:
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "outcome": "blocked",
-                    "reason": "reviewed scenario declaration missing",
-                }
-            )
-            overall = 2
-            continue
-        # Checkpoints and trace validators require the same 16-hex run IDs
-        # used by standalone scenario runs.
-        child_run_id = secrets.token_hex(8)
-        child_session = {
-            "run_id": child_run_id,
-            "parent_tier_run_id": run_id,
-            "tier_step_id": step_id,
-            "requested_route": args.route,
-            "device": {
-                "model": device.model,
-                "hardware_version": device.hardware,
-                "firmware_version": device.firmware,
-            },
-        }
-        child_root = write_run(
-            args.output_root,
-            f"tier_{child_run_id}",
-            environment,
-            child_session,
-        )
-        child_args = copy.copy(args)
-        child_args.suite = suite
-        child_args.scenario_id = scenario_id if suite != "recovery" else None
-        child_args.resume = None
-        child_args.guided_reconnect_required = step_id == "basic_reconnect"
-        if suite == "outputs":
-            status = _execute_output_suite(
-                api, child_args, device, environment, child_root, child_run_id, services
-            )
-        elif suite == "settings":
-            status = _execute_settings_suite(
-                api, child_args, device, child_root, child_run_id, services
-            )
-        else:
-            status = _execute_recovery_suite(
-                api, child_args, device, child_root, child_run_id, services, None
-            )
-            recovery_completed = True
-        try:
-            checkpoint = json.loads(
-                (child_root / "checkpoint.json").read_text(encoding="utf-8")
-            )
-            rows = checkpoint.get("steps", [])
-        except OSError, ValueError:
-            rows = []
-        evidence_paths = sorted(
-            {
-                str(path.relative_to(child_root))
-                for path in child_root.rglob("*")
-                if path.is_file()
-                and (path.name == "trace.json" or path.name == "checkpoint.json")
-            }
-        )
-        verified_routes: set[str] = set()
-        for evidence_path in evidence_paths:
-            if Path(evidence_path).name != "trace.json":
-                continue
-            try:
-                trace_metadata = json.loads(
-                    (child_root / evidence_path).read_text(encoding="utf-8")
-                )
-            except OSError, UnicodeError, ValueError:
-                continue
-            route = trace_metadata.get("observed_route")
-            if (
-                trace_metadata.get("complete") is True
-                and route in {"local_adapter", "active_proxy"}
-                and services.route_matches_request(args.route, route)
-            ):
-                verified_routes.add(route)
-        passed = (
-            status == 0
-            and bool(rows)
-            and any(Path(item).name == "trace.json" for item in evidence_paths)
-            and all(row.get("outcome") == "pass" for row in rows)
-        )
-        review_evidence_path: Path | None = None
-        if (
-            passed
-            and isinstance(facts, dict)
-            and facts.get("production_authorized") is True
-        ):
-            review_artifact = _reviewable_tier_step_artifact(
-                parent_private=output_dir,
-                child_private=child_root,
-                step_id=step_id,
-                feature=feature,
-                checkpoint_rows=rows,
-            )
-            if review_artifact is not None:
-                review_evidence_path = output_dir / f"tier-{step_id}.json"
-                review_evidence_path.write_text(
-                    json.dumps(review_artifact, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8",
-                )
-                review_evidence_path.chmod(0o600)
-        reconnect_reason = None
-        if passed and step_id == "basic_reconnect":
-            action_row = next(
-                (row for row in rows if row.get("step_id") == "operator_action"),
-                {},
-            )
-            reconnect_row = next(
-                (row for row in rows if row.get("step_id") == "recovered_session"),
-                {},
-            )
-            before_generation = reconnect_row.get("session_generation_before")
-            after_generation = reconnect_row.get("session_generation_after")
-            reconnect_confirmed = bool(
-                action_row.get("action") == "route interruption and restoration"
-                and action_row.get("operator_confirmed") is True
-                and action_row.get("disconnect_observed") is True
-                and action_row.get("observed_connected") is False
-                and action_row.get("restoration_confirmed") is True
-                and type(before_generation) is int
-                and type(after_generation) is int
-                and after_generation != before_generation
-                and reconnect_row.get("connected") is True
-                and reconnect_row.get("disconnect_observed") is True
-                and reconnect_row.get("status_fresh") is True
-                and reconnect_row.get("fresh_status_telemetry") is True
-                and reconnect_row.get("route_verified") is True
-                and reconnect_row.get("trace_complete") is True
-                and reconnect_row.get("physical_outcome") == "yes"
-                and reconnect_row.get("route") in verified_routes
-            )
-            if not reconnect_confirmed:
-                passed = False
-                reconnect_reason = (
-                    "mandatory reconnect requires a confirmed route interruption, "
-                    "observed disconnect, confirmed restoration, "
-                    "changed session generation, fresh status, "
-                    "verified route, and positive physical confirmation"
-                )
-        failed = next((row for row in rows if row.get("outcome") != "pass"), None)
-        failed_reason = failed.get("reason") if isinstance(failed, dict) else None
-        step_reason = reconnect_reason or (
-            failed_reason.strip()
-            if isinstance(failed_reason, str) and failed_reason.strip()
-            else "guided scenario did not complete with confirmed evidence"
-        )
-        machine_evidence = [
-            {
-                "path": f"../../tier_{child_run_id}/private/{item}",
-                "sha256": hashlib.sha256((child_root / item).read_bytes()).hexdigest(),
-            }
-            for item in evidence_paths
-        ]
-        if review_evidence_path is not None:
-            machine_evidence.append(
-                {
-                    "path": review_evidence_path.name,
-                    "sha256": hashlib.sha256(
-                        review_evidence_path.read_bytes()
-                    ).hexdigest(),
-                }
-            )
-        execution["steps"].append(
-            {
-                "step_id": step_id,
-                "scenario_id": scenario_id,
-                "outcome": "pass" if passed else "inconclusive",
-                **({} if passed else {"reason": step_reason}),
-                "observed_routes": sorted(verified_routes),
-                "human_review": "pending",
-                **(
-                    {
-                        "authorization_context": "production",
-                        "authorization_context_source": "runtime_production_authorized",
-                    }
-                    if isinstance(facts, dict)
-                    and facts.get("production_authorized") is True
-                    else {}
-                ),
-                "machine_evidence": machine_evidence,
-                "evidence_run": f"../../tier_{child_run_id}/private",
-            }
-        )
-        if suite == "recovery":
-            recovery_evidence_run = f"../../tier_{child_run_id}/private"
-        if not passed:
-            overall = 2
-            stop_reason = step_reason
-    target = output_dir / "tier-execution.json"
-    execution["verified_routes"] = sorted(
-        {
-            route
-            for step in execution["steps"]
-            for route in step.get("observed_routes", [])
-            if route in {"local_adapter", "active_proxy"}
-        }
+    return _run_tier_suite(
+        api,
+        args,
+        device,
+        environment,
+        output_dir,
+        run_id,
+        plan,
+        capabilities,
+        tier_services,
     )
-    target.write_text(
-        json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    target.chmod(0o600)
-    print("Guided execution saved to:", target)
-    print(
-        "Requested tier is not an attained qualification; independent review remains pending."
-    )
-    return overall
 
 
 def _collect_physical_inventory_preflight(
     capabilities: dict[str, Any] | None,
     controls: dict[str, Any],
     *,
-    prompt: Callable[[str], str],
+    prompt: Callable[..., str],
 ) -> dict[str, dict[str, str]]:
     """Collect an operator inspection gate, separate from independent review."""
     features = (
@@ -2030,7 +945,8 @@ def _collect_physical_inventory_preflight(
             continue
         try:
             answer = prompt(
-                f"Physically inspect {identity}: confirm {feature} is present and belongs to this exact unit. Type PRESENT only after inspection (anything else leaves it blocked): "
+                f"Physically inspect {identity}: confirm {feature} is present and belongs to this exact unit. Type PRESENT only after inspection (anything else leaves it blocked): ",
+                choices=("PRESENT",),
             ).strip()
         except EOFError, KeyboardInterrupt:
             answer = ""
@@ -2039,508 +955,6 @@ def _collect_physical_inventory_preflight(
                 "outcome": "present",
                 "basis": "operator_physical_inspection",
             }
-    return result
-
-
-def _execute_experimental_output_step(
-    api: HAClient,
-    args: argparse.Namespace,
-    device: Device,
-    output_dir: Path,
-    run_id: str,
-    step_id: str,
-    feature: str,
-    services: SuiteServices,
-) -> dict[str, Any]:
-    """Execute one candidate output and its separately authorized restoration."""
-    import json
-
-    entry_id = device.config_entry_id
-    if entry_id is None or args.non_interactive or device.entry_state != "loaded":
-        return {
-            "step_id": step_id,
-            "outcome": "blocked",
-            "reason": "interactive loaded entry required",
-        }
-    try:
-        before_caps = api.hil_capabilities(entry_id)
-    except HAAPIError:
-        return {
-            "step_id": step_id,
-            "outcome": "inconclusive",
-            "reason": "fresh candidate preflight unavailable",
-        }
-    before_state = _candidate_output_state(before_caps, feature)
-    facts = before_caps.get("features", {}).get(feature, {})
-    generation = before_caps.get("session_generation")
-    initial = before_state.get("state")
-    if (
-        before_caps.get("verified") is not True
-        or before_caps.get("identity_conflicted") is not False
-        or before_caps.get("connected") is not True
-        or before_caps.get("status_fresh") is not True
-        or before_caps.get("pending_transaction") is not False
-        or type(generation) is not int
-        or not isinstance(facts, dict)
-        or facts.get("physical_presence") != "present"
-        or facts.get("candidate_hil_eligible") is not True
-        or facts.get("production_authorized") is True
-        or before_state.get("available") is not True
-        or initial not in {"on", "off"}
-    ):
-        return {
-            "step_id": step_id,
-            "outcome": "blocked",
-            "reason": "candidate capability or state is not eligible",
-        }
-    target = initial != "on"
-    target_name = "on" if target else "off"
-    print(
-        f"Experimental HIL only: verify a noncritical load is safe; "
-        f"{feature} will change to {target_name} and then restore to {initial}."
-    )
-    try:
-        if (
-            services.prompt(
-                "Type 1 to authorize this single experimental action: "
-            ).strip()
-            != "1"
-        ):
-            return {
-                "step_id": step_id,
-                "outcome": "skipped",
-                "reason": "experimental action denied",
-            }
-        if (
-            services.prompt(
-                "Type 1 again to request and execute the single-use backend grant: "
-            ).strip()
-            != "1"
-        ):
-            return {
-                "step_id": step_id,
-                "outcome": "skipped",
-                "reason": "grant execution denied",
-            }
-    except EOFError, KeyboardInterrupt:
-        return {
-            "step_id": step_id,
-            "outcome": "skipped",
-            "reason": "experimental action consent interrupted",
-        }
-    try:
-        current_caps = api.hil_capabilities(entry_id)
-    except HAAPIError:
-        return {
-            "step_id": step_id,
-            "outcome": "inconclusive",
-            "reason": "pre-write state unavailable; no BLE action sent",
-        }
-    current_state = _candidate_output_state(current_caps, feature)
-    current_facts = current_caps.get("features", {}).get(feature, {})
-    if (
-        current_caps.get("verified") is not True
-        or current_caps.get("identity_conflicted") is not False
-        or current_caps.get("connected") is not True
-        or current_caps.get("status_fresh") is not True
-        or current_caps.get("pending_transaction") is not False
-        or current_caps.get("session_generation") != generation
-        or not isinstance(current_facts, dict)
-        or current_facts.get("candidate_hil_eligible") is not True
-        or current_state.get("available") is not True
-        or current_state.get("state") != initial
-    ):
-        return {
-            "step_id": step_id,
-            "outcome": "inconclusive",
-            "reason": "same-session pre-write recheck failed; no BLE action sent",
-        }
-
-    machine_actions: list[dict[str, Any]] = []
-
-    def execute(target_state: bool) -> dict[str, Any]:
-        phase = "change" if not machine_actions else "restore"
-        scenario_id = {
-            "ac_output": "output_ac_cycle",
-            "dc_output": "output_dc_cycle",
-            "light_output": "output_light_cycle",
-        }[feature]
-        try:
-            started = api.websocket(
-                [
-                    {
-                        "type": "allpowers_ble/hil/start",
-                        "entry_id": entry_id,
-                        "run_id": run_id,
-                        "scenario_id": scenario_id,
-                        "requested_route": args.route,
-                    }
-                ]
-            )[0]
-        except HAAPIError:
-            machine_actions.append(
-                {
-                    "outcome": "inconclusive",
-                    "confirmed": False,
-                    "trace_error": "capture_start_failed",
-                    "trace_evidence": [],
-                }
-            )
-            return {
-                "outcome": "inconclusive",
-                "confirmed": False,
-                "trace_error": "capture_start_failed",
-            }
-        capture_id = started.get("capture_id") if isinstance(started, dict) else None
-        if not isinstance(capture_id, str) or started.get("schema_version") != 2:
-            machine_actions.append(
-                {
-                    "outcome": "inconclusive",
-                    "confirmed": False,
-                    "trace_error": "capture_start_invalid",
-                    "trace_evidence": [],
-                }
-            )
-            return {
-                "outcome": "inconclusive",
-                "confirmed": False,
-                "trace_error": "capture_start_invalid",
-            }
-        backend_result: dict[str, Any] | None = None
-        backend_failed = False
-        try:
-            with api.websocket_session() as connection:
-                backend_result = connection.experimental_output(
-                    entry_id,
-                    feature,
-                    target_state,
-                    authorization_confirmed=True,
-                    execution_confirmed=True,
-                )
-        except HAAPIError:
-            backend_failed = True
-        try:
-            trace = api.websocket(
-                [
-                    {
-                        "type": "allpowers_ble/hil/stop",
-                        "entry_id": entry_id,
-                        "capture_id": capture_id,
-                    }
-                ]
-            )[0]
-        except HAAPIError:
-            try:
-                trace = api.websocket(
-                    [
-                        {
-                            "type": "allpowers_ble/hil/fetch",
-                            "entry_id": entry_id,
-                            "capture_id": capture_id,
-                        }
-                    ]
-                )[0]
-            except HAAPIError:
-                trace = None
-        transaction = None
-        trace_path = None
-        trace_valid = False
-        if isinstance(trace, dict):
-            try:
-                services.validate_trace_result(
-                    trace,
-                    run_id=run_id,
-                    scenario_id=scenario_id,
-                    capture_id=capture_id,
-                    requested_route=args.route,
-                    expected_version=2,
-                )
-                trace_valid = True
-                transaction = services.correlate_transaction(
-                    trace,
-                    expected_generation=generation,
-                    kind="output",
-                )
-                trace_dir = output_dir / "traces" / f"{step_id}_{phase}"
-                trace_dir.parent.mkdir(mode=0o700, exist_ok=True)
-                trace_dir.mkdir(mode=0o700, exist_ok=False)
-                services.save_private_trace(trace_dir, trace)
-                trace_path = str(trace_dir.relative_to(output_dir))
-            except HAAPIError, OSError, TypeError, ValueError:
-                trace_valid = False
-                transaction = None
-        trace_evidence = []
-        if trace_path is not None:
-            for filename in ("trace.json", "events.jsonl", "frames.jsonl"):
-                path = output_dir / trace_path / filename
-                if path.is_file():
-                    trace_evidence.append(
-                        {
-                            "path": f"{trace_path}/{filename}",
-                            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                        }
-                    )
-        action_result = backend_result or {
-            "outcome": "inconclusive",
-            "confirmed": False,
-        }
-        action_result = {
-            **action_result,
-            "trace_valid": trace_valid,
-            "trace_complete": trace_valid and trace.get("complete") is True,
-            "trace_route": trace.get("observed_route") if trace_valid else None,
-            "trace_path": trace_path,
-            "trace_evidence": trace_evidence,
-            "transaction": transaction,
-            "backend_failed": backend_failed,
-        }
-        machine_actions.append(
-            {
-                "outcome": action_result["outcome"],
-                "confirmed": action_result["confirmed"],
-                "route": action_result.get("route"),
-                "session_generation": action_result.get("session_generation"),
-                "trace_route": action_result.get("trace_route"),
-                "trace_complete": action_result.get("trace_complete"),
-                "trace_valid": action_result.get("trace_valid"),
-                "trace_path": action_result.get("trace_path"),
-                "trace_evidence": action_result.get("trace_evidence", []),
-                "transaction": action_result.get("transaction"),
-                "backend_failed": backend_failed,
-            }
-        )
-        return action_result
-
-    try:
-        changed = execute(target)
-    except HAAPIError:
-        evidence = {
-            "schema_version": 1,
-            "step_id": step_id,
-            "actions": machine_actions,
-            "outcome": "inconclusive",
-        }
-        outcome = "inconclusive"
-        reason = "backend grant denied, expired, or execution unconfirmed; no retry"
-    else:
-        try:
-            after_caps = api.hil_capabilities(entry_id)
-        except HAAPIError:
-            after_caps, after_state = {}, {"available": False}
-        else:
-            after_state = _candidate_output_state(after_caps, feature)
-        change_readback_confirmed = (
-            changed.get("outcome") == "confirmed"
-            and changed.get("confirmed") is True
-            and changed.get("session_generation") == generation
-            and changed.get("route") in {"local_adapter", "active_proxy"}
-            and after_caps.get("verified") is True
-            and after_caps.get("identity_conflicted") is False
-            and after_caps.get("connected") is True
-            and after_caps.get("status_fresh") is True
-            and after_caps.get("pending_transaction") is False
-            and after_caps.get("session_generation") == generation
-            and after_caps.get("features", {})
-            .get(feature, {})
-            .get("candidate_hil_eligible")
-            is True
-            and after_state.get("available") is True
-            and after_state.get("state") == target_name
-        )
-        change_evidence_complete = (
-            changed.get("trace_valid") is True
-            and changed.get("trace_complete") is True
-            and changed.get("trace_route") == changed.get("route")
-            and services.route_matches_request(args.route, changed.get("trace_route"))
-            and isinstance(changed.get("transaction"), dict)
-            and changed["transaction"].get("session_generation") == generation
-        )
-        if not change_readback_confirmed:
-            evidence = {
-                "schema_version": 1,
-                "step_id": step_id,
-                "initial_state": initial,
-                "target_state": target_name,
-                "actions": machine_actions,
-                "readback_state": after_state.get("state"),
-                "outcome": "inconclusive",
-            }
-            outcome = "inconclusive"
-            if changed.get("backend_failed"):
-                reason = (
-                    "backend grant denied, expired, or execution unconfirmed; no retry"
-                )
-            elif changed.get("trace_error"):
-                reason = "GATT trace could not be armed; no write was sent"
-            else:
-                reason = (
-                    "write/readback is ambiguous; no automatic restoration or retry"
-                )
-        else:
-            try:
-                physical_change = services.prompt(
-                    f"Physical result for {feature}={target_name}: 1=correct, 2=incorrect, 3=unable to observe: "
-                ).strip()
-            except EOFError, KeyboardInterrupt:
-                physical_change = "3"
-            try:
-                restore_consent = (
-                    services.prompt(
-                        f"Fresh readback confirms {target_name}. Type 1 to authorize a separate restoration to {initial}: "
-                    ).strip()
-                    == "1"
-                )
-            except EOFError, KeyboardInterrupt:
-                restore_consent = False
-            if not restore_consent:
-                evidence = {
-                    "schema_version": 1,
-                    "step_id": step_id,
-                    "initial_state": initial,
-                    "target_state": target_name,
-                    "actions": machine_actions,
-                    "physical_change_outcome": {
-                        "1": "correct",
-                        "2": "incorrect",
-                        "3": "unable_to_observe",
-                    }.get(physical_change, "unable_to_observe"),
-                    "outcome": "inconclusive",
-                }
-                outcome = "inconclusive"
-                reason = "restoration was not authorized; manual inspection required"
-            else:
-                try:
-                    restore_caps = api.hil_capabilities(entry_id)
-                    restore_state = _candidate_output_state(restore_caps, feature)
-                    if (
-                        restore_caps.get("verified") is not True
-                        or restore_caps.get("identity_conflicted") is not False
-                        or restore_caps.get("connected") is not True
-                        or restore_caps.get("status_fresh") is not True
-                        or restore_caps.get("pending_transaction") is not False
-                        or restore_caps.get("session_generation") != generation
-                        or restore_caps.get("features", {})
-                        .get(feature, {})
-                        .get("candidate_hil_eligible")
-                        is not True
-                        or restore_state.get("available") is not True
-                        or restore_state.get("state") != target_name
-                    ):
-                        raise HAAPIError("Restoration preflight changed")
-                    restored = execute(initial == "on")
-                    final_caps = api.hil_capabilities(entry_id)
-                    final_state = _candidate_output_state(final_caps, feature)
-                    restoration_readback_confirmed = (
-                        restored.get("outcome") == "confirmed"
-                        and restored.get("confirmed") is True
-                        and restored.get("session_generation") == generation
-                        and restored.get("route") in {"local_adapter", "active_proxy"}
-                        and final_caps.get("verified") is True
-                        and final_caps.get("identity_conflicted") is False
-                        and final_caps.get("connected") is True
-                        and final_caps.get("status_fresh") is True
-                        and final_caps.get("pending_transaction") is False
-                        and final_caps.get("session_generation") == generation
-                        and final_caps.get("features", {})
-                        .get(feature, {})
-                        .get("candidate_hil_eligible")
-                        is True
-                        and final_state.get("available") is True
-                        and final_state.get("state") == initial
-                    )
-                    restoration_evidence_complete = (
-                        restored.get("trace_valid") is True
-                        and restored.get("trace_complete") is True
-                        and restored.get("trace_route") == restored.get("route")
-                        and services.route_matches_request(
-                            args.route, restored.get("trace_route")
-                        )
-                        and isinstance(restored.get("transaction"), dict)
-                        and restored["transaction"].get("session_generation")
-                        == generation
-                    )
-                except HAAPIError:
-                    restoration_readback_confirmed = False
-                    restoration_evidence_complete = False
-                    final_state = {"state": None}
-                evidence = {
-                    "schema_version": 1,
-                    "step_id": step_id,
-                    "initial_state": initial,
-                    "target_state": target_name,
-                    "actions": machine_actions,
-                    "physical_change_outcome": {
-                        "1": "correct",
-                        "2": "incorrect",
-                        "3": "unable_to_observe",
-                    }.get(physical_change, "unable_to_observe"),
-                    "restored_state": final_state.get("state"),
-                    "outcome": "inconclusive",
-                }
-                outcome = "inconclusive"
-                reason = "restoration lacks confirmed same-session readback"
-                if restoration_readback_confirmed:
-                    try:
-                        physical_restore = services.prompt(
-                            "Physical restoration result: 1=original state restored, 2=incorrect, 3=unable to observe: "
-                        ).strip()
-                    except EOFError, KeyboardInterrupt:
-                        physical_restore = "3"
-                    evidence["physical_restore_outcome"] = {
-                        "1": "correct",
-                        "2": "incorrect",
-                        "3": "unable_to_observe",
-                    }.get(physical_restore, "unable_to_observe")
-                    if (
-                        evidence["physical_change_outcome"] == "correct"
-                        and evidence["physical_restore_outcome"] == "correct"
-                    ):
-                        if change_evidence_complete and restoration_evidence_complete:
-                            evidence["outcome"] = "pass"
-                            outcome = "pass"
-                            reason = None
-                        else:
-                            reason = (
-                                "physical change and restoration were observed, but "
-                                "complete trace-bound transaction evidence is missing"
-                            )
-    evidence_path = output_dir / f"tier-{step_id}.json"
-    evidence_path.write_text(
-        json.dumps(evidence, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    evidence_path.chmod(0o600)
-    result = {
-        "step_id": step_id,
-        "outcome": outcome,
-        "observed_routes": sorted(
-            {
-                action["trace_route"]
-                for action in machine_actions
-                if action.get("trace_valid") is True
-                and action.get("trace_complete") is True
-                and action.get("trace_route") == action.get("route")
-                and action.get("trace_route") in {"local_adapter", "active_proxy"}
-                and services.route_matches_request(args.route, action.get("route"))
-            }
-        ),
-        "state_safe_to_continue": (
-            not machine_actions
-            or (
-                len(machine_actions) >= 2
-                and evidence.get("restored_state") == initial
-                and evidence.get("physical_restore_outcome") == "correct"
-            )
-        ),
-        "machine_evidence": [
-            {
-                "path": evidence_path.name,
-                "sha256": hashlib.sha256(evidence_path.read_bytes()).hexdigest(),
-            }
-        ],
-        "human_review": "pending",
-    }
-    if reason is not None:
-        result["reason"] = reason
     return result
 
 
@@ -2563,9 +977,19 @@ def _suite_services() -> SuiteServices:
         read_only_sample=read_only_sample,
         monotonic=monotonic,
         sleep=sleep,
-        prompt=input,
+        prompt=_suite_prompt,
         datetime=datetime,
     )
+
+
+def _suite_prompt(
+    message: str,
+    *,
+    choices: tuple[str, ...] = (),
+    default: str | None = None,
+) -> str:
+    """Route suite prompts through the active typed interaction adapter."""
+    return _cli_prompt(message, choices=choices, default=default)
 
 
 def _reviewable_tier_step_artifact(
@@ -2858,7 +1282,18 @@ def _execute_soak_suite(
     )
 
 
-def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
+def execute(
+    args: argparse.Namespace,
+    *,
+    repo_root: Path | None = None,
+    interaction: InteractionAdapter | None = None,
+) -> int:
+    """Execute a command with an optional presentation/input adapter."""
+    with use_interaction(interaction):
+        return _execute_command(args, repo_root=repo_root)
+
+
+def _execute_command(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
     """Execute a validated command; credentials stay in memory for live commands."""
     from scripts.hil._qualification.context import resolve_root
 
@@ -2866,7 +1301,7 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
     if args.command in {"import", "tiers", "review"} and args.matrix is None:
         args.matrix = root / "tests" / "hil" / "qualification_matrix.json"
     if args.command == "onboard":
-        if args.non_interactive or not sys.stdin.isatty():
+        if args.non_interactive or not interaction_available():
             raise HAAPIError("Onboarding requires an interactive terminal")
         args.onboarding = True
         args.command = "run"
@@ -2878,666 +1313,64 @@ def execute(args: argparse.Namespace, *, repo_root: Path | None = None) -> int:
         args.dry_run = False
         args.scenario_id = None
         args.allow_keepalive_disabled = False
-    if args.command == "import":
-        if args.apply:
-            repo_root = root
-            try:
-                proposal = importer._build_proposal(
-                    args.archive, args.matrix, repo_root=repo_root
-                )
-            except HAAPIError as ex:
-                print("Import preview failed; no repository files were changed:", ex)
-                return 2
-            importer._print_preview(proposal)
-            if _current_feature_branch(repo_root) is None:
-                print("Cannot apply import safely from this checkout.")
-                _print_import_resume_commands(
-                    args.archive,
-                    proposal,
-                    repo_root=repo_root,
-                    matrix_path=args.matrix,
-                )
-                return 2
-            importer._apply_proposal(proposal)
-            return 0
-        return import_archive(
-            args.archive,
-            matrix_path=args.matrix,
-            apply=args.apply,
-            repo_root=root,
-        )
-    if args.command == "review":
-        if args.interactive:
-            if args.dry_run or args.apply:
-                raise HAAPIError(
-                    "--interactive cannot be combined with --dry-run or --apply; "
-                    "interactive review has its own dry-run and confirmation"
-                )
-            from .review_wizard import interactive_review
-
-            repo_root = root
-            run_evidence = _review_evidence_paths(args.matrix, args.run_id)
-            if run_evidence is None or not _review_checkout_safe(
-                repo_root, args.matrix, run_evidence
-            ):
-                print("Cannot apply review safely from this checkout.")
-                print("  git status --short")
-                return 2
-
-            if args.archive is not None:
-                from .importer import _canonical_content_sha256, _load_archive
-
-                try:
-                    _manifest, archive_members, archive_digest = _load_archive(
-                        args.archive
-                    )
-                    content_digest = _canonical_content_sha256(archive_members)
-                    matrix_data = json.loads(args.matrix.read_text(encoding="utf-8"))
-                    archive_run_ids = [
-                        run.get("run_id")
-                        for revision in matrix_data.get("revisions", [])
-                        if isinstance(revision, dict)
-                        for run in revision.get("runs", [])
-                        if isinstance(run, dict)
-                        and run.get("archive_sha256") == archive_digest
-                        and run.get("content_sha256") == content_digest
-                    ]
-                except (HAAPIError, OSError, UnicodeError, ValueError, TypeError) as ex:
-                    print("Handoff archive validation failed:", ex)
-                    return 2
-                if archive_run_ids != [args.run_id]:
-                    print("The supplied archive does not match the reviewed run.")
-                    return 2
-
-            if args.tier == "bronze":
-                result = interactive_review(
-                    args.matrix, run_id=args.run_id, repo_root=repo_root
-                )
-            else:
-                result = interactive_review(
-                    args.matrix,
-                    run_id=args.run_id,
-                    tier=args.tier,
-                    repo_root=repo_root,
-                )
-            if result != 0 or args.archive is None:
-                return result
-            handoff_dir = repo_root / "hil-results" / "pr-handoff" / args.run_id
-            return (
-                0
-                if _onboard_import_review(
-                    args.archive,
-                    handoff_dir,
-                    args.tier,
-                    repo_root=repo_root,
-                    matrix_path=args.matrix,
-                    review_completed=True,
-                    reviewed_run_id=args.run_id,
-                )
-                else 2
-            )
-        if args.tier != "bronze":
-            raise HAAPIError("--tier applies only to --interactive review")
-        from .review import review_imported_run
-
-        repo_root = root
-        if args.apply:
-            run_evidence = _review_evidence_paths(args.matrix, args.run_id)
-            if run_evidence is None or not _review_checkout_safe(
-                repo_root, args.matrix, run_evidence
-            ):
-                print("Cannot apply review safely from this checkout.")
-                print("  git status --short")
-                return 2
-
-        return review_imported_run(
-            args.matrix,
-            run_id=args.run_id,
-            review_file=args.review_file,
-            apply=args.apply,
-            repo_root=repo_root,
-        )
-    if args.command == "tiers":
-        from .tiers import evaluate_tiers
-        from scripts.validate_hil_qualification import validate_matrix
-
-        repo_root = root
-
-        try:
-            payload = json.loads(args.matrix.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as ex:
-            raise HAAPIError("Unable to read qualification matrix") from ex
-        errors, _ = validate_matrix(
-            payload,
-            matrix_path=args.matrix,
-            require_pass=False,
-            max_age_days=None,
-            repo_root=repo_root,
-        )
-        if errors:
-            raise HAAPIError(
-                "Qualification matrix validation failed: " + "; ".join(errors)
-            )
-        print(
-            json.dumps(
-                evaluate_tiers(payload, repo_root=repo_root), indent=2, sort_keys=True
-            )
-        )
-        return 0
-    if args.command == "report":
-        write_report(args.run_directory)
-        print("HIL report written to: public/report.md")
-        return 0
-    if args.command == "export":
-        confirmed = args.confirm_export
-        if not confirmed and not args.non_interactive and sys.stdin.isatty():
-            try:
-                export_archive(args.run_directory, confirmed=False)
-            except HAAPIError as ex:
-                if str(ex) != "Export requires explicit confirmation":
-                    raise
-            confirmed = (
-                input("Type EXPORT to create the local public evidence ZIP: ").strip()
-                == "EXPORT"
-            )
-            if not confirmed:
-                return 2
-        if args.non_interactive and not confirmed:
-            print(
-                "Export preview follows; rerun with --confirm-export to create the ZIP."
-            )
-            try:
-                export_archive(args.run_directory, confirmed=False)
-            except HAAPIError as ex:
-                if str(ex) == "Export requires explicit confirmation":
-                    return 2
-                raise
-            return 2
-        export_archive(args.run_directory, confirmed=confirmed)
-        print("HIL evidence archive written to: hil-evidence.zip")
-        return 0
-    if args.command == "run":
-        if args.tier is not None and args.suite not in (None, "read-only"):
-            raise HAAPIError(
-                "--tier currently accompanies the read-only evidence capture"
-            )
-        if args.list_suites:
-            print("Available HIL suites:")
-            for suite in SUITES:
-                print(f"  {suite}")
-            return 0
-        if args.resume is not None and (
-            args.suite not in {"recovery", "soak-24h", "stability-short"}
-            or args.dry_run
-            or args.list_suites
-        ):
-            raise HAAPIError("This scenario cannot be resumed")
-        if args.simulate:
-            if args.suite != "transaction-safety" or args.dry_run:
-                raise HAAPIError(
-                    "--simulate is supported only for run --suite transaction-safety"
-                )
-            from .transaction_safety import execute_transaction_safety_simulation
-
-            return execute_transaction_safety_simulation(args.output_root)
-        if args.suite == "transaction-safety":
-            raise HAAPIError(
-                "Transaction-safety live execution is not enabled; use --simulate "
-                "for the offline rehearsal"
-            )
-        if args.suite == "settings" and args.scenario_id is None:
-            raise HAAPIError("Select a settings scenario with --scenario-id")
-        if args.scenario_id is not None:
-            if args.suite not in {"outputs", "settings"}:
-                raise HAAPIError(
-                    "--scenario-id is currently supported only for outputs and settings"
-                )
-            if not any(
-                item.id == args.scenario_id and item.suite == args.suite
-                for item in load_scenarios()
-            ):
-                raise HAAPIError("Unknown selected scenario")
-        if args.dry_run:
-            suite = args.suite or "read-only"
-            planned = plan_scenarios(suite, non_interactive=args.non_interactive)
-            if args.scenario_id is not None:
-                planned = tuple(
-                    item for item in planned if item.scenario.id == args.scenario_id
-                )
-            if not planned:
-                print(
-                    f"blocked: {suite} — no runnable scenario declarations are available yet"
-                )
-            for item in planned:
-                entry = plan_as_dict(item)
-                status = "eligible" if entry["eligible"] else "blocked"
-                print(f"{status}: {entry['id']} [{entry['suite']}] — {entry['reason']}")
-                print("  requested actions:", ", ".join(entry["requested_effects"]))
-            return 0
-        if args.suite not in (
-            None,
-            "read-only",
-            "outputs",
-            "settings",
-            "recovery",
-            "soak-24h",
-            "stability-short",
-        ):
-            raise HAAPIError(
-                "This suite is declarative but execution is not implemented yet; use --dry-run"
-            )
-        if (
-            getattr(args, "allow_keepalive_disabled", False)
-            and args.suite != "soak-24h"
-        ):
-            raise HAAPIError("--allow-keepalive-disabled applies only to soak-24h")
-        if args.suite in {"outputs", "settings", "recovery"} and args.non_interactive:
-            raise HAAPIError(f"The {args.suite} suite requires interactive operation")
-    resume_state: dict[str, Any] | None = None
-    resume_dir: Path | None = None
-    if args.command == "run" and args.resume is not None:
-        resume_dir, resume_state = load_scenario_checkpoint(args.resume)
-        expected_scenarios = {
-            "recovery": "recovery_reconnect",
-            "soak-24h": "soak_24h_observation",
-            "stability-short": "short_stability_observation",
-        }
-        if resume_state["scenario_id"] != expected_scenarios[args.suite]:
-            raise HAAPIError("Checkpoint does not belong to the selected scenario")
-    url, token = _credential(args)
-    api = HAClient(url, token, allow_insecure_http=args.allow_insecure_http)
-    config, manifest, devices = _discovery(api)
-    # Optional admin-only HA Bluetooth scanner inventory. Its raw scanner
-    # identifiers and BLE addresses never leave HAClient; only counts do.
-    get_scanners = getattr(api, "scanner_candidates", None)
-    candidates = get_scanners() if callable(get_scanners) else None
-    get_fingerprint = getattr(api, "integration_build_fingerprint", None)
-    remote_fingerprint = get_fingerprint() if callable(get_fingerprint) else None
-    environment = build_environment(config, manifest, candidates, remote_fingerprint)
-    print("Home Assistant:", environment["home_assistant"]["version"]["value"])
-    installed = environment["integration"]["installed_manifest_version"]["value"]
-    print("ALLPOWERS manifest version:", installed or "unknown")
-    integration = environment["integration"]
-    print("Installed integration build:", integration["build_match"])
-    installed_commit = integration["installed_commit"]["value"]
-    print(
-        "Installed integration commit:",
-        installed_commit or integration["verification_reason"],
+    offline_result = execute_offline_command(
+        args,
+        root,
+        OfflineCommandServices(
+            import_archive=import_archive,
+            current_feature_branch=_current_feature_branch,
+            print_import_resume_commands=_print_import_resume_commands,
+            review_evidence_paths=_review_evidence_paths,
+            review_checkout_safe=_review_checkout_safe,
+            onboard_import_review=_onboard_import_review,
+            write_report=write_report,
+            export_archive=export_archive,
+            prompt=_cli_prompt,
+        ),
     )
-    _device_list(devices)
-    print(
-        "Bluetooth route: not verified by preflight; "
-        "use 'trace' for connected-backend attribution"
+    if offline_result is not None:
+        return offline_result
+    return _execute_live_command(
+        args,
+        root,
+        LiveCommandServices(
+            ha_client=HAClient,
+            credential=_credential,
+            discovery=_discovery,
+            device_list=_device_list,
+            device_fingerprint=_device_fingerprint,
+            execute_probe_trace=_execute_probe_trace,
+            execute_tier_suite=_execute_tier_suite,
+            execute_output_suite=_execute_output_suite,
+            execute_settings_suite=_execute_settings_suite,
+            execute_recovery_suite=_execute_recovery_suite,
+            execute_soak_suite=_execute_soak_suite,
+            onboard_export=_onboard_export,
+            pending_plan_status=_pending_plan_status,
+            scenario_controls=_scenario_controls,
+            shell_join=_shell_join,
+            shell_quote=_shell_quote,
+            save_private_trace=_save_private_trace,
+            validate_trace_result=_validate_trace_result,
+            build_environment=build_environment,
+            build_session=build_session,
+            evaluate_preflight=evaluate_preflight,
+            choose_device=choose_device,
+            datetime=datetime,
+            load_scenario_checkpoint=load_scenario_checkpoint,
+            load_scenarios=load_scenarios,
+            new_run_id=new_run_id,
+            plan_as_dict=plan_as_dict,
+            plan_scenarios=plan_scenarios,
+            read_only_sample=read_only_sample,
+            run_root=run_root,
+            sleep=sleep,
+            unknown=unknown,
+            write_run=write_run,
+            suites=SUITES,
+            prompt=_cli_prompt,
+        ),
     )
-    print(
-        "HA host / adapter / proxy details: unavailable without an authorized collector"
-    )
-    if args.command == "probe-trace":
-        return _execute_probe_trace(api, args, environment)
-    if args.command == "doctor":
-        if not devices:
-            print(
-                "No integration-owned devices found; verify setup and "
-                "registry permissions"
-            )
-            return 2
-        inspected = (
-            [choose_device(devices, args.device, non_interactive=args.non_interactive)]
-            if args.device
-            else devices
-        )
-        assessments = []
-        for device in inspected:
-            # Read actual binary sensor states; a loaded config entry alone
-            # cannot prove a station is connected or telemetry is fresh.
-            assessment = evaluate_preflight(device, read_only_sample(api, device))
-            assessments.append(assessment)
-            checks = assessment["checks"]
-            print(
-                "Readiness: integration={entry_loaded}; BLE={connected}; "
-                "telemetry={telemetry_fresh}; overall={overall}".format(
-                    **checks, overall=assessment["overall"]
-                )
-            )
-        if all(item["overall"] == "ready" for item in assessments):
-            print(
-                "Preflight ready at the observed HA snapshot; "
-                "no HIL qualification granted"
-            )
-            return 0
-        print(
-            "Preflight inconclusive or incomplete: check integration setup, "
-            "BLE connectivity, and diagnostic telemetry_available (disabled "
-            "by default). Read-only run remains available; "
-            "no HIL qualification granted."
-        )
-        return 2
-
-    selected = choose_device(devices, args.device, non_interactive=args.non_interactive)
-    if getattr(args, "onboarding", False):
-        print(
-            f"Selected {selected.model} (hardware {selected.hardware or 'unknown'}, "
-            f"firmware {selected.firmware or 'unknown'})."
-        )
-        print("Installed integration build:", integration["build_match"])
-        print("Connected BLE route: unknown until a connected-backend trace proves it.")
-        scanners = environment["home_assistant"]["bluetooth_scanner_candidates"]
-        scanner_counts = scanners.get("value") if isinstance(scanners, dict) else None
-        if isinstance(scanner_counts, dict):
-            inventory = (
-                ", ".join(
-                    f"{kind}: {count}"
-                    for kind, count in sorted(scanner_counts.items())
-                    if isinstance(kind, str) and type(count) is int
-                )
-                or "none reported"
-            )
-            print("HA scanner candidates (not connected-route proof):", inventory)
-        else:
-            print("HA scanner candidate inventory: unknown or unavailable")
-        print("Runner-host Bluetooth hardware does not identify the remote HA adapter.")
-        print("Choose desired tier: 1=Bronze, 2=Silver, 3=Gold, 4=Platinum (blocked).")
-        tier_choice = input("Desired tier: ").strip()
-        tiers = {"1": "bronze", "2": "silver", "3": "gold", "4": "platinum"}
-        if tier_choice not in tiers:
-            raise HAAPIError("Invalid tier selection")
-        requested_tier = tiers[tier_choice]
-        print(f"Requested tier: {requested_tier.title()}")
-        if requested_tier == "platinum":
-            print(
-                "Platinum remains blocked: the public evidence contract cannot "
-                "verify a scoped, continuous 24-hour soak. No HIL run was started."
-            )
-            return 2
-        print(
-            "Before acquisition: importing evidence and preparing a PR require a "
-            "clean topic branch. You can prepare a separate worktree now:"
-        )
-        repo_root = root
-        topic_worktree = repo_root.parent / f"{repo_root.name}-hil"
-        print("  git fetch origin devel")
-        print(
-            "  "
-            + _shell_join(
-                [
-                    "git",
-                    "-C",
-                    repo_root,
-                    "worktree",
-                    "add",
-                    "-b",
-                    "hil/device-route-evidence",
-                    topic_worktree,
-                    "origin/devel",
-                ]
-            )
-        )
-        print(
-            "You can also acquire and export here without switching branches or "
-            "changing tracked files; the archive can be imported in that worktree. "
-            "Repository import and PR handoff require a clean topic branch."
-        )
-        args.tier = requested_tier
-    if resume_state is not None:
-        fingerprint = _device_fingerprint(
-            resume_state["run_id"], selected, api.origin, args.route
-        )
-        if not hmac.compare_digest(fingerprint, resume_state["device_fingerprint"]):
-            raise HAAPIError("Selected device does not match the checkpoint")
-    entry_id: str | None = None
-    if args.command == "trace":
-        if not 1 <= args.duration <= 30:
-            raise HAAPIError(
-                "Trace duration must be 1-30 seconds; split long scenarios"
-            )
-        if re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", args.scenario_id) is None:
-            raise HAAPIError("Scenario ID must be 1-80 safe characters")
-        _, registry_devices, _, entries = api.discovery()
-        if entries is None:
-            raise HAAPIError("Admin config entry registry is required for HIL trace")
-        matched = [
-            row
-            for row in registry_devices
-            if isinstance(row, dict) and row.get("id") == selected.device_id
-        ]
-        if len(matched) != 1:
-            raise HAAPIError("Selected HA device registry record is ambiguous")
-        allowed = {
-            row["entry_id"]
-            for row in entries
-            if isinstance(row, dict)
-            and row.get("domain") == "allpowers_ble"
-            and isinstance(row.get("entry_id"), str)
-            and row.get("state") == "loaded"
-        }
-        candidates = set()
-        value = matched[0].get("config_entry_id")
-        if isinstance(value, str) and value in allowed:
-            candidates.add(value)
-        other = matched[0].get("config_entries")
-        if isinstance(other, list):
-            candidates.update(v for v in other if isinstance(v, str) and v in allowed)
-        if len(candidates) != 1:
-            raise HAAPIError("Cannot determine one loaded ALLPOWERS config entry")
-        entry_id = next(iter(candidates))
-    run_id = resume_state["run_id"] if resume_state is not None else new_run_id()
-    sample = read_only_sample(api, selected)
-    session = build_session(
-        run_id=run_id,
-        requested_route=args.route,
-        device=selected,
-        environment=environment,
-        sample=sample,
-    )
-    tier_plan: dict[str, Any] | None = None
-    tier_capabilities: dict[str, Any] | None = None
-    if args.command == "run" and (args.suite == "read-only" or args.tier is not None):
-        capabilities: dict[str, Any] | None = None
-        unavailable_reason = "no unique loaded integration entry found"
-        if selected.config_entry_id is not None:
-            try:
-                capabilities = api.hil_capabilities(selected.config_entry_id)
-            except HAAPIError:
-                unavailable_reason = "admin capability snapshot unavailable"
-        session["runtime_capabilities"] = (
-            capabilities if capabilities is not None else unknown(unavailable_reason)
-        )
-        session["controls"] = _scenario_controls(api, selected, capabilities)
-        if args.tier is not None:
-            from .guided import build_tier_plan
-
-            # The requested route is not route evidence. The plan remains
-            # blocked until a connected backend has been attributed by trace.
-            test_plan = build_tier_plan(
-                args.tier,
-                capabilities,
-                session["controls"],
-                observed_route=None,
-                build_provenance={
-                    "checkout_commit": integration.get(
-                        "runner_checkout_commit", {}
-                    ).get("value"),
-                    "installed_commit": integration.get("installed_commit", {}).get(
-                        "value"
-                    ),
-                    "build_match": integration.get("build_match"),
-                },
-            )
-            tier_plan = test_plan
-            tier_capabilities = capabilities
-            session["test_plan"] = test_plan
-            print(
-                f"Guided {args.tier.title()} plan for {test_plan['device']['model']} "
-                f"(hardware {test_plan['device']['hardware_revision'] or 'unknown'}, "
-                f"firmware {test_plan['device']['firmware_revision'] or 'unknown'})"
-            )
-            print("Verified route:", test_plan["device"]["verified_route"] or "unknown")
-            print("Estimated operator actions:", test_plan["operator_actions_estimate"])
-            print(
-                "Expected time: varies by applicable steps; physical observations are manual."
-            )
-            print(
-                "Safety: disconnect critical loads, remain present, and authorize "
-                "each state change and restoration separately."
-            )
-            for step in test_plan["steps"]:
-                status, reasons = _pending_plan_status(step)
-                reasons = reasons or "ready for the existing guided suite"
-                print(f"  {status}: {step['id']} ({step['feature']}) — {reasons}")
-            print("Restoration:", test_plan["restoration_plan"])
-            if getattr(args, "onboarding", False):
-                print(
-                    "Acquisition is not qualification; reviewed assurance and tier are "
-                    "computed only after explicit offline review."
-                )
-                if (
-                    input("Type RUN after reviewing the plan to continue: ").strip()
-                    != "RUN"
-                ):
-                    print("Onboarding cancelled before tests started.")
-                    return 2
-    timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
-    if resume_state is not None:
-        if resume_dir is None:
-            raise HAAPIError("Missing validated recovery directory")
-        output_dir = resume_dir
-    else:
-        output_dir = write_run(
-            args.output_root, f"{timestamp}_{run_id}", environment, session
-        )
-    if args.command == "run" and tier_plan is not None:
-        result = _execute_tier_suite(
-            api,
-            args,
-            selected,
-            environment,
-            output_dir,
-            run_id,
-            tier_plan,
-            tier_capabilities,
-        )
-        if getattr(args, "onboarding", False):
-            return _onboard_export(
-                output_dir,
-                result,
-                requested_tier=tier_plan["requested_tier"],
-                device=selected.model,
-                route=args.route,
-                ha_url=getattr(api, "origin", args.ha_url or ""),
-                output_root=args.output_root,
-                repo_root=repo_root,
-            )
-        return result
-    if args.command == "run" and args.suite == "outputs":
-        return _execute_output_suite(
-            api, args, selected, environment, output_dir, run_id
-        )
-    if args.command == "run" and args.suite == "settings":
-        return _execute_settings_suite(api, args, selected, output_dir, run_id)
-    if args.command == "run" and args.suite == "recovery":
-        return _execute_recovery_suite(
-            api, args, selected, output_dir, run_id, resume_state
-        )
-    if args.command == "run" and args.suite == "soak-24h":
-        result = _execute_soak_suite(
-            api, args, selected, output_dir, run_id, resume_state
-        )
-        if getattr(args, "onboarding", False):
-            resume_command = (
-                "python -m scripts.hil run --suite soak-24h --resume "
-                f"{_shell_quote(output_dir)} --ha-url {_shell_quote(api.origin)}"
-            )
-            return _onboard_export(
-                output_dir,
-                result,
-                requested_tier="platinum",
-                device=selected.model,
-                route=args.route,
-                ha_url=getattr(api, "origin", args.ha_url or ""),
-                output_root=args.output_root,
-                resume_command=resume_command,
-                repo_root=repo_root,
-            )
-        return result
-    if args.command == "run" and args.suite == "stability-short":
-        return _execute_soak_suite(
-            api, args, selected, output_dir, run_id, resume_state
-        )
-    if args.command == "trace":
-        if entry_id is None:
-            raise HAAPIError("Missing HIL config entry")
-        start = api.websocket(
-            [
-                {
-                    "type": "allpowers_ble/hil/start",
-                    "entry_id": entry_id,
-                    "run_id": run_id,
-                    "scenario_id": args.scenario_id,
-                    "requested_route": args.route,
-                }
-            ]
-        )[0]
-        if (
-            not isinstance(start, dict)
-            or start.get("schema_version") not in (1, 2)
-            or not isinstance(start.get("capture_id"), str)
-        ):
-            raise HAAPIError("Unexpected HIL capture start response")
-        capture_id = start["capture_id"]
-        print("Private GATT capture active; no new BLE connection is opened")
-        try:
-            sleep(args.duration)
-        finally:
-            stop_command = {
-                "type": "allpowers_ble/hil/stop",
-                "entry_id": entry_id,
-                "capture_id": capture_id,
-            }
-            try:
-                result = api.websocket([stop_command])[0]
-            except HAAPIError:
-                # A lost stop response must not strand sealed evidence in HA.
-                result = api.websocket(
-                    [
-                        {
-                            "type": "allpowers_ble/hil/fetch",
-                            "entry_id": entry_id,
-                            "capture_id": capture_id,
-                        }
-                    ]
-                )[0]
-        _validate_trace_result(
-            result,
-            run_id=run_id,
-            scenario_id=args.scenario_id,
-            capture_id=capture_id,
-            requested_route=args.route,
-            expected_version=start["schema_version"],
-        )
-        _save_private_trace(output_dir, result)
-        print("Private HIL trace saved to:", run_root(output_dir))
-        print(
-            "Capture completeness:",
-            "complete" if result.get("complete") else "incomplete",
-        )
-        print(f"GATT frames recorded: {result['frame_count']}")
-        print(
-            f"Dropped events / frames: {result.get('dropped_events')} / "
-            f"{result.get('dropped_frames')}"
-        )
-        print("Capture termination:", result["termination_reason"])
-        print(
-            "Observed connection route:",
-            result["observed_route"],
-            "(GATT backend only; physical HIL PASS not permitted)",
-        )
-        return 0 if result["complete"] and result["frame_count"] else 2
-    print("Read-only preflight saved to:", run_root(output_dir))
-    print("Read-only readiness:", session["preflight"]["overall"])
-    print(
-        "Qualification: inconclusive (no GATT trace, physical proof or verified route)"
-    )
-    return 0
 
 
 def _onboard_export(
@@ -3572,18 +1405,18 @@ def _onboard_export(
             observed = sorted(
                 route for route in routes if route in {"local_adapter", "active_proxy"}
             )
-            print(
+            present(
                 "Observed connected BLE route:",
                 ", ".join(observed) if observed else "unknown / not proven",
             )
     if blockers:
-        print("\nTEST GATE: FAILED — onboarding stopped before export.")
+        present("\nTEST GATE: FAILED — onboarding stopped before export.")
         for blocker in blockers:
-            print(
+            present(
                 f"  {blocker['step_id']}: {blocker['outcome']} — "
                 f"{blocker['reason']}\n    Evidence: {blocker['evidence']}"
             )
-        print(
+        present(
             "No ZIP export prompt, import, review, or PR guidance was started. "
             "Private evidence remains local."
         )
@@ -3603,8 +1436,8 @@ def _onboard_export(
                 )
             )
             if resumable:
-                print("To resume the existing Platinum soak, run:")
-                print(resume_command)
+                present("To resume the existing Platinum soak, run:")
+                present(resume_command)
         rerun = ["python", "-m", "scripts.hil", "onboard"]
         if device:
             rerun.extend(("--device", device))
@@ -3619,65 +1452,70 @@ def _onboard_export(
         doctor.extend(("--route", route))
         if ha_url:
             doctor.extend(("--ha-url", ha_url))
-        print("\nTo diagnose and rerun after addressing the reported requirement:")
-        print("  " + _shell_join(doctor))
-        print("  " + _shell_join(rerun))
-        print("  python -m scripts.hil report " + _shell_quote(output_dir.resolve()))
-        print("  python -m scripts.hil export " + _shell_quote(output_dir.resolve()))
+        present("\nTo diagnose and rerun after addressing the reported requirement:")
+        present("  " + _shell_join(doctor))
+        present("  " + _shell_join(rerun))
+        present("  python -m scripts.hil report " + _shell_quote(output_dir.resolve()))
+        present("  python -m scripts.hil export " + _shell_quote(output_dir.resolve()))
         return 2
 
-    print(
+    present(
         "TEST GATE: PASS (eligible for explicit operator attestation or separate "
         "independent evidence review; not a hardware qualification)."
     )
     report_path = write_report(output_dir)
     report_path = report_path.resolve()
-    print("Report:", report_path)
+    present("Report:", report_path)
     try:
         report_text = report_path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as ex:
-        print("Unable to display the generated public report:", ex)
+        present("Unable to display the generated public report:", ex)
         return 2
-    print("Report excerpt (generated from public/report.md):")
+    present("Report excerpt (generated from public/report.md):")
     excerpt = report_text[:12000]
-    print(excerpt)
+    present(excerpt)
     if len(report_text) > len(excerpt):
-        print("[report excerpt truncated]")
-    print(
+        present("[report excerpt truncated]")
+    present(
         "The verified ZIP is an acquisition snapshot, not a qualification. "
         "Review and tier evaluation happen after explicit import."
     )
     if not (output_dir / "session.json").is_file():
-        print("No valid private run is available for export.")
+        present("No valid private run is available for export.")
         return 2
     try:
         export_choice = (
-            input("Review and create a privacy-safe evidence ZIP now? [y/N]: ")
+            _cli_prompt(
+                "Review and create a privacy-safe evidence ZIP now? [y/N]: ",
+                choices=("y", "yes", "n", "no"),
+                default="n",
+            )
             .strip()
             .casefold()
         )
     except EOFError, KeyboardInterrupt:
         return run_result or 2
     if export_choice not in {"y", "yes"}:
-        print("No archive created. The private run remains on this machine.")
+        present("No archive created. The private run remains on this machine.")
         return 2
     try:
         export_archive(output_dir, confirmed=False)
     except HAAPIError as ex:
         if str(ex) != "Export requires explicit confirmation":
-            print("The available run could not be exported:", ex)
+            present("The available run could not be exported:", ex)
             return run_result or 2
     try:
         confirmed = (
-            input(
-                "Type EXPORT after reviewing the ZIP contents to create it locally: "
+            _cli_prompt(
+                "Type EXPORT after reviewing the ZIP contents to create it locally: ",
+                choices=("EXPORT",),
             ).strip()
             == "EXPORT"
         )
     except EOFError, KeyboardInterrupt:
         return run_result or 2
     if not confirmed:
-        print("Export cancelled; no archive created.")
+        present("Export cancelled; no archive created.")
         return 2
     try:
         archive_path = export_archive(output_dir, confirmed=True)
@@ -3685,9 +1523,9 @@ def _onboard_export(
 
         verify_public_archive(archive_path)
     except HAAPIError as ex:
-        print("The reviewed archive could not be created or verified:", ex)
+        present("The reviewed archive could not be created or verified:", ex)
         return 2
-    print("Privacy-safe HIL evidence archive written:", archive_path.resolve())
+    present("Privacy-safe HIL evidence archive written:", archive_path.resolve())
     if _onboard_import_review(
         archive_path, output_dir, requested_tier, repo_root=repo_root
     ):
@@ -3871,11 +1709,13 @@ def _print_import_resume_commands(
     try:
         matrix = matrix_path.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
-        print("Cannot resume safely: the qualification matrix is outside the checkout.")
+        present(
+            "Cannot resume safely: the qualification matrix is outside the checkout."
+        )
         return
-    print("The evidence ZIP is preserved; no tracked repository files were changed.")
-    print("Continue in a clean worktree created from origin/devel:")
-    print(
+    present("The evidence ZIP is preserved; no tracked repository files were changed.")
+    present("Continue in a clean worktree created from origin/devel:")
+    present(
         "  "
         + _shell_join(
             [
@@ -3891,8 +1731,8 @@ def _print_import_resume_commands(
             ]
         )
     )
-    print("  cd " + _shell_quote(worktree))
-    print(
+    present("  cd " + _shell_quote(worktree))
+    present(
         "  "
         + _shell_join(
             [
@@ -3907,7 +1747,7 @@ def _print_import_resume_commands(
             ]
         )
     )
-    print(
+    present(
         "  "
         + _shell_join(
             [
@@ -3924,15 +1764,17 @@ def _print_import_resume_commands(
     )
     matrix = Path(matrix)
     if requested_tier in {"silver", "gold"}:
-        print("  " + _review_resume_command(matrix, run_id))
-        print(
+        present("  " + _review_resume_command(matrix, run_id))
+        present(
             "  "
             + _review_resume_command(
                 matrix, run_id, requested_tier, archive_path=archive_path
             )
         )
     else:
-        print("  " + _review_resume_command(matrix, run_id, archive_path=archive_path))
+        present(
+            "  " + _review_resume_command(matrix, run_id, archive_path=archive_path)
+        )
 
 
 def _review_resume_command(
@@ -3965,9 +1807,9 @@ def _print_offline_review_resume(
     tiers = [pending_tier]
     if pending_tier == "bronze" and requested_tier in {"silver", "gold"}:
         tiers.append(requested_tier)
-    print("To continue the offline review, run these commands in order:")
+    present("To continue the offline review, run these commands in order:")
     for index, tier in enumerate(tiers):
-        print(
+        present(
             "  "
             + _review_resume_command(
                 matrix_path,
@@ -4237,7 +2079,7 @@ def _onboard_import_review(
 ) -> bool:
     """Import reviewed public evidence, invoke the requested review, and hand off."""
     if requested_tier == "platinum":
-        print(
+        present(
             "Platinum review remains blocked by the continuous-soak evidence contract."
         )
         return False
@@ -4252,14 +2094,14 @@ def _onboard_import_review(
             archive_path, matrix_path, repo_root=repo_root
         )
     except HAAPIError as ex:
-        print("Import preview failed; no repository files were changed:", ex)
+        present("Import preview failed; no repository files were changed:", ex)
         return False
     if review_completed:
         if reviewed_run_id is not None and proposal.get("run_id") != reviewed_run_id:
-            print("The supplied archive does not match the reviewed run.")
+            present("The supplied archive does not match the reviewed run.")
             return False
         if not proposal.get("existing_run"):
-            print("The supplied archive does not match an already imported run.")
+            present("The supplied archive does not match an already imported run.")
             return False
         try:
             matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
@@ -4280,7 +2122,7 @@ def _onboard_import_review(
             ):
                 raise ValueError("invalid Bronze claim review assurance")
         except (OSError, ValueError, KeyError, TypeError, StopIteration) as ex:
-            print(
+            present(
                 "Applied review provenance is unavailable; no PR handoff generated:", ex
             )
             return False
@@ -4291,15 +2133,17 @@ def _onboard_import_review(
     run_id = proposal["run_id"]
     if not review_completed:
         try:
-            accepted = input(
-                "Import this verified acquisition evidence? [y/N]: "
+            accepted = _cli_prompt(
+                "Import this verified acquisition evidence? [y/N]: ",
+                choices=("y", "yes", "n", "no"),
+                default="n",
             ).strip().casefold() in {"y", "yes"}
             if not accepted:
-                print("Import declined; no repository files were changed.")
+                present("Import declined; no repository files were changed.")
                 return False
             branch = _current_feature_branch(repo_root)
             if branch is None:
-                print("Cannot import safely from this checkout.")
+                present("Cannot import safely from this checkout.")
                 _print_import_resume_commands(
                     archive_path,
                     proposal,
@@ -4309,28 +2153,31 @@ def _onboard_import_review(
                 )
                 return False
             if (
-                input("Type APPLY IMPORT to write these exact files: ").strip()
+                _cli_prompt(
+                    "Type APPLY IMPORT to write these exact files: ",
+                    choices=("APPLY IMPORT",),
+                ).strip()
                 != "APPLY IMPORT"
             ):
-                print("Import cancelled; no repository files were changed.")
+                present("Import cancelled; no repository files were changed.")
                 return False
         except EOFError, KeyboardInterrupt:
-            print("Import cancelled; no repository files were changed.")
+            present("Import cancelled; no repository files were changed.")
             return False
         try:
             importer._apply_proposal(proposal)
         except HAAPIError as ex:
-            print("Import failed safely:", ex)
+            present("Import failed safely:", ex)
             return False
 
         run_id = proposal["run_id"]
     if not review_completed:
         imported_paths = _review_evidence_paths(matrix_path, run_id)
         if imported_paths is None:
-            print("Imported path scope is invalid; no review was started.")
+            present("Imported path scope is invalid; no review was started.")
             return False
         if not _review_checkout_safe(repo_root, matrix_path, imported_paths):
-            print("Cannot continue review safely because the checkout changed.")
+            present("Cannot continue review safely because the checkout changed.")
             _print_offline_review_resume(
                 matrix_path,
                 run_id,
@@ -4340,10 +2187,14 @@ def _onboard_import_review(
             )
             return False
         try:
-            print("Choose how this imported run will be reviewed:")
-            print("  [1] Operator attestation by the person who performed the run")
-            print("  [2] Independent review by a different person")
-            choice = input("Review route (default: leave inconclusive): ").strip()
+            present("Choose how this imported run will be reviewed:")
+            present("  [1] Operator attestation by the person who performed the run")
+            present("  [2] Independent review by a different person")
+            choice = _cli_prompt(
+                "Review route (default: leave inconclusive): ",
+                choices=("1", "2"),
+                default="inconclusive",
+            ).strip()
             expected_assurance = {
                 "1": "operator_attested",
                 "2": "independently_reviewed",
@@ -4351,7 +2202,7 @@ def _onboard_import_review(
         except EOFError, KeyboardInterrupt:
             expected_assurance = None
         if expected_assurance is None:
-            print(
+            present(
                 "Evidence remains imported and unqualified; no PR commands were generated."
             )
             _print_offline_review_resume(
@@ -4365,15 +2216,16 @@ def _onboard_import_review(
         if expected_assurance == "independently_reviewed":
             try:
                 reviewer_available = (
-                    input(
-                        "Hand the terminal to a different reviewer, then type REVIEWER READY: "
+                    _cli_prompt(
+                        "Hand the terminal to a different reviewer, then type REVIEWER READY: ",
+                        choices=("REVIEWER READY",),
                     ).strip()
                     == "REVIEWER READY"
                 )
             except EOFError, KeyboardInterrupt:
                 reviewer_available = False
             if not reviewer_available:
-                print(
+                present(
                     "Evidence remains imported and unqualified; no PR commands were generated."
                 )
                 _print_offline_review_resume(
@@ -4412,7 +2264,7 @@ def _onboard_import_review(
                     )
                     return False
         except (HAAPIError, EOFError, KeyboardInterrupt) as ex:
-            print("Explicit review did not complete:", ex)
+            present("Explicit review did not complete:", ex)
             _print_offline_review_resume(
                 matrix_path,
                 run_id,
@@ -4426,13 +2278,13 @@ def _onboard_import_review(
     if imported_paths is None or not _review_checkout_safe(
         repo_root, matrix_path, imported_paths
     ):
-        print(
+        present(
             "Cannot continue review handoff because unrelated checkout files changed."
         )
-        print(
+        present(
             "Review evidence remains applied to its run; inspect the scoped Git status."
         )
-        print("  git status --short")
+        present("  git status --short")
         return False
     try:
         branch = run_git_process(
@@ -4445,17 +2297,17 @@ def _onboard_import_review(
     except OSError, subprocess.SubprocessError:
         branch = ""
     if branch in {"", "devel", "main"}:
-        print("Cannot prepare a PR handoff from this checkout.")
-        print("  git status --short")
+        present("Cannot prepare a PR handoff from this checkout.")
+        present("  git status --short")
         return False
 
     try:
         matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
     except OSError, UnicodeError, json.JSONDecodeError:
-        print("Qualification matrix could not be reloaded; no PR commands generated.")
+        present("Qualification matrix could not be reloaded; no PR commands generated.")
         return False
     if not isinstance(matrix, dict):
-        print("Qualification matrix is malformed; no PR commands generated.")
+        present("Qualification matrix is malformed; no PR commands generated.")
         return False
     from scripts import validate_hil_qualification as validation
 
@@ -4467,7 +2319,7 @@ def _onboard_import_review(
         repo_root=repo_root,
     )
     if errors:
-        print("Schema-v3 validation failed:", "; ".join(errors))
+        present("Schema-v3 validation failed:", "; ".join(errors))
         return False
     from .tiers import evaluate_tiers
 
@@ -4529,20 +2381,20 @@ def _onboard_import_review(
     assurance_mismatch = (
         not review_completed and requested_assurance != expected_assurance
     )
-    print(
+    present(
         "POST-REVIEW QUALIFICATION: "
         f"attained {attained_tier}; "
         f"assurance {attained_assurance or 'unknown'}; "
         f"scope {proposal['revision_id']} / {proposal['firmware_version']} / {proposal['route']}"
     )
-    print(
+    present(
         "  Review basis: schema-v3 matrix evaluation isolated to imported run "
         f"{run_id}; requested {requested_tier} assurance "
         f"{requested_assurance or 'unknown'}."
     )
     if isolated_summary is not None:
         for reason in isolated_summary.get("unmet_requirements", []):
-            print("  Missing condition:", reason)
+            present("  Missing condition:", reason)
     if (
         selected is None
         or isolated_summary is None
@@ -4551,14 +2403,14 @@ def _onboard_import_review(
         or tier_rank.get(isolated_summary.get("tier"), 0)
         < tier_rank.get(requested_tier, 99)
     ):
-        print(
+        present(
             f"Requested {requested_tier.title()} with {expected_assurance} assurance was not attained by this run; no PR commands generated."
         )
         if isolated_summary is not None:
             for reason in isolated_summary.get("unmet_requirements", []):
-                print("  -", reason)
-        print("After addressing the missing evidence, review this imported run with:")
-        print(
+                present("  -", reason)
+        present("After addressing the missing evidence, review this imported run with:")
+        present(
             "  "
             + _review_resume_command(
                 matrix_path, run_id, requested_tier, archive_path=archive_path
@@ -4569,7 +2421,7 @@ def _onboard_import_review(
     # handoff must qualify from this exact acquisition and its own review.
     isolated_tier = isolated_summary.get("tier", "unqualified")
     if tier_rank.get(isolated_tier, 0) < tier_rank.get(requested_tier, 99):
-        print(
+        present(
             f"This imported run alone reaches {isolated_tier.title()} with "
             f"{attained_assurance or 'unknown'} assurance, below the requested "
             f"{requested_tier.title()} / {expected_assurance} result; earlier scope evidence "
@@ -4585,12 +2437,12 @@ def _onboard_import_review(
         tier=requested_tier,
     )
     if stage_paths is None:
-        print(
+        present(
             f"This imported run lacks complete, applied {requested_tier.title()} "
             "review evidence or verified public artifacts; no PR commands were generated."
         )
-        print("To resume the offline review, run:")
-        print(
+        present("To resume the offline review, run:")
+        present(
             "  "
             + _review_resume_command(
                 matrix_path, run_id, requested_tier, archive_path=archive_path
@@ -4731,7 +2583,7 @@ def _onboard_import_review(
         and physical_observation == "plausible"
         and reviewed_claims_match_assurance
     ):
-        print(
+        present(
             "Verified public Bronze behavior or applied review claims are incomplete; "
             "no PR body was generated."
         )
@@ -4936,17 +2788,17 @@ def _onboard_import_review(
             encoding="utf-8",
         )
     except (OSError, UnicodeError, ValueError) as ex:
-        print("Unable to generate the complete PR body:", ex)
+        present("Unable to generate the complete PR body:", ex)
         return False
-    print(
+    present(
         f"REVIEWED TIER: {attained_tier}; ASSURANCE: {expected_assurance} "
         f"({model} / {hardware} / {firmware} / {route})"
     )
-    print("READY FOR QUALIFICATION PR. Inspect the staged diff and body first.")
-    print("Local PR body:", body_path)
+    present("READY FOR QUALIFICATION PR. Inspect the staged diff and body first.")
+    present("Local PR body:", body_path)
     gh_executable = shutil.which("gh")
     if gh_executable is None:
-        print("GitHub CLI is not installed; install gh before opening the PR.")
+        present("GitHub CLI is not installed; install gh before opening the PR.")
     else:
         try:
             auth_status = subprocess.run(
@@ -4959,13 +2811,13 @@ def _onboard_import_review(
         except OSError, subprocess.SubprocessError:
             auth_status = None
         if auth_status is None or auth_status.returncode != 0:
-            print(
+            present(
                 "GitHub CLI authentication is unavailable; run `gh auth login` "
                 "before opening the PR."
             )
-    print("Exact allowlisted Git/gh commands:")
-    print("  git status --short")
-    print(
+    present("Exact allowlisted Git/gh commands:")
+    present("  git status --short")
+    present(
         "  "
         + _shell_join(
             [
@@ -4976,19 +2828,19 @@ def _onboard_import_review(
             ]
         )
     )
-    print(
+    present(
         "  "
         + _shell_join(["python", "-m", "scripts.hil", "tiers", "--matrix", matrix_path])
     )
-    print("  pre-commit run --all-files")
-    print("  git add " + _shell_join(stage_paths))
-    print("  git diff --cached --check")
-    print("  git diff --cached")
-    print("  git diff --cached --stat")
-    print("  git commit -S -m " + _shell_quote(title))
-    print("  git verify-commit HEAD")
-    print("  git push -u origin " + _shell_quote(branch))
-    print(
+    present("  pre-commit run --all-files")
+    present("  git add " + _shell_join(stage_paths))
+    present("  git diff --cached --check")
+    present("  git diff --cached")
+    present("  git diff --cached --stat")
+    present("  git commit -S -m " + _shell_quote(title))
+    present("  git verify-commit HEAD")
+    present("  git push -u origin " + _shell_quote(branch))
+    present(
         "  gh pr create --repo dedalodaelus/home-assistant-allpowers-ble "
         "--base devel --head "
         + _shell_quote(branch)
@@ -4997,24 +2849,32 @@ def _onboard_import_review(
         + " --body-file "
         + _shell_quote(body_path)
     )
-    print("Do not stage private HIL results, ZIP archives, tokens, or raw traces.")
-    print("After pushing, confirm GitHub shows the commit signature as Verified.")
+    present("Do not stage private HIL results, ZIP archives, tokens, or raw traces.")
+    present("After pushing, confirm GitHub shows the commit signature as Verified.")
     return True
 
 
-def main(argv: list[str] | None = None, *, repo_root: Path | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    repo_root: Path | None = None,
+    interaction: InteractionAdapter | None = None,
+) -> int:
     """Parse and execute, with transport details never printed on failure."""
     args = make_parser().parse_args(argv)
-    try:
-        return (
-            execute(args) if repo_root is None else execute(args, repo_root=repo_root)
-        )
-    except (HAAPIError, KeyboardInterrupt, EOFError) as ex:
-        if isinstance(ex, HAAPIError):
-            print(f"HIL preflight failed: {ex}", file=sys.stderr)
-        else:
-            print("HIL preflight interrupted", file=sys.stderr)
-        return 2
+    with use_interaction(interaction):
+        try:
+            return (
+                execute(args)
+                if repo_root is None
+                else execute(args, repo_root=repo_root)
+            )
+        except (HAAPIError, KeyboardInterrupt, EOFError) as ex:
+            if isinstance(ex, HAAPIError):
+                present(f"HIL preflight failed: {ex}", file=sys.stderr)
+            else:
+                present("HIL preflight interrupted", file=sys.stderr)
+            return 2
 
 
 if __name__ == "__main__":
