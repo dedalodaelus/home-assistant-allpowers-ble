@@ -34,6 +34,9 @@ class InteractionResult:
 class InteractionAdapter(Protocol):
     """Render presentation events and return prompt responses."""
 
+    @property
+    def interactive(self) -> bool: ...
+
     def interact(self, event: InteractionEvent) -> InteractionResult: ...
 
 
@@ -64,6 +67,11 @@ def _adapter() -> InteractionAdapter:
     from .console_interaction import CONSOLE_ADAPTER
 
     return CONSOLE_ADAPTER
+
+
+def interaction_available() -> bool:
+    """Whether the selected adapter can conduct an interactive workflow."""
+    return _adapter().interactive
 
 
 def present(

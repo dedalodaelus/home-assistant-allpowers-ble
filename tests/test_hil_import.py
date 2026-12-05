@@ -556,7 +556,7 @@ def _tty(monkeypatch: pytest.MonkeyPatch) -> None:
         def isatty() -> bool:
             return True
 
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
 
 
 def _review_answers(*, reviewer: str, inspected: bool, apply: bool) -> list[str]:
@@ -2293,7 +2293,7 @@ def test_higher_tier_review_fails_closed_when_public_proof_is_unavailable(
             return True
 
     before = matrix_path.read_bytes()
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     assert (
         interactive_review(matrix_path, run_id=run_id, tier=tier, repo_root=tmp_path)
         == 2
@@ -2460,7 +2460,7 @@ def test_interactive_higher_tier_review_does_not_infer_off_from_on_restoration(
 
     answers = iter(["reviewer one", "yes", "yes", "yes", "no"])
     prompts: list[str] = []
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
 
     def answer(prompt: str = "") -> str:
         prompts.append(prompt)
@@ -2976,7 +2976,7 @@ def test_inventory_preflight_survives_public_archive_and_import(
         )
     }
     inventory = _collect_physical_inventory_preflight(
-        capabilities, controls, prompt=lambda _message: "PRESENT"
+        capabilities, controls, prompt=lambda _message, **_kwargs: "PRESENT"
     )
     plan = build_tier_plan(
         "gold",
@@ -5230,7 +5230,7 @@ def test_interactive_review_imports_reviews_and_qualifies_bronze(
         answers.append("yes")
     answers.extend(["pass", "yes", "pass", "yes", "pass", "yes", "APPLY REVIEW"])
     answer_iter = iter(answers)
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answer_iter))
     from scripts.hil.review import review_imported_run as strict_review
 
@@ -5463,7 +5463,7 @@ def test_existing_legacy_bronze_pass_can_be_reattested_offline(
                 "APPLY REVIEW",
             ]
         )
-        monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+        monkeypatch.setattr("sys.stdin", TTY())
         monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
         assert (
             interactive_review(
@@ -5986,7 +5986,7 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts.hil import cli, review_wizard
+    from scripts.hil import cli
     from scripts.hil.cli import _verified_review_stage_paths
     from scripts.hil.importer import _build_proposal
 
@@ -6140,7 +6140,7 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
             return True
 
     monkeypatch.chdir(worktree)
-    monkeypatch.setattr(review_wizard.sys, "stdin", TTY())
+    monkeypatch.setattr(sys, "stdin", TTY())
     answers = iter(
         ["1", *_operator_review_answers(reviewer="HIL operator", apply=True)]
     )
@@ -6788,7 +6788,8 @@ def test_prior_scope_bronze_does_not_unlock_unreviewed_imported_run(
 def test_interactive_review_cancel_keeps_matrix_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts.hil.review_wizard import interactive_review
+    from scripts.hil import cli
+    from tests.hil.support.interactions import CallbackInteractionAdapter
 
     archive = _captured_archive(
         tmp_path / "source",
@@ -6805,15 +6806,28 @@ def test_interactive_review_cancel_keeps_matrix_unchanged(
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     before = matrix_path.read_bytes()
 
-    class TTY:
-        @staticmethod
-        def isatty() -> bool:
-            return True
-
     answers = iter(["2", "reviewer", "no", "yes", "cancel"])
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
-    monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
-    assert interactive_review(matrix_path, run_id=run_id, repo_root=tmp_path) == 2
+    interaction = CallbackInteractionAdapter(lambda _event: next(answers))
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_args, **_kwargs: pytest.fail("direct input bypassed adapter"),
+    )
+    assert (
+        cli.main(
+            [
+                "review",
+                "--matrix",
+                str(matrix_path),
+                "--run-id",
+                run_id,
+                "--interactive",
+            ],
+            repo_root=tmp_path,
+            interaction=interaction,
+        )
+        == 2
+    )
+    assert any(event.choices for event in interaction.events if event.kind == "prompt")
     assert matrix_path.read_bytes() == before
 
 
@@ -6828,7 +6842,7 @@ def test_interactive_review_requires_a_tty(
         def isatty() -> bool:
             return False
 
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", Pipe())
+    monkeypatch.setattr("sys.stdin", Pipe())
     with pytest.raises(HAAPIError, match="requires a TTY"):
         interactive_review(
             tmp_path / "missing.json", run_id="archive-test", repo_root=tmp_path
@@ -6855,7 +6869,7 @@ def test_interactive_review_rejects_invalid_reviewer_without_mutation(
         def isatty() -> bool:
             return True
 
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     monkeypatch.setattr("builtins.input", lambda _prompt="": "   ")
     with pytest.raises(HAAPIError, match="public identifier"):
         interactive_review(matrix_path, run_id=run_id, repo_root=tmp_path)
@@ -6917,7 +6931,7 @@ def test_nonreviewable_interactive_archive_stays_inconclusive_after_yes(
             return True
 
     answers = iter(["2", "reviewer", "yes", "yes", "APPLY REVIEW"])
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
     assert interactive_review(matrix_path, run_id=run_id, repo_root=tmp_path) == 0
     run = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]
@@ -6984,7 +6998,7 @@ def test_interactive_review_conflicting_generated_artifact_is_atomic(
             "APPLY REVIEW",
         ]
     )
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
     with pytest.raises(HAAPIError, match="Review evidence path conflicts"):
         interactive_review(matrix_path, run_id=run_id, repo_root=tmp_path)
@@ -7047,7 +7061,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
             "APPLY REVIEW",
         ]
     )
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
     with pytest.raises(HAAPIError, match="simulated matrix persistence failure"):
         interactive_review(matrix_path, run_id=run_id, repo_root=tmp_path)
@@ -7222,7 +7236,7 @@ def test_interactive_review_repeat_apply_keeps_evidence_idempotent(
                 "APPLY REVIEW",
             ]
         )
-        monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+        monkeypatch.setattr("sys.stdin", TTY())
         monkeypatch.setattr("builtins.input", lambda _prompt="": next(answers))
         assert interactive_review(matrix_path, run_id=run_id, repo_root=tmp_path) == 0
 
@@ -7284,7 +7298,7 @@ def test_interactive_review_interruption_never_applies(
             interruption_reached.append(True)
             raise interruption from exc
 
-    monkeypatch.setattr("scripts.hil.review_wizard.sys.stdin", TTY())
+    monkeypatch.setattr("sys.stdin", TTY())
     monkeypatch.setattr("builtins.input", interrupted_input)
 
     def use_test_repository(

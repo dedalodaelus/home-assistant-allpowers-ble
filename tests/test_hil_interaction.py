@@ -12,11 +12,16 @@ from scripts.hil.interaction import (
     InteractionResult,
     use_interaction,
 )
+from tests.hil.support.interactions import CallbackInteractionAdapter
 
 
 class ScriptedAdapter:
     def __init__(self) -> None:
         self.events: list[InteractionEvent] = []
+
+    @property
+    def interactive(self) -> bool:
+        return True
 
     def interact(self, event: InteractionEvent) -> InteractionResult:
         self.events.append(event)
@@ -88,3 +93,33 @@ def test_experimental_output_denial_uses_typed_adapter_without_console_or_ble(
     assert "Experimental HIL only" in adapter.events[0].text
     assert "Type 1 to authorize" in adapter.events[1].text
     assert "scripts.hil.console_interaction" not in sys.modules
+
+
+def test_device_selection_uses_injected_adapter_without_terminal_input(monkeypatch):
+    from scripts.hil.discovery import choose_device
+
+    devices = [
+        Device(
+            device_id=f"device-{index}",
+            model=f"S{index}00",
+            hardware=None,
+            firmware=None,
+            state_entities={},
+        )
+        for index in (1, 2)
+    ]
+    adapter = CallbackInteractionAdapter(lambda _event: "2")
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("device selection bypassed the injected adapter")
+        ),
+    )
+
+    with use_interaction(adapter):
+        selected = choose_device(devices, None, non_interactive=False)
+
+    assert selected is devices[1]
+    prompts = [event for event in adapter.events if event.kind == "prompt"]
+    assert len(prompts) == 1
+    assert prompts[0].choices == ("1", "2")

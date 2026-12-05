@@ -136,9 +136,11 @@ def _execute_recovery_suite(
             output_dir, run_id, scenario.id, fingerprint, steps
         )
 
-    def prompt(question: str) -> str:
+    def prompt(
+        question: str, *, choices: tuple[str, ...] = (), default: str | None = None
+    ) -> str:
         try:
-            return services.prompt(question).strip()
+            return services.prompt(question, choices=choices, default=default).strip()
         except (KeyboardInterrupt, EOFError) as ex:
             steps.append({"step_id": "interrupted", "outcome": "inconclusive"})
             checkpoint()
@@ -285,7 +287,7 @@ def _execute_recovery_suite(
                 "3": "Home Assistant or integration reload/upgrade",
             }
             prompt_text = "Action [1-3], or 0 to skip: "
-        choice = prompt(prompt_text)
+        choice = prompt(prompt_text, choices=tuple(choices) + ("0",), default="0")
         action = choices.get(choice)
         if action is None:
             steps.append(
@@ -309,7 +311,13 @@ def _execute_recovery_suite(
                 "The runner will poll Home Assistant for an explicit disconnected "
                 "snapshot before asking you to restore it."
             )
-            if prompt("Type 1 when the route is interrupted and remains down: ") != "1":
+            if (
+                prompt(
+                    "Type 1 when the route is interrupted and remains down: ",
+                    choices=("1",),
+                )
+                != "1"
+            ):
                 steps.append(
                     {
                         "step_id": "operator_action",
@@ -389,7 +397,10 @@ def _execute_recovery_suite(
             }
             steps.append(action_step)
             checkpoint()
-            if prompt("Type 1 after restoring the same BLE route: ") != "1":
+            if (
+                prompt("Type 1 after restoring the same BLE route: ", choices=("1",))
+                != "1"
+            ):
                 action_step["reason"] = "operator did not confirm route restoration"
                 checkpoint()
                 return 2
@@ -397,7 +408,13 @@ def _execute_recovery_suite(
             action_step["operator_confirmed"] = True
             action_step["restoration_confirmed"] = True
             checkpoint()
-        elif prompt("Type 1 after you have completed the selected action: ") != "1":
+        elif (
+            prompt(
+                "Type 1 after you have completed the selected action: ",
+                choices=("1",),
+            )
+            != "1"
+        ):
             steps.append(
                 {
                     "step_id": "operator_action",
@@ -424,7 +441,7 @@ def _execute_recovery_suite(
             present("  1. Could not connect")
             present("  2. Connected")
             present("  3. Unable or unwilling to test")
-            app_result = prompt("App result [1-3]: ")
+            app_result = prompt("App result [1-3]: ", choices=("1", "2", "3"))
             action_step["operator_app_result"] = {
                 "1": "could_not_connect",
                 "2": "connected",
@@ -735,7 +752,7 @@ def _execute_recovery_suite(
     present(
         "Physical recovery outcome: 1=recovered, 2=not recovered, 3=unable to observe"
     )
-    physical = prompt("Outcome [1-3]: ")
+    physical = prompt("Outcome [1-3]: ", choices=("1", "2", "3"), default="3")
     physical_outcome = {"1": "yes", "2": "no", "3": "unable_to_observe"}.get(physical)
     observation["physical_outcome"] = physical_outcome
     observation["route_verified"] = bool(

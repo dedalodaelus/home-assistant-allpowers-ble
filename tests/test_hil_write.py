@@ -885,7 +885,7 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
     )
     service_answers = iter(answers)
     services = replace(
-        hil_cli._suite_services(), prompt=lambda _question: next(service_answers)
+        hil_cli._suite_services(), prompt=lambda *a, **k: next(service_answers)
     )
     from scripts.hil.storage import write_run
 

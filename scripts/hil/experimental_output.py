@@ -105,7 +105,8 @@ def _execute_experimental_output_step(
     try:
         if (
             services.prompt(
-                "Type 1 to authorize this single experimental action: "
+                "Type 1 to authorize this single experimental action: ",
+                choices=("1",),
             ).strip()
             != "1"
         ):
@@ -116,7 +117,8 @@ def _execute_experimental_output_step(
             }
         if (
             services.prompt(
-                "Type 1 again to request and execute the single-use backend grant: "
+                "Type 1 again to request and execute the single-use backend grant: ",
+                choices=("1",),
             ).strip()
             != "1"
         ):
@@ -241,14 +243,17 @@ def _execute_experimental_output_step(
         else:
             try:
                 physical_change = services.prompt(
-                    f"Physical result for {feature}={target_name}: 1=correct, 2=incorrect, 3=unable to observe: "
+                    f"Physical result for {feature}={target_name}: 1=correct, 2=incorrect, 3=unable to observe: ",
+                    choices=("1", "2", "3"),
+                    default="3",
                 ).strip()
             except EOFError, KeyboardInterrupt:
                 physical_change = "3"
             try:
                 restore_consent = (
                     services.prompt(
-                        f"Fresh readback confirms {target_name}. Type 1 to authorize a separate restoration to {initial}: "
+                        f"Fresh readback confirms {target_name}. Type 1 to authorize a separate restoration to {initial}: ",
+                        choices=("1",),
                     ).strip()
                     == "1"
                 )
@@ -356,7 +361,9 @@ def _execute_experimental_output_step(
                 if restoration_readback_confirmed:
                     try:
                         physical_restore = services.prompt(
-                            "Physical restoration result: 1=original state restored, 2=incorrect, 3=unable to observe: "
+                            "Physical restoration result: 1=original state restored, 2=incorrect, 3=unable to observe: ",
+                            choices=("1", "2", "3"),
+                            default="3",
                         ).strip()
                     except EOFError, KeyboardInterrupt:
                         physical_restore = "3"

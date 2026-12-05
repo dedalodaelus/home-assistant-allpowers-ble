@@ -237,7 +237,9 @@ def _execute_settings_write(
     on_update(row)
     try:
         physical = services.prompt(
-            f"Physical outcome for {key}: 1=correct, 2=incorrect, 3=unable to observe: "
+            f"Physical outcome for {key}: 1=correct, 2=incorrect, 3=unable to observe: ",
+            choices=("1", "2", "3"),
+            default="3",
         ).strip()
     except EOFError, KeyboardInterrupt:
         row["reason"] = "physical observation interrupted; no service retry"
@@ -479,7 +481,8 @@ def _execute_settings_suite(
     )
     try:
         authorized = services.prompt(
-            f"Type 1 to authorize the single settings change {initial} -> {first_target}: "
+            f"Type 1 to authorize the single settings change {initial} -> {first_target}: ",
+            choices=("1",),
         ).strip()
     except EOFError, KeyboardInterrupt:
         authorized = ""
@@ -549,7 +552,8 @@ def _execute_settings_suite(
                         services.prompt(
                             f"Fresh telemetry confirms {key} changed despite incomplete "
                             f"evidence. Type 1 to authorize one traced restoration to "
-                            f"{initial}: "
+                            f"{initial}: ",
+                            choices=("1",),
                         ).strip()
                         == "1"
                     )
@@ -603,7 +607,7 @@ def _execute_settings_suite(
     checkpoint()
     try:
         restore_authorized = services.prompt(
-            "Type 1 to authorize restoring the original setting: "
+            "Type 1 to authorize restoring the original setting: ", choices=("1",)
         ).strip()
     except EOFError, KeyboardInterrupt:
         restore_authorized = ""

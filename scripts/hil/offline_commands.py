@@ -5,11 +5,10 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
-import sys
 from typing import Any, Callable
 
 from .api import HAAPIError
-from .interaction import present
+from .interaction import interaction_available, present
 from . import importer
 
 
@@ -25,7 +24,7 @@ class OfflineCommandServices:
     onboard_import_review: Callable[..., bool]
     write_report: Callable[..., Any]
     export_archive: Callable[..., Any]
-    prompt: Callable[[str], str]
+    prompt: Callable[..., str]
 
 
 def execute_offline_command(
@@ -191,7 +190,7 @@ def execute_offline_command(
 
     if args.command == "export":
         confirmed = args.confirm_export
-        if not confirmed and not args.non_interactive and sys.stdin.isatty():
+        if not confirmed and not args.non_interactive and interaction_available():
             try:
                 services.export_archive(args.run_directory, confirmed=False)
             except HAAPIError as ex:
@@ -199,7 +198,8 @@ def execute_offline_command(
                     raise
             confirmed = (
                 services.prompt(
-                    "Type EXPORT to create the local public evidence ZIP: "
+                    "Type EXPORT to create the local public evidence ZIP: ",
+                    choices=("EXPORT",),
                 ).strip()
                 == "EXPORT"
             )

@@ -517,7 +517,7 @@ def test_standard_tier_step_artifact_rejects_missing_restoration_trace(
 
 def test_onboard_rejects_non_interactive_invocation(monkeypatch):
     args = cli.make_parser().parse_args(["onboard"])
-    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     with pytest.raises(api.HAAPIError, match="interactive terminal"):
         cli.execute(args)
 
@@ -533,7 +533,7 @@ def test_onboard_prompts_for_origin_and_hides_missing_token(monkeypatch):
         hidden_prompts.append(prompt)
         return "secret-token"
 
-    monkeypatch.setattr(cli.getpass, "getpass", hidden_input)
+    monkeypatch.setattr("scripts.hil.console_interaction.getpass.getpass", hidden_input)
     args = cli.make_parser().parse_args(["onboard"])
     args.onboarding = True
     assert cli._credential(args) == ("https://ha.example", "secret-token")
@@ -629,7 +629,7 @@ def test_failed_onboard_gate_never_prompts_or_exports(monkeypatch, tmp_path, cap
 
 def _onboard_tty(monkeypatch, responses):
     answers = iter(responses)
-    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(builtins, "input", lambda _prompt: next(answers))
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
 
@@ -804,7 +804,7 @@ def test_onboard_acquisition_does_not_require_clean_topic_branch(
             return "EXPORT"
         pytest.fail(f"onboarding prompted beyond branch preflight: {prompt}")
 
-    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(builtins, "input", answer)
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
@@ -2630,7 +2630,7 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
                     "".join(json.dumps(row) + "\n" for row in trace["frames"])
                 ),
             ),
-            prompt=lambda question: "RUN" if "Type RUN" in question else "1",
+            prompt=lambda question, **_kwargs: "RUN" if "Type RUN" in question else "1",
         ),
     )
     args = Namespace(route="local_adapter", output_root=tmp_path, non_interactive=False)
@@ -2838,7 +2838,7 @@ def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
     }
     controls = {"ac_output": {"available": True, "eligible": True, "state": "off"}}
     inventory = cli._collect_physical_inventory_preflight(
-        capabilities, controls, prompt=lambda _message: "PRESENT"
+        capabilities, controls, prompt=lambda _message, **_kwargs: "PRESENT"
     )
     plan = build_tier_plan(
         "silver",
@@ -3105,155 +3105,6 @@ def test_noninteractive_tier_read_only_failure_records_inconclusive_without_writ
 
 
 @pytest.mark.parametrize(
-    ("answers", "expected", "writes", "failure_mode"),
-    [
-        (["1", "1", "1", "1", "1"], "pass", [True, False], None),
-        (["2"], "skipped", [], None),
-        (["1", "2"], "skipped", [], None),
-        (["1", "1"], "inconclusive", [], "grant_denied"),
-        (["1", "1"], "inconclusive", [True], "disconnect"),
-        (["1", "1", "1", "1"], "inconclusive", [True, False], "restore_ambiguous"),
-        (["1", "1", "1", "2"], "inconclusive", [True], None),
-    ],
-)
-def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
-    monkeypatch, tmp_path, answers, expected, writes, failure_mode
-):
-    from argparse import Namespace
-    from contextlib import contextmanager
-    from dataclasses import replace
-
-    device = discovery.Device(
-        device_id="synthetic-device",
-        model="S500",
-        hardware="1",
-        firmware="1",
-        state_entities={},
-        entry_state="loaded",
-        control_entities={},
-        config_entry_id="synthetic-entry",
-    )
-
-    class FakeHA:
-        origin = "https://example.test"
-        state = "off"
-        writes = []
-        connected = True
-
-        def hil_capabilities(self, _entry):
-            return {
-                "verified": True,
-                "identity_conflicted": False,
-                "connected": self.connected,
-                "status_fresh": True,
-                "pending_transaction": False,
-                "session_generation": 9,
-                "schema_version": 2,
-                "output_states": {
-                    "ac_output": None,
-                    "dc_output": self.state == "on",
-                    "light_output": None,
-                },
-                "features": {
-                    "dc_output": {
-                        "physical_presence": "present",
-                        "candidate_hil_eligible": True,
-                        "production_authorized": False,
-                        "runtime_ready": True,
-                    }
-                },
-            }
-
-        def websocket(self, commands):
-            command = commands[0]
-            if command["type"].endswith("/start"):
-                return [{"schema_version": 2, "capture_id": "capture-change"}]
-            return [
-                {
-                    "schema_version": 2,
-                    "run_id": "0123456789abcdef",
-                    "scenario_id": "output_dc_cycle",
-                    "capture_id": command["capture_id"],
-                    "requested_route": "auto",
-                    "observed_route": "local_adapter",
-                    "complete": True,
-                    "events": [],
-                    "frames": [],
-                }
-            ]
-
-        @contextmanager
-        def websocket_session(self):
-            yield self
-
-        def experimental_output(
-            self,
-            _entry,
-            _feature,
-            target,
-            *,
-            authorization_confirmed,
-            execution_confirmed,
-        ):
-            if failure_mode == "grant_denied":
-                raise api.HAAPIError("synthetic expired grant")
-            assert authorization_confirmed is True
-            assert execution_confirmed is True
-            self.writes.append(target)
-            if failure_mode == "disconnect":
-                self.connected = False
-            elif failure_mode != "restore_ambiguous" or target:
-                self.state = "on" if target else "off"
-            if failure_mode == "restore_ambiguous" and not target:
-                return {
-                    "outcome": "inconclusive",
-                    "confirmed": False,
-                    "route": "local_adapter",
-                    "session_generation": 9,
-                }
-            return {
-                "outcome": "confirmed",
-                "confirmed": True,
-                "route": "local_adapter",
-                "session_generation": 9,
-            }
-
-    fake = FakeHA()
-    prompt_answers = iter(answers)
-    services = replace(
-        cli._suite_services(),
-        prompt=lambda _question: next(prompt_answers),
-        validate_trace_result=lambda *_args, **_kwargs: None,
-        correlate_transaction=lambda *_args, **_kwargs: {
-            "session_generation": 9,
-            "kind": "output",
-        },
-    )
-    result = cli._execute_experimental_output_step(
-        fake,
-        Namespace(route="auto", non_interactive=False),
-        device,
-        tmp_path,
-        "synthetic-run",
-        "dc_output_cycle",
-        "dc_output",
-        services,
-    )
-    assert result["outcome"] == expected
-    assert fake.writes == writes
-    if writes:
-        evidence = json.loads((tmp_path / "tier-dc_output_cycle.json").read_text())
-        if expected == "pass":
-            assert len(evidence["actions"]) == 2
-            assert all(action["confirmed"] for action in evidence["actions"])
-            assert evidence["physical_change_outcome"] == "correct"
-            assert evidence["physical_restore_outcome"] == "correct"
-        else:
-            assert evidence["outcome"] == "inconclusive"
-            assert "physical_outcome" not in evidence
-
-
-@pytest.mark.parametrize(
     ("answers", "expected_writes", "expected_outcome"),
     [
         (["1", "1", "1", "1", "1"], [True, False], "pass"),
@@ -3375,7 +3226,7 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
         "_suite_services",
         lambda: replace(
             base_services,
-            prompt=lambda _question: next(prompt_answers),
+            prompt=lambda _question, **_kwargs: next(prompt_answers),
             validate_trace_result=lambda *_args, **_kwargs: None,
             correlate_transaction=lambda *_args, **_kwargs: {
                 "session_generation": 9,
@@ -3929,7 +3780,7 @@ def test_run_no_device_and_noninteractive_missing_token_fail_safely(
         cli.main(["run", "--ha-url", "https://example.test", "--non-interactive"]) == 2
     )
     assert "SECRET_VALUE" not in capsys.readouterr().err
-    monkeypatch.delenv("HA_HIL_TOKEN")
+    monkeypatch.delenv("HA_HIL_TOKEN", raising=False)
     assert (
         cli.main(["doctor", "--ha-url", "https://example.test", "--non-interactive"])
         == 2
@@ -4637,7 +4488,7 @@ def test_output_scenario_restoration_requires_fresh_safe_state(
     monkeypatch.setattr(
         cli, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
     )
-    monkeypatch.setattr(cli, "input", lambda _prompt: next(inputs), raising=False)
+    monkeypatch.setattr(builtins, "input", lambda _prompt: next(inputs))
     monkeypatch.setattr(cli, "_validate_trace_result", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cli,
@@ -4887,7 +4738,7 @@ def test_settings_scenarios_restore_original_option_with_fresh_evidence(
         config_entry_id="entry-safe",
     )
     inputs = iter(("1", "1", "1", "1"))
-    monkeypatch.setattr(cli, "input", lambda _prompt: next(inputs), raising=False)
+    monkeypatch.setattr(builtins, "input", lambda _prompt: next(inputs))
     monkeypatch.setattr(cli, "_validate_trace_result", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cli,
@@ -4954,7 +4805,9 @@ def test_settings_preflight_skips_matching_select_without_inventing_alternative(
         "_suite_services",
         lambda: replace(
             services_factory(),
-            prompt=lambda _message: (_ for _ in ()).throw(AssertionError("prompted")),
+            prompt=lambda _message, **_kwargs: (_ for _ in ()).throw(
+                AssertionError("prompted")
+            ),
         ),
     )
 
@@ -5021,7 +4874,7 @@ def test_settings_preflight_records_declined_authorization_without_write(
     monkeypatch.setattr(
         cli,
         "_suite_services",
-        lambda: replace(services_factory(), prompt=lambda _message: "no"),
+        lambda: replace(services_factory(), prompt=lambda _message, **_kwargs: "no"),
     )
 
     class DeclinedSettingsHA:
@@ -5199,7 +5052,7 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
     monkeypatch.setattr(
         cli, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
     )
-    monkeypatch.setattr(cli, "input", lambda _prompt: next(answers), raising=False)
+    monkeypatch.setattr(builtins, "input", lambda _prompt: next(answers))
     monkeypatch.setattr(cli, "_validate_trace_result", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         cli,
@@ -5474,7 +5327,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
         session,
     )
     answers = iter(("1", "1", "1", "1"))
-    monkeypatch.setattr(cli, "input", lambda _prompt: next(answers), raising=False)
+    monkeypatch.setattr(builtins, "input", lambda _prompt: next(answers))
 
     result = cli._execute_settings_suite(
         api_fake,
@@ -5536,9 +5389,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
                 {"run_id": "abcdef0123456789"},
             )
             gold_answers = iter(("1", "1", "1", "1"))
-            monkeypatch.setattr(
-                cli, "input", lambda _prompt: next(gold_answers), raising=False
-            )
+            monkeypatch.setattr(builtins, "input", lambda _prompt: next(gold_answers))
             tier_result = cli._execute_tier_suite(
                 api_fake,
                 SimpleNamespace(
@@ -5656,7 +5507,7 @@ def test_settings_scenario_blocks_before_write_without_fresh_safe_preflight(
     monkeypatch.setattr(
         cli,
         "_suite_services",
-        lambda: replace(base_services(), prompt=lambda _message: "1"),
+        lambda: replace(base_services(), prompt=lambda _message, **_kwargs: "1"),
     )
 
     class BlockedSettingsHA:
@@ -5773,7 +5624,7 @@ def test_settings_schema_v2_distinguishes_runtime_staleness_from_unsupported(
         "_suite_services",
         lambda: replace(
             services_factory(),
-            prompt=lambda _message: (_ for _ in ()).throw(
+            prompt=lambda _message, **_kwargs: (_ for _ in ()).throw(
                 AssertionError("blocked preflight must not prompt")
             ),
         ),
@@ -8458,7 +8309,7 @@ def test_output_suite_rechecks_pre_state_after_authorization(
             api.state = "on"  # Simulate another HA actor changing it at the prompt.
         return "1"
 
-    monkeypatch.setattr(cli, "input", authorize, raising=False)
+    monkeypatch.setattr(builtins, "input", authorize)
     result = cli._execute_output_suite(
         api,
         SimpleNamespace(
@@ -8625,7 +8476,7 @@ def test_soak_keepalive_gate_blocks_noninteractive_without_override(tmp_path, ca
 
     api_fake = FakeHA()
     samples = []
-    services = _soak_gate_services(prompt=lambda _question: "")
+    services = _soak_gate_services(prompt=lambda _question, **_kwargs: "")
     services.read_only_sample = lambda *_: samples.append("sample") or {}
 
     result = _run_soak_gate(api_fake, services, tmp_path, non_interactive=True)
@@ -8659,7 +8510,7 @@ def test_soak_keepalive_gate_rereads_after_interactive_enable(tmp_path):
     api_fake = FakeHA()
     prompts = []
     services = _soak_gate_services(
-        prompt=lambda question: prompts.append(question) or ""
+        prompt=lambda question, **_kwargs: prompts.append(question) or ""
     )
 
     with pytest.raises(_SoakObserverStarted):
@@ -8683,7 +8534,7 @@ def test_soak_keepalive_override_starts_with_warning_and_no_writes(tmp_path, cap
             return []
 
     api_fake = FakeHA()
-    services = _soak_gate_services(prompt=lambda _question: "")
+    services = _soak_gate_services(prompt=lambda _question, **_kwargs: "")
 
     with pytest.raises(_SoakObserverStarted):
         _run_soak_gate(
@@ -8721,7 +8572,7 @@ def test_soak_keepalive_override_still_requires_verified_supported_option(
             return []
 
     api_fake = FakeHA()
-    services = _soak_gate_services(prompt=lambda _question: "")
+    services = _soak_gate_services(prompt=lambda _question, **_kwargs: "")
 
     result = _run_soak_gate(
         api_fake,

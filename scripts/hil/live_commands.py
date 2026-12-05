@@ -221,7 +221,9 @@ def execute_live_command(
         present(
             "Choose desired tier: 1=Bronze, 2=Silver, 3=Gold, 4=Platinum (blocked)."
         )
-        tier_choice = services.prompt("Desired tier: ").strip()
+        tier_choice = services.prompt(
+            "Desired tier: ", choices=("1", "2", "3", "4")
+        ).strip()
         tiers = {"1": "bronze", "2": "silver", "3": "gold", "4": "platinum"}
         if tier_choice not in tiers:
             raise HAAPIError("Invalid tier selection")
@@ -384,7 +386,8 @@ def execute_live_command(
                 )
                 if (
                     services.prompt(
-                        "Type RUN after reviewing the plan to continue: "
+                        "Type RUN after reviewing the plan to continue: ",
+                        choices=("RUN",),
                     ).strip()
                     != "RUN"
                 ):

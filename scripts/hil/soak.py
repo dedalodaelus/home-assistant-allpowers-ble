@@ -154,7 +154,9 @@ def _execute_soak_suite(
             return 2
         try:
             services.prompt(
-                "After enabling settings keepalive in Home Assistant, press Enter to check again: "
+                "After enabling settings keepalive in Home Assistant, press Enter to check again: ",
+                choices=("",),
+                default="",
             )
         except KeyboardInterrupt, EOFError:
             present("Soak not started; settings keepalive is still unverified.")

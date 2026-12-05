@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from scripts.hil._qualification import context as qualification_context
 
-import builtins
 import json
 from pathlib import Path
 import subprocess
@@ -17,6 +16,7 @@ from scripts.hil.tiers import evaluate_tiers
 from scripts import validate_hil_qualification
 from tests.hil.synthetic_hil import SyntheticHILHA
 from tests.hil.support.checkouts import _temporary_checkout
+from tests.hil.support.interactions import CallbackInteractionAdapter
 
 
 def _start_synthetic_capture(fake: SyntheticHILHA, scenario_id: str) -> None:
@@ -139,7 +139,7 @@ def test_synthetic_hil_rejects_mismatched_capture_identifiers(
         fake.websocket([command])
 
 
-def _onboard_answers(monkeypatch: pytest.MonkeyPatch, *, status_ok: bool) -> None:
+def _onboard_answers(*, status_ok: bool) -> CallbackInteractionAdapter:
     answers = iter(
         [
             "1",  # Select Bronze through the interactive onboard entrypoint.
@@ -157,17 +157,7 @@ def _onboard_answers(monkeypatch: pytest.MonkeyPatch, *, status_ok: bool) -> Non
         ]
     )
 
-    class TTY:
-        @staticmethod
-        def isatty() -> bool:
-            return True
-
-    monkeypatch.setattr(cli.sys, "stdin", TTY())
-
-    def answer(_prompt: str = "") -> str:
-        return next(answers)
-
-    monkeypatch.setattr(builtins, "input", answer)
+    return CallbackInteractionAdapter(lambda _event: next(answers))
 
 
 @pytest.mark.parametrize("correlated_status", [True, False])
@@ -196,7 +186,11 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
     fake = SyntheticHILHA(correlated_status=correlated_status)
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
-    _onboard_answers(monkeypatch, status_ok=correlated_status)
+    interaction = _onboard_answers(status_ok=correlated_status)
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_args, **_kwargs: pytest.fail("direct input bypassed adapter"),
+    )
 
     real_import_review = cli._onboard_import_review
 
@@ -224,7 +218,8 @@ def test_onboard_bronze_runs_the_real_pipeline_in_an_empty_matrix(
             fake.origin,
             "--output-root",
             str(output_root),
-        ]
+        ],
+        interaction=interaction,
     )
 
     (run_root,) = tuple(output_root.iterdir())
@@ -338,13 +333,6 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
     monkeypatch.setattr(cli, "HAClient", lambda *_args, **_kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SYNTHETIC_PRIVATE_TOKEN")
 
-    class TTY:
-        @staticmethod
-        def isatty() -> bool:
-            return True
-
-    monkeypatch.setattr(cli.sys, "stdin", TTY())
-
     def answer(prompt: str = "") -> str:
         if prompt == "Desired tier: ":
             return "2"
@@ -400,7 +388,11 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
             return "1"
         return "yes"
 
-    monkeypatch.setattr(builtins, "input", answer)
+    interaction = CallbackInteractionAdapter(lambda event: answer(event.text))
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_args, **_kwargs: pytest.fail("direct input bypassed adapter"),
+    )
     real_import_review = cli._onboard_import_review
 
     def import_review(
@@ -421,7 +413,8 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
     monkeypatch.setattr(cli, "_onboard_import_review", import_review)
     output_root = tmp_path / "silver-runs"
     result = cli.main(
-        ["onboard", "--ha-url", fake.origin, "--output-root", str(output_root)]
+        ["onboard", "--ha-url", fake.origin, "--output-root", str(output_root)],
+        interaction=interaction,
     )
 
     run_root = next(

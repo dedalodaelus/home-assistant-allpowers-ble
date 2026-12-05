@@ -13,6 +13,10 @@ from .interaction import InteractionAdapter, InteractionEvent, InteractionResult
 class ConsoleInteractionAdapter:
     """Preserve the existing terminal output and prompt behavior."""
 
+    @property
+    def interactive(self) -> bool:
+        return sys.stdin.isatty()
+
     def interact(self, event: InteractionEvent) -> InteractionResult:
         if event.kind == "message":
             stream: IO[str] = (

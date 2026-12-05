@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime
-import getpass  # noqa: F401 - shared module object used by CLI tests
 import hashlib
 import json  # noqa: F401 - shared module object used by trace.py and CLI tests
 import math
@@ -25,7 +24,13 @@ from .experimental_output import (
     _candidate_output_state,
     _execute_experimental_output_step,
 )
-from .interaction import InteractionAdapter, present, prompt_text, use_interaction
+from .interaction import (
+    InteractionAdapter,
+    interaction_available,
+    present,
+    prompt_text,
+    use_interaction,
+)
 from .offline_commands import OfflineCommandServices, execute_offline_command
 from .command_runtime import LiveCommandServices
 from .live_commands import execute_live_command as _execute_live_command
@@ -102,10 +107,7 @@ def _cli_prompt(
     default: str | None = None,
     sensitive: bool = False,
 ) -> str:
-    """Use typed prompts while retaining the historical module patch point."""
-    legacy_input = globals().get("input")
-    if callable(legacy_input) and not sensitive:
-        return legacy_input(message)
+    """Use typed prompts while preserving terminal and injected adapters."""
     return prompt_text(message, choices=choices, default=default, sensitive=sensitive)
 
 
@@ -903,7 +905,7 @@ def _collect_physical_inventory_preflight(
     capabilities: dict[str, Any] | None,
     controls: dict[str, Any],
     *,
-    prompt: Callable[[str], str],
+    prompt: Callable[..., str],
 ) -> dict[str, dict[str, str]]:
     """Collect an operator inspection gate, separate from independent review."""
     features = (
@@ -943,7 +945,8 @@ def _collect_physical_inventory_preflight(
             continue
         try:
             answer = prompt(
-                f"Physically inspect {identity}: confirm {feature} is present and belongs to this exact unit. Type PRESENT only after inspection (anything else leaves it blocked): "
+                f"Physically inspect {identity}: confirm {feature} is present and belongs to this exact unit. Type PRESENT only after inspection (anything else leaves it blocked): ",
+                choices=("PRESENT",),
             ).strip()
         except EOFError, KeyboardInterrupt:
             answer = ""
@@ -979,12 +982,14 @@ def _suite_services() -> SuiteServices:
     )
 
 
-def _suite_prompt(message: str) -> str:
-    """Preserve the injectable legacy prompt while using typed CLI events."""
-    legacy_input = globals().get("input")
-    if callable(legacy_input):
-        return legacy_input(message)
-    return _cli_prompt(message)
+def _suite_prompt(
+    message: str,
+    *,
+    choices: tuple[str, ...] = (),
+    default: str | None = None,
+) -> str:
+    """Route suite prompts through the active typed interaction adapter."""
+    return _cli_prompt(message, choices=choices, default=default)
 
 
 def _reviewable_tier_step_artifact(
@@ -1296,7 +1301,7 @@ def _execute_command(args: argparse.Namespace, *, repo_root: Path | None = None)
     if args.command in {"import", "tiers", "review"} and args.matrix is None:
         args.matrix = root / "tests" / "hil" / "qualification_matrix.json"
     if args.command == "onboard":
-        if args.non_interactive or not sys.stdin.isatty():
+        if args.non_interactive or not interaction_available():
             raise HAAPIError("Onboarding requires an interactive terminal")
         args.onboarding = True
         args.command = "run"
@@ -1480,7 +1485,11 @@ def _onboard_export(
         return 2
     try:
         export_choice = (
-            _cli_prompt("Review and create a privacy-safe evidence ZIP now? [y/N]: ")
+            _cli_prompt(
+                "Review and create a privacy-safe evidence ZIP now? [y/N]: ",
+                choices=("y", "yes", "n", "no"),
+                default="n",
+            )
             .strip()
             .casefold()
         )
@@ -1498,7 +1507,8 @@ def _onboard_export(
     try:
         confirmed = (
             _cli_prompt(
-                "Type EXPORT after reviewing the ZIP contents to create it locally: "
+                "Type EXPORT after reviewing the ZIP contents to create it locally: ",
+                choices=("EXPORT",),
             ).strip()
             == "EXPORT"
         )
@@ -2124,7 +2134,9 @@ def _onboard_import_review(
     if not review_completed:
         try:
             accepted = _cli_prompt(
-                "Import this verified acquisition evidence? [y/N]: "
+                "Import this verified acquisition evidence? [y/N]: ",
+                choices=("y", "yes", "n", "no"),
+                default="n",
             ).strip().casefold() in {"y", "yes"}
             if not accepted:
                 present("Import declined; no repository files were changed.")
@@ -2141,7 +2153,10 @@ def _onboard_import_review(
                 )
                 return False
             if (
-                _cli_prompt("Type APPLY IMPORT to write these exact files: ").strip()
+                _cli_prompt(
+                    "Type APPLY IMPORT to write these exact files: ",
+                    choices=("APPLY IMPORT",),
+                ).strip()
                 != "APPLY IMPORT"
             ):
                 present("Import cancelled; no repository files were changed.")
@@ -2175,7 +2190,11 @@ def _onboard_import_review(
             present("Choose how this imported run will be reviewed:")
             present("  [1] Operator attestation by the person who performed the run")
             present("  [2] Independent review by a different person")
-            choice = _cli_prompt("Review route (default: leave inconclusive): ").strip()
+            choice = _cli_prompt(
+                "Review route (default: leave inconclusive): ",
+                choices=("1", "2"),
+                default="inconclusive",
+            ).strip()
             expected_assurance = {
                 "1": "operator_attested",
                 "2": "independently_reviewed",
@@ -2198,7 +2217,8 @@ def _onboard_import_review(
             try:
                 reviewer_available = (
                     _cli_prompt(
-                        "Hand the terminal to a different reviewer, then type REVIEWER READY: "
+                        "Hand the terminal to a different reviewer, then type REVIEWER READY: ",
+                        choices=("REVIEWER READY",),
                     ).strip()
                     == "REVIEWER READY"
                 )

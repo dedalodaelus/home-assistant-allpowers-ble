@@ -125,7 +125,9 @@ def _execute_output_suite(
                 "is safe to change."
             )
             if (
-                services.prompt("Type 1 to authorize this single action: ").strip()
+                services.prompt(
+                    "Type 1 to authorize this single action: ", choices=("1",)
+                ).strip()
                 != "1"
             ):
                 row["outcome"] = "skipped"
@@ -283,7 +285,9 @@ def _execute_output_suite(
             row["transaction"] = tx
             after_caps = observed_caps or api.hil_capabilities(entry_id)
             physical = services.prompt(
-                "Physical outcome: 1=yes, 2=no, 3=unable to observe: "
+                "Physical outcome: 1=yes, 2=no, 3=unable to observe: ",
+                choices=("1", "2", "3"),
+                default="3",
             ).strip()
             physical_outcome = {"1": "yes", "2": "no", "3": "unable_to_observe"}.get(
                 physical
@@ -407,7 +411,8 @@ def _execute_output_suite(
                         services.prompt(
                             f"Fresh telemetry confirms {restore_key} is "
                             f"{restore_pre_state}. Type 1 to authorize one traced "
-                            f"restoration to {restore_expected}: "
+                            f"restoration to {restore_expected}: ",
+                            choices=("1",),
                         ).strip()
                         == "1"
                     )
@@ -636,7 +641,9 @@ def _execute_output_suite(
                         )
                         physical_restore = services.prompt(
                             f"Restoration physical outcome: 1={restore_expected}, "
-                            f"2=not {restore_expected}, 3=unable to observe: "
+                            f"2=not {restore_expected}, 3=unable to observe: ",
+                            choices=("1", "2", "3"),
+                            default="3",
                         ).strip()
                         physical_restore_outcome = {
                             "1": "yes",
