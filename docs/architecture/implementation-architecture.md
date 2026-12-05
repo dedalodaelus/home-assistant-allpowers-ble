@@ -60,7 +60,9 @@ flowchart TB
 |---|---|
 | `protocol/models.py` | Immutable decoded protocol values and enums. |
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
-| `client.py` | Active BLE session, route resolution, notifications, retries, watchdog, versioned command transactions, and statistics. |
+| `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog, and statistics. |
+| `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation transition decisions. The live client remains their only runtime state owner. |
+| `client_maintenance.py` | Home Assistant-independent maintenance poll, watchdog, freshness, and settings-keepalive deadline decisions. The live client retains its task and wakeup ownership. |
 | `models.py` | Integration-level snapshots and connection counters. |
 | `options.py` | Home Assistant-independent option defaults and relationship validation. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
@@ -69,6 +71,53 @@ flowchart TB
 | Platform modules | Home Assistant entities and service error translation. |
 | `diagnostics.py` | Redacted entry/device diagnostics. |
 | `repairs.py` | Entry-scoped Repairs with persistence thresholds, deduplication, and automatic dismissal. |
+
+### Transaction boundary and future device-library seam
+
+`AllpowersBLEClient` remains the only owner of the live connection, operation
+lock, active session generation, pending transaction instances, callbacks, and
+serialized GATT writes. The extraction in `client_transactions.py` owns only
+immutable transaction data and a pure decision function. It accepts a typed
+pending transaction plus the current generation, monotonic time, packet
+version, semantic-validity result, and target-match result. It returns a typed
+decision containing the next transaction value and an optional observation
+event; it does not acquire locks, inspect HA services, call a scanner, or write
+GATT. The client applies the returned transition and emits observer events.
+The helper raises no HA or transport exceptions; transport errors remain owned
+and translated by the integration.
+
+```mermaid
+flowchart LR
+    HA[HA config flow and Bluetooth routing] -->|connectable BLEDevice and route| CLIENT[AllpowersBLEClient: sole live transport owner]
+    CLIENT -->|generation, version, freshness result, target match| TX[client_transactions: pure typed decision]
+    TX -->|transaction transition and event| CLIENT
+    CLIENT -->|serialized GATT and HA snapshots| HA
+```
+
+The decision module has no runtime Home Assistant import. Its focused tests
+load the file directly while rejecting `homeassistant` imports. This direct
+load is intentional: importing through `custom_components.allpowers_ble`
+executes the integration package initializer and is not evidence that a module
+can be imported independently.
+
+Maintenance deadline helpers use the same explicit-input pattern: they return
+deadlines or `None` from monotonic timestamps, configured intervals, capability
+eligibility, and retry bounds. The client still owns the maintenance task,
+wait/cancel behavior, current model evidence, and all writes. Isolated tests
+exercise these helpers without loading the integration package.
+
+For a future library decision tracked in issue #56, the device library boundary
+can own protocol models/codecs, capability and transaction decisions, and,
+after an explicit design decision, the single Bleak/GATT device client and its
+locks, generations, and command serialization. Home Assistant must continue to
+own discovery, scanner and adapter/proxy route selection, config entries,
+entity/coordinator mapping, lifecycle, UI permissions, and translation of
+library errors into HA-facing errors. HA may pass a connectable device or an
+injected transport factory and route attribution; the library must not launch
+a competing scanner. The seam needs plain typed inputs/results and domain
+errors, with no HA-only exceptions crossing into pure decision modules. This
+document records the intended boundary, not a package extraction or an
+authorization to change current BLE behavior.
 
 ## Setup sequence
 
