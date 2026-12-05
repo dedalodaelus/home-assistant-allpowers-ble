@@ -330,6 +330,9 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
     )
     root = storage.write_run(tmp_path, "guided-parent", {}, {})
     interaction = CallbackInteractionAdapter(lambda _event: next(prompt_answers))
+    capabilities = fake.hil_capabilities("synthetic-entry")
+    if include_followup:
+        assert capabilities["features"]["ac_output"]["candidate_hil_eligible"] is True
     plan_steps = [
         {
             "id": "dc_output_cycle",
@@ -361,17 +364,7 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
             root,
             "parent-run",
             {"requested_tier": "silver", "steps": plan_steps},
-            {
-                "schema_version": 2,
-                "features": {
-                    "dc_output": {
-                        "physical_presence": "present",
-                        "candidate_hil_eligible": True,
-                        "production_authorized": False,
-                        "runtime_ready": True,
-                    }
-                },
-            },
+            capabilities,
         )
     assert result == (0 if expected_outcome == "pass" else 2)
     assert fake.writes == expected_writes
