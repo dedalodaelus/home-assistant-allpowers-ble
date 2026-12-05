@@ -31,6 +31,8 @@ from .const import (
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
 from .route_attribution import ConnectedRoute, connected_route
+from .runtime_setup import RuntimeSetupDeadline, check_setup_deadline
+from .runtime_setup import make_notify_handler, session_matches
 from .model_support import (
     ModelFeature,
     ModelSupport,
@@ -429,6 +431,14 @@ class AllpowersBLEClient:
                     "Runtime recovery stopped before initial status was received: "
                     f"{self._runtime_failure_reason or 'terminal runtime failure'}"
                 )
+        except TimeoutError:
+            if self._connected and self._last_status_request_monotonic is not None:
+                self._record_connection_failure(
+                    "first_telemetry",
+                    self._active_session_generation,
+                    TimeoutError(),
+                )
+            raise
         finally:
             for waiter in (ready_waiter, terminal_waiter):
                 if not waiter.done():
@@ -1383,15 +1393,13 @@ class AllpowersBLEClient:
                 TimeoutError,
                 *BLEAK_RETRY_EXCEPTIONS,
             ) as ex:
-                self._last_error = f"{type(ex).__name__}: {ex}"
-                _LOGGER.debug("Connection attempt failed for %s: %s", self.address, ex)
+                self._last_error = (
+                    self._last_error or f"{type(ex).__name__}: connection"
+                )
             except Exception as ex:  # pragma: no cover - defensive transport boundary
                 self._last_error = (
-                    f"Unexpected connection attempt failure ({type(ex).__name__})"
-                )
-                _LOGGER.error(
-                    "Unexpected ALLPOWERS BLE connection-attempt failure (%s)",
-                    type(ex).__name__,
+                    self._last_error
+                    or f"Unexpected connection attempt failure ({type(ex).__name__})"
                 )
                 raise
             finally:
@@ -1656,34 +1664,33 @@ class AllpowersBLEClient:
             if self._observer is not None:
                 self._observer.emit("route_connected", session_generation, route)
         except BaseException as ex:
-            if self._observer is not None:
-                self._observer.emit(
-                    "connection",
-                    "connect_failed",
-                    session_generation,
-                    stage=stage,
-                    error_type=type(ex).__name__,
-                )
+            self._record_connection_failure(stage, session_generation, ex)
             self._active_session_generation = None
             self._ready_event.clear()
             raise
 
-        # Ownership transfers as soon as this client is published under the
-        # operation lock and remains recorded until disconnect() succeeds.
         client_published = False
+        setup_deadline: RuntimeSetupDeadline | None = None
         try:
-            (
-                notify_characteristic,
-                write_characteristic,
-            ) = _required_characteristics(client)
-            async with self._operation_lock:
+            stage = "gatt_validation"
+            notify_characteristic, write_characteristic = _required_characteristics(
+                client
+            )
+            stage = "operation_lock"
+            setup_deadline = RuntimeSetupDeadline(
+                self._invalidate_runtime_session,
+                lambda: self._record_connection_failure(
+                    stage, session_generation, TimeoutError()
+                ),
+                self._emit_update,
+            )
+            async with setup_deadline, self._operation_lock:
+                setup_deadline.check()
                 self._client = client
                 client_published = True
                 self._write_characteristic = write_characteristic
 
-                # A new GATT session must never inherit parser fragments or freshness
-                # timestamps from a previous connection. Cached values remain available
-                # for diagnostics, but cannot authorize writes until refreshed.
+                # Cached values cannot authorize writes until this session refreshes them.
                 self._status_monotonic = None
                 self._settings_monotonic = None
                 self._last_packet_monotonic = None
@@ -1702,9 +1709,12 @@ class AllpowersBLEClient:
                 )
                 self._reported_freshness = (False, False)
 
-                await client.start_notify(
-                    notify_characteristic,
-                    self._make_notification_handler(session_generation, client),
+                stage = "notification_subscription"
+                notification_handler = self._make_notification_handler(
+                    session_generation, client, setup_deadline
+                )
+                await setup_deadline.wait(
+                    client.start_notify(notify_characteristic, notification_handler)
                 )
 
                 now = self._loop_time()
@@ -1720,26 +1730,21 @@ class AllpowersBLEClient:
                     successful_connections=self._statistics.successful_connections + 1,
                 )
 
-                await self._write_frame_unlocked(encode_status_request())
+                stage = "initial_status_request"
+                self._runtime_setup_deadline = setup_deadline
+                await setup_deadline.wait(
+                    self._write_frame_unlocked(encode_status_request())
+                )
                 self._last_status_request_monotonic = self._loop_time()
                 self._wake_maintenance_loop()
         except BaseException as ex:
-            if self._observer is not None:
-                self._observer.emit(
-                    "connection",
-                    "connect_failed",
-                    session_generation,
-                    stage="gatt_setup",
-                    error_type=type(ex).__name__,
-                )
-            # Invalidate before yielding: a writer already waiting for the lock
-            # must not use a session whose initial setup has failed.
+            if setup_deadline is None or not setup_deadline.expired:
+                self._record_connection_failure(stage, session_generation, ex)
+            # Invalidate before yielding so queued writers cannot use this session.
             self._active_session_generation = None
             self._ready_event.clear()
 
-            # Own the cleanup independently of this connection task. A second
-            # cancellation (e.g. concurrent async_stop calls) must not abandon
-            # a connected client which was never registered in self._client.
+            # Independent cleanup prevents cancellation from abandoning the client.
             cleanup_task = asyncio.create_task(
                 self._cleanup_failed_connection(
                     client,
@@ -1756,11 +1761,9 @@ class AllpowersBLEClient:
                     continue
                 except Exception:
                     break
-            cleanup_error: BaseException | None = None
             try:
                 cleanup_task.result()
             except (Exception, asyncio.CancelledError) as ex:
-                cleanup_error = ex
                 _LOGGER.error(
                     "Failed to disconnect after GATT setup failure (%s)",
                     type(ex).__name__,
@@ -1779,8 +1782,6 @@ class AllpowersBLEClient:
                     "GATT cleanup failed after connection setup failure "
                     f"({type(ex).__name__})"
                 )
-            if cleanup_error is not None:
-                raise
             raise
         self._emit_update()
 
@@ -1794,14 +1795,12 @@ class AllpowersBLEClient:
         """Release a failed setup using its ownership at publication time."""
         async with asyncio.timeout(WRITE_TIMEOUT):
             if published:
-                # Wait for a competing teardown holding the lock, even if it
-                # already cleared self._client but is still disconnecting.
+                # Wait for teardown even if it cleared self._client but is disconnecting.
                 await self._disconnect_client(
                     failed_client=client, failed_generation=session_generation
                 )
             elif client.is_connected:
-                # Never published: do not wait for _operation_lock, since the
-                # setup task might have been cancelled while acquiring it.
+                # Unpublished setup may be cancelled while acquiring _operation_lock.
                 await client.disconnect()
                 if client.is_connected:
                     raise RuntimeError(
@@ -1973,18 +1972,9 @@ class AllpowersBLEClient:
         self,
         generation: int,
         expected_client: BleakClient,
+        setup_deadline: RuntimeSetupDeadline | None = None,
     ) -> Callable[[BleakGATTCharacteristic, bytearray], None]:
-        def _handler(
-            characteristic: BleakGATTCharacteristic,
-            data: bytearray,
-        ) -> None:
-            if generation != self._active_session_generation:
-                return
-            if self._client is not expected_client:
-                return
-            self._notification_handler(characteristic, data)
-
-        return _handler
+        return make_notify_handler(setup_deadline, self, generation, expected_client)
 
     def _notification_handler(
         self,
@@ -2281,11 +2271,7 @@ class AllpowersBLEClient:
                     frame,
                     response=_write_with_response(characteristic),
                 )
-            if (
-                self._active_session_generation != active_generation
-                or self._client is not client
-                or not self._connected
-            ):
+            if not session_matches(self, active_generation, client):
                 raise NotConnectedError("The ALLPOWERS device session changed")
             if self._observer is not None:
                 self._observer.emit(
@@ -2308,11 +2294,13 @@ class AllpowersBLEClient:
                 self._statistics,
                 write_errors=self._statistics.write_errors + 1,
             )
-            self._last_error = f"{type(ex).__name__}: {ex}"
-            if self._disconnect_reason_category is None:
-                self._disconnect_reason_category = "write_failure"
-            self._request_disconnect(self._advertisement_generation)
-            self._emit_update()
+            check_setup_deadline(getattr(self, "_runtime_setup_deadline", None))
+            if session_matches(self, active_generation, client):
+                self._last_error = f"{type(ex).__name__}: {ex}"
+                if self._disconnect_reason_category is None:
+                    self._disconnect_reason_category = "write_failure"
+                self._request_disconnect(self._advertisement_generation)
+                self._emit_update()
             raise
         except (Exception, asyncio.CancelledError) as ex:
             if self._observer is not None:
@@ -2864,6 +2852,14 @@ class AllpowersBLEClient:
             _LOGGER.exception(
                 "ALLPOWERS BLE update callback failed; preserving runtime safety actions"
             )
+
+    def _record_connection_failure(
+        self, stage: str, generation: int | None, error: BaseException
+    ) -> None:
+        if stage == "initial_status_request" and not self._disconnect_reason_category:
+            self._disconnect_reason_category = "write_failure"
+        self._last_error = f"{type(error).__name__}: {stage}"
+        ObserverSlot.report_failure(self._observer, _LOGGER, generation, stage, error)
 
 
 async def async_probe_device(

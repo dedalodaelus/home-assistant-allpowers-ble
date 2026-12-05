@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import logging
 from typing import Any, Literal, Protocol
 
 from .route_attribution import ConnectedRoute
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +146,36 @@ class ObserverSlot:
             getattr(self.target, method)(*args, **kwargs)
         except Exception, asyncio.CancelledError:
             self._observation_failed(method)
+
+    @staticmethod
+    def report_failure(
+        observer: ObserverSlot | None,
+        fallback_logger: logging.Logger,
+        generation: int | None,
+        stage: str,
+        error: BaseException,
+    ) -> None:
+        """Log once through the observer or the client's fallback logger."""
+        if observer is None:
+            fallback_logger.debug(
+                "GATT setup failed at %s (%s)", stage, type(error).__name__
+            )
+        else:
+            observer.connection_failure(generation, stage, error)
+
+    def connection_failure(
+        self, generation: int | None, stage: str, error: BaseException
+    ) -> None:
+        """Record only safe connection failure metadata."""
+        error_type = type(error).__name__
+        _LOGGER.debug("Runtime connection failed during %s (%s)", stage, error_type)
+        self.emit(
+            "connection",
+            "connect_failed",
+            generation,
+            stage=stage,
+            error_type=error_type,
+        )
 
     def transaction_id(self) -> str | None:
         """Invalid or unavailable observer correlation cannot interrupt a write."""
