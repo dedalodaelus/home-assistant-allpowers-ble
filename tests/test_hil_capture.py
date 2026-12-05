@@ -1010,7 +1010,7 @@ def test_invalid_or_fragmentary_tx_and_raw_rx_never_claim_opcode(status_frame):
         ("bleak", "gatt_connection", "FakeBleakError"),
         ("timeout", "gatt_connection", "TimeoutError"),
         ("cancel", "gatt_connection", "CancelledError"),
-        ("bad_services", "gatt_setup", "UnsupportedDeviceError"),
+        ("bad_services", "gatt_validation", "UnsupportedDeviceError"),
     ],
 )
 async def test_failed_connect_has_terminal_typed_event(

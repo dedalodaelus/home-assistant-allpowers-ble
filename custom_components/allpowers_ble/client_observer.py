@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import logging
 from typing import Any, Literal, Protocol
 
 from .route_attribution import ConnectedRoute
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +146,20 @@ class ObserverSlot:
             getattr(self.target, method)(*args, **kwargs)
         except Exception, asyncio.CancelledError:
             self._observation_failed(method)
+
+    def connection_failure(
+        self, generation: int | None, stage: str, error: BaseException
+    ) -> None:
+        """Record only safe connection failure metadata."""
+        error_type = type(error).__name__
+        _LOGGER.debug("Runtime connection failed during %s (%s)", stage, error_type)
+        self.emit(
+            "connection",
+            "connect_failed",
+            generation,
+            stage=stage,
+            error_type=error_type,
+        )
 
     def transaction_id(self) -> str | None:
         """Invalid or unavailable observer correlation cannot interrupt a write."""

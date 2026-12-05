@@ -56,6 +56,10 @@ INITIAL_CONNECT_TIMEOUT: Final = 20.0
 INITIAL_DATA_TIMEOUT: Final = 25.0
 CONNECTION_ATTEMPTS: Final = 1
 WRITE_TIMEOUT: Final = 10.0
+# Covers one bounded lock owner, the two 30-second ESPHome subscribe/CCCD
+# operations, and the initial status write. Also bounds BlueZ StartNotify,
+# whose D-Bus call has no timeout in the supported Bleak backend.
+RUNTIME_GATT_SETUP_TIMEOUT: Final = 2 * WRITE_TIMEOUT + 2 * 30.0
 COMMAND_REFRESH_DELAY: Final = 0.35
 OUTPUT_SHADOW_TIMEOUT: Final = 5.0
 SETTINGS_SHADOW_TIMEOUT: Final = 10.0

@@ -144,6 +144,51 @@ connectable `BLEDevice`. This permits failover between local adapters and Blueto
 proxies. Exponential backoff is capped by the configured maximum delay and adds
 bounded jitter to reduce synchronized reconnect spikes across multiple devices.
 
+## Runtime initialization deadlines and ownership
+
+The tested Home Assistant stack is 2026.10.4 with Bleak 3.0.2,
+`bleak-retry-connector` 4.7.1, and `bleak-esphome` 4.0.0. Home Assistant selects
+the current connectable route synchronously from its advertisement state; the
+integration does not wait on a separate slot semaphore. On an ESPHome proxy,
+`bleak-esphome` waits up to 2 seconds for a free connection slot. The connector
+passes a 20-second connect timeout and places each backend `connect()` call,
+including service-cache validation, inside its 60-second safety timeout. Before
+that timeout starts, its BlueZ connected-device precheck can wait up to 8.5
+seconds for BlueZ manager startup; ESPHome proxy devices skip that local lookup.
+The connector can retry transient errors (up to 9 such errors), so 60 seconds is
+a per-connect-call bound rather than a bound on the whole connector call. Its
+post-error backoff and BlueZ disconnect/reappearance waits run outside the
+per-connect-call timeout. The runtime keeps its existing continuous reconnect
+loop; it has no lifetime deadline.
+
+After the connector returns, required service and characteristic validation is
+synchronous. The serialized GATT setup phase has one 80-second shared deadline:
+up to 10 seconds for an existing serialized operation to finish, two 30-second
+proxy operations for notification subscription and CCCD enablement, and the
+existing 10-second initial status write. This deadline also cancels a stalled
+local BlueZ `StartNotify`; Bleak 3.0.2's D-Bus call does not set its own timeout.
+The phase emits the failed stage (operation lock, notification subscription, or
+initial status request) through the existing connection trace and sanitized
+error state. Its timeout invalidates the session before cleanup, so it cannot
+authorize a write from an expired session.
+
+Initial setup separately waits at most 25 seconds for a valid status frame from
+the current GATT generation. The normal write helper bounds the initial status
+request at 10 seconds. On an already-loaded client, the connected-state watchdog
+initiates recovery after the configured `watchdog_timeout` (45 seconds by
+default) if no valid status or packet arrives. These are separate readiness and
+recovery contracts, not extensions of the GATT setup deadline. A startup wait
+that expires after the initial status request was sent records the
+`first_telemetry` stage through the connection trace and a sanitized debug log.
+
+Failed-setup cleanup and normal disconnect each use the existing 10-second
+write/disconnect bound. Cancellation is propagated to Bleak or the proxy
+backend. The integration only clears transport ownership after disconnect is
+confirmed; if cleanup fails, it retains the client and stops automatic recovery.
+A timeout or backend cancellation alone does not prove that a radio or proxy
+slot was physically released. Backend behavior before `establish_connection()`
+returns remains owned by the connector and selected backend.
+
 ## Runtime traffic contract and IoT class
 
 The integration is classified as `local_polling` because normal runtime behavior

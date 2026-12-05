@@ -25,6 +25,7 @@ from .const import (
     COMMAND_REFRESH_DELAY,
     CONNECTION_ATTEMPTS,
     NOTIFY_UUID,
+    RUNTIME_GATT_SETUP_TIMEOUT,
     SERVICE_UUID,
     WRITE_TIMEOUT,
     WRITE_UUID,
@@ -429,6 +430,14 @@ class AllpowersBLEClient:
                     "Runtime recovery stopped before initial status was received: "
                     f"{self._runtime_failure_reason or 'terminal runtime failure'}"
                 )
+        except TimeoutError:
+            if self._connected and self._last_status_request_monotonic is not None:
+                self._record_connection_failure(
+                    "first_telemetry",
+                    self._active_session_generation,
+                    TimeoutError(),
+                )
+            raise
         finally:
             for waiter in (ready_waiter, terminal_waiter):
                 if not waiter.done():
@@ -1383,15 +1392,13 @@ class AllpowersBLEClient:
                 TimeoutError,
                 *BLEAK_RETRY_EXCEPTIONS,
             ) as ex:
-                self._last_error = f"{type(ex).__name__}: {ex}"
-                _LOGGER.debug("Connection attempt failed for %s: %s", self.address, ex)
+                self._last_error = (
+                    self._last_error or f"{type(ex).__name__}: connection"
+                )
             except Exception as ex:  # pragma: no cover - defensive transport boundary
                 self._last_error = (
-                    f"Unexpected connection attempt failure ({type(ex).__name__})"
-                )
-                _LOGGER.error(
-                    "Unexpected ALLPOWERS BLE connection-attempt failure (%s)",
-                    type(ex).__name__,
+                    self._last_error
+                    or f"Unexpected connection attempt failure ({type(ex).__name__})"
                 )
                 raise
             finally:
@@ -1656,34 +1663,27 @@ class AllpowersBLEClient:
             if self._observer is not None:
                 self._observer.emit("route_connected", session_generation, route)
         except BaseException as ex:
-            if self._observer is not None:
-                self._observer.emit(
-                    "connection",
-                    "connect_failed",
-                    session_generation,
-                    stage=stage,
-                    error_type=type(ex).__name__,
-                )
+            self._record_connection_failure(stage, session_generation, ex)
             self._active_session_generation = None
             self._ready_event.clear()
             raise
 
-        # Ownership transfers as soon as this client is published under the
-        # operation lock and remains recorded until disconnect() succeeds.
         client_published = False
         try:
-            (
-                notify_characteristic,
-                write_characteristic,
-            ) = _required_characteristics(client)
-            async with self._operation_lock:
+            stage = "gatt_validation"
+            notify_characteristic, write_characteristic = _required_characteristics(
+                client
+            )
+            stage = "operation_lock"
+            async with (
+                asyncio.timeout(RUNTIME_GATT_SETUP_TIMEOUT),
+                self._operation_lock,
+            ):
                 self._client = client
                 client_published = True
                 self._write_characteristic = write_characteristic
 
-                # A new GATT session must never inherit parser fragments or freshness
-                # timestamps from a previous connection. Cached values remain available
-                # for diagnostics, but cannot authorize writes until refreshed.
+                # Cached values cannot authorize writes until this session refreshes them.
                 self._status_monotonic = None
                 self._settings_monotonic = None
                 self._last_packet_monotonic = None
@@ -1702,6 +1702,7 @@ class AllpowersBLEClient:
                 )
                 self._reported_freshness = (False, False)
 
+                stage = "notification_subscription"
                 await client.start_notify(
                     notify_characteristic,
                     self._make_notification_handler(session_generation, client),
@@ -1720,26 +1721,17 @@ class AllpowersBLEClient:
                     successful_connections=self._statistics.successful_connections + 1,
                 )
 
+                stage = "initial_status_request"
                 await self._write_frame_unlocked(encode_status_request())
                 self._last_status_request_monotonic = self._loop_time()
                 self._wake_maintenance_loop()
         except BaseException as ex:
-            if self._observer is not None:
-                self._observer.emit(
-                    "connection",
-                    "connect_failed",
-                    session_generation,
-                    stage="gatt_setup",
-                    error_type=type(ex).__name__,
-                )
-            # Invalidate before yielding: a writer already waiting for the lock
-            # must not use a session whose initial setup has failed.
+            self._record_connection_failure(stage, session_generation, ex)
+            # Invalidate before yielding so queued writers cannot use this session.
             self._active_session_generation = None
             self._ready_event.clear()
 
-            # Own the cleanup independently of this connection task. A second
-            # cancellation (e.g. concurrent async_stop calls) must not abandon
-            # a connected client which was never registered in self._client.
+            # Independent cleanup prevents cancellation from abandoning the client.
             cleanup_task = asyncio.create_task(
                 self._cleanup_failed_connection(
                     client,
@@ -2864,6 +2856,14 @@ class AllpowersBLEClient:
             _LOGGER.exception(
                 "ALLPOWERS BLE update callback failed; preserving runtime safety actions"
             )
+
+    def _record_connection_failure(
+        self, stage: str, generation: int | None, error: BaseException
+    ) -> None:
+        error_type = type(error).__name__
+        self._last_error = f"{error_type}: {stage}"
+        if self._observer is not None:
+            self._observer.connection_failure(generation, stage, error)
 
 
 async def async_probe_device(
