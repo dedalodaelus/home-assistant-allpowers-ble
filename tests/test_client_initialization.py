@@ -16,7 +16,7 @@ from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.client_observer import ClientObserver
 from custom_components.allpowers_ble.options import ConnectionOptions
 
-from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
+from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient, FakeDevice
 from tests.helpers import FakeHass, settings
 
 
@@ -299,13 +299,19 @@ async def test_runtime_setup_uses_one_budget_across_subscription_and_initial_wri
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "late_error",
+    [None, "SENTINEL_LATE_BACKEND_ERROR"],
+    ids=["late-return", "late-bleak-error"],
+)
 async def test_runtime_late_initial_write_cannot_restore_expired_session(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
     settings_frame: bytes,
     caplog: pytest.LogCaptureFixture,
+    late_error: str | None,
 ) -> None:
-    """Expiry publishes revoked state while a cancellation-resistant write remains."""
+    """Late write completion or failure cannot replace the expired setup state."""
     client = make_client()
     observer = Mock(spec=ClientObserver)
     client.attach_observer(observer)
@@ -315,14 +321,18 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
     allow_late_return = asyncio.Event()
     expiry_published = asyncio.Event()
     published_updates = []
+    expiry_index: int | None = None
 
     def on_update() -> None:
+        nonlocal expiry_index
         snapshot = client.snapshot()
         published_updates.append(snapshot)
         if (
             not snapshot.connected
             and snapshot.last_error == "TimeoutError: initial_status_request"
         ):
+            if expiry_index is None:
+                expiry_index = len(published_updates) - 1
             expiry_published.set()
 
     client.set_update_callback(on_update)
@@ -342,6 +352,8 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
             except asyncio.CancelledError:
                 cancellation_caught.set()
                 await allow_late_return.wait()
+            if late_error is not None:
+                raise FakeBleakError(late_error)
 
     fake = CancellationResistantWriteClient()
     fake.services = Services()
@@ -391,6 +403,7 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
             assert not expiry_snapshot.connected
             assert expiry_snapshot.status_monotonic is None
             assert expiry_snapshot.settings_monotonic is None
+            assert expiry_index is not None
 
             allow_late_return.set()
             with pytest.raises(TimeoutError):
@@ -402,11 +415,32 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
             assert (
                 client.snapshot().last_error == "TimeoutError: initial_status_request"
             )
+            assert not client._ready_event.is_set()
+            post_expiry_updates = published_updates[expiry_index:]
+            assert post_expiry_updates
+            assert all(
+                not snapshot.connected
+                and snapshot.last_error == "TimeoutError: initial_status_request"
+                and snapshot.status_monotonic is None
+                and snapshot.settings_monotonic is None
+                for snapshot in post_expiry_updates
+            )
+            if late_error is not None:
+                assert all(
+                    late_error not in repr(snapshot) for snapshot in published_updates
+                )
             observer.connection.assert_any_call(
                 "connect_failed",
                 1,
                 stage="initial_status_request",
                 error_type="TimeoutError",
+            )
+            assert (
+                sum(
+                    call.args[0] == "connect_failed"
+                    for call in observer.connection.call_args_list
+                )
+                == 1
             )
             assert (
                 sum(

@@ -2232,6 +2232,9 @@ class AllpowersBLEClient:
             self._wake_maintenance_loop()
             self._emit_update()
 
+    def _write_session_matches(self, generation: int, client: BleakClient) -> bool:
+        return generation == self._active_session_generation and client is self._client
+
     async def _write_frame_unlocked(
         self, frame: bytes, *, observation_id: str | None = None
     ) -> None:
@@ -2271,11 +2274,7 @@ class AllpowersBLEClient:
                     frame,
                     response=_write_with_response(characteristic),
                 )
-            if (
-                self._active_session_generation != active_generation
-                or self._client is not client
-                or not self._connected
-            ):
+            if not self._write_session_matches(active_generation, client):
                 raise NotConnectedError("The ALLPOWERS device session changed")
             if self._observer is not None:
                 self._observer.emit(
@@ -2298,11 +2297,12 @@ class AllpowersBLEClient:
                 self._statistics,
                 write_errors=self._statistics.write_errors + 1,
             )
-            self._last_error = f"{type(ex).__name__}: {ex}"
-            if self._disconnect_reason_category is None:
-                self._disconnect_reason_category = "write_failure"
-            self._request_disconnect(self._advertisement_generation)
-            self._emit_update()
+            if self._write_session_matches(active_generation, client):
+                self._last_error = f"{type(ex).__name__}: {ex}"
+                if self._disconnect_reason_category is None:
+                    self._disconnect_reason_category = "write_failure"
+                self._request_disconnect(self._advertisement_generation)
+                self._emit_update()
             raise
         except (Exception, asyncio.CancelledError) as ex:
             if self._observer is not None:
