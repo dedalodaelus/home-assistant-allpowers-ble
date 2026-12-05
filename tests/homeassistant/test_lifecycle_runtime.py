@@ -1442,6 +1442,8 @@ async def test_address_transitions_preserve_or_replace_complete_registries(
 async def _setup_cross_entry_device(
     hass,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    other_address: str | None = None,
 ) -> dict[str, Any]:
     """Create separate entry-owned devices with the same Bluetooth connection."""
     import custom_components.allpowers_ble.client as client_module
@@ -1465,7 +1467,7 @@ async def _setup_cross_entry_device(
     other_device = devices.async_get_or_create(
         config_entry_id=other_entry.entry_id,
         identifiers={(other_entry.domain, "shared-device")},
-        connections={(dr.CONNECTION_BLUETOOTH, address_a)},
+        connections={(dr.CONNECTION_BLUETOOTH, other_address or address_a)},
     )
     assert other_device.id != original_device.id
     owner_device = devices.async_get(other_device.id)
@@ -1591,6 +1593,117 @@ async def test_replacement_preserves_other_entry_device_after_reload(
     assert preserved_device.area_id == area.id
     assert entities.async_get(other_entity.entity_id) == other_entity
     assert other_entity.device_id == preserved_device.id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_same_device_migration_ignores_other_entry_destination_connection(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    reconfigure_address,
+) -> None:
+    """Migration to another entry's connection preserves both owned devices."""
+    del enable_custom_integrations
+    scenario = await _setup_cross_entry_device(
+        hass, monkeypatch, other_address="11:22:33:44:55:66"
+    )
+    entry = scenario["entry"]
+    other_entry = scenario["other_entry"]
+    entities = scenario["entities"]
+    devices = scenario["devices"]
+    original_device = scenario["original_device"]
+    other_device_id = scenario["other_device_id"]
+    other_entity = scenario["other_entity"]
+    area = scenario["area"]
+    address_b = scenario["address_b"]
+    original_ids = set(original_device.identifiers)
+    original_identifier = next(
+        identifier for identifier in original_ids if identifier[0] == DOMAIN
+    )
+    own_entity_records = er.async_entries_for_config_entry(entities, entry.entry_id)
+    assert own_entity_records
+    own_entity = next(
+        record for record in own_entity_records if record.domain == "switch"
+    )
+    custom_entity_id = "switch.my_cabin_power"
+    entities.async_update_entity(
+        own_entity.entity_id,
+        new_entity_id=custom_entity_id,
+        name="Cabin outlet",
+        icon="mdi:power-plug",
+    )
+    devices.async_update_device(
+        original_device.id, name_by_user="My power station", area_id=area.id
+    )
+    entities.async_update_entity(
+        other_entity.entity_id,
+        new_entity_id="sensor.other_station_battery",
+        name="Other battery",
+        icon="mdi:battery",
+    )
+    other_entity = entities.async_get("sensor.other_station_battery")
+    own_entity = entities.async_get(custom_entity_id)
+    original_device = devices.async_get(original_device.id)
+    assert other_entity is not None
+    assert own_entity is not None
+    assert original_device is not None
+    other_device = devices.async_get(other_device_id)
+    assert other_device is not None
+    other_device_state = (
+        other_device.config_entry_id,
+        set(other_device.identifiers),
+        set(other_device.connections),
+        other_device.name_by_user,
+        other_device.area_id,
+    )
+
+    result = await reconfigure_address(entry, address_b, "same_device")
+    assert result["type"] == "abort"
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data[CONF_ADDRESS] == address_b
+    assert entry.runtime_data.client.address == address_b
+    assert len(StatefulFakeClient.instances) == 2
+    migrated_device = devices.async_get(original_device.id)
+    assert migrated_device is not None
+    assert migrated_device.config_entry_id == entry.entry_id
+    registry_id = entry.data[CONF_REGISTRY_ID]
+    assert migrated_device.identifiers == (original_ids - {original_identifier}) | {
+        (DOMAIN, registry_id)
+    }
+    assert migrated_device.connections == {(dr.CONNECTION_BLUETOOTH, address_b)}
+    assert migrated_device.name_by_user == "My power station"
+    assert migrated_device.area_id == area.id
+    migrated_entity = entities.async_get(custom_entity_id)
+    assert migrated_entity is not None
+    assert migrated_entity.device_id == migrated_device.id
+    assert migrated_entity.name == "Cabin outlet"
+    assert migrated_entity.icon == "mdi:power-plug"
+    assert migrated_entity.unique_id.startswith(f"{registry_id}_")
+
+    other_device = devices.async_get(other_device_id)
+    assert other_device is not None
+    assert (
+        other_device.config_entry_id,
+        set(other_device.identifiers),
+        set(other_device.connections),
+        other_device.name_by_user,
+        other_device.area_id,
+    ) == other_device_state
+    assert other_device.connections == {(dr.CONNECTION_BLUETOOTH, address_b)}
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert other_entity.device_id == other_device.id
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data.client.address == address_b
+    assert devices.async_get(original_device.id) == migrated_device
+    assert entities.async_get(custom_entity_id) == migrated_entity
+    assert devices.async_get(other_device_id) == other_device
+    assert entities.async_get(other_entity.entity_id) == other_entity
+    assert other_device.config_entry_id == other_entry.entry_id
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
