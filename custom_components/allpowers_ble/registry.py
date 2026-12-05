@@ -17,14 +17,6 @@ from .const import (
 from .coordinator import AllpowersConfigEntry
 
 
-def _device_has_other_config_entries(device: dr.DeviceEntry, entry_id: str) -> bool:
-    """Check device ownership without evaluating HA's deprecated legacy property."""
-    config_entry_id = getattr(device, "config_entry_id", None)
-    if config_entry_id is not None:
-        return config_entry_id != entry_id
-    return any(owner != entry_id for owner in device.config_entries)
-
-
 @callback
 def async_registry_source_address(
     hass: HomeAssistant, entry: AllpowersConfigEntry
@@ -51,7 +43,11 @@ def async_registry_transition_conflicts(
     registry_id: str,
     address: str,
 ) -> bool:
-    """Reject target identities already occupied outside the source device."""
+    """Reject target identities already occupied outside the source device.
+
+    Home Assistant's registry lookups and device enumeration are scoped to the
+    config entry, so this transition only inspects records owned by this entry.
+    """
     entity_registry = er.async_get(hass)
     source = str(
         entry.data.get(
@@ -81,30 +77,11 @@ def async_registry_transition_conflicts(
         (DOMAIN, source), entry.entry_id
     )
     migration_device = source_device or target
-    shared_identity_conflict = False
-    if migration_device is not None and _device_has_other_config_entries(
-        migration_device, entry.entry_id
-    ):
-        expected_identifiers = (migration_device.identifiers - {(DOMAIN, source)}) | {
-            (DOMAIN, registry_id)
-        }
-        expected_connections = {
-            connection
-            for connection in migration_device.connections
-            if connection[0] != dr.CONNECTION_BLUETOOTH
-        } | {(dr.CONNECTION_BLUETOOTH, address.upper())}
-        shared_identity_conflict = (
-            expected_identifiers != migration_device.identifiers
-            or expected_connections != migration_device.connections
-        )
     connection_device = device_registry.async_get_device_by_connection(
         (dr.CONNECTION_BLUETOOTH, address), entry.entry_id
     )
     return (
-        shared_identity_conflict
-        or (
-            source_device is not None and target is not None and target != source_device
-        )
+        (source_device is not None and target is not None and target != source_device)
         or (connection_device is not None and connection_device != migration_device)
         or any(
             device != migration_device
@@ -137,11 +114,6 @@ def async_apply_registry_transition(
         for entity in entities:
             entity_registry.async_remove(entity.entity_id)
         for device in devices:
-            if _device_has_other_config_entries(device, entry.entry_id):
-                device_registry.async_update_device(
-                    device.id, remove_config_entry_id=entry.entry_id
-                )
-                continue
             # Deleted records can be restored by Bluetooth address. Retire their
             # lookup keys first so a replacement cannot inherit customizations.
             device_registry.async_update_device(
@@ -161,8 +133,6 @@ def async_apply_registry_transition(
                     entity.entity_id, new_unique_id=unique_id
                 )
     for device in devices:
-        if _device_has_other_config_entries(device, entry.entry_id):
-            continue
         device_registry.async_update_device(
             device.id,
             new_identifiers=(device.identifiers - {(DOMAIN, source)})
