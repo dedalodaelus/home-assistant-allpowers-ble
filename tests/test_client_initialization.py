@@ -56,6 +56,40 @@ def make_client() -> AllpowersBLEClient:
 
 
 @pytest.mark.asyncio
+async def test_runtime_write_failure_after_session_revocation_does_not_publish() -> (
+    None
+):
+    client = make_client()
+    fake = FakeClient()
+    client._client = fake
+    client._write_characteristic = FakeCharacteristic()
+    client._connected = True
+    client._active_session_generation = 1
+    updates = 0
+
+    def on_update() -> None:
+        nonlocal updates
+        updates += 1
+
+    client.set_update_callback(on_update)
+
+    async def write_and_revoke(*args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        client._active_session_generation = None
+        raise FakeBleakError("late revoked-session failure")
+
+    fake.write_gatt_char = write_and_revoke  # type: ignore[method-assign]
+
+    with pytest.raises(FakeBleakError, match="late revoked-session failure"):
+        await client._write_frame_unlocked(b"test")
+
+    assert client.snapshot().statistics.write_errors == 1
+    assert client.snapshot().last_error is None
+    assert not client._disconnect_event.is_set()
+    assert updates == 0
+
+
+@pytest.mark.asyncio
 async def test_runtime_setup_deadline_clock_guard_expires_before_timer_callback() -> (
     None
 ):
@@ -300,9 +334,13 @@ async def test_runtime_setup_uses_one_budget_across_subscription_and_initial_wri
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "late_error",
-    [None, "SENTINEL_LATE_BACKEND_ERROR"],
-    ids=["late-return", "late-bleak-error"],
+    ("late_error", "clock_overdue"),
+    [
+        (None, False),
+        ("SENTINEL_LATE_BACKEND_ERROR", False),
+        ("SENTINEL_CLOCK_OVERDUE_ERROR", True),
+    ],
+    ids=["late-return", "late-bleak-error", "clock-overdue-before-timer"],
 )
 async def test_runtime_late_initial_write_cannot_restore_expired_session(
     monkeypatch: pytest.MonkeyPatch,
@@ -310,12 +348,24 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
     settings_frame: bytes,
     caplog: pytest.LogCaptureFixture,
     late_error: str | None,
+    clock_overdue: bool,
 ) -> None:
     """Late write completion or failure cannot replace the expired setup state."""
     client = make_client()
     observer = Mock(spec=ClientObserver)
     client.attach_observer(observer)
-    monkeypatch.setattr(runtime_setup, "RUNTIME_GATT_SETUP_TIMEOUT", 0.05)
+    monkeypatch.setattr(
+        runtime_setup, "RUNTIME_GATT_SETUP_TIMEOUT", 1.0 if clock_overdue else 0.05
+    )
+    original_deadline = client_module.RuntimeSetupDeadline
+    deadlines: list[runtime_setup.RuntimeSetupDeadline] = []
+
+    def make_deadline(*args: Any, **kwargs: Any) -> runtime_setup.RuntimeSetupDeadline:
+        deadline = original_deadline(*args, **kwargs)
+        deadlines.append(deadline)
+        return deadline
+
+    monkeypatch.setattr(client_module, "RuntimeSetupDeadline", make_deadline)
     write_entered = asyncio.Event()
     cancellation_caught = asyncio.Event()
     allow_late_return = asyncio.Event()
@@ -348,7 +398,10 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
             del characteristic, data, response
             write_entered.set()
             try:
-                await asyncio.Event().wait()
+                if clock_overdue:
+                    await allow_late_return.wait()
+                else:
+                    await asyncio.Event().wait()
             except asyncio.CancelledError:
                 cancellation_caught.set()
                 await allow_late_return.wait()
@@ -385,27 +438,42 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
                 for snapshot in published_updates
             )
 
-            await asyncio.wait_for(cancellation_caught.wait(), timeout=1.0)
-            await asyncio.wait_for(expiry_published.wait(), timeout=1.0)
+            if clock_overdue:
+                deadline = deadlines[0]
+                deadline._deadline = asyncio.get_running_loop().time() - 0.001
+                assert not deadline.expired
+                assert not deadline._timeout.expired()
+                assert not deadline._deadline_handle.cancelled()
+                assert (
+                    deadline._deadline_handle.when() > asyncio.get_running_loop().time()
+                )
+                allow_late_return.set()
+                await asyncio.wait_for(expiry_published.wait(), timeout=1.0)
+                assert fake.is_connected
+                assert fake.disconnect_calls == 0
+                assert not client.snapshot().connected
+                assert not client._ready_event.is_set()
+                assert fake.writes == []
+            else:
+                await asyncio.wait_for(cancellation_caught.wait(), timeout=1.0)
+                await asyncio.wait_for(expiry_published.wait(), timeout=1.0)
+                assert not setup.done()
+                assert fake.is_connected
+                assert fake.disconnect_calls == 0
+                assert client._client is fake
+                assert client.active_session_generation is None
+                assert not client.snapshot().connected
+                assert not client._ready_event.is_set()
+                assert client._status_monotonic is None
+                assert client._settings_monotonic is None
+                assert fake.writes == []
 
-            assert not setup.done()
-            assert fake.is_connected
-            assert fake.disconnect_calls == 0
-            assert client._client is fake
-            assert client.active_session_generation is None
-            assert not client.snapshot().connected
-            assert not client._ready_event.is_set()
-            assert client._status_monotonic is None
-            assert client._settings_monotonic is None
-            assert fake.writes == []
+                expiry_snapshot = published_updates[-1]
+                assert not expiry_snapshot.connected
+                assert expiry_snapshot.status_monotonic is None
+                assert expiry_snapshot.settings_monotonic is None
+                allow_late_return.set()
 
-            expiry_snapshot = published_updates[-1]
-            assert not expiry_snapshot.connected
-            assert expiry_snapshot.status_monotonic is None
-            assert expiry_snapshot.settings_monotonic is None
-            assert expiry_index is not None
-
-            allow_late_return.set()
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(setup, timeout=1.0)
 
@@ -425,10 +493,12 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
                 and snapshot.settings_monotonic is None
                 for snapshot in post_expiry_updates
             )
-            if late_error is not None:
-                assert all(
-                    late_error not in repr(snapshot) for snapshot in published_updates
-                )
+            assert expiry_index is not None
+            assert all(
+                late_error not in repr(snapshot)
+                for snapshot in published_updates
+                if late_error is not None
+            )
             observer.connection.assert_any_call(
                 "connect_failed",
                 1,

@@ -125,10 +125,26 @@ def make_notify_handler(
     def handler(characteristic: _CharacteristicT, data: bytearray) -> None:
         if deadline is not None and not deadline.accept_notification():
             return
-        if generation != client.active_session_generation:
-            return
-        if client._client is not expected_client:
+        if not session_matches(client, generation, expected_client):
             return
         client._notification_handler(characteristic, data)
 
     return handler
+
+
+def session_matches(
+    client: _NotificationClient[_CharacteristicT],
+    generation: int,
+    expected_client: object,
+) -> bool:
+    """Whether a callback or write still belongs to the active transport."""
+    return (
+        generation == client.active_session_generation
+        and client._client is expected_client
+    )
+
+
+def check_setup_deadline(deadline: RuntimeSetupDeadline | None) -> None:
+    """Expire setup before a write failure publishes runtime side effects."""
+    if deadline is not None:
+        deadline.check()

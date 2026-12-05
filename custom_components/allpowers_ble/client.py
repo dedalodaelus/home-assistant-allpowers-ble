@@ -31,7 +31,8 @@ from .const import (
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
 from .route_attribution import ConnectedRoute, connected_route
-from .runtime_setup import RuntimeSetupDeadline, make_notify_handler
+from .runtime_setup import RuntimeSetupDeadline, check_setup_deadline
+from .runtime_setup import make_notify_handler, session_matches
 from .model_support import (
     ModelFeature,
     ModelSupport,
@@ -1730,6 +1731,7 @@ class AllpowersBLEClient:
                 )
 
                 stage = "initial_status_request"
+                self._runtime_setup_deadline = setup_deadline
                 await setup_deadline.wait(
                     self._write_frame_unlocked(encode_status_request())
                 )
@@ -2232,9 +2234,6 @@ class AllpowersBLEClient:
             self._wake_maintenance_loop()
             self._emit_update()
 
-    def _write_session_matches(self, generation: int, client: BleakClient) -> bool:
-        return generation == self._active_session_generation and client is self._client
-
     async def _write_frame_unlocked(
         self, frame: bytes, *, observation_id: str | None = None
     ) -> None:
@@ -2274,7 +2273,7 @@ class AllpowersBLEClient:
                     frame,
                     response=_write_with_response(characteristic),
                 )
-            if not self._write_session_matches(active_generation, client):
+            if not session_matches(self, active_generation, client):
                 raise NotConnectedError("The ALLPOWERS device session changed")
             if self._observer is not None:
                 self._observer.emit(
@@ -2297,7 +2296,8 @@ class AllpowersBLEClient:
                 self._statistics,
                 write_errors=self._statistics.write_errors + 1,
             )
-            if self._write_session_matches(active_generation, client):
+            check_setup_deadline(getattr(self, "_runtime_setup_deadline", None))
+            if session_matches(self, active_generation, client):
                 self._last_error = f"{type(ex).__name__}: {ex}"
                 if self._disconnect_reason_category is None:
                     self._disconnect_reason_category = "write_failure"
