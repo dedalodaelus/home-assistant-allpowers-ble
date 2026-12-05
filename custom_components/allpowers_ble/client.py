@@ -31,7 +31,7 @@ from .const import (
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
 from .route_attribution import ConnectedRoute, connected_route
-from .runtime_setup import RuntimeSetupDeadline
+from .runtime_setup import RuntimeSetupDeadline, make_notify_handler
 from .model_support import (
     ModelFeature,
     ModelSupport,
@@ -1669,13 +1669,20 @@ class AllpowersBLEClient:
             raise
 
         client_published = False
+        setup_deadline: RuntimeSetupDeadline | None = None
         try:
             stage = "gatt_validation"
             notify_characteristic, write_characteristic = _required_characteristics(
                 client
             )
             stage = "operation_lock"
-            setup_deadline = RuntimeSetupDeadline(self._invalidate_runtime_session)
+            setup_deadline = RuntimeSetupDeadline(
+                self._invalidate_runtime_session,
+                lambda: self._record_connection_failure(
+                    stage, session_generation, TimeoutError()
+                ),
+                self._emit_update,
+            )
             async with setup_deadline, self._operation_lock:
                 setup_deadline.check()
                 self._client = client
@@ -1703,7 +1710,7 @@ class AllpowersBLEClient:
 
                 stage = "notification_subscription"
                 notification_handler = self._make_notification_handler(
-                    session_generation, client
+                    session_generation, client, setup_deadline
                 )
                 await setup_deadline.wait(
                     client.start_notify(notify_characteristic, notification_handler)
@@ -1729,7 +1736,8 @@ class AllpowersBLEClient:
                 self._last_status_request_monotonic = self._loop_time()
                 self._wake_maintenance_loop()
         except BaseException as ex:
-            self._record_connection_failure(stage, session_generation, ex)
+            if setup_deadline is None or not setup_deadline.expired:
+                self._record_connection_failure(stage, session_generation, ex)
             # Invalidate before yielding so queued writers cannot use this session.
             self._active_session_generation = None
             self._ready_event.clear()
@@ -1964,18 +1972,9 @@ class AllpowersBLEClient:
         self,
         generation: int,
         expected_client: BleakClient,
+        setup_deadline: RuntimeSetupDeadline | None = None,
     ) -> Callable[[BleakGATTCharacteristic, bytearray], None]:
-        def _handler(
-            characteristic: BleakGATTCharacteristic,
-            data: bytearray,
-        ) -> None:
-            if generation != self._active_session_generation:
-                return
-            if self._client is not expected_client:
-                return
-            self._notification_handler(characteristic, data)
-
-        return _handler
+        return make_notify_handler(setup_deadline, self, generation, expected_client)
 
     def _notification_handler(
         self,
@@ -2859,11 +2858,8 @@ class AllpowersBLEClient:
     def _record_connection_failure(
         self, stage: str, generation: int | None, error: BaseException
     ) -> None:
-        error_type = type(error).__name__
-        self._last_error = f"{error_type}: {stage}"
-        _LOGGER.debug("GATT setup failed at %s (%s)", stage, error_type)
-        if self._observer is not None:
-            self._observer.connection_failure(generation, stage, error)
+        self._last_error = f"{type(error).__name__}: {stage}"
+        ObserverSlot.report_failure(self._observer, _LOGGER, generation, stage, error)
 
 
 async def async_probe_device(

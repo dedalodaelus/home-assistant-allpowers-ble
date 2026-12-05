@@ -147,6 +147,22 @@ class ObserverSlot:
         except Exception, asyncio.CancelledError:
             self._observation_failed(method)
 
+    @staticmethod
+    def report_failure(
+        observer: ObserverSlot | None,
+        fallback_logger: logging.Logger,
+        generation: int | None,
+        stage: str,
+        error: BaseException,
+    ) -> None:
+        """Log once through the observer or the client's fallback logger."""
+        if observer is None:
+            fallback_logger.debug(
+                "GATT setup failed at %s (%s)", stage, type(error).__name__
+            )
+        else:
+            observer.connection_failure(generation, stage, error)
+
     def connection_failure(
         self, generation: int | None, stage: str, error: BaseException
     ) -> None:

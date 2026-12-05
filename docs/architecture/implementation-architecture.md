@@ -162,15 +162,23 @@ per-connect-call timeout. The runtime keeps its existing continuous reconnect
 loop; it has no lifetime deadline.
 
 After the connector returns, required service and characteristic validation is
-synchronous. The serialized GATT setup phase has one 80-second shared deadline:
+synchronous. The serialized GATT setup phase has one absolute 80-second
+shared deadline:
 up to 10 seconds for an existing serialized operation to finish, two 30-second
 proxy operations for notification subscription and CCCD enablement, and the
-existing 10-second initial status write. This deadline also cancels a stalled
+existing 10-second initial status write. The deadline is checked against the
+event loop's monotonic clock after awaited operations and before setup
+notifications are consumed, as well as by the timeout callback. Expiration
+invalidates the session, publishes the disconnected and unready snapshot, and
+records the failed stage (operation lock, notification subscription, or initial
+status request) once, even if a backend suppresses cancellation and its await
+has not returned. This prevents late telemetry or a late backend return from
+restoring session authority. The deadline requests cancellation of a stalled
 local BlueZ `StartNotify`; Bleak 3.0.2's D-Bus call does not set its own timeout.
-The phase emits the failed stage (operation lock, notification subscription, or
-initial status request) through the existing connection trace and sanitized
-error state. Its timeout invalidates the session before cleanup, so it cannot
-authorize a write from an expired session.
+It does not guarantee that a cancellation-resistant backend call or the later
+cleanup completes by the deadline, or that a physical adapter or proxy slot has
+been released. The client retains transport ownership until disconnect is
+confirmed.
 
 Initial setup separately waits at most 25 seconds for a valid status frame from
 the current GATT generation. The normal write helper bounds the initial status

@@ -56,6 +56,61 @@ def make_client() -> AllpowersBLEClient:
 
 
 @pytest.mark.asyncio
+async def test_runtime_setup_deadline_clock_guard_expires_before_timer_callback() -> (
+    None
+):
+    """The absolute deadline guard is idempotent while its timer is pending."""
+    expired: list[None] = []
+    deadline = runtime_setup.RuntimeSetupDeadline(lambda: expired.append(None))
+
+    async with deadline:
+        deadline._deadline = asyncio.get_running_loop().time() - 1
+        assert not deadline._timeout.expired()
+        assert not deadline._deadline_handle.cancelled()
+
+        with pytest.raises(TimeoutError, match="deadline expired"):
+            deadline.check()
+        with pytest.raises(TimeoutError, match="deadline expired"):
+            deadline.check()
+
+        assert expired == [None]
+        assert deadline._deadline_handle.cancelled()
+
+    assert not deadline.active
+    assert expired == [None]
+
+
+@pytest.mark.asyncio
+async def test_runtime_notification_clock_guard_rejects_late_telemetry(
+    status_frame: bytes,
+) -> None:
+    """A late notification cannot publish state before the timer callback runs."""
+    client = make_client()
+    fake = FakeClient()
+    generation = client._activate_session_generation()
+    client._client = fake  # type: ignore[assignment]
+    client._connected = True
+    expired: list[None] = []
+
+    def expire() -> None:
+        expired.append(None)
+        client._invalidate_runtime_session()
+
+    deadline = runtime_setup.RuntimeSetupDeadline(expire)
+
+    async with deadline:
+        handler = client._make_notification_handler(generation, fake, deadline)
+        deadline._deadline = asyncio.get_running_loop().time() - 1
+
+        handler(FakeCharacteristic(), bytearray(status_frame))
+
+        assert expired == [None]
+        assert not client.snapshot().connected
+        assert client._status_monotonic is None
+        assert client._status is None
+
+
+@pytest.mark.asyncio
 async def test_runtime_setup_deadline_cleans_up_stalled_notification_subscription(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -194,15 +249,16 @@ async def test_runtime_initial_status_write_timeout_reports_its_stage(
 async def test_runtime_setup_uses_one_budget_across_subscription_and_initial_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The initial write receives only the time left after subscription setup."""
+    """Two stages shorter than the budget still exceed its single deadline."""
     client = make_client()
     notify_returned = asyncio.Event()
     write_entered = asyncio.Event()
+    write_returned = asyncio.Event()
 
     class CombinedDelayClient(FakeClient):
         async def start_notify(self, characteristic: object, callback: Any) -> None:
             await super().start_notify(characteristic, callback)
-            await asyncio.sleep(0.08)
+            await asyncio.sleep(0.6)
             notify_returned.set()
 
         async def write_gatt_char(
@@ -214,7 +270,8 @@ async def test_runtime_setup_uses_one_budget_across_subscription_and_initial_wri
         ) -> None:
             del characteristic, data, response
             write_entered.set()
-            await asyncio.Event().wait()
+            await asyncio.sleep(0.55)
+            write_returned.set()
 
     fake = CombinedDelayClient()
     fake.services = Services()
@@ -225,14 +282,15 @@ async def test_runtime_setup_uses_one_budget_across_subscription_and_initial_wri
 
     monkeypatch.setattr(client_module, "establish_connection", establish)
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
-    monkeypatch.setattr(runtime_setup, "RUNTIME_GATT_SETUP_TIMEOUT", 0.12)
+    monkeypatch.setattr(runtime_setup, "RUNTIME_GATT_SETUP_TIMEOUT", 1.0)
     monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 1.0)
 
     with pytest.raises(TimeoutError):
-        await asyncio.wait_for(client._connect_once(), timeout=0.5)
+        await asyncio.wait_for(client._connect_once(), timeout=2.0)
 
     assert notify_returned.is_set()
     assert write_entered.is_set()
+    assert not write_returned.is_set()
     assert fake.writes == []
     assert fake.disconnect_calls == 1
     assert not fake.is_connected
@@ -244,13 +302,30 @@ async def test_runtime_setup_uses_one_budget_across_subscription_and_initial_wri
 async def test_runtime_late_initial_write_cannot_restore_expired_session(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
+    settings_frame: bytes,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A write returning after suppressed cancellation cannot complete setup."""
+    """Expiry publishes revoked state while a cancellation-resistant write remains."""
     client = make_client()
+    observer = Mock(spec=ClientObserver)
+    client.attach_observer(observer)
     monkeypatch.setattr(runtime_setup, "RUNTIME_GATT_SETUP_TIMEOUT", 0.05)
     write_entered = asyncio.Event()
     cancellation_caught = asyncio.Event()
     allow_late_return = asyncio.Event()
+    expiry_published = asyncio.Event()
+    published_updates = []
+
+    def on_update() -> None:
+        snapshot = client.snapshot()
+        published_updates.append(snapshot)
+        if (
+            not snapshot.connected
+            and snapshot.last_error == "TimeoutError: initial_status_request"
+        ):
+            expiry_published.set()
+
+    client.set_update_callback(on_update)
 
     class CancellationResistantWriteClient(FakeClient):
         async def write_gatt_char(
@@ -277,35 +352,75 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
 
     monkeypatch.setattr(client_module, "establish_connection", establish)
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
-    setup = asyncio.create_task(client._connect_once())
-    try:
-        await asyncio.wait_for(write_entered.wait(), timeout=1.0)
-        await asyncio.wait_for(cancellation_caught.wait(), timeout=1.0)
 
-        callback = fake.notification_callback
-        assert callback is not None
-        assert client._client is fake
-        assert client.active_session_generation is None
-        assert not client.snapshot().connected
-        assert not client._ready_event.is_set()
-        callback(FakeCharacteristic(), bytearray(status_frame))
-        assert not client._ready_event.is_set()
-        assert client._status_monotonic is None
-        assert fake.writes == []
+    with caplog.at_level(logging.DEBUG):
+        setup = asyncio.create_task(client._connect_once())
+        try:
+            await asyncio.wait_for(write_entered.wait(), timeout=1.0)
+            callback = fake.notification_callback
+            assert callback is not None
 
-        allow_late_return.set()
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(setup, timeout=1.0)
+            callback(FakeCharacteristic(), bytearray(status_frame))
+            callback(FakeCharacteristic(), bytearray(settings_frame))
+            assert client.snapshot().connected
+            assert client._ready_event.is_set()
+            assert client._status_monotonic is not None
+            assert client._settings_monotonic is not None
+            assert any(
+                snapshot.connected
+                and snapshot.status_monotonic is not None
+                and snapshot.settings_monotonic is not None
+                for snapshot in published_updates
+            )
 
-        assert fake.disconnect_calls == 1
-        assert not fake.is_connected
-        assert client._client is None
-        assert client.snapshot().last_error == "TimeoutError: initial_status_request"
-    finally:
-        allow_late_return.set()
-        if not setup.done():
-            setup.cancel()
-            await asyncio.gather(setup, return_exceptions=True)
+            await asyncio.wait_for(cancellation_caught.wait(), timeout=1.0)
+            await asyncio.wait_for(expiry_published.wait(), timeout=1.0)
+
+            assert not setup.done()
+            assert fake.is_connected
+            assert fake.disconnect_calls == 0
+            assert client._client is fake
+            assert client.active_session_generation is None
+            assert not client.snapshot().connected
+            assert not client._ready_event.is_set()
+            assert client._status_monotonic is None
+            assert client._settings_monotonic is None
+            assert fake.writes == []
+
+            expiry_snapshot = published_updates[-1]
+            assert not expiry_snapshot.connected
+            assert expiry_snapshot.status_monotonic is None
+            assert expiry_snapshot.settings_monotonic is None
+
+            allow_late_return.set()
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(setup, timeout=1.0)
+
+            assert fake.disconnect_calls == 1
+            assert not fake.is_connected
+            assert client._client is None
+            assert (
+                client.snapshot().last_error == "TimeoutError: initial_status_request"
+            )
+            observer.connection.assert_any_call(
+                "connect_failed",
+                1,
+                stage="initial_status_request",
+                error_type="TimeoutError",
+            )
+            assert (
+                sum(
+                    "Runtime connection failed during initial_status_request"
+                    in record.message
+                    for record in caplog.records
+                )
+                == 1
+            )
+        finally:
+            allow_late_return.set()
+            if not setup.done():
+                setup.cancel()
+                await asyncio.gather(setup, return_exceptions=True)
 
 
 @pytest.mark.asyncio
