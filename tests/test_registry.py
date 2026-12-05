@@ -40,7 +40,7 @@ class RegistryFake:
             (
                 device
                 for device in self.devices.values()
-                if config_entry_id in _device_entry_ids(device)
+                if config_entry_id == device.config_entry_id
                 and identifier in device.identifiers
             ),
             None,
@@ -51,7 +51,7 @@ class RegistryFake:
             (
                 device
                 for device in self.devices.values()
-                if config_entry_id in _device_entry_ids(device)
+                if config_entry_id == device.config_entry_id
                 and connection in device.connections
             ),
             None,
@@ -67,8 +67,6 @@ class RegistryFake:
             device.identifiers = kwargs["new_identifiers"]
         if "new_connections" in kwargs:
             device.connections = kwargs["new_connections"]
-        if "remove_config_entry_id" in kwargs:
-            device.config_entries.discard(kwargs["remove_config_entry_id"])
 
     def async_remove(self, entity_id: str):
         del self.entities[entity_id]
@@ -99,7 +97,7 @@ def registries(monkeypatch: pytest.MonkeyPatch):
         lambda reg, entry_id: [
             device
             for device in reg.devices.values()
-            if entry_id in _device_entry_ids(device)
+            if entry_id == device.config_entry_id
         ],
     )
     return fake
@@ -115,20 +113,12 @@ def entity(unique_id: str, *, entry_id: str = "entry-id", platform: str = DOMAIN
     )
 
 
-def _device_entry_ids(device) -> set[str]:
-    config_entry_id = getattr(device, "config_entry_id", None)
-    if config_entry_id is not None:
-        return {config_entry_id}
-    return set(device.config_entries)
-
-
 def device(identifier: str, *, address: str = "A", entry_id: str = "entry-id"):
     return SimpleNamespace(
         id=identifier,
         identifiers={(DOMAIN, identifier)},
         connections={("bluetooth", address)},
         config_entry_id=entry_id,
-        config_entries={entry_id},
         name_by_user=None,
         area_id=None,
     )
@@ -208,7 +198,7 @@ def test_transition_preserves_or_discards_only_owned_records(
         assert source_device.connections == {("bluetooth", "B")}
 
 
-def test_replacement_detaches_only_current_owner_from_shared_device(registries):
+def test_replacement_removes_only_current_entry_device(registries):
     entry = make_entry()
     entry.data.update(
         {
@@ -220,88 +210,34 @@ def test_replacement_detaches_only_current_owner_from_shared_device(registries):
     )
     source = entity("A_battery")
     other = entity("other_battery", entry_id="other-entry", platform="other")
-    shared = device("A")
-    shared.config_entry_id = None
-    shared.config_entries.add("other-entry")
-    shared.identifiers.add(("other", "shared"))
-    shared.connections.add(("mac", "preserve-me"))
+    owned = device("A")
+    other_device = device("shared", entry_id="other-entry")
+    other_device.identifiers.add(("other", "shared"))
+    other_device.connections.add(("mac", "preserve-me"))
     registries.entities = {source.entity_id: source, other.entity_id: other}
-    registries.devices = {shared.id: shared}
+    registries.devices = {owned.id: owned, other_device.id: other_device}
 
     registry.async_apply_registry_transition(FakeHass(), entry)
 
     assert source.entity_id not in registries.entities
     assert registries.entities[other.entity_id] is other
-    assert registries.devices[shared.id] is shared
-    assert shared.config_entries == {"other-entry"}
-    assert shared.identifiers == {(DOMAIN, "A"), ("other", "shared")}
-    assert shared.connections == {
+    assert owned.id not in registries.devices
+    assert registries.devices[other_device.id] is other_device
+    assert other_device.config_entry_id == "other-entry"
+    assert other_device.identifiers == {(DOMAIN, "shared"), ("other", "shared")}
+    assert other_device.connections == {
         ("bluetooth", "A"),
         ("mac", "preserve-me"),
     }
     assert registries.device_updates == [
-        (shared.id, {"remove_config_entry_id": entry.entry_id})
-    ]
-
-
-@pytest.mark.parametrize(
-    ("device_identifier", "device_address", "target_id", "target_address", "conflict"),
-    [
-        ("A", "A", "B", "B", True),
-        ("A", "A", "A", "A", False),
-        ("target", "B", "target", "B", False),
-    ],
-)
-def test_shared_migration_only_rejects_identity_changes(
-    registries, device_identifier, device_address, target_id, target_address, conflict
-):
-    entry = make_entry()
-    entry.data.update(
-        {
-            "address": target_address,
-            CONF_REGISTRY_ID: target_id,
-            CONF_PREVIOUS_REGISTRY_ID: "A",
-            CONF_REPLACE_DEVICE: False,
-        }
-    )
-    shared = device(device_identifier, address=device_address)
-    shared.config_entry_id = None
-    shared.config_entries.add("other-entry")
-    registries.devices[shared.id] = shared
-
-    assert (
-        registry.async_registry_transition_conflicts(
-            FakeHass(), entry, target_id, target_address
+        (
+            owned.id,
+            {
+                "new_identifiers": {(DOMAIN, f"retired_{owned.id}")},
+                "new_connections": set(),
+            },
         )
-        is conflict
-    )
-    if conflict:
-        with pytest.raises(HomeAssistantError, match="conflicts"):
-            registry.async_apply_registry_transition(FakeHass(), entry)
-        assert registries.device_updates == []
-        assert shared.identifiers == {(DOMAIN, device_identifier)}
-        assert shared.connections == {("bluetooth", device_address)}
-    else:
-        registry.async_apply_registry_transition(FakeHass(), entry)
-        assert registries.device_updates == []
-        assert shared.identifiers == {(DOMAIN, device_identifier)}
-        assert shared.connections == {("bluetooth", device_address)}
-
-
-def test_device_owner_check_prefers_modern_config_entry_id_and_has_lazy_fallback():
-    class ModernDevice:
-        config_entry_id = "entry-id"
-
-        @property
-        def config_entries(self):
-            raise AssertionError("deprecated ownership property was evaluated")
-
-    assert not registry._device_has_other_config_entries(ModernDevice(), "entry-id")
-    assert registry._device_has_other_config_entries(ModernDevice(), "other-entry")
-    legacy_device = SimpleNamespace(
-        config_entry_id=None, config_entries={"entry-id", "other-entry"}
-    )
-    assert registry._device_has_other_config_entries(legacy_device, "entry-id")
+    ]
 
 
 def test_transition_rechecks_collisions_before_any_mutation(registries):
