@@ -112,11 +112,15 @@ def _rewrite_archive_manifest(
             target.writestr(name, payload)
 
 
-def test_export_requires_confirmation_and_archive_verifies(tmp_path: Path) -> None:
+def test_export_requires_confirmation_and_archive_verifies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     run = tmp_path / "run"
     _run(run)
     with pytest.raises(HAAPIError):
         export_archive(run, confirmed=False)
+    console_preview = json.loads(capsys.readouterr().out)
+    assert "files" in console_preview
     assert not (run / "hil-evidence.zip").exists()
 
     archive = export_archive(run, confirmed=True)
@@ -127,6 +131,57 @@ def test_export_requires_confirmation_and_archive_verifies(tmp_path: Path) -> No
     with pytest.raises(HAAPIError):
         export_archive(run, confirmed=False)
     assert archive.read_bytes() == previous
+
+
+@pytest.mark.parametrize("answer", ["no", pytest.param(None, id="cancel")])
+def test_export_preview_reaches_interaction_adapter_before_consent_and_no_zip(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    answer: str | None,
+) -> None:
+    from scripts.hil import cli
+    from scripts.hil.interaction import InteractionResult
+    from tests.hil.support.interactions import CallbackInteractionAdapter
+
+    run = tmp_path / "run"
+    _run(run)
+    response = InteractionResult(cancelled=True) if answer is None else answer
+    interaction = CallbackInteractionAdapter(
+        lambda _event: response,
+        render_messages=False,
+    )
+
+    result = cli.main(["export", str(run)], repo_root=tmp_path, interaction=interaction)
+
+    assert result == 2
+    assert capsys.readouterr().out == ""
+    messages = [event for event in interaction.events if event.kind == "message"]
+    prompts = [event for event in interaction.events if event.kind == "prompt"]
+    assert len(prompts) == 1
+    preview_event = messages[0]
+    preview = json.loads(preview_event.text)
+    assert set(preview) >= {
+        "files",
+        "file_sizes",
+        "captures",
+        "omissions",
+        "limitations",
+    }
+    assert {"environment.json", "manifest.json", "report.md", "session.json"} <= set(
+        preview["files"]
+    )
+    assert preview["qualification_status"] == "inconclusive"
+    assert prompts[0].text == "Type EXPORT to create the local public evidence ZIP: "
+    assert prompts[0].choices == ("EXPORT",)
+    assert interaction.events.index(preview_event) < interaction.events.index(
+        prompts[0]
+    )
+    if answer is None:
+        assert messages[-1].text == "HIL preflight interrupted"
+        assert interaction.events.index(prompts[0]) < interaction.events.index(
+            messages[-1]
+        )
+    assert not (run / "hil-evidence.zip").exists()
 
 
 @pytest.mark.parametrize("invalid_measurement", [False, True])

@@ -15,16 +15,23 @@ class CallbackInteractionAdapter:
     interactive = True
 
     def __init__(
-        self, answer: Callable[[InteractionEvent], str | InteractionResult]
+        self,
+        answer: Callable[[InteractionEvent], str | InteractionResult],
+        *,
+        render_messages: bool = True,
     ) -> None:
         self.answer = answer
+        self.render_messages = render_messages
         self.events: list[InteractionEvent] = []
 
     def interact(self, event: InteractionEvent) -> InteractionResult:
         self.events.append(event)
         if event.kind == "message":
-            stream = sys.stderr if event.destination == "stderr" else sys.stdout
-            builtins.print(event.text, end=event.end, file=stream, flush=event.flush)
+            if self.render_messages:
+                stream = sys.stderr if event.destination == "stderr" else sys.stdout
+                builtins.print(
+                    event.text, end=event.end, file=stream, flush=event.flush
+                )
             return InteractionResult()
         answer = self.answer(event)
         return (

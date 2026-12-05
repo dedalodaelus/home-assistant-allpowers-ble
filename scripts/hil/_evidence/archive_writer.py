@@ -12,6 +12,7 @@ from typing import Any
 import zipfile
 
 from ..api import HAAPIError
+from ..interaction import present
 from .archive_reader import verify_public_archive
 from .projection.builder import build_public
 from .projection.sources import _regular
@@ -172,7 +173,7 @@ def export_archive(run_path: Path, *, confirmed: bool) -> Path:
         ],
         "qualification_status": "inconclusive",
     }
-    print(json.dumps(preview, sort_keys=True))
+    present(json.dumps(preview, sort_keys=True))
     if not confirmed:
         raise HAAPIError("Export requires explicit confirmation")
     temp = run_dir / f".hil-evidence.zip.{secrets.token_hex(8)}.tmp"
