@@ -425,7 +425,7 @@ def test_cli_route_text_distinguishes_preflight_and_connected_trace(
 ):
     """Requested route is never proof; trace prints the actual v2 route."""
     if command == "trace":
-        from tests.test_route_cli_v2 import V2TraceHA
+        from tests.hil.cli.test_route_v2 import V2TraceHA
 
         fake = V2TraceHA(allpowers_registry)
     else:

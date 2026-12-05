@@ -1,4 +1,4 @@
-"""Unit coverage for the authenticated HIL capability endpoint."""
+"""Authorization and privacy checks for the authenticated HIL capability endpoint."""
 
 from __future__ import annotations
 

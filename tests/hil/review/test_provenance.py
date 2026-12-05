@@ -156,7 +156,7 @@ def test_bronze_re_review_preserves_verified_silver_authorization_and_evidence(
     template_dir = tmp_path / ".github"
     template_dir.mkdir()
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".github/PULL_REQUEST_TEMPLATE.md",
+        Path(__file__).resolve().parents[3] / ".github/PULL_REQUEST_TEMPLATE.md",
         template_dir / "PULL_REQUEST_TEMPLATE.md",
     )
     subprocess.run(
@@ -211,11 +211,11 @@ def test_partial_bronze_reviews_with_mixed_assurance_generate_handoff(
     template_dir = tmp_path / ".github"
     template_dir.mkdir()
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".github/PULL_REQUEST_TEMPLATE.md",
+        Path(__file__).resolve().parents[3] / ".github/PULL_REQUEST_TEMPLATE.md",
         template_dir / "PULL_REQUEST_TEMPLATE.md",
     )
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".gitignore", tmp_path / ".gitignore"
+        Path(__file__).resolve().parents[3] / ".gitignore", tmp_path / ".gitignore"
     )
     subprocess.run(
         ["git", "init", "-b", "feat/mixed-bronze", str(tmp_path)], check=True

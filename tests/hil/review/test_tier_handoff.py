@@ -242,15 +242,15 @@ def test_onboard_silver_and_gold_review_reach_self_contained_handoff(
     template_target = repo_root / ".github" / "PULL_REQUEST_TEMPLATE.md"
     template_target.parent.mkdir()
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".github/PULL_REQUEST_TEMPLATE.md",
+        Path(__file__).resolve().parents[3] / ".github/PULL_REQUEST_TEMPLATE.md",
         template_target,
     )
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".gitignore", repo_root / ".gitignore"
+        Path(__file__).resolve().parents[3] / ".gitignore", repo_root / ".gitignore"
     )
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     shutil.copytree(
-        Path(__file__).resolve().parents[1] / "scripts",
+        Path(__file__).resolve().parents[3] / "scripts",
         repo_root / "scripts",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
@@ -405,7 +405,7 @@ def test_inconclusive_silver_review_does_not_generate_handoff(
     template_target = repo_root / ".github" / "PULL_REQUEST_TEMPLATE.md"
     template_target.parent.mkdir()
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".github/PULL_REQUEST_TEMPLATE.md",
+        Path(__file__).resolve().parents[3] / ".github/PULL_REQUEST_TEMPLATE.md",
         template_target,
     )
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)

@@ -43,7 +43,9 @@ def test_import_defaults_to_preview_and_apply_is_idempotent(
 ) -> None:
     archive = _public_archive(tmp_path)
     matrix_path = _matrix(tmp_path / "tests" / "hil")
-    source_matrix = Path(__file__).parents[1] / "tests/hil/qualification_matrix.json"
+    source_matrix = (
+        Path(__file__).resolve().parents[3] / "tests/hil/qualification_matrix.json"
+    )
     source_before = source_matrix.read_bytes()
 
     assert import_archive(archive, repo_root=tmp_path) == 0

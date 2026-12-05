@@ -163,9 +163,7 @@ def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Direct Gold onboarding creates and reviews all tier evidence in one run."""
-    workspace_matrix = (
-        Path(__file__).resolve().parent / "hil" / "qualification_matrix.json"
-    )
+    workspace_matrix = Path(__file__).resolve().parents[1] / "qualification_matrix.json"
     original_workspace_matrix = workspace_matrix.read_bytes()
     fake = SyntheticHILHA(gold=True)
     result, run_root, matrix_path, execution = _run_gold_onboard(

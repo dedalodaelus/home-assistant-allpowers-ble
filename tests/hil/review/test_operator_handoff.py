@@ -32,15 +32,15 @@ def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
     template_target = repo_root / ".github" / "PULL_REQUEST_TEMPLATE.md"
     template_target.parent.mkdir(parents=True)
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".github" / "PULL_REQUEST_TEMPLATE.md",
+        Path(__file__).resolve().parents[3] / ".github" / "PULL_REQUEST_TEMPLATE.md",
         template_target,
     )
     shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".gitignore", repo_root / ".gitignore"
+        Path(__file__).resolve().parents[3] / ".gitignore", repo_root / ".gitignore"
     )
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     shutil.copytree(
-        Path(__file__).resolve().parents[1] / "scripts",
+        Path(__file__).resolve().parents[3] / "scripts",
         repo_root / "scripts",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
@@ -247,7 +247,7 @@ def test_real_worktree_resume_imports_and_reviews_in_the_new_checkout(
 
     repo_root = tmp_path / "original checkout"
     repo_root.mkdir()
-    source_root = Path(__file__).resolve().parents[1]
+    source_root = Path(__file__).resolve().parents[3]
     shutil.copytree(
         source_root / "scripts",
         repo_root / "scripts",
@@ -467,7 +467,9 @@ def test_onboard_without_independent_reviewer_leaves_offline_resume_path(
     subprocess.run(["git", "init", "-b", "feat/test", str(repo_root)], check=True)
     _commit_checkout(repo_root)
     _tty(monkeypatch)
-    source_matrix = Path(__file__).parents[1] / "tests/hil/qualification_matrix.json"
+    source_matrix = (
+        Path(__file__).resolve().parents[3] / "tests/hil/qualification_matrix.json"
+    )
     source_matrix_before = source_matrix.read_bytes()
     _captured_archive(
         tmp_path / "source",
