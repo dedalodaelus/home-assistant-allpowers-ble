@@ -10,6 +10,7 @@ from typing import Any
 
 from .api import HAAPIError, HAClient
 from .discovery import Device
+from .interaction import present
 from .suite_runtime import SuiteServices
 from .storage import run_root
 
@@ -18,25 +19,25 @@ _VERIFIED_ROUTES = {"local_adapter", "active_proxy"}
 
 def _print_reconnect_instructions(observed_route: str) -> None:
     """Explain a safe manual interruption for the currently observed route."""
-    print("Manual BLE reconnect test (observed route: " + observed_route + ")")
-    print(
+    present("Manual BLE reconnect test (observed route: " + observed_route + ")")
+    present(
         "Goal: interrupt HA's connection to this station, then restore the same route."
     )
     if observed_route == "active_proxy":
-        print(
+        present(
             "Temporarily make the connected ESPHome Bluetooth Proxy unavailable "
             "(for example, power-cycle the proxy), restore it, and verify HA "
             "reconnects through active_proxy. Do not turn off the station or "
             "toggle its Bluetooth as a substitute for a proxy outage."
         )
     elif observed_route == "local_adapter":
-        print("Physical USB removal is not required for a local_adapter test.")
-        print(
+        present("Physical USB removal is not required for a local_adapter test.")
+        present(
             "On the Linux/BlueZ system that owns HA's adapter, use "
             "bluetoothctl list, then select <controller-address> and show. "
             "Run power off, wait for HA to detect the disconnect, then power on."
         )
-        print(
+        present(
             "This disrupts every device using that controller. For HA Container "
             "it is usually the host; for a VM use the guest that owns the passed- "
             "through controller. These commands may not be available in HA OS "
@@ -44,7 +45,7 @@ def _print_reconnect_instructions(observed_route: str) -> None:
             "safely, skip."
         )
     else:
-        print(
+        present(
             "The connected route is not verified. Use only a route-neutral "
             "interruption that you can safely observe and restore; do not infer "
             "a route from --route or scanner availability. Otherwise skip."
@@ -154,7 +155,7 @@ def _execute_recovery_suite(
             }
         )
         checkpoint()
-        print("Recovery suite requires an interactive operator and loaded entry")
+        present("Recovery suite requires an interactive operator and loaded entry")
         return 2
 
     if resume_state is None:
@@ -185,7 +186,7 @@ def _execute_recovery_suite(
                 }
             )
             checkpoint()
-            print("Recovery suite blocked: no verified, connected, fresh baseline")
+            present("Recovery suite blocked: no verified, connected, fresh baseline")
             return 2
         generation = baseline["session_generation"]
         observed_route = baseline.get("observed_route", "unverified")
@@ -267,17 +268,17 @@ def _execute_recovery_suite(
         checkpoint()
 
     if resume_state is None:
-        print("Select the manual recovery action you will perform:")
+        present("Select the manual recovery action you will perform:")
         if guided_reconnect_required:
             _print_reconnect_instructions(observed_route)
-            print("  1. Interrupt and restore the selected BLE route")
+            present("  1. Interrupt and restore the selected BLE route")
             choices = {"1": "route interruption and restoration"}
             prompt_text = "Action [1], or 0 to skip: "
         else:
             _print_reconnect_instructions(observed_route)
-            print("  1. Interrupt and restore the selected BLE route")
-            print("  2. Use vendor-app contention, then close the app")
-            print("  3. Reload or upgrade Home Assistant / the integration")
+            present("  1. Interrupt and restore the selected BLE route")
+            present("  2. Use vendor-app contention, then close the app")
+            present("  3. Reload or upgrade Home Assistant / the integration")
             choices = {
                 "1": "route interruption and restoration",
                 "2": "vendor-app contention",
@@ -296,14 +297,14 @@ def _execute_recovery_suite(
             )
             checkpoint()
             return 2
-        print("The runner will not perform this action. Keep the station attended.")
+        present("The runner will not perform this action. Keep the station attended.")
         if action == "route interruption and restoration":
-            print(
+            present(
                 "This tests the Home Assistant-to-station BLE route. It does not "
                 "test a device Bluetooth toggle or an HA reload. A failover to "
                 "another route does not prove recovery of the original route."
             )
-            print(
+            present(
                 "First interrupt the selected route and leave it unavailable. "
                 "The runner will poll Home Assistant for an explicit disconnected "
                 "snapshot before asking you to restore it."
@@ -350,7 +351,7 @@ def _execute_recovery_suite(
                     }
                 )
                 checkpoint()
-                print("Outage observation interrupted; private checkpoint saved")
+                present("Outage observation interrupted; private checkpoint saved")
                 return 2
             if not disconnect_observed:
                 steps.append(
@@ -370,7 +371,7 @@ def _execute_recovery_suite(
                     }
                 )
                 checkpoint()
-                print(
+                present(
                     "Inconclusive: no explicit HA disconnected snapshot was observed; "
                     "restore the route safely; the interruption is not qualified."
                 )
@@ -417,12 +418,12 @@ def _execute_recovery_suite(
                 "elapsed_ms": int((services.monotonic() - run_started) * 1000),
             }
         if action == "vendor-app contention":
-            print(
+            present(
                 "Report only what happened in the official app; no recording is requested."
             )
-            print("  1. Could not connect")
-            print("  2. Connected")
-            print("  3. Unable or unwilling to test")
+            present("  1. Could not connect")
+            present("  2. Connected")
+            present("  3. Unable or unwilling to test")
             app_result = prompt("App result [1-3]: ")
             action_step["operator_app_result"] = {
                 "1": "could_not_connect",
@@ -433,7 +434,7 @@ def _execute_recovery_suite(
             steps.append(action_step)
         checkpoint()
     else:
-        print("Resuming observation only; no operator action will be repeated.")
+        present("Resuming observation only; no operator action will be repeated.")
 
     deadline = services.monotonic() + scenario.steps[2]["timeout_seconds"]
     saw_disconnect = bool(action_step.get("disconnect_observed") is True)
@@ -485,7 +486,7 @@ def _execute_recovery_suite(
             }
         )
         checkpoint()
-        print("Recovery observation interrupted; private checkpoint saved")
+        present("Recovery observation interrupted; private checkpoint saved")
         return 2
 
     attempt = 1 + sum(step.get("step_id") == "recovered_session" for step in steps)
@@ -541,7 +542,7 @@ def _execute_recovery_suite(
                         if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 120:
                             raise HAAPIError("Invalid bounded recovery capture TTL")
                         capture_deadline = services.monotonic() + ttl_seconds - 1
-                        print(
+                        present(
                             "Waiting for decoded status telemetry for up to",
                             ttl_seconds - 1,
                             "seconds (bounded by the trace TTL).",
@@ -646,11 +647,11 @@ def _execute_recovery_suite(
                         )
                     )
                     if not observation["route_matches_pre_action"]:
-                        print(
+                        present(
                             "Observed reconnect route:",
                             trace.get("observed_route", "unverified"),
                         )
-                        print(
+                        present(
                             "This does not establish recovery on the route "
                             "verified before the action."
                         )
@@ -688,7 +689,7 @@ def _execute_recovery_suite(
         except KeyboardInterrupt:
             observation["reason"] = "operator interrupted the bounded route capture"
             checkpoint()
-            print("Route capture interrupted; private checkpoint saved")
+            present("Route capture interrupted; private checkpoint saved")
             return 2
         except HAAPIError, OSError:
             observation["trace"] = "unavailable"
@@ -723,15 +724,15 @@ def _execute_recovery_suite(
             "but app-side causality and uninterrupted intervals outside capture are unknown"
         )
         checkpoint()
-        print(
+        present(
             "HA observation:",
             observation.get("ha_observation", "inconclusive"),
             observation["outcome"],
         )
-        print("Scenario checkpoint saved to:", run_root(output_dir))
+        present("Scenario checkpoint saved to:", run_root(output_dir))
         return 0 if observation["outcome"] == "pass" else 2
 
-    print(
+    present(
         "Physical recovery outcome: 1=recovered, 2=not recovered, 3=unable to observe"
     )
     physical = prompt("Outcome [1-3]: ")
@@ -773,6 +774,6 @@ def _execute_recovery_suite(
         "scenario evidence does not grant build-level HIL qualification"
     )
     checkpoint()
-    print("Recovery observation:", observation["outcome"])
-    print("Scenario checkpoint saved to:", run_root(output_dir))
+    present("Recovery observation:", observation["outcome"])
+    present("Scenario checkpoint saved to:", run_root(output_dir))
     return 0 if observation["outcome"] == "pass" else 2

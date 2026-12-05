@@ -10,6 +10,7 @@ from typing import Any, Callable
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .discovery import Device
+from .interaction import present
 from .suite_runtime import SuiteServices
 
 
@@ -409,12 +410,12 @@ def _execute_settings_suite(
         if unsupported_capability:
             preflight["outcome"] = "not_applicable"
         checkpoint()
-        print(
+        present(
             f"Preflight {key}: current={preflight['current_value']}, "
             f"requested={target}, first transition={preflight['first_transition']}, "
             f"restoration={preflight['restoration_value']}"
         )
-        print(f"Settings preflight blocked: {preflight['reason']}")
+        present(f"Settings preflight blocked: {preflight['reason']}")
         return 2
     initial = state["state"]
     first_target = target
@@ -433,7 +434,7 @@ def _execute_settings_suite(
                     }
                 )
                 checkpoint()
-                print(f"Settings preflight skipped: {preflight['reason']}")
+                present(f"Settings preflight skipped: {preflight['reason']}")
                 return 2
             first_target = reverse
         else:
@@ -447,7 +448,7 @@ def _execute_settings_suite(
                 }
             )
             checkpoint()
-            print(f"Settings preflight skipped: {preflight['reason']}")
+            present(f"Settings preflight skipped: {preflight['reason']}")
             return 2
     if not services.control_value_available(key, state, first_target):
         preflight.update(
@@ -460,7 +461,7 @@ def _execute_settings_suite(
             }
         )
         checkpoint()
-        print(f"Settings preflight blocked: {preflight['reason']}")
+        present(f"Settings preflight blocked: {preflight['reason']}")
         return 2
     preflight.update(
         {
@@ -471,8 +472,8 @@ def _execute_settings_suite(
         }
     )
     checkpoint()
-    print(f"Setting scenario: {scenario.title}")
-    print(
+    present(f"Setting scenario: {scenario.title}")
+    present(
         f"Preflight {key}: current={initial}, requested={target}, "
         f"first transition={first_target}, restoration={initial}"
     )
@@ -489,7 +490,7 @@ def _execute_settings_suite(
             "first settings write authorization declined; no write attempted"
         )
         checkpoint()
-        print(preflight["reason"])
+        present(preflight["reason"])
         return 2
     preflight["authorization"] = "granted"
     checkpoint()
@@ -581,7 +582,7 @@ def _execute_settings_suite(
                     )
                     checkpoint_step(change)
                     if restoration.get("outcome") == "pass":
-                        print(
+                        present(
                             "Ambiguous settings action was restored; the original "
                             "scenario remains inconclusive"
                         )
@@ -596,7 +597,7 @@ def _execute_settings_suite(
                     "requested value with no transaction pending"
                 )
                 checkpoint_step(change)
-        print("Settings change inconclusive; inspect and restore manually if needed")
+        present("Settings change inconclusive; inspect and restore manually if needed")
         return 2
     preflight["restoration_authorization"] = "pending"
     checkpoint()
@@ -619,7 +620,7 @@ def _execute_settings_suite(
             }
         )
         checkpoint()
-        print("Restore the original setting manually when safe")
+        present("Restore the original setting manually when safe")
         return 2
     preflight["restoration_authorization"] = "granted"
     checkpoint()
@@ -640,7 +641,7 @@ def _execute_settings_suite(
         services,
     )
     if restoration.get("outcome") != "pass":
-        print("Setting restoration inconclusive; inspect and restore manually")
+        present("Setting restoration inconclusive; inspect and restore manually")
         return 2
-    print("Setting changed and restored with fresh same-session evidence")
+    present("Setting changed and restored with fresh same-session evidence")
     return 0

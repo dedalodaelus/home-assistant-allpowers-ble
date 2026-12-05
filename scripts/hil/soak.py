@@ -12,6 +12,7 @@ from typing import Any
 
 from .api import HAAPIError, HAClient
 from .discovery import Device
+from .interaction import present
 from .suite_runtime import SuiteServices
 from .storage import run_root
 
@@ -111,16 +112,16 @@ def _execute_soak_suite(
     try:
         baseline = api.hil_capabilities(entry_id)
     except HAAPIError:
-        print(f"Cannot verify device status; {label.lower()} not started")
+        present(f"Cannot verify device status; {label.lower()} not started")
         return 2
 
     if not is_short:
         settings_options = baseline.get("settings_options")
         if settings_options is None:
-            print("Cannot verify settings keepalive; soak not started")
+            present("Cannot verify settings keepalive; soak not started")
             return 2
         if not baseline["capabilities"]["write_settings_keepalive"]:
-            print(
+            present(
                 "Settings keepalive is not supported for this device; soak not started"
             )
             return 2
@@ -128,47 +129,47 @@ def _execute_soak_suite(
     while not is_short and not settings_options["keepalive_enabled"]:
         interval = settings_options["keepalive_interval_seconds"]
         stale_timeout = settings_options["stale_timeout_seconds"]
-        print(
+        present(
             "Settings keepalive is disabled. The soak may be interrupted if the "
             "station powers off."
         )
-        print(
+        present(
             "Enable it in Home Assistant: Settings → Devices & services → "
             "Integrations → ALLPOWERS BLE → Configure → Advanced timing → "
             "Enable settings keepalive."
         )
-        print(
+        present(
             f"Current interval: {interval:g}s; settings-stale timeout: "
             f"{stale_timeout:g}s. Keep the interval below the timeout; shorter "
             "intervals increase BLE traffic."
         )
         if getattr(args, "allow_keepalive_disabled", False):
-            print(
+            present(
                 "Proceeding with keepalive disabled by explicit override; a "
                 "station cutoff can interrupt this soak."
             )
             break
         if args.non_interactive:
-            print("Activate keepalive, then run soak-24h again.")
+            present("Activate keepalive, then run soak-24h again.")
             return 2
         try:
             services.prompt(
                 "After enabling settings keepalive in Home Assistant, press Enter to check again: "
             )
         except KeyboardInterrupt, EOFError:
-            print("Soak not started; settings keepalive is still unverified.")
+            present("Soak not started; settings keepalive is still unverified.")
             return 2
         try:
             baseline = api.hil_capabilities(entry_id)
         except HAAPIError:
-            print("Cannot verify settings keepalive; soak not started")
+            present("Cannot verify settings keepalive; soak not started")
             return 2
         settings_options = baseline.get("settings_options")
         if settings_options is None:
-            print("Cannot verify settings keepalive; soak not started")
+            present("Cannot verify settings keepalive; soak not started")
             return 2
         if not baseline["capabilities"]["write_settings_keepalive"]:
-            print(
+            present(
                 "Settings keepalive is not supported for this device; soak not started"
             )
             return 2
@@ -312,7 +313,7 @@ def _execute_soak_suite(
                 "reason": "process restart makes the unobserved interval unknowable",
             }
         ):
-            print("Soak storage cap reached before resume")
+            present("Soak storage cap reached before resume")
             return 2
 
     next_sample = run_started
@@ -359,7 +360,7 @@ def _execute_soak_suite(
                     }
                 )
             checkpoint()
-            print("Short stability stopped inconclusive: time budget exhausted")
+            present("Short stability stopped inconclusive: time budget exhausted")
             return 2
         utc_now = services.datetime.now(UTC)
         if now >= next_sample:
@@ -704,7 +705,7 @@ def _execute_soak_suite(
                     active_segment["outcome"] = "inconclusive"
                     active_segment["reason"] = "soak interrupted during trace window"
                     checkpoint()
-                print("Soak interrupted; private checkpoint saved")
+                present("Soak interrupted; private checkpoint saved")
                 return 2
             except HAAPIError, OSError:
                 append_record(
@@ -781,7 +782,7 @@ def _execute_soak_suite(
             active_segment["trace_complete"] = trace_count >= trace_required
             active_segment["ended_utc"] = services.datetime.now(UTC).isoformat()
             checkpoint()
-            print(f"{label} result:", outcome)
+            present(f"{label} result:", outcome)
             return 0 if outcome == "pass" else 2
 
         next_event = next_sample
@@ -803,7 +804,7 @@ def _execute_soak_suite(
                     services.monotonic() - segment_started, 3
                 )
             checkpoint()
-            print("Soak interrupted; private checkpoint saved")
+            present("Soak interrupted; private checkpoint saved")
             return 2
 
     if active_segment is not None:
@@ -811,7 +812,7 @@ def _execute_soak_suite(
         active_segment["reason"] = "per-run evidence byte cap reached"
         active_segment["data_limit_hit"] = data_limit_hit
     checkpoint()
-    print(
+    present(
         f"{label} stopped inconclusive; private checkpoint saved to:",
         run_root(output_dir),
     )
