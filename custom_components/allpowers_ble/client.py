@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from enum import Enum, auto
 import logging
 from random import Random
 from time import monotonic
@@ -30,6 +29,17 @@ from .const import (
     WRITE_UUID,
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
+from .client_maintenance import (
+    next_maintenance_deadline,
+    settings_keepalive_authorization_pending,
+    settings_keepalive_deadline,
+)
+from .client_transactions import (
+    PendingOutputTransaction,
+    PendingSettingsTransaction,
+    TransactionPhase,
+    decide_confirmation,
+)
 from .route_attribution import ConnectedRoute, connected_route
 from .runtime_setup import RuntimeSetupDeadline, check_setup_deadline
 from .runtime_setup import make_notify_handler, session_matches
@@ -106,14 +116,6 @@ class RuntimeTaskFailureError(AllpowersClientError):
     """Raised when bounded runtime recovery stops before initial readiness."""
 
 
-class TransactionPhase(Enum):
-    """Separate transport submission from observed device-state convergence."""
-
-    SENDING = auto()
-    AWAITING_CONFIRMATION = auto()
-    CONFIRMED = auto()
-
-
 @dataclass(frozen=True, slots=True)
 class ProbeResult:
     """Result of a non-persistent config-flow probe."""
@@ -121,34 +123,6 @@ class ProbeResult:
     status: StatusData
     settings: SettingsData | None
     model_support: ModelSupport
-
-
-@dataclass(frozen=True, slots=True)
-class PendingOutputTransaction:
-    """Requested outputs, never a confirmed snapshot or a dependent write base."""
-
-    session_generation: int
-    source_version: int
-    target_dc: bool
-    target_ac: bool
-    target_light: bool
-    sent_monotonic: float
-    confirm_deadline_monotonic: float
-    phase: TransactionPhase = TransactionPhase.AWAITING_CONFIRMATION
-    observation_id: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PendingSettingsTransaction:
-    """Requested settings, never a confirmed snapshot or a keepalive payload."""
-
-    session_generation: int
-    source_version: int
-    target: SettingsData
-    sent_monotonic: float
-    confirm_deadline_monotonic: float
-    phase: TransactionPhase = TransactionPhase.AWAITING_CONFIRMATION
-    observation_id: str | None = None
 
 
 class AllpowersBLEClient:
@@ -2029,71 +2003,35 @@ class AllpowersBLEClient:
                     self._output_blocked_until_version = None
                 pending_output = self._pending_output_transaction
                 if pending_output is not None:
-                    if (
-                        pending_output.session_generation
-                        != self._active_session_generation
-                    ):
+                    output_decision = decide_confirmation(
+                        pending_output,
+                        active_generation=self._active_session_generation,
+                        now=now,
+                        packet_version=self._status_version,
+                        packet_valid=(
+                            self._active_session_generation
+                            == pending_output.session_generation
+                            and now <= pending_output.confirm_deadline_monotonic
+                            and self._status_version > pending_output.source_version
+                            and not status_write_validation_errors(
+                                self._runtime_model_support().profile, packet
+                            )
+                        ),
+                        target_matches=(
+                            packet.dc_enabled == pending_output.target_dc
+                            and packet.ac_enabled == pending_output.target_ac
+                            and packet.light_enabled == pending_output.target_light
+                        ),
+                    )
+                    if output_decision.event is not None:
                         self._observe_transaction(
-                            "transaction_abandoned",
+                            output_decision.event,
                             pending_output,
-                            reason="session_changed",
+                            reason=output_decision.reason,
                         )
-                        self._pending_output_transaction = None
-                    elif now > pending_output.confirm_deadline_monotonic:
-                        self._observe_transaction(
-                            "transaction_timed_out",
-                            pending_output,
-                            reason="telemetry_after_deadline",
-                        )
-                        self._pending_output_transaction = None
+                    if output_decision.timed_out:
                         self._output_blocked_until_version = self._status_version + 1
-                    elif (
-                        self._status_version > pending_output.source_version
-                        and not status_write_validation_errors(
-                            self._runtime_model_support().profile, packet
-                        )
-                        and packet.dc_enabled == pending_output.target_dc
-                        and packet.ac_enabled == pending_output.target_ac
-                        and packet.light_enabled == pending_output.target_light
-                    ):
-                        if pending_output.phase is TransactionPhase.SENDING:
-                            self._observe_transaction(
-                                "telemetry_match_pending_submission",
-                                pending_output,
-                                reason="matching_validated_telemetry",
-                            )
-                        elif (
-                            pending_output.phase
-                            is TransactionPhase.AWAITING_CONFIRMATION
-                        ):
-                            self._observe_transaction(
-                                "transaction_confirmed",
-                                pending_output,
-                                reason="matching_validated_telemetry",
-                            )
-                        self._pending_output_transaction = (
-                            None
-                            if pending_output.phase
-                            is TransactionPhase.AWAITING_CONFIRMATION
-                            else replace(
-                                pending_output, phase=TransactionPhase.CONFIRMED
-                            )
-                        )
-                    elif pending_output.phase is TransactionPhase.CONFIRMED:
-                        self._observe_transaction(
-                            "telemetry_mismatch",
-                            pending_output,
-                            reason="unconfirmed_or_contradictory",
-                        )
-                        self._pending_output_transaction = replace(
-                            pending_output, phase=TransactionPhase.SENDING
-                        )
-                    else:
-                        self._observe_transaction(
-                            "telemetry_mismatch",
-                            pending_output,
-                            reason="unconfirmed_or_contradictory",
-                        )
+                    self._pending_output_transaction = output_decision.transaction
                 self._ready_event.set()
                 self._hil_status_event.set()
                 self._mark_functionally_healthy(
@@ -2126,71 +2064,33 @@ class AllpowersBLEClient:
                     self._settings_blocked_until_version = None
                 pending_settings = self._pending_settings_transaction
                 if pending_settings is not None:
-                    if (
-                        pending_settings.session_generation
-                        != self._active_session_generation
-                    ):
+                    settings_decision = decide_confirmation(
+                        pending_settings,
+                        active_generation=self._active_session_generation,
+                        now=now,
+                        packet_version=self._settings_version,
+                        packet_valid=(
+                            self._active_session_generation
+                            == pending_settings.session_generation
+                            and now <= pending_settings.confirm_deadline_monotonic
+                            and self._settings_version > pending_settings.source_version
+                            and not settings_write_validation_errors(
+                                self._runtime_model_support().profile, packet
+                            )
+                        ),
+                        target_matches=packet == pending_settings.target,
+                    )
+                    if settings_decision.event is not None:
                         self._observe_transaction(
-                            "transaction_abandoned",
+                            settings_decision.event,
                             pending_settings,
-                            reason="session_changed",
+                            reason=settings_decision.reason,
                         )
-                        self._pending_settings_transaction = None
-                    elif now > pending_settings.confirm_deadline_monotonic:
-                        self._observe_transaction(
-                            "transaction_timed_out",
-                            pending_settings,
-                            reason="telemetry_after_deadline",
-                        )
-                        self._pending_settings_transaction = None
+                    if settings_decision.timed_out:
                         self._settings_blocked_until_version = (
                             self._settings_version + 1
                         )
-                    elif (
-                        self._settings_version > pending_settings.source_version
-                        and not settings_write_validation_errors(
-                            self._runtime_model_support().profile, packet
-                        )
-                        and packet == pending_settings.target
-                    ):
-                        if pending_settings.phase is TransactionPhase.SENDING:
-                            self._observe_transaction(
-                                "telemetry_match_pending_submission",
-                                pending_settings,
-                                reason="matching_validated_telemetry",
-                            )
-                        elif (
-                            pending_settings.phase
-                            is TransactionPhase.AWAITING_CONFIRMATION
-                        ):
-                            self._observe_transaction(
-                                "transaction_confirmed",
-                                pending_settings,
-                                reason="matching_validated_telemetry",
-                            )
-                        self._pending_settings_transaction = (
-                            None
-                            if pending_settings.phase
-                            is TransactionPhase.AWAITING_CONFIRMATION
-                            else replace(
-                                pending_settings, phase=TransactionPhase.CONFIRMED
-                            )
-                        )
-                    elif pending_settings.phase is TransactionPhase.CONFIRMED:
-                        self._observe_transaction(
-                            "telemetry_mismatch",
-                            pending_settings,
-                            reason="unconfirmed_or_contradictory",
-                        )
-                        self._pending_settings_transaction = replace(
-                            pending_settings, phase=TransactionPhase.SENDING
-                        )
-                    else:
-                        self._observe_transaction(
-                            "telemetry_mismatch",
-                            pending_settings,
-                            reason="unconfirmed_or_contradictory",
-                        )
+                    self._pending_settings_transaction = settings_decision.transaction
             elif isinstance(packet, DeviceNameData) and packet.name:
                 self._advertised_name = packet.name
                 self._observe_model_identity(packet.name.strip())
@@ -2651,75 +2551,41 @@ class AllpowersBLEClient:
             await asyncio.gather(stop_wait, wake_wait, return_exceptions=True)
 
     def _next_maintenance_deadline(self, now: float) -> float | None:
-        deadlines: list[float] = []
-
-        status_reference = self._status_monotonic or self._connected_monotonic
-        if status_reference is not None:
-            deadlines.append(status_reference + self._options.watchdog_timeout)
-
-        packet_reference = self._last_packet_monotonic or self._connected_monotonic
-        if packet_reference is not None:
-            deadlines.append(packet_reference + self._options.watchdog_timeout)
-
-        if self._last_status_request_monotonic is None:
-            deadlines.append(now)
-        else:
-            deadlines.append(
-                self._last_status_request_monotonic + self._options.status_interval
-            )
-
-        keepalive_deadline = self._settings_keepalive_deadline(now)
-        if keepalive_deadline is not None:
-            deadlines.append(keepalive_deadline)
-
-        if self._status_monotonic is not None:
-            status_freshness_deadline = (
-                self._status_monotonic + self._options.stale_timeout
-            )
-            if now <= status_freshness_deadline:
-                deadlines.append(status_freshness_deadline)
-
-        if self._settings_monotonic is not None:
-            settings_freshness_deadline = (
-                self._settings_monotonic + self._options.settings_stale_timeout
-            )
-            if now <= settings_freshness_deadline:
-                deadlines.append(settings_freshness_deadline)
-
-        return min(deadlines)
+        return next_maintenance_deadline(
+            now=now,
+            watchdog_timeout=self._options.watchdog_timeout,
+            status_monotonic=self._status_monotonic,
+            last_packet_monotonic=self._last_packet_monotonic,
+            connected_monotonic=self._connected_monotonic,
+            last_status_request_monotonic=self._last_status_request_monotonic,
+            status_interval=self._options.status_interval,
+            keepalive_deadline=self._settings_keepalive_deadline(now),
+            stale_timeout=self._options.stale_timeout,
+            settings_monotonic=self._settings_monotonic,
+            settings_stale_timeout=self._options.settings_stale_timeout,
+        )
 
     def _settings_keepalive_deadline(self, now: float) -> float | None:
         if not self._options.settings_keepalive:
             return None
         support = self._runtime_model_support()
-        if not support.capabilities.write_settings_keepalive and (
-            not self._settings_keepalive_authorization_pending(support)
-        ):
-            return None
-
-        should_send_initial = (
-            self._initial_settings_keepalive_pending
-            and self._settings is not None
-            and self._settings_monotonic is not None
-            and now - self._settings_monotonic <= self._options.settings_stale_timeout
+        authorization_pending = self._settings_keepalive_authorization_pending(support)
+        return settings_keepalive_deadline(
+            enabled=self._options.settings_keepalive,
+            keepalive_capable=support.capabilities.write_settings_keepalive,
+            authorization_pending=authorization_pending,
+            initial_keepalive_pending=self._initial_settings_keepalive_pending,
+            has_settings=self._settings is not None,
+            settings_monotonic=self._settings_monotonic,
+            now=now,
+            settings_stale_timeout=self._options.settings_stale_timeout,
+            last_keepalive_monotonic=self._last_settings_keepalive_monotonic,
+            connected_monotonic=self._connected_monotonic,
+            keepalive_interval=self._options.settings_keepalive_interval,
+            retry_not_before_monotonic=(
+                self._settings_keepalive_retry_not_before_monotonic
+            ),
         )
-        if should_send_initial:
-            assert self._settings_monotonic is not None
-            deadline = self._settings_monotonic
-        else:
-            reference = (
-                self._last_settings_keepalive_monotonic
-                or self._settings_monotonic
-                or self._connected_monotonic
-            )
-            if reference is None:
-                return None
-            deadline = reference + self._options.settings_keepalive_interval
-
-        retry_not_before = self._settings_keepalive_retry_not_before_monotonic
-        if retry_not_before is not None:
-            return max(deadline, retry_not_before)
-        return deadline
 
     def _settings_keepalive_authorization_pending(
         self,
@@ -2727,15 +2593,13 @@ class AllpowersBLEClient:
     ) -> bool:
         """Return whether a supported candidate still lacks live identity evidence."""
         current_support = support or self._runtime_model_support()
-        if not current_support.supported:
-            return False
-        identity = canonical_model_identity(self._device_identity)
-        if self._identity_conflicted or identity is None:
-            return True
-        return self._session_hardware_revision is None and identity in {
-            "R600",
-            "VOLIX P1800",
-        }
+        return settings_keepalive_authorization_pending(
+            supported=current_support.supported,
+            identity=canonical_model_identity(self._device_identity),
+            identity_conflicted=self._identity_conflicted,
+            session_hardware_revision_present=self._session_hardware_revision
+            is not None,
+        )
 
     async def _sleep_until_retry(self, delay: float) -> None:
         await self._wait_for_retry_trigger(

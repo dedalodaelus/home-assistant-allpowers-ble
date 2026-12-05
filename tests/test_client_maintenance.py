@@ -1,0 +1,223 @@
+"""Pure maintenance deadline decisions without Home Assistant imports."""
+
+from __future__ import annotations
+
+import builtins
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+import sys
+
+import pytest
+
+
+def load_maintenance_module(monkeypatch: pytest.MonkeyPatch) -> object:
+    source = (
+        Path(__file__).parents[1]
+        / "custom_components"
+        / "allpowers_ble"
+        / "client_maintenance.py"
+    )
+    module_name = "isolated_client_maintenance"
+    spec = spec_from_file_location(module_name, source)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    original_import = builtins.__import__
+
+    def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
+        if name == "homeassistant" or name.startswith("homeassistant."):
+            raise AssertionError(f"unexpected Home Assistant import: {name}")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(module_name, None)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("supported", "identity", "conflicted", "revision", "expected"),
+    [
+        (False, None, True, False, False),
+        (True, None, False, False, True),
+        (True, "R600", True, True, True),
+        (True, "R600", False, False, True),
+        (True, "VOLIX P1800", False, True, False),
+        (True, "OTHER", False, False, False),
+    ],
+)
+def test_keepalive_authorization_waits_for_current_supported_identity(
+    supported: bool,
+    identity: str | None,
+    conflicted: bool,
+    revision: bool,
+    expected: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+
+    assert (
+        module.settings_keepalive_authorization_pending(
+            supported=supported,
+            identity=identity,
+            identity_conflicted=conflicted,
+            session_hardware_revision_present=revision,
+        )
+        is expected
+    )
+
+
+def test_keepalive_deadline_handles_disabled_and_unauthorized_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+    common = {
+        "authorization_pending": False,
+        "initial_keepalive_pending": False,
+        "has_settings": True,
+        "settings_monotonic": 10.0,
+        "now": 11.0,
+        "settings_stale_timeout": 5.0,
+        "last_keepalive_monotonic": 20.0,
+        "connected_monotonic": 1.0,
+        "keepalive_interval": 60.0,
+        "retry_not_before_monotonic": None,
+    }
+
+    assert (
+        module.settings_keepalive_deadline(
+            **common, enabled=False, keepalive_capable=True
+        )
+        is None
+    )
+    assert (
+        module.settings_keepalive_deadline(
+            **common, enabled=True, keepalive_capable=False
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"initial_keepalive_pending": True}, 10.0),
+        (
+            {
+                "initial_keepalive_pending": True,
+                "now": 16.0,
+                "last_keepalive_monotonic": None,
+            },
+            70.0,
+        ),
+        (
+            {
+                "initial_keepalive_pending": True,
+                "retry_not_before_monotonic": 90.0,
+            },
+            90.0,
+        ),
+        (
+            {
+                "last_keepalive_monotonic": None,
+                "settings_monotonic": None,
+                "connected_monotonic": None,
+            },
+            None,
+        ),
+    ],
+)
+def test_keepalive_deadline_selects_initial_periodic_retry_or_none(
+    changes: dict[str, object],
+    expected: float | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+    arguments: dict[str, object] = {
+        "enabled": True,
+        "keepalive_capable": True,
+        "authorization_pending": False,
+        "initial_keepalive_pending": False,
+        "has_settings": True,
+        "settings_monotonic": 10.0,
+        "now": 11.0,
+        "settings_stale_timeout": 5.0,
+        "last_keepalive_monotonic": 20.0,
+        "connected_monotonic": 1.0,
+        "keepalive_interval": 60.0,
+        "retry_not_before_monotonic": None,
+    }
+    arguments.update(changes)
+
+    assert module.settings_keepalive_deadline(**arguments) == expected
+
+
+def test_maintenance_deadline_uses_poll_when_other_times_are_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+
+    assert (
+        module.next_maintenance_deadline(
+            now=100.0,
+            watchdog_timeout=45.0,
+            status_monotonic=None,
+            last_packet_monotonic=None,
+            connected_monotonic=None,
+            last_status_request_monotonic=None,
+            status_interval=20.0,
+            keepalive_deadline=None,
+            stale_timeout=15.0,
+            settings_monotonic=None,
+            settings_stale_timeout=90.0,
+        )
+        == 100.0
+    )
+
+
+def test_maintenance_deadline_selects_each_live_watchdog_poll_and_freshness_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+
+    assert (
+        module.next_maintenance_deadline(
+            now=115.0,
+            watchdog_timeout=45.0,
+            status_monotonic=100.0,
+            last_packet_monotonic=105.0,
+            connected_monotonic=90.0,
+            last_status_request_monotonic=110.0,
+            status_interval=20.0,
+            keepalive_deadline=140.0,
+            stale_timeout=15.0,
+            settings_monotonic=100.0,
+            settings_stale_timeout=90.0,
+        )
+        == 115.0
+    )
+
+
+def test_expired_freshness_deadlines_are_not_reinserted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+
+    assert (
+        module.next_maintenance_deadline(
+            now=116.0,
+            watchdog_timeout=45.0,
+            status_monotonic=100.0,
+            last_packet_monotonic=105.0,
+            connected_monotonic=90.0,
+            last_status_request_monotonic=110.0,
+            status_interval=20.0,
+            keepalive_deadline=140.0,
+            stale_timeout=15.0,
+            settings_monotonic=100.0,
+            settings_stale_timeout=15.0,
+        )
+        == 130.0
+    )
