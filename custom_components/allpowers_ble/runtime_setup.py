@@ -78,9 +78,9 @@ class RuntimeSetupDeadline:
             return
         self._expired = True
         self._deadline_handle.cancel()
-        self._expire_callback()
         if self._record_failure is not None:
             self._record_failure()
+        self._expire_callback()
         if self._publish_update is not None:
             self._publish_update()
 

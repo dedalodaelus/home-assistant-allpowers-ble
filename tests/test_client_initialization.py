@@ -505,6 +505,9 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
                 stage="initial_status_request",
                 error_type="TimeoutError",
             )
+            observer.connection.assert_any_call(
+                "disconnected", 1, stage="write_failure"
+            )
             assert (
                 sum(
                     call.args[0] == "connect_failed"

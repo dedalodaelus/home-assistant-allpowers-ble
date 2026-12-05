@@ -1795,14 +1795,12 @@ class AllpowersBLEClient:
         """Release a failed setup using its ownership at publication time."""
         async with asyncio.timeout(WRITE_TIMEOUT):
             if published:
-                # Wait for a competing teardown holding the lock, even if it
-                # already cleared self._client but is still disconnecting.
+                # Wait for teardown even if it cleared self._client but is disconnecting.
                 await self._disconnect_client(
                     failed_client=client, failed_generation=session_generation
                 )
             elif client.is_connected:
-                # Never published: do not wait for _operation_lock, since the
-                # setup task might have been cancelled while acquiring it.
+                # Unpublished setup may be cancelled while acquiring _operation_lock.
                 await client.disconnect()
                 if client.is_connected:
                     raise RuntimeError(
@@ -2858,6 +2856,8 @@ class AllpowersBLEClient:
     def _record_connection_failure(
         self, stage: str, generation: int | None, error: BaseException
     ) -> None:
+        if stage == "initial_status_request" and not self._disconnect_reason_category:
+            self._disconnect_reason_category = "write_failure"
         self._last_error = f"{type(error).__name__}: {stage}"
         ObserverSlot.report_failure(self._observer, _LOGGER, generation, stage, error)
 
