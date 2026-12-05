@@ -2497,6 +2497,7 @@ def test_import_review_and_apply_generates_scoped_gold_setting_evidence(
     from scripts.hil.tiers import evaluate_tiers
 
     archive = _guided_setting_review_archive(tmp_path / "archive")
+    verify_public_archive(archive)
     matrix_path = _matrix(tmp_path)
     monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     assert (
@@ -4296,6 +4297,102 @@ def test_higher_tier_review_rejects_trace_from_another_route(
     )
     assert matrix_path.read_bytes() == matrix_before
     assert "No PASS can be recorded" in capsys.readouterr().out
+
+
+def test_public_archive_metadata_only_route_mismatch_is_not_reviewable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The public ZIP verifier accepts it, but review cannot use the mismatched trace."""
+    from scripts.hil.review_wizard import interactive_review
+
+    source_archive = _guided_setting_review_archive(tmp_path / "metadata-source")
+    with zipfile.ZipFile(source_archive) as source:
+        artifacts = json.loads(source.read("public/tier-artifacts.json"))
+    trace_artifacts = [
+        item
+        for item in artifacts["artifacts"]
+        if item.get("content", {}).get("kind") == "gatt_trace_metadata"
+    ]
+    assert len(trace_artifacts) == 2
+    for artifact, state in zip(trace_artifacts, (True, False), strict=True):
+        trace = artifact["content"]
+        assert trace["observed_route"] == "local_adapter"
+        trace["observed_route"] = "active_proxy"
+        assert {event["observed_route"] for event in trace["events"]} == {
+            "local_adapter"
+        }
+        assert len(trace["frames"]) == 1
+        assert trace["frames"][0]["setting_states"]["eco_mode"] is state
+    guided_artifact = next(
+        item["content"]
+        for item in artifacts["artifacts"]
+        if item.get("content", {}).get("kind") == "guided_step_evidence"
+    )
+    assert {action["route"] for action in guided_artifact["actions"]} == {
+        "local_adapter"
+    }
+    metadata_only_archive = _rewrite_capture_archive(
+        source_archive,
+        tmp_path / "metadata-only.zip",
+        capture_updates={},
+        member_updates={
+            "tier-artifacts.json": (
+                json.dumps(artifacts, sort_keys=True) + "\n"
+            ).encode()
+        },
+    )
+    _manifest, public_members, _archive_digest = verify_public_archive(
+        metadata_only_archive, include_contents=True
+    )
+    public_run = json.loads(public_members["tier-artifacts.json"])
+    assert {
+        item["content"]["observed_route"]
+        for item in public_run["artifacts"]
+        if item["content"].get("kind") == "gatt_trace_metadata"
+    } == {"active_proxy"}
+
+    repo_root = tmp_path / "metadata-only-repo"
+    matrix_path = _matrix(repo_root)
+    assert (
+        import_archive(
+            metadata_only_archive,
+            matrix_path=matrix_path,
+            apply=True,
+            repo_root=repo_root,
+        )
+        == 0
+    )
+    imported_matrix = matrix_path.read_bytes()
+    imported_run = json.loads(imported_matrix)["revisions"][0]["runs"][0]
+    assert imported_run["route"] == "local_adapter"
+    assert imported_run["write_capabilities"]["eco_mode"]["status"] != "pass"
+
+    review_answers = iter(["1", "HIL operator", "yes", "yes", "yes", "APPLY REVIEW"])
+    prompts: list[str] = []
+
+    def answer_review_prompt(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return next(review_answers)
+
+    _tty(monkeypatch)
+    monkeypatch.setattr("builtins.input", answer_review_prompt)
+    assert (
+        interactive_review(
+            matrix_path,
+            run_id=imported_run["run_id"],
+            tier="gold",
+            repo_root=repo_root,
+        )
+        == 2
+    )
+    assert matrix_path.read_bytes() == imported_matrix
+    assert prompts == []
+    assert not (repo_root / "hil-results" / "tier-reviews").exists()
+    output = capsys.readouterr().out
+    assert "eco_mode: 0 verified cycle(s)" in output
+    assert "No PASS can be recorded" in output
 
 
 def test_verified_build_provenance_is_retained_in_imported_matrix(
