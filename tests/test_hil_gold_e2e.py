@@ -5,12 +5,10 @@ from __future__ import annotations
 from scripts.hil._qualification import context as qualification_context
 
 import builtins
-from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 from typing import Any
 
@@ -19,75 +17,9 @@ import pytest
 from scripts import validate_hil_qualification
 from scripts.hil import cli, environment
 from scripts.hil import guided
-from scripts.hil.qualification import migrate_v1_to_v3
 from scripts.hil.tiers import evaluate_tiers
 from tests.hil.synthetic_hil import SyntheticHILHA
-
-
-def _temporary_checkout(root: Path) -> tuple[Path, Path]:
-    """Give synthetic provenance a clean Git root containing this component."""
-    root.mkdir()
-    integration_source = (
-        Path(__file__).resolve().parents[1] / "custom_components" / "allpowers_ble"
-    )
-    shutil.copytree(integration_source, root / "custom_components" / "allpowers_ble")
-    gitignore = root / ".gitignore"
-    shutil.copyfile(Path(__file__).resolve().parents[1] / ".gitignore", gitignore)
-    template = root / ".github/PULL_REQUEST_TEMPLATE.md"
-    template.parent.mkdir(parents=True)
-    shutil.copyfile(
-        Path(__file__).resolve().parents[1] / ".github" / "PULL_REQUEST_TEMPLATE.md",
-        template,
-    )
-    matrix_path = root / "tests/hil/qualification_matrix.json"
-    matrix_path.parent.mkdir(parents=True)
-    matrix = migrate_v1_to_v3(
-        {
-            "schema_version": 1,
-            "generated_at": datetime.now(UTC).date().isoformat(),
-            "retention": "Sanitized public evidence only.",
-            "verified_revisions": [
-                {
-                    "id": "r600-hw03",
-                    "model": "ALLPOWERS R600",
-                    "hardware_version": "0.3",
-                    "raw_hardware_version": "0x03",
-                    "privacy_review": "pass",
-                    "routes": {},
-                    "scenarios": {},
-                    "write_capabilities": {},
-                }
-            ],
-        }
-    )
-    matrix_path.write_text(json.dumps(matrix, indent=2) + "\n", encoding="utf-8")
-    subprocess.run(["git", "init", "-b", "test/bronze-e2e", str(root)], check=True)
-    subprocess.run(
-        ["git", "-C", str(root), "config", "user.name", "Synthetic test"], check=True
-    )
-    subprocess.run(
-        ["git", "-C", str(root), "config", "user.email", "synthetic@example.invalid"],
-        check=True,
-    )
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "add",
-            ".github/PULL_REQUEST_TEMPLATE.md",
-            ".gitignore",
-            "tests/hil/qualification_matrix.json",
-            "custom_components/allpowers_ble",
-        ],
-        check=True,
-    )
-    subprocess.run(
-        ["git", "-C", str(root), "commit", "-m", "test: initialize isolated matrix"],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-    return root, matrix_path
+from tests.hil.support.checkouts import _temporary_checkout
 
 
 def _gold_onboard_answers(

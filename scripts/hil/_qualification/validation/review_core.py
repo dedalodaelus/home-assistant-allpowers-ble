@@ -332,6 +332,7 @@ def _check_result_map(
                 expected_verdict="not_applicable"
                 if status == "not_applicable"
                 else "ok",
+                repo_root=repo_root,
             ):
                 _error(
                     errors,
