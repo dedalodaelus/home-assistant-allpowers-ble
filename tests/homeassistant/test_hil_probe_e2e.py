@@ -6,11 +6,13 @@ from time import monotonic
 from typing import Any
 
 import pytest
-from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble import const as const_module
 from custom_components.allpowers_ble.client import ProbeConnectionTimeoutError
 from custom_components.allpowers_ble.const import DOMAIN, SERVICE_UUID
 from custom_components.allpowers_ble.hil_probe import (
@@ -21,8 +23,12 @@ from custom_components.allpowers_ble.hil_probe import (
 )
 from scripts.hil import cli
 from scripts.hil.api import HAAPIError
-from tests.ha_stubs import FakeDevice
-from tests.test_client_runtime import ProbeClientWithStopNotify
+from tests.ha_stubs import FakeClient, FakeDevice
+from tests.test_client_runtime import (
+    AutoStatusClient,
+    ProbeClientWithStopNotify,
+    Services,
+)
 
 pytestmark = pytest.mark.homeassistant
 
@@ -52,7 +58,7 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     enable_custom_integrations: None,
     hass_ws_client,
     hass_admin_user,
-    status_frame: bytes,
+    notification_builder,
     settings_frame: bytes,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -123,11 +129,22 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     assert armed["success"] is True
     capture_id = armed["result"]["capture_id"]
 
-    fake = ProbeClientWithStopNotify([settings_frame, status_frame])
+    probe_status_frame = notification_builder(
+        0x01,
+        bytes((0x13, 73, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78)),
+    )
+    runtime_status_frame = notification_builder(
+        0x01,
+        bytes((0x13, 61, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78)),
+    )
+    assert probe_status_frame != runtime_status_frame
+    probe = ProbeClientWithStopNotify([settings_frame, probe_status_frame])
+    runtime = AutoStatusClient(runtime_status_frame)
+    connections = [probe, runtime]
 
-    async def establish(*args: Any, **kwargs: Any) -> ProbeClientWithStopNotify:
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
-        return fake
+        return connections.pop(0)
 
     monkeypatch.setattr(client_module, "establish_connection", establish)
     monkeypatch.setattr(
@@ -140,10 +157,9 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     result = await hass.config_entries.flow.async_configure(flow_id, {})
     assert result["type"] == "create_entry"
     assert result["data"]["address"] == ADDRESS
-    assert len(fake.writes) == 1
-    assert fake.writes[0] == client_module.encode_status_request()
-    assert fake.stop_notify_calls == 1
-    assert fake.disconnect_calls == 1
+    assert probe.writes == [client_module.encode_status_request()]
+    assert probe.stop_notify_calls == 1
+    assert probe.disconnect_calls == 1
 
     # Fetch through the same authenticated WS API; response is sealed/private.
     await admin_ws.send_json_auto_id(
@@ -241,9 +257,21 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     # The real created entry may initialize its runtime; release it and the
     # deliberately private sealed capture before pytest's leak checks.
     entries = hass.config_entries.async_entries(DOMAIN)
-    for entry in entries:
-        if entry.state.value == "loaded":
-            await hass.config_entries.async_unload(entry.entry_id)
+    loaded_entries = [
+        entry for entry in entries if entry.state is ConfigEntryState.LOADED
+    ]
+    assert len(loaded_entries) == 1
+    runtime_client = loaded_entries[0].runtime_data.client
+    assert runtime_client._ready_event.is_set()
+    runtime_status = runtime_client.snapshot().status
+    assert runtime_status is not None
+    assert runtime_status.battery_percent == 61
+    assert runtime.status_requests == 1
+    assert runtime.writes == [client_module.encode_status_request()]
+    for entry in loaded_entries:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert runtime.disconnect_calls == 1
     store = hass.data[KEY]
     sealed_capture = store.find(capture_id)
     assert sealed_capture is not None
@@ -251,6 +279,99 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     sealed_capture.erase()
     if store.empty():
         hass.data.pop(KEY, None)
+
+
+@pytest.mark.asyncio
+async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    settings_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Probe telemetry cannot satisfy the later runtime session's readiness."""
+    del enable_custom_integrations
+
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "bluetooth"},
+        data=_discovery(),
+    )
+    assert flow["type"] == "form" and flow["step_id"] == "confirm"
+
+    probe = ProbeClientWithStopNotify([settings_frame, status_frame])
+    runtime = FakeClient()
+    runtime.services = Services()
+    connections = [probe, runtime]
+    connection_count = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal connection_count
+        del args, kwargs
+        connection_count += 1
+        return connections.pop(0)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+    monkeypatch.setattr(const_module, "INITIAL_DATA_TIMEOUT", 0.01)
+
+    registered_callbacks: list[Any] = []
+    registration_history: list[Any] = []
+    unsubscription_history: list[Any] = []
+
+    def register_callback(hass, callback, matcher, mode):
+        del hass, matcher, mode
+        registered_callbacks.append(callback)
+        registration_history.append(callback)
+
+        def unsubscribe() -> None:
+            registered_callbacks.remove(callback)
+            unsubscription_history.append(callback)
+
+        return unsubscribe
+
+    monkeypatch.setattr(
+        client_module.bluetooth, "async_register_callback", register_callback
+    )
+
+    observed_timeouts: list[float] = []
+    original_wait_ready = client_module.AllpowersBLEClient.async_wait_ready
+
+    async def observe_wait_ready(client, timeout: float) -> None:
+        try:
+            await original_wait_ready(client, timeout)
+        except TimeoutError:
+            observed_timeouts.append(timeout)
+            raise
+
+    monkeypatch.setattr(
+        client_module.AllpowersBLEClient, "async_wait_ready", observe_wait_ready
+    )
+
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    entries = hass.config_entries.async_entries(DOMAIN)
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not hasattr(entry, "runtime_data")
+    assert observed_timeouts == [0.01]
+    assert connection_count == 2
+    assert probe.writes == [client_module.encode_status_request()]
+    assert probe.stop_notify_calls == 1
+    assert probe.disconnect_calls == 1
+    assert runtime.writes == [client_module.encode_status_request()]
+    assert runtime.disconnect_calls == 1
+    assert not runtime.is_connected
+    assert len(registration_history) == 1
+    assert unsubscription_history == registration_history
+    assert registered_callbacks == []
 
 
 @pytest.mark.asyncio
