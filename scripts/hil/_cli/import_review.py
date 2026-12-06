@@ -15,6 +15,7 @@ from .review_support import (
 )
 
 from .import_review_support import _public_bronze_summary, _write_hil_pr_handoff
+from .._qualification.context import resolve_root
 
 
 def _onboard_import_review(
@@ -35,7 +36,7 @@ def _onboard_import_review(
         return False
     from .. import importer
 
-    repo_root = (repo_root or _common.Path(__file__).resolve().parents[2]).resolve()
+    repo_root = resolve_root(repo_root)
     matrix_path = (
         matrix_path or (repo_root / "tests/hil/qualification_matrix.json")
     ).resolve()
