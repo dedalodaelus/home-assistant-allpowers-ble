@@ -105,7 +105,7 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
         errors.append(
             "HA upgrade workflow must dispatch with explicit HA and fixture inputs"
         )
-    if "pull_request_target" in workflow_events:
+    if isinstance(workflow_events, dict) and "pull_request_target" in workflow_events:
         errors.append("HA upgrade workflow must not use pull_request_target")
 
     jobs = workflow.get("jobs")
@@ -186,6 +186,9 @@ def main() -> int:
             print(
                 f"error: cannot inspect generated upgrade files: {err}", file=sys.stderr
             )
+            return 1
+        if not isinstance(status.stdout, str):
+            print("error: Git returned non-text changed paths", file=sys.stderr)
             return 1
         changed_paths = [line[3:] for line in status.stdout.splitlines()]
         errors = validate_upgrade_paths(changed_paths)

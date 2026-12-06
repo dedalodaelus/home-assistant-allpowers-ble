@@ -135,7 +135,7 @@ def _valid_archive_provenance(
         model = _canonical_model(revision_model)
         if model in {None, "unknown"}:
             model = None
-        hardware = hardware_revision
+        hardware: str | None = hardware_revision
         if hardware == "unknown":
             hardware = None
         scope = {

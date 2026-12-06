@@ -8,14 +8,18 @@ import math
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, TypeGuard
 
 from .api import HAAPIError
 
 
-def _natural_int(value: Any) -> bool:
+def _natural_int(value: Any) -> TypeGuard[int]:
     """Exclude booleans from integer fields and forbid negative counters."""
     return type(value) is int and value >= 0
+
+
+def _finite_number(value: Any) -> TypeGuard[float]:
+    return (type(value) is int or type(value) is float) and math.isfinite(value)
 
 
 def _check_trace_rows(
@@ -50,17 +54,19 @@ def _check_trace_rows(
         ):
             raise HAAPIError("Malformed HIL trace event/frame identity or order")
         utc_value = row.get("utc")
+        if not isinstance(utc_value, str):
+            raise HAAPIError("Malformed HIL trace timestamp")
         try:
             when = datetime.fromisoformat(utc_value)
-        except (TypeError, ValueError) as ex:
+        except ValueError as ex:
             raise HAAPIError("Malformed HIL trace timestamp") from ex
-        if when.utcoffset() is None or when.utcoffset().total_seconds() != 0:
+        offset = when.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
             raise HAAPIError("HIL trace timestamp must be UTC")
         elapsed = row.get("elapsed_ms")
         generation = row.get("session_generation")
         if (
-            type(elapsed) not in (float, int)
-            or not math.isfinite(elapsed)
+            not _finite_number(elapsed)
             or elapsed < previous_elapsed
             or (
                 generation is not None
@@ -141,9 +147,12 @@ def _check_v2_routes(
         gen = item["session_generation"]
         seq = item["seq"]
         elapsed = item["elapsed_ms"]
+        utc_value = item["utc"]
+        if not isinstance(utc_value, str):
+            raise HAAPIError("Invalid route observation timestamp")
         try:
-            when = datetime.fromisoformat(item["utc"])
-        except (TypeError, ValueError) as ex:
+            when = datetime.fromisoformat(utc_value)
+        except ValueError as ex:
             raise HAAPIError("Invalid route observation timestamp") from ex
         if (
             not _natural_int(gen)
@@ -151,11 +160,10 @@ def _check_v2_routes(
             or gen in routes
             or not _natural_int(seq)
             or seq <= previous_seq
-            or type(elapsed) not in (float, int)
-            or not math.isfinite(elapsed)
+            or not _finite_number(elapsed)
             or elapsed < previous_elapsed
-            or when.utcoffset() is None
-            or when.utcoffset().total_seconds() != 0
+            or (offset := when.utcoffset()) is None
+            or offset.total_seconds() != 0
         ):
             raise HAAPIError("Invalid route observation generation or order")
         route = item["observed_route"]
@@ -222,7 +230,7 @@ def _check_v2_routes(
     found_observations: set[int] = set()
     for row in events + frames:
         generation = row.get("session_generation")
-        route_item = routes.get(generation)
+        route_item = routes.get(generation) if _natural_int(generation) else None
         expected = (
             route_item["observed_route"]
             if route_item is not None and row["seq"] >= route_item["seq"]
@@ -232,7 +240,8 @@ def _check_v2_routes(
             raise HAAPIError("Connected backend route contradicts event timing")
         if row["event"] == "route_observed":
             if (
-                route_item is None
+                not _natural_int(generation)
+                or route_item is None
                 or row["seq"] != route_item["seq"]
                 or row.get("utc") != route_item["utc"]
                 or row.get("elapsed_ms") != route_item["elapsed_ms"]

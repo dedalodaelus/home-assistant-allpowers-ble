@@ -70,6 +70,10 @@ def _project_private_traces(
         ):
             raise HAAPIError("HIL trace identity does not match its run")
         frames_path = base / "frames.jsonl"
+        capture_id = trace_meta.get("capture_id")
+        requested_route = trace_meta.get("requested_route")
+        if not isinstance(capture_id, str) or not isinstance(requested_route, str):
+            raise HAAPIError("HIL trace capture identity is incomplete")
         trace_result = {
             **trace_meta,
             "events": _read_jsonl(event_path),
@@ -80,8 +84,8 @@ def _project_private_traces(
                 trace_result,
                 run_id=raw_run_id,
                 scenario_id=trace_scenario,
-                capture_id=trace_meta.get("capture_id"),
-                requested_route=trace_meta.get("requested_route"),
+                capture_id=capture_id,
+                requested_route=requested_route,
                 expected_version=trace_meta.get("schema_version"),
                 expected_scope=trace_meta.get("capture_scope", "runtime_entry"),
             )

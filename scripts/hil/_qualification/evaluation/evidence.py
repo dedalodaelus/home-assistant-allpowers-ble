@@ -46,11 +46,15 @@ def _scope_run(run: Any, repo_root: Path | None = None) -> bool:
     if not isinstance(run, dict):
         return False
     authorization = run.get("authorization_context")
-    expected_source = {
-        "production": "reviewed_production_session",
-        "experimental_hil": "experimental_hil_grant",
-        "read_only": "verified_read_only_session",
-    }.get(authorization)
+    expected_source = (
+        {
+            "production": "reviewed_production_session",
+            "experimental_hil": "experimental_hil_grant",
+            "read_only": "verified_read_only_session",
+        }.get(authorization)
+        if isinstance(authorization, str)
+        else None
+    )
     fingerprint = run.get("build_fingerprint")
     if not isinstance(fingerprint, str):
         return False

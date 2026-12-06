@@ -21,6 +21,16 @@ from ..schema.common import (
 )
 
 
+def _action_indices_are_consecutive(change: Any, restore: Any) -> bool:
+    return (
+        type(change) is int
+        and type(restore) is int
+        and isinstance(change, int)
+        and isinstance(restore, int)
+        and restore == change + 1
+    )
+
+
 def _xor_bytes(frame: bytes) -> int:
     checksum = 0
     for value in frame:
@@ -306,10 +316,10 @@ def _public_tier_artifact(
                     cycle.get("initial_state") not in {"on", "off"}
                     or cycle.get("target_state") not in {"on", "off"}
                     or cycle["initial_state"] == cycle["target_state"]
-                    or type(cycle.get("change_action_index")) is not int
-                    or type(cycle.get("restore_action_index")) is not int
-                    or cycle.get("restore_action_index")
-                    != cycle.get("change_action_index") + 1
+                    or not _action_indices_are_consecutive(
+                        cycle.get("change_action_index"),
+                        cycle.get("restore_action_index"),
+                    )
                     or cycle.get("physical_change_outcome")
                     not in {"correct", "incorrect", "unable_to_observe"}
                     or cycle.get("physical_restore_outcome")
@@ -363,11 +373,18 @@ def _public_tier_artifact(
                 transaction_id = transaction.get("transaction_id")
                 sequence_keys = ("write_seq", "submitted_seq", "confirmed_seq")
                 sequences = [transaction.get(key) for key in sequence_keys]
+                write_seq, submitted_seq, confirmed_seq = sequences
                 if (
                     isinstance(transaction_id, str)
                     and transaction_id
                     and all(type(value) is int and value > 0 for value in sequences)
-                    and sequences[0] < sequences[1] < sequences[2]
+                    and type(write_seq) is int
+                    and isinstance(write_seq, int)
+                    and type(submitted_seq) is int
+                    and isinstance(submitted_seq, int)
+                    and type(confirmed_seq) is int
+                    and isinstance(confirmed_seq, int)
+                    and write_seq < submitted_seq < confirmed_seq
                 ):
                     safe_transaction.update(
                         transaction_sha256=hashlib.sha256(

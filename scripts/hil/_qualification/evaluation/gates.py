@@ -213,6 +213,9 @@ def _restoration_pass(
     repo_root: Path | None = None,
 ) -> bool:
     review = item.get("physical_review")
+    revision_id = revision.get("id")
+    if not isinstance(review, dict) or not isinstance(revision_id, str):
+        return False
     scope = {
         "route": run.get("route"),
         "revision_id": revision.get("id"),
@@ -234,7 +237,7 @@ def _restoration_pass(
         and _has_bound_capture(
             item.get("evidence"),
             route=run.get("route"),
-            revision_id=revision.get("id"),
+            revision_id=revision_id,
             firmware_version=run.get("firmware_version"),
             run_id=run.get("run_id"),
             captured_at=run.get("captured_at"),
@@ -327,10 +330,13 @@ def _scenario_pass(
     scenario: str,
     repo_root: Path | None = None,
 ) -> bool:
+    revision_id = revision.get("id")
+    if not isinstance(revision_id, str):
+        return False
     return _pass(item, repo_root=repo_root) and _has_bound_capture(
         item.get("evidence"),
         route=run.get("route"),
-        revision_id=revision.get("id"),
+        revision_id=revision_id,
         firmware_version=run.get("firmware_version"),
         run_id=run.get("run_id"),
         captured_at=run.get("captured_at"),

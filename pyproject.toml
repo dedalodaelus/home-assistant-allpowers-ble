@@ -31,21 +31,12 @@ tests = 1000
 # Baseline at 838a96c643db532560ccbfa4c8349ba0feeebe71 (2026-12-02).
 # validate_repository.py includes four activation-time lines wiring in this checker.
 # Keep each ceiling synchronized with its file; remove entries at the default.
+# Exact-path exceptions remain only for reviewed legacy debt; do not raise a
+# ceiling as a substitute for splitting a cohesive module.
 "custom_components/allpowers_ble/client.py" = 3057
 "custom_components/allpowers_ble/config_flow.py" = 885
 "custom_components/allpowers_ble/hil_trace.py" = 660
-"scripts/hil/api.py" = 852
-"scripts/hil/cli.py" = 2881
-"scripts/hil/importer.py" = 628
-"scripts/hil/onboard.py" = 1110
-"scripts/hil/outputs.py" = 718
-"scripts/hil/recovery.py" = 796
-"scripts/hil/review.py" = 2230
-"scripts/hil/review_wizard.py" = 1219
-"scripts/hil/settings.py" = 651
-"scripts/hil/soak.py" = 821
 "scripts/merge_gate.py" = 651
-"scripts/validate_repository.py" = 828
 "tests/homeassistant/test_lifecycle_runtime.py" = 3437
 "tests/test_client_logic.py" = 2667
 "tests/test_client_runtime.py" = 4993
@@ -81,6 +72,7 @@ known-first-party = ["custom_components.allpowers_ble", "tests"]
 
 [tool.mypy]
 python_version = "3.14"
+explicit_package_bases = true
 follow_imports = "normal"
 check_untyped_defs = true
 disallow_incomplete_defs = true
@@ -92,8 +84,8 @@ warn_redundant_casts = true
 warn_unreachable = true
 warn_unused_configs = true
 warn_unused_ignores = true
-files = ["custom_components/allpowers_ble"]
-exclude = ["tests", "scripts"]
+files = ["custom_components/allpowers_ble", "scripts"]
+exclude = ["tests"]
 
 [[tool.mypy.overrides]]
 module = ["bleak", "bleak.*", "bleak_retry_connector", "bleak_retry_connector.*"]

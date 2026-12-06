@@ -140,12 +140,16 @@ def _validate_authorization_context(
             errors,
             f"{context} qualification requires explicit production authorization_context",
         )
-    expected_context_source = {
-        "read_only": "verified_read_only_session",
-        "production": "reviewed_production_session",
-        "experimental_hil": "experimental_hil_grant",
-        "unknown": "archive_unverified",
-    }.get(authorization_context)
+    expected_context_source = (
+        {
+            "read_only": "verified_read_only_session",
+            "production": "reviewed_production_session",
+            "experimental_hil": "experimental_hil_grant",
+            "unknown": "archive_unverified",
+        }.get(authorization_context)
+        if isinstance(authorization_context, str)
+        else None
+    )
     if authorization_context_source != expected_context_source:
         _error(
             errors,

@@ -238,7 +238,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts.hil import review as review_module
+    from scripts.hil._review import core as review_core
     from scripts.hil.review_wizard import interactive_review
 
     archive = _captured_archive(
@@ -255,14 +255,14 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
     import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
     run_id = json.loads(matrix_path.read_text())["revisions"][0]["runs"][0]["run_id"]
     matrix_before = matrix_path.read_bytes()
-    atomic_write = review_module._atomic_write
+    atomic_write = review_core._atomic_write
 
     def fail_matrix_write(path: Path, content: bytes) -> None:
         if path == matrix_path:
             raise HAAPIError("simulated matrix persistence failure")
         atomic_write(path, content)
 
-    monkeypatch.setattr(review_module, "_atomic_write", fail_matrix_write)
+    monkeypatch.setattr(review_core, "_atomic_write", fail_matrix_write)
 
     class TTY:
         @staticmethod

@@ -49,9 +49,9 @@ def _public_observation(scenario_id: str, step: dict[str, Any]) -> dict[str, Any
         "inconclusive",
     }
     if declared_step is not None and isinstance(declared_step.get("expected"), str):
-        expected = declared_step["expected"]
-        if re.fullmatch(r"[a-z][a-z0-9_ -]{0,80}", expected):
-            allowed_values.add(expected)
+        declared_expected = declared_step["expected"]
+        if re.fullmatch(r"[a-z][a-z0-9_ -]{0,80}", declared_expected):
+            allowed_values.add(declared_expected)
 
     def state_value(name: str) -> str | None:
         value = step.get(name)
@@ -101,27 +101,26 @@ def _public_observation(scenario_id: str, step: dict[str, Any]) -> dict[str, Any
             observation[name] = value
     for name in ("measured_seconds", "maximum_gap_seconds"):
         value = step.get(name)
-        if (
-            type(value) in (int, float)
-            and math.isfinite(value)
-            and 0 <= value <= 86_400
-        ):
+        if (type(value) is int or type(value) is float) and math.isfinite(value):
+            if not 0 <= value <= 86_400:
+                continue
             observation[name] = value
     route = step.get("route")
     if route in {"local_adapter", "active_proxy", "unverified", "mixed"}:
         observation["route"] = route
-    for source, target in (
+    for source, target_key in (
         ("station_model", "station_model"),
         ("station_hardware_revision", "station_hardware_revision"),
         ("station_firmware_revision", "station_firmware_revision"),
     ):
         value = step.get(source)
+        safe: str | None
         if source == "station_model":
             safe = safe_model(value)
         else:
             safe = safe_version(value)
         if safe is not None:
-            observation[target] = safe
+            observation[target_key] = safe
     operator_mode = step.get("operator_mode")
     if operator_mode in {"interactive", "non_interactive"}:
         observation["operator_mode"] = operator_mode
@@ -139,8 +138,12 @@ def _public_observation(scenario_id: str, step: dict[str, Any]) -> dict[str, Any
     if ha_observation is not None:
         observation["ha_observation"] = ha_observation
 
-    target = declared_step.get("target") if declared_step is not None else None
-    expected = declared_step.get("expected") if declared_step is not None else None
+    target: str | None = (
+        declared_step.get("target") if declared_step is not None else None
+    )
+    expected: str | None = (
+        declared_step.get("expected") if declared_step is not None else None
+    )
     executed_pre_state = step.get("pre_state")
     if executed_pre_state is None and isinstance(step.get("observation"), dict):
         executed_pre_state = step["observation"].get("pre_state")

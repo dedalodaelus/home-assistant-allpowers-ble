@@ -41,9 +41,14 @@ def _valid_public_transaction(value: Any) -> bool:
     sequences = [
         value.get(key) for key in ("write_seq", "submitted_seq", "confirmed_seq")
     ]
+    write_seq, submitted_seq, confirmed_seq = sequences
+    if not all(type(seq) is int and seq >= 1 for seq in sequences):
+        return False
     return bool(
         isinstance(value.get("transaction_sha256"), str)
         and re.fullmatch(r"[a-f0-9]{64}", value["transaction_sha256"]) is not None
-        and all(type(seq) is int and seq >= 1 for seq in sequences)
-        and sequences[0] < sequences[1] < sequences[2]
+        and type(write_seq) is int
+        and type(submitted_seq) is int
+        and type(confirmed_seq) is int
+        and write_seq < submitted_seq < confirmed_seq
     )

@@ -11,7 +11,7 @@ format:
 lint:
 	ruff format --check custom_components scripts tests
 	ruff check custom_components scripts tests
-	mypy custom_components/allpowers_ble
+	mypy custom_components/allpowers_ble scripts
 	pylint --errors-only custom_components/allpowers_ble
 
 test:

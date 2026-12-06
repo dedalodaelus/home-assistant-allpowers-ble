@@ -36,6 +36,9 @@ def _check_physical_review(
         return
     expected = "confirmed_pass" if status == "pass" else "confirmed_fail"
     reviewed_at = review.get("reviewed_at")
+    if not isinstance(reviewed_at, str):
+        _error(errors, f"{context} physical_review has an invalid timestamp")
+        return
     try:
         parsed = datetime.fromisoformat(reviewed_at.replace("Z", "+00:00"))
     except AttributeError, ValueError:
@@ -91,6 +94,8 @@ def _valid_reviewed_absence(
 ) -> bool:
     reviewer = item.get("reviewed_by")
     reviewed_at = item.get("reviewed_at")
+    if not isinstance(reviewed_at, str):
+        return False
     try:
         parsed = datetime.fromisoformat(reviewed_at.replace("Z", "+00:00"))
     except AttributeError, ValueError:
@@ -135,7 +140,11 @@ def _valid_reviewed_absence(
     proof = None
     session = None
     root = resolve_root(repo_root)
+    if not isinstance(evidence, list):
+        return False
     for relative in evidence:
+        if not isinstance(relative, str):
+            continue
         try:
             path = (root / relative).resolve()
             path.relative_to(root)
@@ -310,9 +319,12 @@ def _check_result_map(
                 STRICT_CAPABILITY_STATUSES if capability else STRICT_SCENARIO_STATUSES
             )
             if status not in acceptable:
-                expected = "pass or justified not_applicable" if capability else "pass"
+                expected_status = (
+                    "pass or justified not_applicable" if capability else "pass"
+                )
                 _error(
-                    errors, f"{item_context} must be {expected} in require-pass mode"
+                    errors,
+                    f"{item_context} must be {expected_status} in require-pass mode",
                 )
             elif status == "not_applicable" and capability:
                 # Physical absence is reviewed through feature_presence evidence,

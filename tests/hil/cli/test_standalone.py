@@ -35,6 +35,51 @@ def test_cli_help_starts_without_site_packages() -> None:
         assert "usage:" in result.stdout.lower()
 
 
+@pytest.mark.parametrize(
+    "module",
+    (
+        "scripts.hil._cli.preflight",
+        "scripts.hil._cli.capture",
+        "scripts.hil._cli.import_review",
+        "scripts.hil._cli.suites",
+        "scripts.hil._review.bronze",
+        "scripts.hil._review.tier",
+        "scripts.hil._review.wizard.tier",
+        "scripts.hil._api.transport",
+        "scripts.hil._api.websocket",
+        "scripts.hil._onboard.step_assessment",
+        "scripts.hil._soak.recording",
+        "scripts.hil._tiers.execution",
+        "scripts.hil._tiers.reviews",
+    ),
+)
+def test_extracted_cli_and_review_modules_import_first(module: str) -> None:
+    """Extracted implementation modules import in a fresh interpreter."""
+    result = subprocess.run(
+        [sys.executable, "-c", f"import {module}"],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_cli_module_entrypoint_starts_in_fresh_interpreter() -> None:
+    """Direct CLI invocation defines its parser before dispatching main."""
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.hil.cli", "--help"],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "usage:" in result.stdout.lower()
+
+
 def test_doctor_reaches_preflight_without_site_packages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -75,3 +120,22 @@ def test_standalone_timeout_tracks_integration_bounds() -> None:
     assert HIL_WRITE_TIMEOUT >= WRITE_TIMEOUT
     assert HIL_EXECUTE_TIMEOUT >= API_TIMEOUT + MAX_STALE_TIMEOUT + WRITE_TIMEOUT + 5
     assert HIL_EXECUTE_TIMEOUT >= 327
+
+
+def test_api_lazy_websocket_compatibility_imports_in_fresh_interpreter() -> None:
+    """The historical API facade continues to expose its lazy websocket type."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from scripts.hil.api import AuthenticatedWebSocketSession; "
+            "assert AuthenticatedWebSocketSession.__name__ == "
+            "'AuthenticatedWebSocketSession'",
+        ],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr

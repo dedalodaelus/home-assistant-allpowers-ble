@@ -69,7 +69,12 @@ def _project_scenario_records(
                 ("trace", "transaction", "primary"),
                 ("cleanup_trace", "cleanup_transaction", "cleanup"),
             ):
-                entry = trace_references.get(step.get(trace_key))
+                trace_id = step.get(trace_key)
+                entry = (
+                    trace_references.get(trace_id)
+                    if isinstance(trace_id, str)
+                    else None
+                )
                 if not entry:
                     continue
                 all_refs, capture_incomplete, source_events, source_frames = entry
@@ -90,7 +95,11 @@ def _project_scenario_records(
             observation_evidence: list[str] = []
             observation_incomplete = True
             observation_trace = step.get("trace") or step.get("last_trace")
-            observation_entry = trace_references.get(observation_trace)
+            observation_entry = (
+                trace_references.get(observation_trace)
+                if isinstance(observation_trace, str)
+                else None
+            )
             if observation_entry:
                 all_refs, capture_incomplete, source_events, _ = observation_entry
                 capture_id = all_refs[0].split(":", 1)[0] if all_refs else None

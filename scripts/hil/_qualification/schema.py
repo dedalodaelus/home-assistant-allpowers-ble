@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+from collections.abc import Iterator
 import re
 from typing import Any
 
@@ -73,7 +74,7 @@ def _error(errors: list[str], message: str) -> None:
     errors.append(message)
 
 
-def _strings(value: Any):
+def _strings(value: Any) -> Iterator[str]:
     stack = [value]
     while stack:
         current = stack.pop()

@@ -78,7 +78,11 @@ def _check_bronze_evidence(
         )
         paths = item.get("evidence")
         artifact_path = item.get("claim_artifact")
-        if not isinstance(paths, list) or artifact_path not in paths:
+        if (
+            not isinstance(paths, list)
+            or not isinstance(artifact_path, str)
+            or artifact_path not in paths
+        ):
             _error(
                 errors,
                 f"{claim_context} must cite its scoped claim_artifact in evidence",

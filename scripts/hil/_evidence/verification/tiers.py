@@ -20,6 +20,21 @@ from ..schema.common import (
 from ..schema.tiers import _valid_public_tier_artifact
 
 
+def _valid_authorization_context(row: dict[str, Any]) -> bool:
+    context = row.get("authorization_context")
+    source = row.get("authorization_context_source")
+    if context is None:
+        return source is None
+    if not isinstance(context, str):
+        return False
+    sources = {
+        "production": "runtime_production_authorized",
+        "experimental_hil": "experimental_hil_grant",
+    }
+    expected_source = sources.get(context)
+    return expected_source is not None and source == expected_source
+
+
 def _validate_tier_execution_member(value: dict[str, Any]) -> None:
     expected_tier_keys = {
         "schema_version",
@@ -92,22 +107,7 @@ def _validate_tier_execution_member(value: dict[str, Any]) -> None:
                     }
                 )
             )
-            or (
-                row.get("authorization_context") is not None
-                and (
-                    row.get("authorization_context")
-                    not in {"production", "experimental_hil"}
-                    or row.get("authorization_context_source")
-                    != {
-                        "production": "runtime_production_authorized",
-                        "experimental_hil": "experimental_hil_grant",
-                    }.get(row.get("authorization_context"))
-                )
-            )
-            or (
-                row.get("authorization_context") is None
-                and row.get("authorization_context_source") is not None
-            )
+            or not _valid_authorization_context(row)
             or not isinstance(hashes, list)
             or not isinstance(row.get("machine_evidence"), list)
             or len(row["machine_evidence"]) > 32
