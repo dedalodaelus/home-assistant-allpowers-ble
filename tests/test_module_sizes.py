@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -259,3 +261,40 @@ def test_real_command_fails_for_injected_oversize_module(tmp_path: Path) -> None
     )
     assert result.returncode == 1
     assert "tests/nested/too_large.py: 3 physical lines" in result.stderr
+
+
+def test_repository_validator_commands_leave_a_clean_checkout(
+    tmp_path: Path,
+) -> None:
+    checkout = tmp_path / "checkout"
+    ignored = shutil.ignore_patterns(
+        ".git",
+        ".agents",
+        ".coverage*",
+        ".mypy_cache",
+        ".pytest_cache*",
+        ".pytest-tmp-*",
+        ".ruff_cache",
+        ".venv*",
+        "__pycache__",
+        "dist",
+        "htmlcov",
+    )
+    shutil.copytree(PROJECT_ROOT, checkout, ignore=ignored)
+    environment = os.environ.copy()
+    environment.pop("PYTHONDONTWRITEBYTECODE", None)
+
+    for command in (
+        [sys.executable, "scripts/validate_repository.py"],
+        ["make", "validate"],
+    ):
+        result = subprocess.run(
+            command,
+            cwd=checkout,
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not list(checkout.rglob("__pycache__"))

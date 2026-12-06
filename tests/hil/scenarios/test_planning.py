@@ -74,6 +74,40 @@ def test_loader_rejects_unsafe_or_unbounded_declarations(
         _validate(raw)
 
 
+@pytest.mark.parametrize(
+    ("filename", "action", "target"),
+    [
+        ("output_ac_cycle.json", "switch", "ac_output"),
+        ("settings_work_mode.json", "select", "work_mode"),
+    ],
+)
+def test_interactive_write_declarations_require_allowlisted_targets(
+    filename: str, action: str, target: str
+) -> None:
+    raw = json.loads(Path("scripts/hil/scenarios", filename).read_text())
+    step = raw["steps"][0]
+    assert raw["mode"] == "interactive_write"
+    assert step["action"] == action
+
+    step["target"] = None
+    with pytest.raises(ValueError, match="not allowlisted"):
+        _validate(raw)
+
+    step["target"] = target
+    assert _validate(raw).steps[0]["target"] == target
+
+
+@pytest.mark.parametrize(
+    ("filename", "action"),
+    [("read_only.json", "observe"), ("recovery_reconnect.json", "manual")],
+)
+def test_non_write_declarations_allow_null_targets(filename: str, action: str) -> None:
+    raw = json.loads(Path("scripts/hil/scenarios", filename).read_text())
+    step = next(item for item in raw["steps"] if item["action"] == action)
+    assert step["target"] is None
+    assert _validate(raw).steps
+
+
 def test_all_plan_never_implicitly_enables_writes() -> None:
     result = plan("all")
     assert result

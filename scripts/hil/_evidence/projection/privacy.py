@@ -216,15 +216,15 @@ def _safe_versioned(source: dict[str, Any], name: str) -> dict[str, Any]:
                     isinstance(source_capabilities, dict)
                     and value.get("verified") is True
                 )
-                capabilities = {
-                    name: flag
-                    for name, flag in (
-                        source_capabilities.items()
-                        if isinstance(source_capabilities, dict)
-                        else ()
-                    )
-                    if name in RUNTIME_CAPABILITIES and type(flag) is bool
-                }
+                capabilities = (
+                    {
+                        name: flag
+                        for name, flag in source_capabilities.items()
+                        if name in RUNTIME_CAPABILITIES and type(flag) is bool
+                    }
+                    if available and isinstance(source_capabilities, dict)
+                    else {}
+                )
                 public_runtime = {
                     "available": available,
                     "connected": value.get("connected")

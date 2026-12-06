@@ -128,10 +128,9 @@ def _validate(raw: Any) -> Scenario:
         }:
             raise ValueError("Unsupported scenario action")
         target = step["target"]
-        if isinstance(target, str):
-            if target not in ACTION_TARGETS[step["action"]]:
-                raise ValueError("Scenario action target is not allowlisted")
-        elif target is not None:
+        if target is not None and not isinstance(target, str):
+            raise ValueError("Scenario action target is not allowlisted")
+        if target not in ACTION_TARGETS[step["action"]]:
             raise ValueError("Scenario action target is not allowlisted")
         if raw["mode"] != "interactive_write" and step["action"] in {
             "switch",
