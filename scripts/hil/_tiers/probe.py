@@ -11,11 +11,11 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError, HAClient
-from .discovery import Device
-from .interaction import present
-from .suite_runtime import SuiteServices
-from .tier_runtime import BronzeProbeOutcome, TierExecutionServices
+from ..api import HAAPIError, HAClient
+from ..discovery import Device
+from ..interaction import present
+from ..suite_runtime import SuiteServices
+from .runtime import BronzeProbeOutcome, TierExecutionServices
 
 
 def execute_bronze_read_only_probe(
@@ -277,7 +277,7 @@ def execute_bronze_read_only_probe(
         except HAAPIError:
             second_sampled_at = services.datetime.now(UTC).isoformat()
             second_sample = {}
-    from .evidence import _bronze_samples_fresh
+    from ..evidence import _bronze_samples_fresh
 
     status_freshness = (
         tier_services.bronze_status_freshness(
@@ -393,7 +393,7 @@ def execute_bronze_read_only_probe(
         }
     )
     if plan.get("requested_tier") in {"silver", "gold"}:
-        from .guided import build_tier_plan
+        from ..guided import build_tier_plan
 
         observed_route = (
             protocol_probe.get("route")

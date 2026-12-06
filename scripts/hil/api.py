@@ -13,7 +13,7 @@ import socket
 from typing import TYPE_CHECKING, Any, cast
 from urllib import error, parse, request
 
-from .api_transport import (
+from ._api.transport import (
     _is_websocket_failure,
     _json_object,
     _load_json,
@@ -21,14 +21,14 @@ from .api_transport import (
     api_module_getattr as __getattr__,  # noqa: F401 - module compatibility hook
     normalize_url,
 )
-from .api_types import (
+from ._api.types import (
     HAAPIError,
     HILCapabilities,
     ReadOnlyRefreshButton,
 )
 
 if TYPE_CHECKING:
-    from .api_websocket import AuthenticatedWebSocketSession
+    from ._api.websocket import AuthenticatedWebSocketSession
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
 API_TIMEOUT = 12.0
@@ -501,7 +501,7 @@ class HAClient:
 
     def websocket_session(self) -> "AuthenticatedWebSocketSession":
         """Open one authenticated socket for related HIL grant operations."""
-        from .api_websocket import AuthenticatedWebSocketSession
+        from ._api.websocket import AuthenticatedWebSocketSession
 
         return AuthenticatedWebSocketSession(self)
 

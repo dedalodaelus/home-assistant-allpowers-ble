@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 from typing import Any
 
-from .onboard_proofs import (
+from ._onboard.proofs import (
     _bronze_sample_window_exceeded,  # noqa: F401 - re-exported for callers and assessment module
     _bronze_sample_window_is_only_freshness_failure,  # noqa: F401 - re-exported for callers and assessment module
     _safe_read_file,  # noqa: F401 - re-exported for callers and assessment module
@@ -17,7 +17,7 @@ from .onboard_proofs import (
 )
 
 
-from .onboard_contracts import (
+from ._onboard.contracts import (
     BRONZE_REQUIRED_STEP_CONTRACTS,
     PASS_OUTCOMES,  # noqa: F401 - re-exported for callers and assessment module
     TIER_OPTIONAL_ABSENCE_FEATURES,  # noqa: F401 - re-exported for callers and assessment module
@@ -331,7 +331,7 @@ def assess_run_gate(
                     session_path,
                 )
             )
-    from .onboard_step_assessment import assess_planned_steps
+    from ._onboard.step_assessment import assess_planned_steps
 
     return assess_planned_steps(
         run_directory,

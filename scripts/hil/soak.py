@@ -14,8 +14,8 @@ from .discovery import Device
 from .interaction import present
 from .suite_runtime import SuiteServices
 from .storage import run_root
-from .soak_recording import SoakRecorder, private_run_size as _private_run_size  # noqa: F401
-from .soak_completion import complete_soak_segment_if_ready
+from ._soak.recording import SoakRecorder, private_run_size as _private_run_size  # noqa: F401
+from ._soak.completion import complete_soak_segment_if_ready
 
 
 def _execute_soak_suite(
@@ -28,7 +28,7 @@ def _execute_soak_suite(
     resume_state: dict[str, Any] | None = None,
 ) -> int:
     """Collect capped, read-only stability evidence for one declared duration."""
-    from .soak_preparation import prepare_soak, soak_timing
+    from ._soak.preparation import prepare_soak, soak_timing
 
     preparation = prepare_soak(
         api, args, device, output_dir, run_id, services, resume_state

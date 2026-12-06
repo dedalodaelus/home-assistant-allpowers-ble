@@ -36,7 +36,7 @@ from .offline_commands import OfflineCommandServices, execute_offline_command
 from .command_runtime import LiveCommandServices
 from .live_commands import execute_live_command as _execute_live_command
 from .importer import import_archive
-from .tier_reviews import _isolated_run_summary, _isolated_run_tier  # noqa: F401
+from ._tiers.reviews import _isolated_run_summary, _isolated_run_tier  # noqa: F401
 from .discovery import Device, choose_device, find_devices
 from scripts.git import run_git_process
 from .environment import (
@@ -71,8 +71,8 @@ from .trace import (
     _save_private_trace,
     _validate_trace_result,
 )
-from .tier_execution import run_tier_suite as _run_tier_suite
-from .tier_runtime import TierExecutionServices
+from ._tiers.execution import run_tier_suite as _run_tier_suite
+from ._tiers.runtime import TierExecutionServices
 
 _SWITCH_CONTROLS = {"ac_output", "dc_output", "light", "eco_mode", "car_charger"}
 

@@ -23,7 +23,7 @@ def assess_planned_steps(
     status_exchange: Any,
 ) -> list[dict[str, str]]:
     """Append blockers for planned steps whose evidence is incomplete or unsafe."""
-    from .onboard import (
+    from ..onboard import (
         PASS_OUTCOMES,
         TIER_OPTIONAL_ABSENCE_FEATURES,
         TIER_REQUIRED_STEP_IDS,
@@ -64,7 +64,7 @@ def assess_planned_steps(
                 and isinstance(capabilities.get("features"), dict)
                 else None
             )
-            from .guided import capability_identity_matches_session
+            from ..guided import capability_identity_matches_session
 
             proof = planned.get("safe_disable_proof")
             rows = by_id.get(step_id, [])
@@ -375,7 +375,7 @@ def assess_planned_steps(
             except UnicodeError, ValueError:
                 bronze = None
             try:
-                from .evidence import _bronze_samples_fresh
+                from ..evidence import _bronze_samples_fresh
 
                 samples_fresh = bool(
                     isinstance(bronze, dict)

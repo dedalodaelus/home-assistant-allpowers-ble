@@ -11,7 +11,7 @@ import re
 import stat
 from typing import Any
 
-from .onboard_contracts import VERIFIED_ROUTES
+from .contracts import VERIFIED_ROUTES
 
 
 def _bronze_sample_window_exceeded(bronze: Any) -> bool:
@@ -65,7 +65,7 @@ def _bronze_sample_window_is_only_freshness_failure(bronze: Any) -> bool:
         "status_measurement": freshness.get("status_measurement"),
     }
     try:
-        from .evidence import _bronze_samples_fresh
+        from ..evidence import _bronze_samples_fresh
 
         return _bronze_samples_fresh(
             normalized_samples,

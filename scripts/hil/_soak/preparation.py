@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from .api import HAAPIError, HAClient, HILCapabilities
-from .discovery import Device
-from .interaction import present
-from .suite_runtime import SuiteServices
+from ..api import HAAPIError, HAClient, HILCapabilities
+from ..discovery import Device
+from ..interaction import present
+from ..suite_runtime import SuiteServices
 
 
 @dataclass(slots=True)

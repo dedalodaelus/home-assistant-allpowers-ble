@@ -7,12 +7,12 @@ import re
 from typing import Any, TYPE_CHECKING
 from urllib import parse
 
-from .api import API_TIMEOUT, HIL_EXECUTE_TIMEOUT, MAX_JSON_BYTES
-from .api_transport import _is_websocket_failure, _json_object, _load_json
-from .api_types import HAAPIError
+from ..api import API_TIMEOUT, HIL_EXECUTE_TIMEOUT, MAX_JSON_BYTES
+from .transport import _is_websocket_failure, _json_object, _load_json
+from .types import HAAPIError
 
 if TYPE_CHECKING:
-    from .api import HAClient
+    from ..api import HAClient
 
 
 class AuthenticatedWebSocketSession:

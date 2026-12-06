@@ -67,9 +67,9 @@ from ..storage import (
     write_scenario_progress,
 )
 from ..suite_runtime import SuiteServices
-from ..tier_execution import run_tier_suite
-from ..tier_reviews import _isolated_run_summary, _isolated_run_tier
-from ..tier_runtime import TierExecutionServices
+from .._tiers.execution import run_tier_suite
+from .._tiers.reviews import _isolated_run_summary, _isolated_run_tier
+from .._tiers.runtime import TierExecutionServices
 from ..trace import _save_private_trace, _validate_trace_result
 
 __all__ = (

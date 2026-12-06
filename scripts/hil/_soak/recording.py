@@ -11,8 +11,8 @@ from pathlib import Path
 import stat
 from typing import Any, Callable
 
-from .api import HAAPIError, HILCapabilities
-from .discovery import Device
+from ..api import HAAPIError, HILCapabilities
+from ..discovery import Device
 
 
 def private_run_size(run_dir: Path) -> int:

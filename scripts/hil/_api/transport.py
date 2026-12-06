@@ -6,7 +6,7 @@ import json
 from typing import Any
 from urllib import parse, request
 
-from .api_types import HAAPIError
+from .types import HAAPIError
 
 
 def normalize_url(url: str, *, allow_insecure_http: bool = False) -> str:
@@ -91,7 +91,7 @@ class _NoRedirectHandler(request.HTTPRedirectHandler):
 def api_module_getattr(name: str) -> Any:
     """Resolve the websocket session's historical API-module import path."""
     if name == "AuthenticatedWebSocketSession":
-        from .api_websocket import AuthenticatedWebSocketSession
+        from .websocket import AuthenticatedWebSocketSession
 
         return AuthenticatedWebSocketSession
     raise AttributeError(f"module has no attribute {name!r}")

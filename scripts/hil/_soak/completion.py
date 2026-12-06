@@ -6,9 +6,9 @@ from collections.abc import Callable
 from datetime import UTC
 from typing import Any
 
-from .interaction import present
-from .soak_recording import SoakRecorder
-from .suite_runtime import SuiteServices
+from ..interaction import present
+from .recording import SoakRecorder
+from ..suite_runtime import SuiteServices
 
 
 def complete_soak_segment_if_ready(
