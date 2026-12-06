@@ -73,6 +73,149 @@ def test_watchdog_classification_preserves_precedence_and_deadline(
 
 
 @pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"session_current": False}, "NONE"),
+        ({"keepalive_capable": False}, "NONE"),
+        ({}, "RECONNECT"),
+        pytest.param(
+            {"keepalive_capable": False, "authorization_pending": True},
+            "REQUEST_STATUS",
+            id="authorization-pending-without-confirmation-polls",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "has_pending_settings_transaction": True,
+            },
+            "RECONNECT",
+            id="pending-confirmation-forces-renewal",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "settings_confirmation_blocked": True,
+            },
+            "RECONNECT",
+            id="blocked-confirmation-forces-renewal",
+        ),
+        (
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "now": 280.0,
+            },
+            "REQUEST_STATUS",
+        ),
+        (
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "now": 280.001,
+            },
+            "RECONNECT",
+        ),
+        (
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "has_settings": False,
+            },
+            "RECONNECT",
+        ),
+        (
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "now": 159.999,
+                "settings_monotonic": 1.0,
+                "settings_stale_timeout": 10.0,
+            },
+            "REQUEST_STATUS",
+        ),
+        (
+            {
+                "last_keepalive_monotonic": None,
+                "settings_monotonic": 100.0,
+                "connected_monotonic": 120.0,
+            },
+            "RECONNECT",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "settings_monotonic": None,
+            },
+            "RECONNECT",
+            id="missing-settings-timestamp-reconnects",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "last_keepalive_monotonic": None,
+                "settings_monotonic": None,
+            },
+            "RECONNECT",
+            id="connected-timestamp-is-final-fallback",
+        ),
+        (
+            {
+                "last_keepalive_monotonic": 120.0,
+                "settings_monotonic": 100.0,
+                "connected_monotonic": 90.0,
+            },
+            "REQUEST_STATUS",
+        ),
+        (
+            {
+                "last_keepalive_monotonic": None,
+                "settings_monotonic": None,
+                "connected_monotonic": None,
+            },
+            "REQUEST_STATUS",
+        ),
+        (
+            {
+                "now": 160.0,
+                "last_keepalive_monotonic": 0.0,
+                "keepalive_interval": 120.0,
+            },
+            "REQUEST_STATUS",
+        ),
+    ],
+)
+def test_keepalive_recovery_decision_selects_session_action(
+    changes: dict[str, object],
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+    arguments: dict[str, object] = {
+        "session_current": True,
+        "keepalive_capable": True,
+        "authorization_pending": False,
+        "now": 160.0,
+        "last_keepalive_monotonic": 100.0,
+        "settings_monotonic": 100.0,
+        "connected_monotonic": 100.0,
+        "keepalive_interval": 60.0,
+        "has_settings": True,
+        "settings_stale_timeout": 180.0,
+        "has_pending_settings_transaction": False,
+        "settings_confirmation_blocked": False,
+    }
+    arguments.update(changes)
+
+    result = module.settings_keepalive_recovery_action(**arguments)
+
+    assert result is getattr(module.KeepaliveRecoveryAction, expected)
+
+
+@pytest.mark.parametrize(
     ("supported", "identity", "conflicted", "revision", "expected"),
     [
         (False, None, True, False, False),
