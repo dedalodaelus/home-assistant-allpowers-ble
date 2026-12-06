@@ -2,6 +2,35 @@
 
 from __future__ import annotations
 
+from enum import Enum, auto
+
+
+class WatchdogKind(Enum):
+    """The maintenance watchdog that has expired, if any."""
+
+    TRANSPORT = auto()
+    TELEMETRY = auto()
+
+
+def expired_watchdog_kind(
+    *,
+    now: float,
+    watchdog_timeout: float,
+    last_packet_monotonic: float | None,
+    status_monotonic: float | None,
+    connected_monotonic: float | None,
+) -> WatchdogKind | None:
+    """Classify the first expired watchdog, preserving transport priority."""
+    packet_reference = last_packet_monotonic or connected_monotonic
+    if packet_reference is not None and now - packet_reference > watchdog_timeout:
+        return WatchdogKind.TRANSPORT
+
+    status_reference = status_monotonic or connected_monotonic
+    if status_reference is not None and now - status_reference > watchdog_timeout:
+        return WatchdogKind.TELEMETRY
+
+    return None
+
 
 def settings_keepalive_authorization_pending(
     *,

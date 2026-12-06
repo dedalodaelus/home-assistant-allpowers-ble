@@ -60,10 +60,10 @@ flowchart TB
 |---|---|
 | `protocol/models.py` | Immutable decoded protocol values and enums. |
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
-| `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog, and statistics. |
+| `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog reconnection effects, and statistics. |
 | `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
-| `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation transition decisions. The live client remains their only runtime state owner. |
-| `client_maintenance.py` | Home Assistant-independent maintenance poll, watchdog, freshness, and settings-keepalive deadline decisions. The live client retains its task and wakeup ownership. |
+| `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation and snapshot-readiness decisions. The live client remains their only runtime state owner. |
+| `client_maintenance.py` | Home Assistant-independent watchdog classification and maintenance poll, freshness, and settings-keepalive deadline decisions. The live client retains watchdog reconnection effects, task, and wakeup ownership. |
 | `models.py` | Integration-level snapshots and connection counters. |
 | `options.py` | Home Assistant-independent option defaults and relationship validation. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
@@ -78,12 +78,14 @@ flowchart TB
 `AllpowersBLEClient` remains the only owner of the live connection, operation
 lock, active session generation, pending transaction instances, callbacks, and
 serialized GATT writes. The extraction in `client_transactions.py` owns only
-immutable transaction data and a pure decision function. It accepts a typed
-pending transaction plus the current generation, monotonic time, packet
-version, semantic-validity result, and target-match result. It returns a typed
-decision containing the next transaction value and an optional observation
-event; it does not acquire locks, inspect HA services, call a scanner, or write
-GATT. The client applies the returned transition and emits observer events.
+immutable transaction data and pure decision functions. Confirmation accepts
+a typed pending transaction plus the current generation, monotonic time,
+packet version, semantic-validity result, and target-match result. Snapshot
+readiness accepts connection status, a pending transaction deadline, version
+barriers, snapshot availability and age, and the configured freshness bound.
+The functions return typed decisions; the client applies timeout transitions,
+emits observer events, and maps rejected states to HA-facing errors. They do
+not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
 
@@ -103,6 +105,8 @@ flowchart LR
     TX -->|transaction transition and event| CLIENT
     CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[client_session: pure identity and freshness decisions]
     SESSION -->|identity match and freshness flags| CLIENT
+    CLIENT -->|monotonic timestamps and watchdog timeout| MAINT[client_maintenance: pure watchdog classification and deadlines]
+    MAINT -->|expired watchdog kind and deadlines| CLIENT
     CLIENT -->|serialized GATT and HA snapshots| HA
 ```
 
@@ -117,9 +121,12 @@ load is intentional: importing through `custom_components.allpowers_ble`
 executes the integration package initializer and is not evidence that a module
 can be imported independently.
 
-Maintenance deadline helpers use the same explicit-input pattern: they return
-deadlines or `None` from monotonic timestamps, configured intervals, capability
-eligibility, and retry bounds. The client still owns the maintenance task,
+Maintenance helpers use the same explicit-input pattern. Watchdog
+classification receives the packet, status, and connection timestamps plus the
+configured timeout; it preserves transport-first priority and returns the
+expired kind without reconnecting or changing statistics. Deadline helpers
+return deadlines or `None` from monotonic timestamps, configured intervals,
+capability eligibility, and retry bounds. The client still owns the maintenance task,
 wait/cancel behavior, current model evidence, and all writes. Isolated tests
 exercise these helpers without loading the integration package.
 

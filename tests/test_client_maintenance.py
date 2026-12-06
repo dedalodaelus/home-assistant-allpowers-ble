@@ -38,6 +38,41 @@ def load_maintenance_module(monkeypatch: pytest.MonkeyPatch) -> object:
 
 
 @pytest.mark.parametrize(
+    ("now", "packet", "status", "connected", "expected"),
+    [
+        (151.0, 100.0, 120.0, 90.0, "TRANSPORT"),
+        (151.0, 150.0, 100.0, 90.0, "TELEMETRY"),
+        (151.0, 100.0, 100.0, 90.0, "TRANSPORT"),
+        (151.0, 101.0, 101.0, 90.0, None),
+        (151.0, None, None, None, None),
+        (151.0, None, 150.0, 100.0, "TRANSPORT"),
+        (151.0, 150.0, None, 100.0, "TELEMETRY"),
+    ],
+)
+def test_watchdog_classification_preserves_precedence_and_deadline(
+    now: float,
+    packet: float | None,
+    status: float | None,
+    connected: float | None,
+    expected: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+
+    result = module.expired_watchdog_kind(
+        now=now,
+        watchdog_timeout=50.0,
+        last_packet_monotonic=packet,
+        status_monotonic=status,
+        connected_monotonic=connected,
+    )
+
+    assert result is (
+        None if expected is None else getattr(module.WatchdogKind, expected)
+    )
+
+
+@pytest.mark.parametrize(
     ("supported", "identity", "conflicted", "revision", "expected"),
     [
         (False, None, True, False, False),
