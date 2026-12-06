@@ -62,6 +62,7 @@ flowchart TB
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
 | `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog reconnection effects, and statistics. |
 | `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
+| `client_identity.py` | Home Assistant-independent eligibility decision for persisting an observed model identity. The client retains identity state, conflict callbacks, and persistence effects. |
 | `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation and snapshot-readiness decisions. The live client remains their only runtime state owner. |
 | `client_maintenance.py` | Home Assistant-independent watchdog classification, settings-keepalive recovery action, and maintenance poll/freshness deadlines. The live client retains reconnect/status-poll effects, cooldown scheduling, task, and wakeup ownership. |
 | `models.py` | Integration-level snapshots and connection counters. |
@@ -98,6 +99,16 @@ activate or invalidate a session, start or cancel a callback, or select a
 timeout policy. This keeps the runtime initialization deadline and cleanup
 ownership in `runtime_setup.py` and `client.py` unchanged.
 
+Model identity persistence eligibility follows the same boundary. The client
+passes its stored identity, pending candidate and generation, active generation,
+current-session settings freshness, and hardware revision to
+`client_identity.py`. It evaluates candidate support and selects whether to
+retain state, persist the current identity, or adopt the pending candidate. The
+client applies adoption, clears conflict state, and invokes persistence
+callbacks; the helper owns none of those effects. The helper uses only
+`model_support.py` and the Python standard library, so both modules remain
+importable without the Home Assistant package.
+
 ```mermaid
 flowchart LR
     HA[HA config flow and Bluetooth routing] -->|connectable BLEDevice and route| CLIENT[AllpowersBLEClient: sole live transport owner]
@@ -105,15 +116,18 @@ flowchart LR
     TX -->|transaction transition and event| CLIENT
     CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[client_session: pure identity and freshness decisions]
     SESSION -->|identity match and freshness flags| CLIENT
+    CLIENT -->|stored and pending model identity, generation, freshness, hardware revision| ID[client_identity: pure persistence eligibility]
+    ID -->|keep, persist current, or adopt pending| CLIENT
     CLIENT -->|session eligibility, capabilities, freshness, pending confirmation and timestamps| MAINT[client_maintenance: pure watchdog and keepalive recovery decisions]
     MAINT -->|watchdog kind, recovery action and deadlines| CLIENT
     CLIENT -->|serialized GATT and HA snapshots| HA
 ```
 
-Runtime import direction is one-way: `client.py` imports the session,
+Runtime import direction is one-way: `client.py` imports the identity, session,
 transaction, and maintenance decision modules; `runtime_setup.py` imports the
-session identity predicate; `client_session.py` imports only the Python
-standard library. No extracted decision module imports `client.py` or HA.
+session identity predicate; `client_identity.py` imports `model_support.py`,
+which depends only on the Python standard library. No extracted decision module
+imports `client.py` or HA.
 
 The decision module has no runtime Home Assistant import. Its focused tests
 load the file directly while rejecting `homeassistant` imports. This direct

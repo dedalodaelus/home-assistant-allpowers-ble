@@ -31,7 +31,7 @@ tests = 1000
 # Baseline at 838a96c643db532560ccbfa4c8349ba0feeebe71 (2026-12-02).
 # validate_repository.py includes four activation-time lines wiring in this checker.
 # Keep each ceiling synchronized with its file; remove entries at the default.
-"custom_components/allpowers_ble/client.py" = 3057
+"custom_components/allpowers_ble/client.py" = 3052
 "custom_components/allpowers_ble/config_flow.py" = 885
 "custom_components/allpowers_ble/hil_trace.py" = 660
 "scripts/hil/api.py" = 852
