@@ -78,9 +78,28 @@ def test_watchdog_classification_preserves_precedence_and_deadline(
         ({"session_current": False}, "NONE"),
         ({"keepalive_capable": False}, "NONE"),
         ({}, "RECONNECT"),
-        (
+        pytest.param(
             {"keepalive_capable": False, "authorization_pending": True},
             "REQUEST_STATUS",
+            id="authorization-pending-without-confirmation-polls",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "has_pending_settings_transaction": True,
+            },
+            "RECONNECT",
+            id="pending-confirmation-forces-renewal",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "settings_confirmation_blocked": True,
+            },
+            "RECONNECT",
+            id="blocked-confirmation-forces-renewal",
         ),
         (
             {
@@ -106,8 +125,6 @@ def test_watchdog_classification_preserves_precedence_and_deadline(
             },
             "RECONNECT",
         ),
-        ({"has_pending_settings_transaction": True}, "RECONNECT"),
-        ({"settings_confirmation_blocked": True}, "RECONNECT"),
         (
             {
                 "keepalive_capable": False,
@@ -125,6 +142,25 @@ def test_watchdog_classification_preserves_precedence_and_deadline(
                 "connected_monotonic": 120.0,
             },
             "RECONNECT",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "settings_monotonic": None,
+            },
+            "RECONNECT",
+            id="missing-settings-timestamp-reconnects",
+        ),
+        pytest.param(
+            {
+                "keepalive_capable": False,
+                "authorization_pending": True,
+                "last_keepalive_monotonic": None,
+                "settings_monotonic": None,
+            },
+            "RECONNECT",
+            id="connected-timestamp-is-final-fallback",
         ),
         (
             {
