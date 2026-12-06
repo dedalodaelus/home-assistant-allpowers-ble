@@ -71,6 +71,7 @@ its own environment from that same requirements file.
 4. Keep every checked script in the shared command on future changes; coordinate
    test-only typing scope with its owning workstream.
 
-At the completed implementation revision, the configured CI command checks 140
-files (109 scripts and the integration) with no Mypy diagnostics. No hardware
-behavior or authorization claim is inferred from static analysis.
+At the completed implementation revision, rebased on current `devel`, the
+configured CI command checks 142 files (109 scripts and 33 integration modules)
+with no Mypy diagnostics. No hardware behavior or authorization claim is
+inferred from static analysis.
