@@ -262,6 +262,110 @@ async def test_delayed_confirmation_allows_next_write_only_after_device_readback
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
+async def test_timed_out_confirmation_blocks_dependent_writes_until_fresh_readback(
+    group: str,
+) -> None:
+    client, station = _connected_pair(settings_keepalive=group == "settings")
+    now = [client._loop_time()]
+    client._loop_time = lambda: now[0]
+    station.publish("settings")
+    first = client.async_set_ac if group == "output" else client.async_set_eco
+    dependent = client.async_set_dc if group == "output" else client.async_set_work_mode
+    dependent_value = True if group == "output" else WorkMode.FAST
+    station.outcomes.append(CommandOutcome(apply=False, confirm=False))
+
+    await first(True)
+    pending = (
+        client._pending_output_transaction
+        if group == "output"
+        else client._pending_settings_transaction
+    )
+    assert pending is not None
+    assert client.snapshot().session_raw_hardware_version == 3
+
+    # Keep contradictory, valid telemetry fresh when its confirmation deadline
+    # expires. The command target differs from the station's unchanged state.
+    now[0] = pending.confirm_deadline_monotonic - 0.1
+    station.publish(group)
+    snapshot = client.snapshot()
+    snapshot_time = (
+        snapshot.status_monotonic if group == "output" else snapshot.settings_monotonic
+    )
+    stale_timeout = (
+        client._options.stale_timeout
+        if group == "output"
+        else client._options.settings_stale_timeout
+    )
+    assert snapshot_time is not None
+    assert pending.confirm_deadline_monotonic + 0.1 - snapshot_time < stale_timeout
+    assert snapshot.session_raw_hardware_version == 3
+    version = client._status_version if group == "output" else client._settings_version
+    assert (
+        client._pending_output_transaction
+        if group == "output"
+        else client._pending_settings_transaction
+    ) is pending
+
+    now[0] = pending.confirm_deadline_monotonic + 0.1
+    with pytest.raises(StateUnavailableError, match="timed out"):
+        await dependent(dependent_value)
+    assert len(station.writes) == 1
+
+    with pytest.raises(StateUnavailableError, match="ambiguous"):
+        await dependent(dependent_value)
+    assert len(station.writes) == 1
+
+    # A fresh packet for the other group cannot clear this group's barrier.
+    station.publish("settings" if group == "output" else "output")
+    assert client.snapshot().session_raw_hardware_version == 3
+    assert (
+        client._status_version if group == "output" else client._settings_version
+    ) == version
+    with pytest.raises(StateUnavailableError, match="ambiguous"):
+        await dependent(dependent_value)
+    assert len(station.writes) == 1
+    if group == "settings":
+        with pytest.raises(StateUnavailableError, match="ambiguous"):
+            await client.async_send_settings_keepalive()
+        assert len(station.writes) == 1
+
+    # A new readback for the affected group supplies the write base. The
+    # independent peer retains the sibling output or undocumented settings bits.
+    if group == "output":
+        station.state = StationState(output_bits=0x22, setting_bits=0xA0)
+    else:
+        station.state = StationState(output_bits=0x20, setting_bits=0xA1)
+    station.publish(group)
+    snapshot = client.snapshot()
+    assert snapshot.session_raw_hardware_version == 3
+    if group == "output":
+        assert snapshot.status is not None
+        assert snapshot.status.ac_enabled is True
+        assert snapshot.status.light_enabled is True
+        expected = bytes.fromhex("a5 65 00 b1 01 01 00 23 52")
+    else:
+        assert snapshot.settings is not None
+        assert snapshot.settings.raw_flags == 0xA1
+        expected = bytes.fromhex("a5 65 00 b1 01 02 02 a5 02 d7")
+
+    await dependent(dependent_value)
+    assert station.command_vectors == [
+        bytes.fromhex(
+            "a5 65 00 b1 01 01 00 22 53"
+            if group == "output"
+            else "a5 65 00 b1 01 02 02 a1 02 d3"
+        ),
+        expected,
+    ]
+    assert len(station.writes) == 2
+    if group == "output":
+        assert station.state.output_bits == 0x23
+    else:
+        assert station.state.setting_bits == 0xA5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings"])
 @pytest.mark.parametrize("apply", [True, False])
 async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recovery(
     group: str, apply: bool
