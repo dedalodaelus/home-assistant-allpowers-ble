@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import json
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ def execute_excluded_step(
     plan: dict[str, Any],
     planned: dict[str, Any],
     step_id: str,
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     features: dict[str, Any],
     runtime_controls: dict[str, Any],
     overall: int,

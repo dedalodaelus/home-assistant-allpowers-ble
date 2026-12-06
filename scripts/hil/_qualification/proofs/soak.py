@@ -11,6 +11,12 @@ from typing import Any
 from scripts.hil._qualification.context import resolve_root
 
 
+def _finite_number(value: Any) -> int | float | None:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        return None
+    return value
+
+
 def _valid_tier_soak(
     item: dict[str, Any], scope: dict[str, Any], repo_root: Path | None = None
 ) -> bool:
@@ -50,12 +56,13 @@ def _valid_tier_soak(
         )
     except KeyError, AttributeError, ValueError:
         return False
-    elapsed = [
-        row.get("elapsed_seconds")
-        for row in samples
-        if type(row.get("elapsed_seconds")) in (int, float)
-        and math.isfinite(row.get("elapsed_seconds"))
-    ]
+    elapsed: list[int | float] = []
+    for row in samples:
+        value = row.get("elapsed_seconds")
+        finite_value = _finite_number(value)
+        if finite_value is None:
+            return False
+        elapsed.append(finite_value)
     elapsed.sort()
     gap = summary.get("allowed_gap_seconds")
     max_gap = summary.get("maximum_gap_seconds")
@@ -72,24 +79,30 @@ def _valid_tier_soak(
             return False
         trace_times.append(trace_time.astimezone(UTC))
     trace_times.sort()
+    gap_value = _finite_number(gap)
+    maximum_gap = _finite_number(max_gap)
+    measured_seconds = _finite_number(measured)
+    if gap_value is None:
+        return False
+    if maximum_gap is None:
+        return False
+    if measured_seconds is None:
+        return False
     return bool(
         started.tzinfo is not None
         and ended.tzinfo is not None
-        and type(gap) in (int, float)
-        and 0 < gap <= 600
-        and type(max_gap) in (int, float)
-        and math.isfinite(max_gap)
-        and max_gap <= gap
-        and type(measured) in (int, float)
-        and math.isfinite(measured)
-        and measured >= 86400
+        and 0 < gap_value <= 600
+        and math.isfinite(maximum_gap)
+        and maximum_gap <= gap_value
+        and math.isfinite(measured_seconds)
+        and measured_seconds >= 86400
         and len(samples) >= 289
         and type(summary.get("sample_count")) is int
         and len(samples) == summary.get("sample_count")
         and len(elapsed) == len(samples)
         and elapsed[0] <= 1
         and elapsed[-1] >= 86400
-        and all(b - a <= gap for a, b in zip(elapsed, elapsed[1:], strict=False))
+        and all(b - a <= gap_value for a, b in zip(elapsed, elapsed[1:], strict=False))
         and all(
             row.get("status_fresh") is True
             and isinstance(row.get("telemetry"), dict)
@@ -176,7 +189,13 @@ def normalize_soak_evidence(
     duration = (ended.astimezone(UTC) - started.astimezone(UTC)).total_seconds()
     samples = [row for row in sample_rows if row.get("event") == "sample"]
     windows = [row for row in trace_windows if row.get("event") == "trace_window"]
-    elapsed = [row.get("elapsed_seconds") for row in samples]
+    elapsed_values = [row.get("elapsed_seconds") for row in samples]
+    elapsed: list[int | float] = []
+    for value in elapsed_values:
+        finite_value = _finite_number(value)
+        if finite_value is None:
+            raise ValueError("soak checkpoint contains an invalid elapsed timestamp")
+        elapsed.append(finite_value)
     if (
         duration < 86400
         or step.get("measured_seconds", 0) < 86400
@@ -194,7 +213,6 @@ def normalize_soak_evidence(
             }
             for row in [*sample_rows, *trace_windows]
         )
-        or any(type(value) not in (int, float) for value in elapsed)
         or any(
             later - earlier > allowed_gap_seconds
             for earlier, later in zip(elapsed, elapsed[1:], strict=False)

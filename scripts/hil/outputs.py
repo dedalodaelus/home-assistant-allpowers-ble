@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +80,18 @@ def _execute_output_suite(
     present("Scenario:", scenario.title)
     present("Device:", device.model)
     for index, declaration in enumerate(scenario.steps, start=1):
-        key, desired = declaration["target"], declaration["expected"]
+        key = declaration["target"]
+        desired = declaration["expected"]
+        if not isinstance(key, str):
+            steps.append(
+                {
+                    "step_id": declaration["id"],
+                    "outcome": "not_applicable",
+                    "reason": "output control target is unavailable",
+                }
+            )
+            checkpoint()
+            return 2
         settings_control = key in {"eco_mode", "car_charger"}
         freshness_key = "settings_fresh" if settings_control else "status_fresh"
         capability_key = (
@@ -94,7 +106,7 @@ def _execute_output_suite(
         }
         steps.append(row)
         try:
-            caps = api.hil_capabilities(entry_id)
+            caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
             generation = caps.get("session_generation")
             state = (
                 api.control_state(key, entity_id) if entity_id else {"available": False}
@@ -112,6 +124,7 @@ def _execute_output_suite(
                     and caps["capabilities"]["car_charger_enabled"] is not True
                 )
                 or not state.get("available")
+                or entity_id is None
                 or state.get("state") != ("off" if desired == "on" else "on")
             ):
                 row["reason"] = "live capability or expected pre-state check failed"
@@ -165,7 +178,7 @@ def _execute_output_suite(
             # Authorization can sit at the prompt while HA state changes. Once
             # tracing is armed, repeat every live precondition at the write boundary.
             try:
-                recheck_caps = api.hil_capabilities(entry_id)
+                recheck_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
                 recheck_state = api.control_state(key, entity_id)
             except HAAPIError:
                 row["reason"] = "live pre-write recheck unavailable after authorization"
@@ -197,7 +210,7 @@ def _execute_output_suite(
                 present("Step stopped: live pre-write state changed")
                 break
             action_submitted = False
-            observed_caps: dict[str, Any] | None = None
+            observed_caps: Mapping[str, Any] | None = None
             post: dict[str, Any] = {"available": False, "state": None}
             row["service_attempted"] = True
             try:
@@ -341,7 +354,25 @@ def _execute_output_suite(
         restore_key = cleanup.get("target")
         restore_step_id = cleanup.get("step_id")
         restore_expected = steps[0].get("pre_state")
+        if not isinstance(restore_key, str) or not isinstance(restore_expected, str):
+            cleanup["cleanup_reason"] = (
+                "restoration target or original state is unavailable"
+            )
+            cleanup["cleanup_status"] = "manual_inspection_required"
+            checkpoint()
+            present(
+                "Output restoration evidence is incomplete; inspect the station manually"
+            )
+            return 2
         restore_entity = device.control_entities.get(restore_key)
+        if restore_entity is None:
+            cleanup["cleanup_reason"] = "restoration control entity is unavailable"
+            cleanup["cleanup_status"] = "manual_inspection_required"
+            checkpoint()
+            present(
+                "Output restoration control is unavailable; inspect the station manually"
+            )
+            return 2
         restore_pre_state = cleanup.get("post_state")
         if restore_pre_state not in {"on", "off"}:
             restore_pre_state = (
@@ -383,7 +414,7 @@ def _execute_output_suite(
             cleanup["cleanup_status"] = "checking_live_state_before_authorization"
             checkpoint()
             try:
-                offer_caps = api.hil_capabilities(entry_id)
+                offer_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
                 offer_state = api.control_state(restore_key, restore_entity)
                 offer_is_safe = (
                     offer_caps.get("verified") is True
@@ -450,7 +481,7 @@ def _execute_output_suite(
             )
             checkpoint()
             try:
-                current_caps = api.hil_capabilities(entry_id)
+                current_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
                 current_state = api.control_state(restore_key, restore_entity)
                 if (
                     current_caps.get("verified") is not True
@@ -500,13 +531,15 @@ def _execute_output_suite(
                     else:
                         restore_capture_id = restore_capture["capture_id"]
                         restore_action_submitted = False
-                        restore_caps: dict[str, Any] | None = None
+                        restore_caps: Mapping[str, Any] | None = None
                         restored: dict[str, Any] = {
                             "available": False,
                             "state": None,
                         }
                         try:
-                            write_caps = api.hil_capabilities(entry_id)
+                            write_caps: Mapping[str, Any] = api.hil_capabilities(
+                                entry_id
+                            )
                             write_state = api.control_state(restore_key, restore_entity)
                             if (
                                 write_caps.get("verified") is not True

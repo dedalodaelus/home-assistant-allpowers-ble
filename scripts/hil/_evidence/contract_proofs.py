@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import math
-from typing import Any
+from typing import Any, TypeGuard
+
+
+def _positive_int(value: Any) -> TypeGuard[int]:
+    return type(value) is int and value >= 1
 
 
 def _verified_transaction_references(
@@ -35,17 +39,20 @@ def _verified_transaction_references(
         not isinstance(transaction_id, str)
         or not transaction_id
         or type(generation) is not int
-        or any(
-            type(seq) is not int or seq < 1
-            for seq in (write_seq, submitted_seq, confirmed_seq)
-        )
+        or not _positive_int(write_seq)
+        or not _positive_int(submitted_seq)
+        or not _positive_int(confirmed_seq)
         or not write_seq < submitted_seq < confirmed_seq
     ):
         return []
-    write, submitted, confirmed = (
-        events.get(seq) for seq in (write_seq, submitted_seq, confirmed_seq)
-    )
-    if not all(isinstance(row, dict) for row in (write, submitted, confirmed)):
+    write = events.get(write_seq)
+    submitted = events.get(submitted_seq)
+    confirmed = events.get(confirmed_seq)
+    if (
+        not isinstance(write, dict)
+        or not isinstance(submitted, dict)
+        or not isinstance(confirmed, dict)
+    ):
         return []
     if not (
         write.get("event") == "write_attempt"
@@ -83,7 +90,8 @@ def _safe_utc(value: Any) -> str | None:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
-    if parsed.utcoffset() is None or parsed.utcoffset().total_seconds() != 0:
+    offset = parsed.utcoffset()
+    if offset is None or offset.total_seconds() != 0:
         return None
     return parsed.isoformat(timespec="microseconds")
 
@@ -232,7 +240,9 @@ def _bronze_samples_fresh(
             if not isinstance(record, dict) or record.get("verified") is not True:
                 continue
             value = record.get("value")
-            if type(value) not in {int, float} or not math.isfinite(value):
+            if (
+                type(value) is not int and type(value) is not float
+            ) or not math.isfinite(value):
                 return False
             if value != measurements[protocol_key]:
                 return False

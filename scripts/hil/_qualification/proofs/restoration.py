@@ -182,6 +182,7 @@ def _valid_final_output_restoration(
     legacy_final = (
         allow_legacy_tier_review
         and isinstance(final, dict)
+        and isinstance(review, dict)
         and "assurance" not in final
         and "assurance" not in review
         and frozenset(final)

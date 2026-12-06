@@ -123,6 +123,10 @@ def _project_bronze_read_only(private: Path, raw_run_id: Any) -> dict[str, bytes
                 raise HAAPIError("Bronze protocol evidence has no safe trace link")
             trace_dir = private / "traces" / "bronze_read_only"
             trace_meta = _read_json(trace_dir / "trace.json")
+            capture_id = trace_meta.get("capture_id")
+            requested_route = trace_meta.get("requested_route")
+            if not isinstance(capture_id, str) or not isinstance(requested_route, str):
+                raise HAAPIError("Bronze protocol trace identity is incomplete")
             trace_events = _read_jsonl(trace_dir / "events.jsonl")
             trace_frames = _read_jsonl(trace_dir / "frames.jsonl")
             trace = {**trace_meta, "events": trace_events, "frames": trace_frames}
@@ -131,8 +135,8 @@ def _project_bronze_read_only(private: Path, raw_run_id: Any) -> dict[str, bytes
                     trace,
                     run_id=raw_run_id,
                     scenario_id="read_only_snapshot",
-                    capture_id=trace_meta.get("capture_id"),
-                    requested_route=trace_meta.get("requested_route"),
+                    capture_id=capture_id,
+                    requested_route=requested_route,
                     expected_version=2,
                 )
             except (HAAPIError, TypeError, ValueError, KeyError) as exc:

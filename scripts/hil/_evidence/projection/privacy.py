@@ -173,22 +173,22 @@ def _safe_versioned(source: dict[str, Any], name: str) -> dict[str, Any]:
                 result["data"][key] = value
             elif key == "route" and isinstance(value, dict):
                 observed = value.get("observed")
-                route = {}
+                route_record: dict[str, Any] = {}
                 if (
                     isinstance(observed, dict)
                     and isinstance(observed.get("value"), str)
                     and observed.get("value")
                     in {"local_adapter", "active_proxy", "unverified"}
                 ):
-                    route["observed"] = {
+                    route_record["observed"] = {
                         "value": observed["value"],
                         "verified": observed.get("verified") is True,
                     }
                 requested = value.get("requested")
                 if isinstance(requested, str) and requested in REQUESTED_ROUTES:
-                    route["requested"] = requested
-                if route:
-                    result["data"][key] = route
+                    route_record["requested"] = requested
+                if route_record:
+                    result["data"][key] = route_record
             elif key == "preflight" and isinstance(value, dict):
                 preflight = {
                     "overall": value.get("overall")
@@ -216,15 +216,15 @@ def _safe_versioned(source: dict[str, Any], name: str) -> dict[str, Any]:
                     isinstance(source_capabilities, dict)
                     and value.get("verified") is True
                 )
-                capabilities = (
-                    {
-                        name: flag
-                        for name, flag in source_capabilities.items()
-                        if name in RUNTIME_CAPABILITIES and type(flag) is bool
-                    }
-                    if available
-                    else {}
-                )
+                capabilities = {
+                    name: flag
+                    for name, flag in (
+                        source_capabilities.items()
+                        if isinstance(source_capabilities, dict)
+                        else ()
+                    )
+                    if name in RUNTIME_CAPABILITIES and type(flag) is bool
+                }
                 public_runtime = {
                     "available": available,
                     "connected": value.get("connected")
@@ -312,10 +312,8 @@ def _safe_versioned(source: dict[str, Any], name: str) -> dict[str, Any]:
                     timestamp = datetime.fromisoformat(value)
                 except ValueError:
                     continue
-                if (
-                    timestamp.utcoffset() is not None
-                    and timestamp.utcoffset().total_seconds() == 0
-                ):
+                offset = timestamp.utcoffset()
+                if offset is not None and offset.total_seconds() == 0:
                     result["data"][key] = value
         device = source.get("device")
         if isinstance(device, dict):
@@ -324,7 +322,8 @@ def _safe_versioned(source: dict[str, Any], name: str) -> dict[str, Any]:
                 record = device.get(key)
                 value = record.get("value") if isinstance(record, dict) else None
                 if (
-                    key == "model"
+                    isinstance(record, dict)
+                    and key == "model"
                     and safe_model(value) == value
                     and value in KNOWN_MODELS
                 ):
@@ -333,7 +332,7 @@ def _safe_versioned(source: dict[str, Any], name: str) -> dict[str, Any]:
                         "source": "ha_device_registry",
                         "verified": record.get("verified") is True,
                     }
-                elif key != "model":
+                elif key != "model" and isinstance(record, dict):
                     version = safe_version(value)
                     if version is not None:
                         projected_device[key] = {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from datetime import UTC
 from pathlib import Path
 import secrets
@@ -434,6 +435,8 @@ def _execute_recovery_suite(
                 "utc": services.datetime.now(UTC).isoformat(),
                 "elapsed_ms": int((services.monotonic() - run_started) * 1000),
             }
+        if action_step is None:
+            raise HAAPIError("Recovery action checkpoint is unavailable")
         if action == "vendor-app contention":
             present(
                 "Report only what happened in the official app; no recording is requested."
@@ -453,10 +456,12 @@ def _execute_recovery_suite(
     else:
         present("Resuming observation only; no operator action will be repeated.")
 
+    if action_step is None:
+        raise HAAPIError("Recovery action checkpoint is unavailable")
     deadline = services.monotonic() + scenario.steps[2]["timeout_seconds"]
     saw_disconnect = bool(action_step.get("disconnect_observed") is True)
-    recovered: dict[str, Any] | None = None
-    stable: dict[str, Any] | None = None
+    recovered: Mapping[str, Any] | None = None
+    stable: Mapping[str, Any] | None = None
     stable_since: float | None = None
     vendor_action = action_step.get("action") == "vendor-app contention"
     try:
@@ -582,17 +587,20 @@ def _execute_recovery_suite(
                                 if isinstance(partial, dict)
                                 else None
                             )
+                            partial_route = (
+                                partial.get("observed_route")
+                                if isinstance(partial, dict)
+                                else "unverified"
+                            )
+                            if not isinstance(partial_route, str):
+                                partial_route = "unverified"
                             matching_status = (
                                 _has_status_refresh_exchange(
                                     partial,
                                     session_generation=observed_session[
                                         "session_generation"
                                     ],
-                                    observed_route=(
-                                        partial.get("observed_route")
-                                        if isinstance(partial, dict)
-                                        else "unverified"
-                                    ),
+                                    observed_route=partial_route,
                                 )
                                 if guided_reconnect_required
                                 else isinstance(events, list)

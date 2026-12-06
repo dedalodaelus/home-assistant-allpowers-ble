@@ -471,6 +471,9 @@ def assess_run_gate(
         and isinstance(plan_device, dict)
     )
     if scope_verified:
+        assert isinstance(session_device, dict)
+        assert isinstance(execution_device, dict)
+        assert isinstance(plan_device, dict)
         for session_key, plan_key, execution_key in expected_scope:
             fact = session_device.get(session_key)
             if (
@@ -715,6 +718,7 @@ def assess_run_gate(
                 and proof.get("runtime_option_enabled") is False
                 and proof.get("normal_control_available") is False
                 and isinstance(capability_flags, dict)
+                and isinstance(capabilities, dict)
                 and capabilities.get("schema_version") == 2
                 and capabilities.get("available", True) is True
                 and capabilities.get("verified") is True
@@ -829,6 +833,7 @@ def assess_run_gate(
                 and row.get("evidence_run") == source.get("evidence_run")
                 and source_artifacts
                 and isinstance(source.get("observed_routes"), list)
+                and isinstance(routes, list)
                 and any(route in routes for route in source["observed_routes"])
             ):
                 # The runner deliberately reuses the one real reconnect recovery
@@ -893,6 +898,7 @@ def assess_run_gate(
                         and _bronze_sample_window_is_only_freshness_failure(bronze)
                         and status_exchange is not None
                         and isinstance(routes, list)
+                        and isinstance(requested_route, str)
                         and _valid_bronze_capture(
                             run_directory,
                             bronze,
@@ -978,8 +984,10 @@ def assess_run_gate(
             )
             continue
         observed = row.get("observed_routes")
-        if not isinstance(observed, list) or not any(
-            route in routes for route in observed
+        if (
+            not isinstance(observed, list)
+            or not isinstance(routes, list)
+            or not any(route in routes for route in observed)
         ):
             blockers.append(
                 _finding(
@@ -1052,6 +1060,7 @@ def assess_run_gate(
                 isinstance(bronze, dict)
                 and status_exchange is not None
                 and isinstance(routes, list)
+                and isinstance(requested_route, str)
                 and _valid_bronze_capture(
                     run_directory,
                     bronze,

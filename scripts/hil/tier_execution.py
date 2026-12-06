@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ def run_tier_suite(
     output_dir: Path,
     run_id: str,
     plan: dict[str, Any],
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     tier_services: TierExecutionServices,
 ) -> int:
     """Dispatch applicable guided steps through the existing scenario runners."""
@@ -365,11 +366,11 @@ def run_tier_suite(
                 review_evidence_path.chmod(0o600)
         reconnect_reason = None
         if passed and step_id == "basic_reconnect":
-            action_row = next(
+            action_row: dict[str, Any] = next(
                 (row for row in rows if row.get("step_id") == "operator_action"),
                 {},
             )
-            reconnect_row = next(
+            reconnect_row: dict[str, Any] = next(
                 (row for row in rows if row.get("step_id") == "recovered_session"),
                 {},
             )

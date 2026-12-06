@@ -11,7 +11,7 @@ import math
 import re
 import socket
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NotRequired, TypedDict, cast
 from urllib import error, parse, request
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -58,6 +58,60 @@ class ReadOnlyRefreshButton:
     platform: str
     device_id: str
     config_entry_id: str
+
+
+class SettingsOptions(TypedDict):
+    """Validated timing configuration returned by the integration."""
+
+    keepalive_enabled: bool
+    keepalive_interval_seconds: float
+    stale_timeout_seconds: float
+
+
+class CapabilityFlags(TypedDict):
+    """Validated device capability flags from the selected config entry."""
+
+    read_telemetry: bool
+    write_output_controls: bool
+    write_settings_controls: bool
+    write_settings_keepalive: bool
+    car_charger_enabled: bool
+
+
+class FeatureCapability(TypedDict):
+    """Validated feature authorization facts."""
+
+    physical_presence: str
+    production_authorized: bool
+    candidate_hil_eligible: bool
+    runtime_ready: bool
+
+
+class HILCapabilities(TypedDict):
+    """Normalized capability response after API boundary validation."""
+
+    schema_version: int
+    model: str
+    profile: str
+    classification: str
+    verified: bool
+    identity_conflicted: bool
+    connected: bool
+    status_fresh: bool
+    settings_fresh: bool
+    pending_transaction: bool
+    hardware_revision: str | None
+    firmware_revision: str | None
+    raw_hardware_revision: int | None
+    raw_firmware_revision: int | None
+    session_generation: int | None
+    observed_route: str
+    status_notification_count: int | None
+    output_states: dict[str, bool | None] | None
+    settings_options: SettingsOptions | None
+    capabilities: CapabilityFlags
+    features: NotRequired[dict[str, FeatureCapability]]
+    available: NotRequired[bool]
 
 
 def normalize_url(url: str, *, allow_insecure_http: bool = False) -> str:
@@ -114,6 +168,21 @@ def _websocket_exception_types() -> tuple[type[BaseException], ...]:
     except ImportError:
         return ()
     return (WebSocketException,)
+
+
+def _is_websocket_failure(
+    ex: BaseException, *, include_value_error: bool = True
+) -> bool:
+    """Match only the bounded transport failures handled by these operations."""
+    common_types: tuple[type[BaseException], ...] = (
+        OSError,
+        TimeoutError,
+        EOFError,
+        *_websocket_exception_types(),
+    )
+    if include_value_error:
+        return isinstance(ex, (*common_types, ValueError))
+    return isinstance(ex, common_types)
 
 
 class HAClient:
@@ -279,7 +348,7 @@ class HAClient:
         if not isinstance(result, dict) or not isinstance(result.get("context"), dict):
             raise HAAPIError("Home Assistant did not acknowledge the refresh request")
 
-    def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
+    def hil_capabilities(self, entry_id: str) -> HILCapabilities:
         """Fetch and strictly normalize the entry-scoped HIL capability snapshot."""
         if (
             not isinstance(entry_id, str)
@@ -465,7 +534,9 @@ class HAClient:
                     raise HAAPIError("Malformed HIL feature facts")
                 normalized_features[name] = dict(facts)
             normalized["features"] = normalized_features
-        return normalized
+        # Every required key and each nested mapping is checked and normalized
+        # above before crossing this API boundary.
+        return cast(HILCapabilities, normalized)
 
     def websocket(
         self, commands: list[dict[str, Any]], *, scanner_snapshot: bool = False
@@ -553,13 +624,9 @@ class HAClient:
                 return results
         except HAAPIError:
             raise
-        except (
-            OSError,
-            TimeoutError,
-            ValueError,
-            EOFError,
-            *_websocket_exception_types(),
-        ) as ex:
+        except Exception as ex:
+            if not _is_websocket_failure(ex):
+                raise
             raise HAAPIError(
                 "Home Assistant WebSocket connection failed or timed out"
             ) from ex
@@ -713,13 +780,9 @@ class AuthenticatedWebSocketSession:
         except HAAPIError:
             self.close()
             raise
-        except (
-            OSError,
-            TimeoutError,
-            ValueError,
-            EOFError,
-            *_websocket_exception_types(),
-        ) as ex:
+        except Exception as ex:
+            if not _is_websocket_failure(ex):
+                raise
             self.close()
             raise HAAPIError(
                 "Home Assistant WebSocket connection failed or timed out"
@@ -737,13 +800,9 @@ class AuthenticatedWebSocketSession:
                 _load_json(self._socket.recv(timeout=timeout), "WebSocket"),
                 "command",
             )
-        except (
-            OSError,
-            TimeoutError,
-            ValueError,
-            EOFError,
-            *_websocket_exception_types(),
-        ) as ex:
+        except Exception as ex:
+            if not _is_websocket_failure(ex):
+                raise
             raise HAAPIError("Home Assistant WebSocket request failed") from ex
         if reply.get("type") != "result" or reply.get("id") != request_id:
             raise HAAPIError("Unexpected WebSocket reply order or type")
@@ -840,13 +899,9 @@ class AuthenticatedWebSocketSession:
         if socket is not None:
             try:
                 socket.close()
-            except (
-                OSError,
-                TimeoutError,
-                EOFError,
-                *_websocket_exception_types(),
-            ):
-                pass
+            except Exception as ex:
+                if not _is_websocket_failure(ex, include_value_error=False):
+                    raise
 
     def __exit__(self, *_exc: object) -> None:
         self.close()

@@ -126,7 +126,11 @@ def _execute_soak_suite(
             )
             return 2
 
-    while not is_short and not settings_options["keepalive_enabled"]:
+    while (
+        not is_short
+        and settings_options is not None
+        and not settings_options["keepalive_enabled"]
+    ):
         interval = settings_options["keepalive_interval_seconds"]
         stale_timeout = settings_options["stale_timeout_seconds"]
         present(
@@ -206,8 +210,10 @@ def _execute_soak_suite(
     clock_discontinuities = 0
     data_limit_hit = False
     active_segment: dict[str, Any] | None = None
-    last_status_notification_count = baseline.get("status_notification_count")
-    last_status_notification_generation = baseline["session_generation"]
+    last_status_notification_count: int | None = baseline.get(
+        "status_notification_count"
+    )
+    last_status_notification_generation: int | None = baseline["session_generation"]
     trace_required = (
         parameters["duration_seconds"] // parameters["trace_interval_seconds"]
     )
@@ -396,7 +402,7 @@ def _execute_soak_suite(
                 and services.has_verified_telemetry(snapshot)
             )
             overlong_gap = gap is not None and gap > parameters["max_gap_seconds"]
-            if overlong_gap:
+            if overlong_gap and gap is not None:
                 maximum_gap = max(maximum_gap, gap)
                 append_record(
                     {
@@ -422,7 +428,11 @@ def _execute_soak_suite(
                 if active_segment is not None:
                     active_segment["clock_discontinuities"] = clock_discontinuities
                 end_segment("system clock discontinuity observed")
-            if not healthy:
+            if (
+                not healthy
+                or capabilities is None
+                or type(capabilities["session_generation"]) is not int
+            ):
                 append_record(
                     {
                         "event": "sample_gap",
@@ -448,12 +458,17 @@ def _execute_soak_suite(
                     else "fresh connected status or verified telemetry unavailable"
                 )
             else:
+                generation = capabilities["session_generation"]
                 if is_short and overlong_gap:
                     gap = None
                     previous_sample_monotonic = None
                     previous_sample_utc = None
                 if segment_started is None:
                     begin_segment(now, utc_now)
+                if active_segment is None:
+                    raise HAAPIError("Soak segment state is unavailable")
+                if segment_started is None:
+                    raise HAAPIError("Soak segment start time is unavailable")
                 if (
                     previous_sample_monotonic is not None
                     and gap is not None
@@ -466,16 +481,14 @@ def _execute_soak_suite(
                             "gap_seconds": round(gap, 3),
                         }
                     )
-                generation_changed = (
-                    capabilities["session_generation"] != last_generation
-                )
+                generation_changed = generation != last_generation
                 if generation_changed:
                     append_record(
                         {
                             "event": "session_generation_change",
                             "utc": utc_now.isoformat(),
                             "previous_generation": last_generation,
-                            "session_generation": capabilities["session_generation"],
+                            "session_generation": generation,
                         }
                     )
                     if is_short:
@@ -492,12 +505,13 @@ def _execute_soak_suite(
                 )
                 if is_short:
                     same_notification_session = (
-                        last_status_notification_generation
-                        == capabilities["session_generation"]
+                        last_status_notification_generation == generation
                     )
                     counter_went_backwards = bool(
-                        notification_count_valid
+                        type(notification_count) is int
+                        and notification_count_valid
                         and same_notification_session
+                        and type(last_status_notification_count) is int
                         and type(last_status_notification_count) is int
                         and notification_count < last_status_notification_count
                     )
@@ -506,7 +520,9 @@ def _execute_soak_suite(
                     )
                     notification_delta = None
                     if (
-                        marker_available
+                        type(notification_count) is int
+                        and notification_count_valid
+                        and marker_available
                         and same_notification_session
                         and type(last_status_notification_count) is int
                     ):
@@ -535,12 +551,12 @@ def _execute_soak_suite(
                             notification_delta
                         )
                     last_status_notification_count = (
-                        notification_count if notification_count_valid else None
+                        notification_count
+                        if type(notification_count) is int and notification_count_valid
+                        else None
                     )
-                    last_status_notification_generation = capabilities[
-                        "session_generation"
-                    ]
-                last_generation = capabilities["session_generation"]
+                    last_status_notification_generation = generation
+                last_generation = generation
                 sample_count += 1
                 if gap is not None:
                     maximum_gap = max(maximum_gap, gap)
@@ -548,7 +564,7 @@ def _execute_soak_suite(
                     "event": "sample",
                     "utc": utc_now.isoformat(),
                     "elapsed_seconds": round(now - segment_started, 3),
-                    "session_generation": capabilities["session_generation"],
+                    "session_generation": generation,
                     "model": capabilities["model"],
                     "profile": capabilities["profile"],
                     "status_fresh": capabilities["status_fresh"],
@@ -560,7 +576,10 @@ def _execute_soak_suite(
                         {
                             "status_notification_marker_available": marker_available,
                             "status_notification_count": (
-                                notification_count if notification_count_valid else None
+                                notification_count
+                                if type(notification_count) is int
+                                and notification_count_valid
+                                else None
                             ),
                             "status_notifications_since_previous_poll": (
                                 notification_delta
@@ -584,6 +603,8 @@ def _execute_soak_suite(
 
         now = services.monotonic()
         if segment_started is not None and now >= next_trace:
+            if active_segment is None:
+                raise HAAPIError("Soak segment state is unavailable")
             trace_ok = False
             trace_reason = "trace start or finalization failed"
             capture_id: str | None = None
@@ -639,6 +660,8 @@ def _execute_soak_suite(
                         requested_route=args.route,
                         expected_version=2,
                     )
+                    if not isinstance(trace, dict):
+                        raise HAAPIError("Validated soak trace is not an object")
                     trace_ok = bool(
                         trace["complete"] is True
                         and services.route_matches_request(
@@ -723,6 +746,8 @@ def _execute_soak_suite(
                     active_segment["dropped_traces"] = dropped_traces
                 end_segment(trace_reason)
             else:
+                if trace is None:
+                    raise HAAPIError("Validated soak trace is unavailable")
                 trace_count += 1
                 active_segment["trace_count"] = trace_count
                 observed_route = trace["observed_route"]
@@ -798,8 +823,10 @@ def _execute_soak_suite(
         delay = max(0.1, next_event - services.monotonic())
         try:
             services.sleep(delay)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as ex:
             if active_segment is not None:
+                if segment_started is None:
+                    raise HAAPIError("Soak segment start time is unavailable") from ex
                 active_segment["outcome"] = "inconclusive"
                 active_segment["reason"] = "operator interrupted soak sampling"
                 active_segment["measured_seconds"] = round(

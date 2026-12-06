@@ -9,10 +9,17 @@ import re
 import struct
 import sys
 import tomllib
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+if TYPE_CHECKING:
+    from scripts.check_module_sizes import validate_module_sizes
+else:
+    # Executing this file directly places its containing scripts directory on
+    # sys.path; this name preserves that documented invocation.
+    from check_module_sizes import validate_module_sizes
 DOMAIN = "allpowers_ble"
 INTEGRATION_DIR = ROOT / "custom_components" / DOMAIN
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].+)?$")
@@ -788,7 +795,6 @@ def main() -> int:
     """Run all validation checks."""
     errors: list[str] = []
     sys.dont_write_bytecode = True  # The validator rejects caches created by imports.
-    from check_module_sizes import validate_module_sizes
 
     errors.extend(validate_module_sizes(ROOT))
     validate_required_files(errors)

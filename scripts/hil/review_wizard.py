@@ -88,15 +88,19 @@ def _trace_operation_reference(
         transaction.get("confirmed_seq"),
     )
     transaction_kind = "output" if state_key == "output_states" else "settings"
+    if not all(
+        type(seq) is int and seq >= 1
+        for seq in (write_seq, submitted_seq, confirmed_seq)
+    ):
+        return None
     if (
         transaction.get("kind") != transaction_kind
         or transaction.get("session_generation") != generation
         or not isinstance(transaction_sha256, str)
         or re.fullmatch(r"[a-f0-9]{64}", transaction_sha256) is None
-        or any(
-            type(seq) is not int or seq < 1
-            for seq in (write_seq, submitted_seq, confirmed_seq)
-        )
+        or not isinstance(write_seq, int)
+        or not isinstance(submitted_seq, int)
+        or not isinstance(confirmed_seq, int)
         or not write_seq < submitted_seq < confirmed_seq
     ):
         return None
@@ -446,6 +450,9 @@ def _interactive_higher_tier_review(
     """Explain which imported proof is reviewable without promoting unsupported data."""
     if tier not in {"silver", "gold", "platinum"}:
         raise HAAPIError("Unsupported review tier")
+    route = run.get("route")
+    if not isinstance(route, str):
+        raise HAAPIError("Imported run has no verified route")
     revision = revision or {}
     present(
         f"{expected_assurance.replace('_', ' ').title() if expected_assurance else 'Offline'} "
@@ -480,11 +487,14 @@ def _interactive_higher_tier_review(
         for item in artifact_rows
         if isinstance(item, dict) and isinstance(item.get("artifact_id"), str)
     }
-    by_source_digest = {
-        item.get("source_sha256"): item.get("content", {})
-        for item in artifact_rows
-        if isinstance(item, dict) and isinstance(item.get("source_sha256"), str)
-    }
+    by_source_digest: dict[str, Any] = {}
+    for artifact in artifact_rows:
+        if (
+            isinstance(artifact, dict)
+            and isinstance(artifact.get("source_sha256"), str)
+            and isinstance(artifact.get("content"), dict)
+        ):
+            by_source_digest[artifact["source_sha256"]] = artifact["content"]
     steps = execution.get("steps", []) if isinstance(execution, dict) else []
     absence_candidates = []
     exclusion_candidates = []
@@ -689,8 +699,13 @@ def _interactive_higher_tier_review(
                                 f"generation {frame.get('session_generation')}, "
                                 f"{decoded}, frame SHA-256 {frame.get('frame_sha256')}"
                             )
-                feature = _FEATURE_STEPS.get(content.get("step_id"))
-                step_execution = execution_by_step.get(content.get("step_id"), {})
+                content_step_id = content.get("step_id")
+                if not isinstance(content_step_id, str):
+                    continue
+                artifact_feature = _FEATURE_STEPS.get(content_step_id)
+                if artifact_feature is None:
+                    continue
+                step_execution = execution_by_step.get(content_step_id, {})
                 production_authorized = (
                     isinstance(step_execution, dict)
                     and step_execution.get("authorization_context") == "production"
@@ -703,8 +718,12 @@ def _interactive_higher_tier_review(
                         "context; it cannot contribute to a Silver or Gold PASS."
                     )
                 actions = content.get("actions", [])
-                is_output = feature in {"ac_output", "dc_output", "light_output"}
-                is_setting = feature in {
+                is_output = artifact_feature in {
+                    "ac_output",
+                    "dc_output",
+                    "light_output",
+                }
+                is_setting = artifact_feature in {
                     "eco_mode",
                     "work_mode",
                     "eco_timeout",
@@ -726,9 +745,9 @@ def _interactive_higher_tier_review(
                         _trace_operation_reference(
                             actions[3],
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=final_state,
-                            route=run.get("route"),
+                            route=route,
                             action_index=3,
                             action_stage="restoration",
                             step_id=content.get("step_id"),
@@ -739,7 +758,7 @@ def _interactive_higher_tier_review(
                     if final_restore is None:
                         output_cycles = []
                     else:
-                        final_restorations[feature] = {
+                        final_restorations[artifact_feature] = {
                             "step_id": content.get("step_id"),
                             "frame_evidence": final_restore,
                             "trace_sha256": sorted(
@@ -770,9 +789,9 @@ def _interactive_higher_tier_review(
                         change_reference = _trace_operation_reference(
                             change,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=target,
-                            route=run.get("route"),
+                            route=route,
                             action_index=change_index,
                             action_stage="transition",
                             step_id=content.get("step_id"),
@@ -780,15 +799,17 @@ def _interactive_higher_tier_review(
                         restore_reference = _trace_operation_reference(
                             restore,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=initial,
-                            route=run.get("route"),
+                            route=route,
                             action_index=restore_index,
                             action_stage="restoration",
                             step_id=content.get("step_id"),
                         )
                         if change_reference and restore_reference:
-                            recorded_targets.setdefault(feature, set()).add(target)
+                            recorded_targets.setdefault(artifact_feature, set()).add(
+                                target
+                            )
                             record = {
                                 "step_id": content.get("step_id"),
                                 "initial_state": initial,
@@ -807,8 +828,10 @@ def _interactive_higher_tier_review(
                                 ),
                                 "final_restore_state": content.get("initial_state"),
                             }
-                            if record not in recorded_cycles.setdefault(feature, []):
-                                recorded_cycles[feature].append(record)
+                            if record not in recorded_cycles.setdefault(
+                                artifact_feature, []
+                            ):
+                                recorded_cycles[artifact_feature].append(record)
                 if (
                     production_authorized
                     and (tier == "gold" and is_setting)
@@ -840,23 +863,25 @@ def _interactive_higher_tier_review(
                         change_reference = _trace_operation_reference(
                             change,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=target,
-                            route=run.get("route"),
+                            route=route,
                             action_index=0,
                             step_id=content.get("step_id"),
                         )
                         restore_reference = _trace_operation_reference(
                             restore,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=initial,
-                            route=run.get("route"),
+                            route=route,
                             action_index=1,
                             step_id=content.get("step_id"),
                         )
                         if change_reference and restore_reference:
-                            recorded_targets.setdefault(feature, set()).add(target)
+                            recorded_targets.setdefault(artifact_feature, set()).add(
+                                target
+                            )
                             cycle = {
                                 "step_id": content.get("step_id"),
                                 "initial_state": initial,
@@ -875,8 +900,10 @@ def _interactive_higher_tier_review(
                                 ),
                                 "final_restore_state": initial,
                             }
-                            if cycle not in recorded_cycles.setdefault(feature, []):
-                                recorded_cycles[feature].append(cycle)
+                            if cycle not in recorded_cycles.setdefault(
+                                artifact_feature, []
+                            ):
+                                recorded_cycles[artifact_feature].append(cycle)
                     elif (
                         production_authorized
                         and tier == "gold"
@@ -900,18 +927,18 @@ def _interactive_higher_tier_review(
                         and _trace_operation_reference(
                             change,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=target,
-                            route=run.get("route"),
+                            route=route,
                             action_index=0,
                             step_id=content.get("step_id"),
                         )
                         and _trace_operation_reference(
                             restore,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=initial,
-                            route=run.get("route"),
+                            route=route,
                             action_index=1,
                             step_id=content.get("step_id"),
                         )
@@ -919,18 +946,18 @@ def _interactive_higher_tier_review(
                         change_reference = _trace_operation_reference(
                             change,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=target,
-                            route=run.get("route"),
+                            route=route,
                             action_index=0,
                             step_id=content.get("step_id"),
                         )
                         restore_reference = _trace_operation_reference(
                             restore,
                             by_source_digest,
-                            feature=feature,
+                            feature=artifact_feature,
                             state=initial,
-                            route=run.get("route"),
+                            route=route,
                             action_index=1,
                             step_id=content.get("step_id"),
                         )
@@ -952,8 +979,10 @@ def _interactive_higher_tier_review(
                             ),
                             "final_restore_state": initial,
                         }
-                        if cycle not in recorded_cycles.setdefault(feature, []):
-                            recorded_cycles[feature].append(cycle)
+                        if cycle not in recorded_cycles.setdefault(
+                            artifact_feature, []
+                        ):
+                            recorded_cycles[artifact_feature].append(cycle)
     if tier in {"silver", "gold"}:
         present("Output transition coverage recorded by machine evidence:")
         for feature in ("ac_output", "dc_output", "light_output"):
@@ -1005,9 +1034,11 @@ def _interactive_higher_tier_review(
         else:
             assurance = expected_assurance
             present(f"Assurance selected by onboarding: {assurance}")
-        candidate = prompt_text("Person attesting (public identifier): ").strip()
-        if re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", candidate):
-            reviewed_by = candidate
+        reviewer_identifier = prompt_text(
+            "Person attesting (public identifier): "
+        ).strip()
+        if re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", reviewer_identifier):
+            reviewed_by = reviewer_identifier
             if assurance == "independently_reviewed" and not _confirm(
                 "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
             ):

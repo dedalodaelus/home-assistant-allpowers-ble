@@ -20,6 +20,16 @@ from .observations import _valid_public_observation
 from .steps import _valid_guided_state, _valid_public_transaction
 
 
+def _action_indices_are_consecutive(change: Any, restore: Any) -> bool:
+    return (
+        type(change) is int
+        and type(restore) is int
+        and isinstance(change, int)
+        and isinstance(restore, int)
+        and restore == change + 1
+    )
+
+
 def _valid_public_tier_artifact(value: dict[str, Any]) -> bool:
     """Enforce the public artifact allowlist again when importing a ZIP."""
     kind = value.get("kind")
@@ -305,10 +315,10 @@ def _valid_public_tier_artifact(value: dict[str, Any]) -> bool:
                     or cycle.get("initial_state") not in {"on", "off"}
                     or cycle.get("target_state") not in {"on", "off"}
                     or cycle.get("initial_state") == cycle.get("target_state")
-                    or type(cycle.get("change_action_index")) is not int
-                    or type(cycle.get("restore_action_index")) is not int
-                    or cycle.get("restore_action_index")
-                    != cycle.get("change_action_index") + 1
+                    or not _action_indices_are_consecutive(
+                        cycle.get("change_action_index"),
+                        cycle.get("restore_action_index"),
+                    )
                     or cycle.get("physical_change_outcome")
                     not in {"correct", "incorrect", "unable_to_observe"}
                     or cycle.get("physical_restore_outcome")

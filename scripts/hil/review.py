@@ -258,10 +258,9 @@ def _tier_review_file(
         "requested_state",
     }
     for item in value["transitions"]:
+        step_name = item.get("step_id") if isinstance(item, dict) else None
         feature = (
-            _TIER_STEP_FEATURES.get(item.get("step_id"))
-            if isinstance(item, dict)
-            else None
+            _TIER_STEP_FEATURES.get(step_name) if isinstance(step_name, str) else None
         )
         output_feature = feature in {"ac_output", "dc_output", "light_output"}
         initial_state = item.get("initial_state") if isinstance(item, dict) else None
@@ -586,13 +585,17 @@ def _reconnect_review_candidate(
     ):
         return None
     for digest, trace in traces:
+        if not isinstance(trace, dict):
+            continue
+        trace_events = trace.get("events")
+        trace_frames = trace.get("frames")
         if (
             trace.get("complete") is not True
             or trace.get("dropped_events") != 0
             or trace.get("dropped_frames") != 0
             or trace.get("observed_route") != run.get("route")
-            or not isinstance(trace.get("events"), list)
-            or not isinstance(trace.get("frames"), list)
+            or not isinstance(trace_events, list)
+            or not isinstance(trace_frames, list)
         ):
             continue
         decoded = any(
@@ -601,11 +604,11 @@ def _reconnect_review_candidate(
             and event.get("session_generation") == generation
             and event.get("observed_route") == run.get("route")
             and "StatusData" in event.get("decoded_packet_types", [])
-            for event in trace["events"]
+            for event in trace_events
         )
         if not decoded:
             continue
-        for frame in trace["frames"]:
+        for frame in trace_frames:
             if not (
                 isinstance(frame, dict)
                 and frame.get("event") == "write_attempt"
@@ -626,7 +629,7 @@ def _reconnect_review_candidate(
                 and event.get("session_generation") == generation
                 and event.get("observed_route") == run.get("route")
                 and event.get("transaction_sha256") == frame.get("transaction_sha256")
-                for event in trace["events"]
+                for event in trace_events
             )
             if write_ok:
                 return {
@@ -669,14 +672,14 @@ def _validate_review_matrix(
                 content = source.read_bytes()
             except OSError, ValueError:
                 continue
-            target = validation_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
+            destination = validation_root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
         for source, content in files.items():
-            relative = source.relative_to(root)
-            target = validation_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
+            relative_path = source.relative_to(root)
+            destination = validation_root / relative_path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
         candidate = validation_root / "qualification_matrix.json"
         candidate.write_text(json.dumps(matrix), encoding="utf-8")
         errors, _ = validation.validate_matrix(
@@ -1519,11 +1522,14 @@ def review_imported_tier_run(
         for item in execution.get("steps", [])
         if isinstance(item, dict) and isinstance(item.get("step_id"), str)
     }
-    trace_artifacts = {
-        item.get("source_sha256"): item.get("content", {})
-        for item in artifacts.get("artifacts", [])
-        if isinstance(item, dict) and isinstance(item.get("source_sha256"), str)
-    }
+    trace_artifacts: dict[str, dict[str, Any]] = {}
+    for artifact in artifacts.get("artifacts", []):
+        if (
+            isinstance(artifact, dict)
+            and isinstance(artifact.get("source_sha256"), str)
+            and isinstance(artifact.get("content"), dict)
+        ):
+            trace_artifacts[artifact["source_sha256"]] = artifact["content"]
     artifact_rows = artifacts.get("artifacts", [])
     reviewed_scenarios: list[dict[str, Any]] = []
     reconnect_step = execution_steps.get("basic_reconnect", {})
@@ -1567,22 +1573,31 @@ def review_imported_tier_run(
             and session_device.get("firmware_version", {}).get("value")
             == run.get("firmware_version")
         ):
-            absence_plan = {
-                step.get("feature"): step.get("id")
-                for step in test_plan.get("steps", [])
-                if isinstance(step, dict)
-                and step.get("feature") in {"ac_output", "dc_output", "light_output"}
-                and step.get("physical_presence") == "absent"
-                and step.get("eligibility") == "not_applicable"
-                and "runtime profile substantiates physical absence"
-                in step.get("reasons", [])
-            }
+            steps = test_plan.get("steps", [])
+            if isinstance(steps, list):
+                for step in steps:
+                    feature_name = (
+                        step.get("feature") if isinstance(step, dict) else None
+                    )
+                    step_id = step.get("id") if isinstance(step, dict) else None
+                    reasons = step.get("reasons") if isinstance(step, dict) else None
+                    if (
+                        isinstance(feature_name, str)
+                        and isinstance(step_id, str)
+                        and feature_name in {"ac_output", "dc_output", "light_output"}
+                        and isinstance(reasons, list)
+                        and "runtime profile substantiates physical absence" in reasons
+                        and step.get("physical_presence") == "absent"
+                        and step.get("eligibility") == "not_applicable"
+                    ):
+                        absence_plan[feature_name] = step_id
     except KeyError, TypeError, ValueError, UnicodeError:
         absence_plan = {}
     reviewed_absences = [
         decision
         for decision in absence_decisions
-        if absence_plan.get(decision.get("feature")) == decision.get("source_step_id")
+        if isinstance(decision.get("feature"), str)
+        and absence_plan.get(decision["feature"]) == decision.get("source_step_id")
         and decision.get("physical_absence_confirmed") is True
         and decision.get("safe_disable_confirmed") is True
     ]
@@ -1667,7 +1682,7 @@ def review_imported_tier_run(
                 trace_artifacts,
                 feature=feature,
                 state=final_state,
-                route=run.get("route"),
+                route=run["route"] if isinstance(run.get("route"), str) else "",
                 action_index=3,
                 action_stage="restoration",
                 step_id=decision["step_id"],
@@ -1938,7 +1953,7 @@ def review_imported_tier_run(
         }
         files[root / capture] = (json.dumps(row, sort_keys=True) + "\n").encode()
         evidence = [*common_evidence, capture]
-        result = {
+        result: dict[str, Any] = {
             "status": "pass",
             "evidence": evidence,
             "physical_review": {

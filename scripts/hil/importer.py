@@ -268,13 +268,13 @@ def _build_proposal(
     )
     reported_scenario = session.get("scenario_id")
     reported_steps = scenarios_data.get("steps", []) if scenarios_data else []
-    reported_step_ids = sorted(
-        {
-            item.get("step_id")
+    reported_step_ids: list[str] = []
+    if isinstance(reported_steps, list):
+        reported_step_ids = sorted(
+            item["step_id"]
             for item in reported_steps
             if isinstance(item, dict) and isinstance(item.get("step_id"), str)
-        }
-    )
+        )
     env = _json_file(members["environment.json"], "environment.json")["data"]
     integration = env.get("integration", {})
     installed_version_record = (

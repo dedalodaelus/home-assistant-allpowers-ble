@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -30,7 +31,7 @@ class BronzeProbeOutcome:
     """Updated state after the read-only Bronze evidence step."""
 
     overall: int
-    capabilities: dict[str, Any] | None
+    capabilities: Mapping[str, Any] | None
     features: dict[str, Any]
     runtime_controls: dict[str, Any]
 
@@ -40,6 +41,6 @@ class ExclusionOutcome:
     """Updated planning state after rechecking an excluded feature."""
 
     overall: int
-    capabilities: dict[str, Any] | None
+    capabilities: Mapping[str, Any] | None
     features: dict[str, Any]
     runtime_controls: dict[str, Any]

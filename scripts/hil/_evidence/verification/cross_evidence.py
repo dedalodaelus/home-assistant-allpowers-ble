@@ -57,7 +57,7 @@ def _validate_cross_evidence(
         != (bool(capture_rows) and all(row["complete"] for row in capture_rows))
     ):
         raise HAAPIError("HIL archive capture counters do not match evidence")
-    per_capture_counts = {}
+    per_capture_counts: dict[str, int] = {}
     capture_ids = [row["capture_id"] for row in capture_rows]
     if len(capture_ids) != len(set(capture_ids)):
         raise HAAPIError("Duplicate HIL capture identity")
@@ -85,9 +85,9 @@ def _validate_cross_evidence(
             raise HAAPIError("HIL capture route conflicts with route observations")
     event_references = set()
     for row in event_rows:
-        per_capture_counts[row["capture_id"]] = (
-            per_capture_counts.get(row["capture_id"], 0) + 1
-        )
+        capture_id = row["capture_id"]
+        count = per_capture_counts.get(capture_id)
+        per_capture_counts[capture_id] = 1 if count is None else count + 1
         event_references.add(f"{row['capture_id']}:{row['seq']}")
     if any(
         per_capture_counts.get(row["capture_id"], 0) != row["events"]

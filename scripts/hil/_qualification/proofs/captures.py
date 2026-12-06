@@ -35,6 +35,8 @@ def _has_bound_capture(
     for row in rows:
         frame_hex = row.get("frame_hex")
         row_captured_at = row.get("captured_at")
+        if not isinstance(row_captured_at, str):
+            continue
         try:
             capture_time = datetime.fromisoformat(
                 row_captured_at.replace("Z", "+00:00")
@@ -65,13 +67,15 @@ def _has_bound_capture(
                 repo_root=repo_root,
             )
         else:
+            capture_kind = row.get("capability") if capability else row.get("scenario")
             capture_valid = bool(
                 isinstance(frame_hex, str)
                 and re.fullmatch(r"(?:[0-9A-Fa-f]{2}){1,256}", frame_hex) is not None
+                and isinstance(capture_kind, str)
                 and _valid_protocol_frame(
                     frame_hex,
                     row.get("direction"),
-                    row.get("capability") if capability else row.get("scenario"),
+                    capture_kind,
                     row.get("requested_state") if capability else None,
                 )
                 or _valid_public_frame_capture(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from datetime import UTC
 from pathlib import Path
 from typing import Any, Callable
@@ -42,8 +43,14 @@ def _execute_settings_write(
     }
     started = services.monotonic()
     on_update(row)
+    entry_id = device.config_entry_id
+    if entry_id is None:
+        row["reason"] = "settings entry is unavailable; service not attempted"
+        row["ended_utc"] = services.datetime.now(UTC).isoformat()
+        on_update(row)
+        return row
     try:
-        caps = api.hil_capabilities(device.config_entry_id)
+        caps = api.hil_capabilities(entry_id)
         current = api.control_state(key, entity_id)
     except HAAPIError:
         row["reason"] = "settings preflight unavailable; service not attempted"
@@ -70,7 +77,7 @@ def _execute_settings_write(
 
     capture_id: str | None = None
     trace: dict[str, Any] | None = None
-    observed_caps: dict[str, Any] | None = None
+    observed_caps: Mapping[str, Any] | None = None
     post: dict[str, Any] = {"available": False, "state": None, "options": []}
     action_submitted = False
     try:
@@ -78,7 +85,7 @@ def _execute_settings_write(
             [
                 {
                     "type": "allpowers_ble/hil/start",
-                    "entry_id": device.config_entry_id,
+                    "entry_id": entry_id,
                     "run_id": run_id,
                     "scenario_id": scenario.id,
                     "requested_route": args.route,
@@ -95,7 +102,7 @@ def _execute_settings_write(
             on_update(row)
             return row
         capture_id = capture["capture_id"]
-        write_caps = api.hil_capabilities(device.config_entry_id)
+        write_caps = api.hil_capabilities(entry_id)
         write_state = api.control_state(key, entity_id)
         if (
             write_caps.get("verified") is not True
@@ -125,7 +132,7 @@ def _execute_settings_write(
         deadline = services.monotonic() + 30
         while services.monotonic() < deadline:
             try:
-                observed_caps = api.hil_capabilities(device.config_entry_id)
+                observed_caps = api.hil_capabilities(entry_id)
                 post = api.control_state(key, entity_id)
             except HAAPIError:
                 row["reason"] = "settings telemetry unavailable during observation"
@@ -330,7 +337,11 @@ def _execute_settings_suite(
         return 2
     declaration = scenario.steps[0]
     key = declaration["target"]
+    if not isinstance(key, str):
+        present("Settings preflight blocked: control target is unavailable")
+        return 2
     entity_id = device.control_entities.get(key)
+    caps: Mapping[str, Any]
     try:
         caps = api.hil_capabilities(entry_id)
         state = api.control_state(key, entity_id) if entity_id else {"available": False}
@@ -419,7 +430,19 @@ def _execute_settings_suite(
         )
         present(f"Settings preflight blocked: {preflight['reason']}")
         return 2
-    initial = state["state"]
+    initial_value = state.get("state")
+    if entity_id is None or not isinstance(initial_value, str):
+        preflight["reason"] = "control entity or current setting is unavailable"
+        checkpoint()
+        present("Settings preflight blocked:", preflight["reason"])
+        return 2
+    session_generation = caps.get("session_generation")
+    if type(session_generation) is not int:
+        preflight["reason"] = "same-session generation evidence is unavailable"
+        checkpoint()
+        present("Settings preflight blocked:", preflight["reason"])
+        return 2
+    initial = initial_value
     first_target = target
     if initial == target:
         if key == "eco_mode":
@@ -508,7 +531,7 @@ def _execute_settings_suite(
         entity_id,
         first_target,
         initial,
-        caps["session_generation"],
+        session_generation,
         declaration["id"],
         checkpoint_step,
         services,
@@ -520,6 +543,7 @@ def _execute_settings_suite(
         if change.get("service_attempted") is True:
             change["cleanup_status"] = "checking_live_state"
             checkpoint_step(change)
+            cleanup_caps: Mapping[str, Any]
             try:
                 cleanup_caps = api.hil_capabilities(entry_id)
                 cleanup_state = api.control_state(key, entity_id)
@@ -574,7 +598,7 @@ def _execute_settings_suite(
                         entity_id,
                         initial,
                         first_target,
-                        caps["session_generation"],
+                        session_generation,
                         "restore_after_ambiguous_write",
                         checkpoint_step,
                         services,
@@ -639,7 +663,7 @@ def _execute_settings_suite(
         entity_id,
         initial,
         first_target,
-        caps["session_generation"],
+        session_generation,
         "restore_original",
         checkpoint_step,
         services,

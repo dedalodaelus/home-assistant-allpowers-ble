@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 from datetime import UTC
 import hashlib
 import json
@@ -24,7 +25,7 @@ def execute_bronze_read_only_probe(
     output_dir: Path,
     run_id: str,
     plan: dict[str, Any],
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     features: dict[str, Any],
     runtime_controls: dict[str, Any],
     plan_steps: list[dict[str, Any]],

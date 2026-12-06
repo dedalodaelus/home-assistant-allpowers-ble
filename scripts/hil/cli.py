@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 import hashlib
 import json  # noqa: F401 - shared module object used by trace.py and CLI tests
@@ -87,7 +88,7 @@ def _shell_quote(value: str | Path, *, powershell: bool | None = None) -> str:
     return shlex.quote(rendered)
 
 
-def _shell_join(values: list[str | Path], *, powershell: bool | None = None) -> str:
+def _shell_join(values: Sequence[str | Path], *, powershell: bool | None = None) -> str:
     return " ".join(_shell_quote(value, powershell=powershell) for value in values)
 
 
@@ -294,7 +295,7 @@ def _discovery(
 def _scenario_controls(
     api: HAClient,
     device: Device,
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     """Record only safe control values and fail-closed eligibility decisions."""
     settings_controls = {"eco_mode", "car_charger", "work_mode", "eco_timeout"}
@@ -310,7 +311,11 @@ def _scenario_controls(
     ):
         entity_id = device.control_entities.get(key)
         if entity_id is None:
-            observed = {"available": False, "state": None, "options": []}
+            observed: dict[str, Any] = {
+                "available": False,
+                "state": None,
+                "options": [],
+            }
             availability_verified = key not in device.ambiguous_controls
         else:
             control_state = getattr(api, "control_state", None)
@@ -387,7 +392,7 @@ def _scenario_controls(
 def _persist_exclusion_snapshot(
     output_dir: Path,
     *,
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     controls: dict[str, Any],
     planned_step: dict[str, Any],
 ) -> bool:
@@ -455,7 +460,7 @@ def _pending_plan_status(step: dict[str, Any]) -> tuple[str, str]:
 
 def _candidate_step_needs_authorization(
     step: dict[str, Any],
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     controls: dict[str, Any],
     observed_route: str | None,
 ) -> bool:
@@ -872,7 +877,7 @@ def _execute_tier_suite(
     output_dir: Path,
     run_id: str,
     plan: dict[str, Any],
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
 ) -> int:
     """Keep the established CLI/test entry point for guided tier execution."""
     tier_services = TierExecutionServices(
@@ -902,7 +907,7 @@ def _execute_tier_suite(
 
 
 def _collect_physical_inventory_preflight(
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     controls: dict[str, Any],
     *,
     prompt: Callable[..., str],
@@ -912,6 +917,8 @@ def _collect_physical_inventory_preflight(
         capabilities.get("features", {}) if isinstance(capabilities, dict) else {}
     )
     if not isinstance(features, dict):
+        return {}
+    if capabilities is None:
         return {}
     control_keys = {
         "ac_output": "ac_output",
@@ -1003,7 +1010,7 @@ def _reviewable_tier_step_artifact(
     """Bind standard production-suite actions for offline physical review."""
     actions = []
     scenario_target = "light" if feature == "light_output" else feature
-    setting_states = {
+    setting_states: dict[str, dict[str, int | bool]] = {
         "eco_mode": {"on": True, "off": False},
         "car_charger": {"on": True, "off": False},
         "work_mode": {"mute": 0, "standard": 1, "fast": 2},
@@ -1019,6 +1026,14 @@ def _reviewable_tier_step_artifact(
         if feature in setting_states and isinstance(value, str):
             return setting_states[feature].get(value)
         return value
+
+    def physical_outcome(row: dict[str, Any]) -> str:
+        value = row.get("physical_outcome")
+        return (
+            physical.get(value, "unable_to_observe")
+            if isinstance(value, str)
+            else "unable_to_observe"
+        )
 
     for row in checkpoint_rows:
         if row.get("target") != scenario_target or row.get("outcome") != "pass":
@@ -1109,12 +1124,8 @@ def _reviewable_tier_step_artifact(
         initial = protocol_state(rows[0].get("pre_state"))
         target = protocol_state(rows[0].get("expected"))
         restored = protocol_state(rows[-1].get("post_state"))
-        physical_change = physical.get(
-            rows[0].get("physical_outcome"), "unable_to_observe"
-        )
-        physical_restore = physical.get(
-            rows[-1].get("physical_outcome"), "unable_to_observe"
-        )
+        physical_change = physical_outcome(rows[0])
+        physical_restore = physical_outcome(rows[-1])
         complete = (
             all(action.get("confirmed") is True for action in actions)
             and initial != target
@@ -1141,24 +1152,16 @@ def _reviewable_tier_step_artifact(
             "target_state": protocol_state(rows[0].get("expected")),
             "change_action_index": 0,
             "restore_action_index": 1,
-            "physical_change_outcome": physical.get(
-                rows[0].get("physical_outcome"), "unable_to_observe"
-            ),
-            "physical_restore_outcome": physical.get(
-                rows[1].get("physical_outcome"), "unable_to_observe"
-            ),
+            "physical_change_outcome": physical_outcome(rows[0]),
+            "physical_restore_outcome": physical_outcome(rows[1]),
         },
         {
             "initial_state": protocol_state(rows[1].get("pre_state")),
             "target_state": protocol_state(rows[1].get("expected")),
             "change_action_index": 1,
             "restore_action_index": 2,
-            "physical_change_outcome": physical.get(
-                rows[1].get("physical_outcome"), "unable_to_observe"
-            ),
-            "physical_restore_outcome": physical.get(
-                rows[2].get("physical_outcome"), "unable_to_observe"
-            ),
+            "physical_change_outcome": physical_outcome(rows[1]),
+            "physical_restore_outcome": physical_outcome(rows[2]),
         },
     ]
     complete = (
@@ -1174,17 +1177,11 @@ def _reviewable_tier_step_artifact(
         "initial_state": protocol_state(rows[0].get("pre_state")),
         "target_state": protocol_state(rows[0].get("expected")),
         "restored_state": protocol_state(rows[-1].get("post_state")),
-        "physical_change_outcome": physical.get(
-            rows[0].get("physical_outcome"), "unable_to_observe"
-        ),
-        "physical_restore_outcome": physical.get(
-            rows[-1].get("physical_outcome"), "unable_to_observe"
-        ),
+        "physical_change_outcome": physical_outcome(rows[0]),
+        "physical_restore_outcome": physical_outcome(rows[-1]),
         "output_cycles": output_cycles,
         "final_restore_action_index": 3,
-        "final_restore_outcome": physical.get(
-            rows[-1].get("physical_outcome"), "unable_to_observe"
-        ),
+        "final_restore_outcome": physical_outcome(rows[-1]),
         "outcome": "pass" if complete else "inconclusive",
         "actions": actions,
     }
@@ -1536,13 +1533,16 @@ def _onboard_export(
 def _current_feature_branch(repo_root: Path) -> str | None:
     """Return a current safe branch name from a clean checkout, if available."""
     try:
-        branch = run_git_process(
+        branch_output = run_git_process(
             ["branch", "--show-current"],
             cwd=repo_root,
             text=True,
             check=True,
             timeout=3,
-        ).stdout.strip()
+        ).stdout
+        if not isinstance(branch_output, str):
+            return None
+        branch = branch_output.strip()
         status = run_git_process(
             ["status", "--porcelain"],
             cwd=repo_root,
@@ -1552,13 +1552,13 @@ def _current_feature_branch(repo_root: Path) -> str | None:
         ).stdout
     except OSError, subprocess.SubprocessError:
         return None
-    if branch in {"", "devel", "main"} or status.strip():
+    if not isinstance(branch, str) or branch in {"", "devel", "main"} or status.strip():
         return None
     return branch
 
 
 def _review_checkout_safe(
-    repo_root: Path, matrix_path: Path, evidence_paths: list[Any]
+    repo_root: Path, matrix_path: Path, evidence_paths: list[str]
 ) -> bool:
     """Allow review writes only on a topic branch without unrelated changes."""
     try:
@@ -1566,13 +1566,17 @@ def _review_checkout_safe(
         if any(not isinstance(path, str) for path in evidence_paths):
             return False
         allowed.update(evidence_paths)
-        branch = run_git_process(
+        branch_output = run_git_process(
             ["branch", "--show-current"],
             cwd=repo_root,
             text=True,
             check=True,
             timeout=3,
-        ).stdout.strip()
+        ).stdout
+        if not isinstance(branch_output, str):
+            present("Cannot prepare a PR handoff from this checkout.")
+            return False
+        branch = branch_output.strip()
         status = run_git_process(
             ["status", "--porcelain=v1", "--untracked-files=all", "-z"],
             cwd=repo_root,
@@ -1585,6 +1589,8 @@ def _review_checkout_safe(
     if branch in {"", "devel", "main"}:
         return False
     changed_paths: set[str] = set()
+    if not isinstance(status, bytes):
+        return False
     records = status.split(b"\0")
     index = 0
     while index < len(records):
@@ -1604,7 +1610,7 @@ def _review_checkout_safe(
     return changed_paths <= allowed
 
 
-def _review_evidence_paths(matrix_path: Path, run_id: str) -> list[Any] | None:
+def _review_evidence_paths(matrix_path: Path, run_id: str) -> list[str] | None:
     """Load matrix-referenced public paths after finding one target run."""
     try:
         matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
@@ -1613,7 +1619,7 @@ def _review_evidence_paths(matrix_path: Path, run_id: str) -> list[Any] | None:
     return _matrix_evidence_paths(matrix, run_id)
 
 
-def _matrix_evidence_paths(matrix: Any, run_id: str) -> list[Any] | None:
+def _matrix_evidence_paths(matrix: Any, run_id: str) -> list[str] | None:
     """Return only the target run's referenced evidence paths."""
     if not isinstance(matrix, dict) or not isinstance(matrix.get("revisions"), list):
         return None
@@ -1645,7 +1651,7 @@ def _matrix_evidence_paths(matrix: Any, run_id: str) -> list[Any] | None:
         or any(not isinstance(path, str) for path in evidence)
     ):
         return None
-    paths = list(evidence)
+    paths: list[str] = [path for path in evidence if isinstance(path, str)]
     feature_contracts = revision.get("feature_contract", {})
     if not isinstance(feature_contracts, dict):
         return None
@@ -1762,18 +1768,19 @@ def _print_import_resume_commands(
             ]
         )
     )
-    matrix = Path(matrix)
+    matrix_path = Path(matrix)
     if requested_tier in {"silver", "gold"}:
-        present("  " + _review_resume_command(matrix, run_id))
+        present("  " + _review_resume_command(matrix_path, run_id))
         present(
             "  "
             + _review_resume_command(
-                matrix, run_id, requested_tier, archive_path=archive_path
+                matrix_path, run_id, requested_tier, archive_path=archive_path
             )
         )
     else:
         present(
-            "  " + _review_resume_command(matrix, run_id, archive_path=archive_path)
+            "  "
+            + _review_resume_command(matrix_path, run_id, archive_path=archive_path)
         )
 
 
@@ -2287,16 +2294,17 @@ def _onboard_import_review(
         present("  git status --short")
         return False
     try:
-        branch = run_git_process(
+        branch_output = run_git_process(
             ["branch", "--show-current"],
             cwd=repo_root,
             text=True,
             check=True,
             timeout=3,
-        ).stdout.strip()
+        ).stdout
+        topic_branch = branch_output.strip() if isinstance(branch_output, str) else ""
     except OSError, subprocess.SubprocessError:
-        branch = ""
-    if branch in {"", "devel", "main"}:
+        topic_branch = ""
+    if topic_branch in {"", "devel", "main"}:
         present("Cannot prepare a PR handoff from this checkout.")
         present("  git status --short")
         return False
@@ -2395,13 +2403,14 @@ def _onboard_import_review(
     if isolated_summary is not None:
         for reason in isolated_summary.get("unmet_requirements", []):
             present("  Missing condition:", reason)
+    raw_tier_key = isolated_summary.get("tier") if isolated_summary else None
+    isolated_tier_key = raw_tier_key if isinstance(raw_tier_key, str) else ""
     if (
         selected is None
         or isolated_summary is None
         or expected_assurance is None
         or assurance_mismatch
-        or tier_rank.get(isolated_summary.get("tier"), 0)
-        < tier_rank.get(requested_tier, 99)
+        or tier_rank.get(isolated_tier_key, 0) < tier_rank.get(requested_tier, 99)
     ):
         present(
             f"Requested {requested_tier.title()} with {expected_assurance} assurance was not attained by this run; no PR commands generated."
@@ -2419,7 +2428,10 @@ def _onboard_import_review(
         return False
     # The scope evaluator can retain results from older runs. A new onboarding
     # handoff must qualify from this exact acquisition and its own review.
-    isolated_tier = isolated_summary.get("tier", "unqualified")
+    raw_isolated_tier = isolated_summary.get("tier", "unqualified")
+    isolated_tier = (
+        raw_isolated_tier if isinstance(raw_isolated_tier, str) else "unqualified"
+    )
     if tier_rank.get(isolated_tier, 0) < tier_rank.get(requested_tier, 99):
         present(
             f"This imported run alone reaches {isolated_tier.title()} with "
@@ -2600,11 +2612,15 @@ def _onboard_import_review(
         "independently_reviewed": "independently reviewed",
         "mixed": "mixed-assurance",
     }[expected_assurance]
+    bronze_assurance_key = bronze_assurance if isinstance(bronze_assurance, str) else ""
     bronze_assurance_label = {
         "operator_attested": "operator-attested",
         "independently_reviewed": "independently reviewed",
         "mixed": "mixed-assurance",
-    }[bronze_assurance if review_completed else expected_assurance]
+    }.get(
+        bronze_assurance_key if review_completed else expected_assurance or "",
+        "unknown",
+    )
     title = f"test(hil): add {assurance_label} {model} {attained_tier} evidence"
     current_run_prefix = (
         PurePosixPath("tests/hil/fixtures") / proposal["revision_id"] / "runs" / run_id
@@ -2839,11 +2855,11 @@ def _onboard_import_review(
     present("  git diff --cached --stat")
     present("  git commit -S -m " + _shell_quote(title))
     present("  git verify-commit HEAD")
-    present("  git push -u origin " + _shell_quote(branch))
+    present("  git push -u origin " + _shell_quote(topic_branch))
     present(
         "  gh pr create --repo dedalodaelus/home-assistant-allpowers-ble "
         "--base devel --head "
-        + _shell_quote(branch)
+        + _shell_quote(topic_branch)
         + " --title "
         + _shell_quote(title)
         + " --body-file "

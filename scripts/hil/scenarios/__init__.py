@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from importlib.resources import files
-from typing import Any
+from typing import Any, Literal, TypedDict, cast
 
 SCHEMA_VERSION = 1
 SUITES = (
@@ -19,7 +19,7 @@ SUITES = (
     "stability-short",
 )
 OUTCOMES = {"pass", "fail", "inconclusive", "skipped", "not_applicable"}
-ACTION_TARGETS = {
+ACTION_TARGETS: dict[str, set[str | None]] = {
     "observe": {None},
     "manual": {None},
     "switch": {"ac_output", "dc_output", "light", "eco_mode", "car_charger"},
@@ -36,9 +36,20 @@ class Scenario:
     suite: str
     title: str
     mode: str
-    steps: tuple[dict[str, Any], ...]
+    steps: tuple[ScenarioStep, ...]
     required_evidence: tuple[str, ...]
     parameters: dict[str, Any]
+
+
+class ScenarioStep(TypedDict):
+    """One bundled step after exact-key and value validation."""
+
+    id: str
+    instruction: str
+    timeout_seconds: int
+    action: Literal["observe", "manual", "switch", "select"]
+    target: str | None
+    expected: str
 
 
 def _validate(raw: Any) -> Scenario:
@@ -117,9 +128,10 @@ def _validate(raw: Any) -> Scenario:
         }:
             raise ValueError("Unsupported scenario action")
         target = step["target"]
-        if target is not None and not isinstance(target, str):
-            raise ValueError("Scenario action target is not allowlisted")
-        if target not in ACTION_TARGETS[step["action"]]:
+        if isinstance(target, str):
+            if target not in ACTION_TARGETS[step["action"]]:
+                raise ValueError("Scenario action target is not allowlisted")
+        elif target is not None:
             raise ValueError("Scenario action target is not allowlisted")
         if raw["mode"] != "interactive_write" and step["action"] in {
             "switch",
@@ -192,7 +204,8 @@ def _validate(raw: Any) -> Scenario:
         raw["suite"],
         raw["title"],
         raw["mode"],
-        tuple(dict(step) for step in raw["steps"]),
+        # Each step was checked field-by-field above before this typed boundary.
+        tuple(cast(ScenarioStep, dict(step)) for step in raw["steps"]),
         tuple(evidence),
         dict(parameters),
     )
