@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from . import cli_common as _common
-from .cli_capture import (
+from . import common as _common
+from .capture import (
     _bronze_status_exchange,
     _bronze_status_freshness,
     _bronze_status_marker,
@@ -11,7 +11,7 @@ from .cli_capture import (
     _reviewable_tier_step_artifact,
     _suite_services,
 )
-from .cli_preflight import (
+from .preflight import (
     _candidate_step_needs_authorization,
     _pending_plan_status,
     _persist_exclusion_snapshot,

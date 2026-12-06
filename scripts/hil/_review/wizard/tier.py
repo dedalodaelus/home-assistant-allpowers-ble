@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import review_wizard_support as _wizard
+from . import support as _wizard
 
 
 def _interactive_higher_tier_review(
@@ -222,7 +222,7 @@ def _interactive_higher_tier_review(
                 f"  {feature}: operator reported physically present; inspect and "
                 "confirm the actual transitions and restorations below."
             )
-    from .review_wizard_tier_evidence import collect_tier_trace_evidence
+    from .tier_evidence import collect_tier_trace_evidence
 
     collect_tier_trace_evidence(
         steps=steps,
@@ -470,7 +470,7 @@ def _interactive_higher_tier_review(
             f"Inconclusive review audit: {audit_path.relative_to(repo_root)}"
         )
         if matrix_path is not None:
-            from .review import review_imported_tier_run
+            from ..tier import review_imported_tier_run
 
             dry_run_result = review_imported_tier_run(
                 matrix_path,

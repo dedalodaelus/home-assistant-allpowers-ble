@@ -11,10 +11,10 @@ import stat
 import tempfile  # noqa: F401 - shared review namespace
 from typing import Any
 
-from .api import HAAPIError
-from .evidence import _bronze_samples_fresh as _bronze_samples_fresh  # noqa: F401
-from .interaction import present as present  # noqa: F401
-from .importer import (
+from ..api import HAAPIError
+from ..evidence import _bronze_samples_fresh as _bronze_samples_fresh  # noqa: F401
+from ..interaction import present as present  # noqa: F401
+from ..importer import (
     _atomic_write as _atomic_write,  # noqa: F401
     _canonical_model as _canonical_model,  # noqa: F401
     _canonical_content_sha256,

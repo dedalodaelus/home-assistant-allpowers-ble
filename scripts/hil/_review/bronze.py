@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from . import review_core as _core
-from .review_claim_support import (
+from . import core as _core
+from .claim_support import (
     _claim_support,
     _evidence_digests,
     _record_suspended_legacy_reviews,
@@ -349,7 +349,7 @@ def review_imported_run(
             }
         )
         updated["review_history"] = history
-    from .tiers import evaluate_tiers
+    from ..tiers import evaluate_tiers
 
     summary = {
         "run_id": run_id,

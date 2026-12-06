@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from . import review_core as _core
-from .review_claim_support import (
+from . import core as _core
+from .claim_support import (
     _evidence_digests,
     _validate_review_matrix,
 )
-from .review_tier_evidence import (
+from .tier_evidence import (
     _reconnect_review_candidate,
     _tier_review_file,
 )
@@ -266,7 +266,7 @@ def review_imported_tier_run(
                 or final_state not in {"on", "off"}
             ):
                 continue
-            from .review_wizard import _trace_operation_reference
+            from .wizard.core import _trace_operation_reference
 
             expected_final_reference = _trace_operation_reference(
                 actions[3],
@@ -323,7 +323,7 @@ def review_imported_tier_run(
         )
         return 2
 
-    from .tiers import evaluate_tiers
+    from ..tiers import evaluate_tiers
 
     updated["feature_presence"] = _core.json.loads(
         _core.json.dumps(run["feature_presence"])
@@ -348,7 +348,7 @@ def review_imported_tier_run(
             "archive_sha256": run["archive_sha256"],
         }
     )
-    from .review_tier_apply import apply_tier_review_changes
+    from .tier_apply import apply_tier_review_changes
 
     applied_capabilities, applied_scenarios, review_tag = apply_tier_review_changes(
         accepted_cycles=accepted_cycles,
@@ -372,7 +372,7 @@ def review_imported_tier_run(
 
     valid_exclusions: list[dict[str, _core.Any]] = []
     if tier == "gold" and exclusion_decisions:
-        from .guided import capability_identity_matches_session
+        from ..guided import capability_identity_matches_session
 
         runtime = session_data.get("runtime_capabilities", {})
         runtime = runtime if isinstance(runtime, dict) else {}

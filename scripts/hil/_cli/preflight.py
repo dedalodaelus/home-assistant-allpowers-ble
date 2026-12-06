@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import cli_common as _common
+from . import common as _common
 
 _SWITCH_CONTROLS = {"ac_output", "dc_output", "light", "eco_mode", "car_charger"}
 

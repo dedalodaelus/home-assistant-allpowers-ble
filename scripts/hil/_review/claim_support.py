@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import review_core as _core
+from . import core as _core
 
 
 def _validate_review_matrix(

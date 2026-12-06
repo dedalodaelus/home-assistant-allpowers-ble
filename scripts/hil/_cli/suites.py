@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from . import cli_common as _common
-from .cli_capture import _suite_services
+from . import common as _common
+from .capture import _suite_services
 
 
 def _execute_output_suite(
@@ -18,7 +18,7 @@ def _execute_output_suite(
         [], _common.SuiteServices
     ] = _suite_services,
 ) -> int:
-    from .outputs import _execute_output_suite as execute_suite
+    from ..outputs import _execute_output_suite as execute_suite
 
     return execute_suite(
         api, args, device, environment, output_dir, run_id, suite_services_factory()
@@ -44,7 +44,7 @@ def _execute_settings_write(
         [], _common.SuiteServices
     ] = _suite_services,
 ) -> dict[str, _common.Any]:
-    from .settings import _execute_settings_write as execute_write
+    from ..settings import _execute_settings_write as execute_write
 
     return execute_write(
         api,
@@ -75,7 +75,7 @@ def _execute_settings_suite(
         [], _common.SuiteServices
     ] = _suite_services,
 ) -> int:
-    from .settings import _execute_settings_suite as execute_suite
+    from ..settings import _execute_settings_suite as execute_suite
 
     return execute_suite(
         api, args, device, output_dir, run_id, suite_services_factory()
@@ -94,7 +94,7 @@ def _execute_recovery_suite(
         [], _common.SuiteServices
     ] = _suite_services,
 ) -> int:
-    from .recovery import _execute_recovery_suite as execute_suite
+    from ..recovery import _execute_recovery_suite as execute_suite
 
     return execute_suite(
         api, args, device, output_dir, run_id, suite_services_factory(), resume_state
@@ -113,7 +113,7 @@ def _execute_soak_suite(
         [], _common.SuiteServices
     ] = _suite_services,
 ) -> int:
-    from .soak import _execute_soak_suite as execute_suite
+    from ..soak import _execute_soak_suite as execute_suite
 
     return execute_suite(
         api, args, device, output_dir, run_id, suite_services_factory(), resume_state

@@ -191,59 +191,59 @@ def main(
             return 2
 
 
-from .cli_preflight import make_parser as make_parser  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _shell_quote as _shell_quote  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _shell_join as _shell_join  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _control_value_available as _control_value_available  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _cli_prompt as _cli_prompt  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _credential as _credential  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _discovery as _discovery  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _scenario_controls as _scenario_controls  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _persist_exclusion_snapshot as _persist_exclusion_snapshot  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _pending_plan_status as _pending_plan_status  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import (  # noqa: E402, F401
+from ._cli.preflight import make_parser as make_parser  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _shell_quote as _shell_quote  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _shell_join as _shell_join  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _control_value_available as _control_value_available  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _cli_prompt as _cli_prompt  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _credential as _credential  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _discovery as _discovery  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _scenario_controls as _scenario_controls  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _persist_exclusion_snapshot as _persist_exclusion_snapshot  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _pending_plan_status as _pending_plan_status  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import (  # noqa: E402, F401
     _candidate_step_needs_authorization as _candidate_step_needs_authorization,
 )  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _device_fingerprint as _device_fingerprint  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _has_verified_telemetry as _has_verified_telemetry  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _device_list as _device_list  # noqa: E402, F401 - compatibility re-export
-from .cli_preflight import _select_probe as _select_probe  # noqa: E402, F401 - compatibility re-export
-from .cli_capture import _probe_capture_command as _probe_capture_command  # noqa: E402, F401 - compatibility re-export
-from .cli_capture import _execute_probe_trace as _execute_probe_trace_impl  # noqa: E402, F401 - compatibility re-export
-from .cli_capture import _bronze_status_exchange as _bronze_status_exchange  # noqa: E402, F401 - compatibility re-export
-from .cli_capture import _bronze_status_marker as _bronze_status_marker  # noqa: E402, F401 - compatibility re-export
-from .cli_capture import _bronze_status_freshness as _bronze_status_freshness  # noqa: E402, F401 - compatibility re-export
-from .cli_tier_execution import _execute_tier_suite as _execute_tier_suite_impl  # noqa: E402, F401
-from .cli_capture import (  # noqa: E402, F401
+from ._cli.preflight import _device_fingerprint as _device_fingerprint  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _has_verified_telemetry as _has_verified_telemetry  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _device_list as _device_list  # noqa: E402, F401 - compatibility re-export
+from ._cli.preflight import _select_probe as _select_probe  # noqa: E402, F401 - compatibility re-export
+from ._cli.capture import _probe_capture_command as _probe_capture_command  # noqa: E402, F401 - compatibility re-export
+from ._cli.capture import _execute_probe_trace as _execute_probe_trace_impl  # noqa: E402, F401 - compatibility re-export
+from ._cli.capture import _bronze_status_exchange as _bronze_status_exchange  # noqa: E402, F401 - compatibility re-export
+from ._cli.capture import _bronze_status_marker as _bronze_status_marker  # noqa: E402, F401 - compatibility re-export
+from ._cli.capture import _bronze_status_freshness as _bronze_status_freshness  # noqa: E402, F401 - compatibility re-export
+from ._cli.tier_execution import _execute_tier_suite as _execute_tier_suite_impl  # noqa: E402, F401
+from ._cli.capture import (  # noqa: E402, F401
     _collect_physical_inventory_preflight as _collect_physical_inventory_preflight,
 )  # noqa: E402, F401 - compatibility re-export
-from .cli_capture import (  # noqa: E402, F401
+from ._cli.capture import (  # noqa: E402, F401
     _reviewable_tier_step_artifact as _reviewable_tier_step_artifact,
 )  # noqa: E402, F401 - compatibility re-export
-from .cli_suites import _execute_output_suite as _execute_output_suite_impl  # noqa: E402, F401
-from .cli_suites import _execute_settings_write as _execute_settings_write_impl  # noqa: E402, F401
-from .cli_suites import _execute_settings_suite as _execute_settings_suite_impl  # noqa: E402, F401
-from .cli_suites import _execute_recovery_suite as _execute_recovery_suite_impl  # noqa: E402, F401
-from .cli_suites import _execute_soak_suite as _execute_soak_suite_impl  # noqa: E402, F401
-from .cli_review_support import _current_feature_branch as _current_feature_branch_impl  # noqa: E402, F401
-from .cli_review_support import _review_checkout_safe as _review_checkout_safe  # noqa: E402, F401 - compatibility re-export
-from .cli_review_support import _review_evidence_paths as _review_evidence_paths  # noqa: E402, F401 - compatibility re-export
-from .cli_review_support import _matrix_evidence_paths as _matrix_evidence_paths  # noqa: E402, F401 - compatibility re-export
-from .cli_review_support import (  # noqa: E402, F401
+from ._cli.suites import _execute_output_suite as _execute_output_suite_impl  # noqa: E402, F401
+from ._cli.suites import _execute_settings_write as _execute_settings_write_impl  # noqa: E402, F401
+from ._cli.suites import _execute_settings_suite as _execute_settings_suite_impl  # noqa: E402, F401
+from ._cli.suites import _execute_recovery_suite as _execute_recovery_suite_impl  # noqa: E402, F401
+from ._cli.suites import _execute_soak_suite as _execute_soak_suite_impl  # noqa: E402, F401
+from ._cli.review_support import _current_feature_branch as _current_feature_branch_impl  # noqa: E402, F401
+from ._cli.review_support import _review_checkout_safe as _review_checkout_safe  # noqa: E402, F401 - compatibility re-export
+from ._cli.review_support import _review_evidence_paths as _review_evidence_paths  # noqa: E402, F401 - compatibility re-export
+from ._cli.review_support import _matrix_evidence_paths as _matrix_evidence_paths  # noqa: E402, F401 - compatibility re-export
+from ._cli.review_support import (  # noqa: E402, F401
     _print_import_resume_commands as _print_import_resume_commands,
 )  # noqa: E402, F401 - compatibility re-export
-from .cli_review_support import _review_resume_command as _review_resume_command  # noqa: E402, F401 - compatibility re-export
-from .cli_review_support import (  # noqa: E402, F401
+from ._cli.review_support import _review_resume_command as _review_resume_command  # noqa: E402, F401 - compatibility re-export
+from ._cli.review_support import (  # noqa: E402, F401
     _print_offline_review_resume as _print_offline_review_resume,
 )  # noqa: E402, F401 - compatibility re-export
-from .cli_review_support import (  # noqa: E402, F401
+from ._cli.review_support import (  # noqa: E402, F401
     _verified_review_stage_paths as _verified_review_stage_paths,
 )  # noqa: E402, F401 - compatibility re-export
-from .cli_onboard_export import OnboardExportServices as _OnboardExportServices  # noqa: E402, F401
-from .cli_onboard_export import _onboard_export as _onboard_export_impl  # noqa: E402, F401
-from .cli_import_review import _onboard_import_review as _onboard_import_review  # noqa: E402, F401 - compatibility re-export
-from .cli_import_review_support import _public_bronze_summary as _public_bronze_summary  # noqa: E402, F401
-from .cli_import_review_support import _write_hil_pr_handoff as _write_hil_pr_handoff  # noqa: E402, F401
+from ._cli.onboard_export import OnboardExportServices as _OnboardExportServices  # noqa: E402, F401
+from ._cli.onboard_export import _onboard_export as _onboard_export_impl  # noqa: E402, F401
+from ._cli.import_review import _onboard_import_review as _onboard_import_review  # noqa: E402, F401 - compatibility re-export
+from ._cli.import_review_support import _public_bronze_summary as _public_bronze_summary  # noqa: E402, F401
+from ._cli.import_review_support import _write_hil_pr_handoff as _write_hil_pr_handoff  # noqa: E402, F401
 
 
 def _execute_probe_trace(

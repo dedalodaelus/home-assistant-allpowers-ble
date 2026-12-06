@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
-from . import review_wizard_support as _wizard
+from . import support as _wizard
 
 
 def collect_tier_trace_evidence(

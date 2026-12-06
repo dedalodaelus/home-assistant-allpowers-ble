@@ -238,7 +238,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts.hil import review_core
+    from scripts.hil._review import core as review_core
     from scripts.hil.review_wizard import interactive_review
 
     archive = _captured_archive(

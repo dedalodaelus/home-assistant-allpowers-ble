@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .review_core import (
+from ._review.core import (
     UTC as UTC,
     datetime as datetime,
     hashlib as hashlib,
@@ -31,8 +31,8 @@ from .review_core import (
     _attained_tier as _attained_tier,
     _attained_assurance as _attained_assurance,
 )
-from .review_bronze import review_imported_run as _review_imported_run_impl
-from .review_claim_support import (
+from ._review.bronze import review_imported_run as _review_imported_run_impl
+from ._review.claim_support import (
     _claim_support as _claim_support,
     _evidence_digests as _evidence_digests,
     _matrix_evidence_paths as _matrix_evidence_paths,
@@ -42,8 +42,8 @@ from .review_claim_support import (
     _suspend_legacy_tier_evidence as _suspend_legacy_tier_evidence,
     _validate_review_matrix as _validate_review_matrix,
 )
-from .review_tier import review_imported_tier_run as review_imported_tier_run
-from .review_tier_evidence import (
+from ._review.tier import review_imported_tier_run as review_imported_tier_run
+from ._review.tier_evidence import (
     _reconnect_review_candidate as _reconnect_review_candidate,
     _tier_review_file as _tier_review_file,
 )

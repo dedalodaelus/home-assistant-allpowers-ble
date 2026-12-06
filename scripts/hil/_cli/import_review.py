@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from . import cli_common as _common
-from .cli_preflight import _cli_prompt
-from .cli_review_support import (
+from . import common as _common
+from .preflight import _cli_prompt
+from .review_support import (
     _current_feature_branch,
     _print_import_resume_commands,
     _print_offline_review_resume,
@@ -14,7 +14,7 @@ from .cli_review_support import (
     _verified_review_stage_paths,
 )
 
-from .cli_import_review_support import _public_bronze_summary, _write_hil_pr_handoff
+from .import_review_support import _public_bronze_summary, _write_hil_pr_handoff
 
 
 def _onboard_import_review(
@@ -33,7 +33,7 @@ def _onboard_import_review(
             "Platinum review remains blocked by the continuous-soak evidence contract."
         )
         return False
-    from . import importer
+    from .. import importer
 
     repo_root = (repo_root or _common.Path(__file__).resolve().parents[2]).resolve()
     matrix_path = (
@@ -194,7 +194,7 @@ def _onboard_import_review(
                 return False
         pending_tier = "bronze"
         try:
-            from .review_wizard import interactive_review
+            from ..review_wizard import interactive_review
 
             review_tiers = ["bronze"]
             if requested_tier in {"silver", "gold"}:
@@ -280,7 +280,7 @@ def _onboard_import_review(
     if errors:
         _common.present("Schema-v3 validation failed:", "; ".join(errors))
         return False
-    from .tiers import evaluate_tiers
+    from ..tiers import evaluate_tiers
 
     tier_result = evaluate_tiers(matrix, repo_root=repo_root)
     selected = next(

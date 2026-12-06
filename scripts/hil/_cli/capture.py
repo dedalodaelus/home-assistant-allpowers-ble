@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import cli_common as _common
+from . import common as _common
 
-from .cli_preflight import (
+from .preflight import (
     _cli_prompt,
     _control_value_available,
     _device_fingerprint,

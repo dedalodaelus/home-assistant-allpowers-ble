@@ -13,14 +13,14 @@ from .guided import (
 )  # noqa: F401 - shared wizard namespace
 from .importer import _canonical_model as _canonical_model, _reject_symlink_components  # noqa: F401 - shared wizard namespace
 from .interaction import interaction_available, present, prompt_text
-from .review_core import CLAIMS, _verified_members
-from .review_claim_support import _claim_support
-from .review_bronze import review_imported_run
-from .review_tier_evidence import (
+from ._review.core import CLAIMS, _verified_members
+from ._review.claim_support import _claim_support
+from ._review.bronze import review_imported_run
+from ._review.tier_evidence import (
     _reconnect_review_candidate as _reconnect_review_candidate,
 )
 from scripts import validate_hil_qualification as validation
-from .review_wizard_core import (
+from ._review.wizard.core import (
     _FEATURE_STEPS as _FEATURE_STEPS,
     _confirm as _confirm,
     _has_trace_operation as _has_trace_operation,
@@ -274,6 +274,6 @@ def interactive_review(
 
 def _interactive_higher_tier_review(*args: Any, **kwargs: Any) -> int:
     """Load the higher-tier review flow when an operator selects it."""
-    from .review_wizard_tier import _interactive_higher_tier_review as implementation
+    from ._review.wizard.tier import _interactive_higher_tier_review as implementation
 
     return implementation(*args, **kwargs)

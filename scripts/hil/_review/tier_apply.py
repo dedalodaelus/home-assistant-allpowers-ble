@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import review_core as _core
-from .review_claim_support import _evidence_digests
+from . import core as _core
+from .claim_support import _evidence_digests
 
 
 def apply_tier_review_changes(

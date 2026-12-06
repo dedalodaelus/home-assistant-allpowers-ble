@@ -5,9 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from . import cli_common as _common
-from .cli_capture import _bronze_status_exchange
-from .cli_preflight import _cli_prompt, _shell_join, _shell_quote
+from . import common as _common
+from .capture import _bronze_status_exchange
+from .preflight import _cli_prompt, _shell_join, _shell_quote
 
 
 @dataclass(frozen=True)
@@ -173,7 +173,7 @@ def _onboard_export(
         return 2
     try:
         archive_path = services.export_archive(output_dir, confirmed=True)
-        from .evidence import verify_public_archive
+        from ..evidence import verify_public_archive
 
         verify_public_archive(archive_path)
     except _common.HAAPIError as ex:

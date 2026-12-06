@@ -39,7 +39,7 @@ test modules.
 The rollout used three reviewable passes: type the shared API and transport
 boundaries; validate JSON, evidence, and qualification schemas before narrowing
 their values; then type the CLI, orchestration, and repository automation. The
-final gate includes all 143 files under `scripts`, including nested HIL,
+final gate includes all 146 files under `scripts`, including nested HIL,
 qualification, evidence, and standalone tooling modules.
 
 The shared Mypy configuration sets `explicit_package_bases = true` so scripts
@@ -52,7 +52,7 @@ mypy custom_components/allpowers_ble scripts
 ```
 
 The integration remains checked by the same command. The final tree selects
-143 script modules and 34 integration modules (177 first-party source files).
+146 script modules and 34 integration modules (180 first-party source files).
 The earlier 109-script/286-diagnostic count above is the historical baseline,
 not the final checked scope. `tests` remains outside this issue's checked scope
 for coordination with the separate test typing workstream; no files under
@@ -75,7 +75,7 @@ its own environment from that same requirements file.
    test-only typing scope with its owning workstream.
 
 At the completed implementation revision, rebased on current `devel`, the
-configured CI command checks 177 files (143 scripts and 34 integration modules)
+configured CI command checks 180 files (146 scripts and 34 integration modules)
 with no Mypy diagnostics. A temporary invalid return annotation in a newly
 checked script module failed this exact command with a `return-value` diagnostic;
 the probe file was removed and the unchanged command passed again. No hardware

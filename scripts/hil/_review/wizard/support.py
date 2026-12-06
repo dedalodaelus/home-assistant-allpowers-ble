@@ -8,15 +8,15 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .api import HAAPIError
-from .guided import capability_identity_matches_session
-from .importer import _canonical_model, _reject_symlink_components
-from .interaction import present, prompt_text
-from .review_bronze import review_imported_run
-from .review_claim_support import _claim_support
-from .review_core import CLAIMS, _verified_members
-from .review_tier_evidence import _reconnect_review_candidate
-from .review_wizard_core import (
+from ...api import HAAPIError
+from ...guided import capability_identity_matches_session
+from ...importer import _canonical_model, _reject_symlink_components
+from ...interaction import present, prompt_text
+from ..bronze import review_imported_run
+from ..claim_support import _claim_support
+from ..core import CLAIMS, _verified_members
+from ..tier_evidence import _reconnect_review_candidate
+from .core import (
     _FEATURE_STEPS,
     _confirm,
     _has_trace_operation,

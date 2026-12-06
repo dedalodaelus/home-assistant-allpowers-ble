@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from . import cli_common as _common
-from .cli_preflight import _shell_join, _shell_quote
+from . import common as _common
+from .preflight import _shell_join, _shell_quote
 
 
 def _current_feature_branch(
@@ -319,8 +319,8 @@ def _verified_review_stage_paths(
     tier: str = "bronze",
 ) -> list[str] | None:
     """Return only existing, digest-verified public files for one reviewed run."""
-    from .importer import _reject_symlink_components
-    from .review import CLAIMS
+    from ..importer import _reject_symlink_components
+    from ..review import CLAIMS
 
     if (
         _common.re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", revision_id) is None

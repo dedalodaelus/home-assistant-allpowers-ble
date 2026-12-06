@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import cli_common as _common
-from .cli_preflight import _shell_join, _shell_quote
+from . import common as _common
+from .preflight import _shell_join, _shell_quote
 
-from . import importer
+from .. import importer
 from scripts.pr_body import render_pr_body
 
 
@@ -77,7 +77,7 @@ def _public_bronze_summary(archive_path: _common.Path) -> tuple[str, str, bool, 
             and write_ack
             and decoded_status
         )
-        from .evidence import _bronze_samples_fresh
+        from ..evidence import _bronze_samples_fresh
 
         freshness = bronze_evidence.get("status_freshness")
         freshness_event = next(

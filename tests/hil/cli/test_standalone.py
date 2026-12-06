@@ -38,13 +38,13 @@ def test_cli_help_starts_without_site_packages() -> None:
 @pytest.mark.parametrize(
     "module",
     (
-        "scripts.hil.cli_preflight",
-        "scripts.hil.cli_capture",
-        "scripts.hil.cli_import_review",
-        "scripts.hil.cli_suites",
-        "scripts.hil.review_bronze",
-        "scripts.hil.review_tier",
-        "scripts.hil.review_wizard_tier",
+        "scripts.hil._cli.preflight",
+        "scripts.hil._cli.capture",
+        "scripts.hil._cli.import_review",
+        "scripts.hil._cli.suites",
+        "scripts.hil._review.bronze",
+        "scripts.hil._review.tier",
+        "scripts.hil._review.wizard.tier",
     ),
 )
 def test_extracted_cli_and_review_modules_import_first(module: str) -> None:
