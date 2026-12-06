@@ -63,7 +63,7 @@ flowchart TB
 | `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog reconnection effects, and statistics. |
 | `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
 | `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation and snapshot-readiness decisions. The live client remains their only runtime state owner. |
-| `client_maintenance.py` | Home Assistant-independent watchdog classification and maintenance poll, freshness, and settings-keepalive deadline decisions. The live client retains watchdog reconnection effects, task, and wakeup ownership. |
+| `client_maintenance.py` | Home Assistant-independent watchdog classification, settings-keepalive recovery action, and maintenance poll/freshness deadlines. The live client retains reconnect/status-poll effects, cooldown scheduling, task, and wakeup ownership. |
 | `models.py` | Integration-level snapshots and connection counters. |
 | `options.py` | Home Assistant-independent option defaults and relationship validation. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
@@ -105,8 +105,8 @@ flowchart LR
     TX -->|transaction transition and event| CLIENT
     CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[client_session: pure identity and freshness decisions]
     SESSION -->|identity match and freshness flags| CLIENT
-    CLIENT -->|monotonic timestamps and watchdog timeout| MAINT[client_maintenance: pure watchdog classification and deadlines]
-    MAINT -->|expired watchdog kind and deadlines| CLIENT
+    CLIENT -->|session eligibility, capabilities, freshness, pending confirmation and timestamps| MAINT[client_maintenance: pure watchdog and keepalive recovery decisions]
+    MAINT -->|watchdog kind, recovery action and deadlines| CLIENT
     CLIENT -->|serialized GATT and HA snapshots| HA
 ```
 
@@ -124,11 +124,15 @@ can be imported independently.
 Maintenance helpers use the same explicit-input pattern. Watchdog
 classification receives the packet, status, and connection timestamps plus the
 configured timeout; it preserves transport-first priority and returns the
-expired kind without reconnecting or changing statistics. Deadline helpers
-return deadlines or `None` from monotonic timestamps, configured intervals,
-capability eligibility, and retry bounds. The client still owns the maintenance task,
-wait/cancel behavior, current model evidence, and all writes. Isolated tests
-exercise these helpers without loading the integration package.
+expired kind without reconnecting or changing statistics. After keepalive
+state is unavailable, the recovery decision receives current-session
+eligibility, capabilities, freshness and confirmation state, and monotonic
+timestamps. It chooses no action, a status recovery poll, or session renewal;
+the client still performs the poll/reconnect and schedules cooldowns. Deadline
+helpers return deadlines or `None` from monotonic timestamps, configured
+intervals, capability eligibility, and retry bounds. The client retains the
+maintenance task, wait/cancel behavior, current model evidence, and all writes.
+Isolated tests exercise these helpers without loading the integration package.
 
 For a future library decision tracked in issue #56, the device library boundary
 can own protocol models/codecs, capability and transaction decisions, and,

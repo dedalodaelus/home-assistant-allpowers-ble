@@ -30,11 +30,13 @@ from .const import (
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
 from .client_maintenance import (
+    KeepaliveRecoveryAction,
     WatchdogKind,
     expired_watchdog_kind,
     next_maintenance_deadline,
     settings_keepalive_authorization_pending,
     settings_keepalive_deadline,
+    settings_keepalive_recovery_action,
 )
 from .client_session import freshness_state, telemetry_is_fresh
 from .client_transactions import (
@@ -2295,92 +2297,88 @@ class AllpowersBLEClient:
                                 ex,
                             )
                             support = self._runtime_model_support()
-                            if (
-                                self._connected
-                                and (
-                                    self._active_session_generation
-                                    == session_generation
-                                )
-                                and (
-                                    support.capabilities.write_settings_keepalive
-                                    or self._settings_keepalive_authorization_pending(
+                            session_current = self._connected and (
+                                self._active_session_generation == session_generation
+                            )
+                            keepalive_capable = (
+                                support.capabilities.write_settings_keepalive
+                            )
+                            recovery_action = settings_keepalive_recovery_action(
+                                session_current=session_current,
+                                keepalive_capable=keepalive_capable,
+                                authorization_pending=(
+                                    session_current
+                                    and not keepalive_capable
+                                    and self._settings_keepalive_authorization_pending(
                                         support
                                     )
-                                )
-                            ):
-                                reference = (
+                                ),
+                                now=now,
+                                last_keepalive_monotonic=(
                                     self._last_settings_keepalive_monotonic
-                                    or self._settings_monotonic
-                                    or self._connected_monotonic
-                                )
-                                settings_are_stale_or_missing = (
-                                    self._settings is None
-                                    or self._settings_monotonic is None
-                                    or now - self._settings_monotonic
-                                    > self._options.settings_stale_timeout
-                                )
-                                settings_confirmation_unavailable = (
+                                ),
+                                settings_monotonic=self._settings_monotonic,
+                                connected_monotonic=self._connected_monotonic,
+                                keepalive_interval=self._options.settings_keepalive_interval,
+                                has_settings=self._settings is not None,
+                                settings_stale_timeout=self._options.settings_stale_timeout,
+                                has_pending_settings_transaction=(
                                     self._pending_settings_transaction is not None
-                                    or self._settings_blocked_until_version is not None
+                                ),
+                                settings_confirmation_blocked=(
+                                    self._settings_blocked_until_version is not None
+                                ),
+                            )
+                            if recovery_action is KeepaliveRecoveryAction.RECONNECT:
+                                await self.async_reconnect(
+                                    "Settings confirmation unavailable; renewing BLE session",
+                                    expected_session_generation=session_generation,
                                 )
-                                if (
-                                    reference is not None
-                                    and (
-                                        now - reference
-                                        >= self._options.settings_keepalive_interval
+                            elif (
+                                recovery_action
+                                is KeepaliveRecoveryAction.REQUEST_STATUS
+                            ):
+                                previous_status_request_at = (
+                                    self._last_status_request_monotonic
+                                )
+                                try:
+                                    maintenance_poll_id = await self._request_maintenance_status(
+                                        expected_session_generation=session_generation
                                     )
-                                    and (
-                                        support.capabilities.write_settings_keepalive
-                                        or settings_are_stale_or_missing
-                                        or settings_confirmation_unavailable
+                                except (
+                                    NotConnectedError,
+                                    TimeoutError,
+                                    *BLEAK_RETRY_EXCEPTIONS,
+                                ) as refresh_ex:
+                                    _LOGGER.debug(
+                                        "Settings keepalive recovery status request failed "
+                                        "for %s: %s",
+                                        self.address,
+                                        refresh_ex,
                                     )
-                                ):
-                                    await self.async_reconnect(
-                                        "Settings confirmation unavailable; renewing BLE session",
-                                        expected_session_generation=session_generation,
-                                    )
-                                else:
-                                    previous_status_request_at = (
-                                        self._last_status_request_monotonic
-                                    )
-                                    try:
-                                        maintenance_poll_id = await self._request_maintenance_status(
-                                            expected_session_generation=session_generation
+                                finally:
+                                    if (
+                                        self._connected
+                                        and self._active_session_generation
+                                        == session_generation
+                                    ):
+                                        status_request_at = (
+                                            self._last_status_request_monotonic
                                         )
-                                    except (
-                                        NotConnectedError,
-                                        TimeoutError,
-                                        *BLEAK_RETRY_EXCEPTIONS,
-                                    ) as refresh_ex:
-                                        _LOGGER.debug(
-                                            "Settings keepalive recovery status request failed "
-                                            "for %s: %s",
-                                            self.address,
-                                            refresh_ex,
-                                        )
-                                    finally:
-                                        if (
-                                            self._connected
-                                            and self._active_session_generation
-                                            == session_generation
+                                        cooldown_anchor = self._loop_time()
+                                        if status_request_at is not None and (
+                                            status_request_at
+                                            != previous_status_request_at
+                                            or status_request_at == cooldown_anchor
                                         ):
-                                            status_request_at = (
-                                                self._last_status_request_monotonic
-                                            )
-                                            cooldown_anchor = self._loop_time()
-                                            if status_request_at is not None and (
-                                                status_request_at
-                                                != previous_status_request_at
-                                                or status_request_at == cooldown_anchor
-                                            ):
-                                                cooldown_anchor = status_request_at
-                                            retry_delay = min(
-                                                self._options.status_interval,
-                                                _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
-                                            )
-                                            self._settings_keepalive_retry_not_before_monotonic = (
-                                                cooldown_anchor + retry_delay
-                                            )
+                                            cooldown_anchor = status_request_at
+                                        retry_delay = min(
+                                            self._options.status_interval,
+                                            _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
+                                        )
+                                        self._settings_keepalive_retry_not_before_monotonic = (
+                                            cooldown_anchor + retry_delay
+                                        )
                         except (
                             NotConnectedError,
                             TimeoutError,

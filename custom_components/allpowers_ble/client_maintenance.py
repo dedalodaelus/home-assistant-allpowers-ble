@@ -12,6 +12,14 @@ class WatchdogKind(Enum):
     TELEMETRY = auto()
 
 
+class KeepaliveRecoveryAction(Enum):
+    """The selected recovery step after settings state is unavailable."""
+
+    NONE = auto()
+    RECONNECT = auto()
+    REQUEST_STATUS = auto()
+
+
 def expired_watchdog_kind(
     *,
     now: float,
@@ -30,6 +38,49 @@ def expired_watchdog_kind(
         return WatchdogKind.TELEMETRY
 
     return None
+
+
+def settings_keepalive_recovery_action(
+    *,
+    session_current: bool,
+    keepalive_capable: bool,
+    authorization_pending: bool,
+    now: float,
+    last_keepalive_monotonic: float | None,
+    settings_monotonic: float | None,
+    connected_monotonic: float | None,
+    keepalive_interval: float,
+    has_settings: bool,
+    settings_stale_timeout: float,
+    has_pending_settings_transaction: bool,
+    settings_confirmation_blocked: bool,
+) -> KeepaliveRecoveryAction:
+    """Choose whether recovery should stop, poll status, or renew the session."""
+    if not session_current:
+        return KeepaliveRecoveryAction.NONE
+    if not keepalive_capable and not authorization_pending:
+        return KeepaliveRecoveryAction.NONE
+
+    reference = last_keepalive_monotonic or settings_monotonic or connected_monotonic
+    settings_are_stale_or_missing = (
+        not has_settings
+        or settings_monotonic is None
+        or now - settings_monotonic > settings_stale_timeout
+    )
+    confirmation_is_unavailable = (
+        has_pending_settings_transaction or settings_confirmation_blocked
+    )
+    if (
+        reference is not None
+        and now - reference >= keepalive_interval
+        and (
+            keepalive_capable
+            or settings_are_stale_or_missing
+            or confirmation_is_unavailable
+        )
+    ):
+        return KeepaliveRecoveryAction.RECONNECT
+    return KeepaliveRecoveryAction.REQUEST_STATUS
 
 
 def settings_keepalive_authorization_pending(
