@@ -34,6 +34,7 @@ from .client_maintenance import (
     settings_keepalive_authorization_pending,
     settings_keepalive_deadline,
 )
+from .client_session import freshness_state, telemetry_is_fresh
 from .client_transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
@@ -1198,8 +1199,11 @@ class AllpowersBLEClient:
             and not self._disconnect_event.is_set()
             and self._settings is not None
             and self._settings_monotonic is not None
-            and self._loop_time() - self._settings_monotonic
-            <= self._options.settings_stale_timeout
+            and telemetry_is_fresh(
+                self._settings_monotonic,
+                now=self._loop_time(),
+                stale_timeout=self._options.settings_stale_timeout,
+            )
         )
 
     def _observe_model_identity(self, name: str) -> bool:
@@ -1930,9 +1934,7 @@ class AllpowersBLEClient:
             loop = self._loop
             if loop is None or loop.is_closed():
                 return
-            if generation != self._active_session_generation:
-                return
-            if self._client is not client:
+            if not session_matches(self, generation, client):
                 return
             advertisement_generation = self._advertisement_generation
             loop.call_soon_threadsafe(
@@ -2681,17 +2683,14 @@ class AllpowersBLEClient:
         return False
 
     def _freshness(self, now: float) -> tuple[bool, bool]:
-        status_is_fresh = (
-            self._connected
-            and self._status_monotonic is not None
-            and now - self._status_monotonic <= self._options.stale_timeout
+        return freshness_state(
+            connected=self._connected,
+            status_monotonic=self._status_monotonic,
+            settings_monotonic=self._settings_monotonic,
+            now=now,
+            stale_timeout=self._options.stale_timeout,
+            settings_stale_timeout=self._options.settings_stale_timeout,
         )
-        settings_are_fresh = (
-            self._connected
-            and self._settings_monotonic is not None
-            and now - self._settings_monotonic <= self._options.settings_stale_timeout
-        )
-        return status_is_fresh, settings_are_fresh
 
     def _emit_freshness_change(self, now: float) -> None:
         freshness = self._freshness(now)

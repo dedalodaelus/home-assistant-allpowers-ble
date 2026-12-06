@@ -7,18 +7,13 @@ from collections.abc import Awaitable, Callable
 from types import TracebackType
 from typing import Protocol, Self, TypeVar
 
+from .client_session import SessionIdentitySource, session_matches
 from .const import RUNTIME_GATT_SETUP_TIMEOUT
 
 _CharacteristicT = TypeVar("_CharacteristicT", contravariant=True)
 
 
-class _NotificationClient(Protocol[_CharacteristicT]):
-    @property
-    def active_session_generation(self) -> int | None: ...
-
-    @property
-    def _client(self) -> object | None: ...
-
+class _NotificationClient(SessionIdentitySource, Protocol[_CharacteristicT]):
     def _notification_handler(
         self, characteristic: _CharacteristicT, data: bytearray
     ) -> None: ...
@@ -130,18 +125,6 @@ def make_notify_handler(
         client._notification_handler(characteristic, data)
 
     return handler
-
-
-def session_matches(
-    client: _NotificationClient[_CharacteristicT],
-    generation: int,
-    expected_client: object,
-) -> bool:
-    """Whether a callback or write still belongs to the active transport."""
-    return (
-        generation == client.active_session_generation
-        and client._client is expected_client
-    )
 
 
 def check_setup_deadline(deadline: RuntimeSetupDeadline | None) -> None:
