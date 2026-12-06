@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from . import review as _review
+from . import review_core as _core
+from .review_claim_support import _evidence_digests
 
 
 def apply_tier_review_changes(
@@ -30,13 +31,13 @@ def apply_tier_review_changes(
     updated["review_history"] = history
     applied_capabilities: list[str] = []
     applied_scenarios: list[str] = []
-    review_tag = _review.Path(review_file).name.removesuffix(".json")
+    review_tag = _core.Path(review_file).name.removesuffix(".json")
 
     def capture_path(feature: str, index: int) -> str:
         return (run_rel / f"{review_tag}-{feature}-{index:02d}.jsonl").as_posix()
 
     def add_capture(
-        path: str, references: list[dict[str, _review.Any]], feature: str
+        path: str, references: list[dict[str, _core.Any]], feature: str
     ) -> None:
         rows = []
         for reference in references:
@@ -61,7 +62,7 @@ def apply_tier_review_changes(
             )
         rows.sort(key=lambda row: (row["session_generation"], row["source_frame_seq"]))
         files[root / path] = "".join(
-            _review.json.dumps(row, sort_keys=True) + "\n" for row in rows
+            _core.json.dumps(row, sort_keys=True) + "\n" for row in rows
         ).encode()
 
     for feature, cycles in accepted_cycles.items():
@@ -71,7 +72,7 @@ def apply_tier_review_changes(
             "reviewed_by": reviewer,
             "reviewed_at": reviewed_at,
             "assurance": assurance,
-            "evidence_sha256": _review._evidence_digests(
+            "evidence_sha256": _evidence_digests(
                 presence_evidence.get(feature, common_evidence), files, root
             ),
         }
@@ -95,7 +96,7 @@ def apply_tier_review_changes(
                 "restored_state": cycle["initial_state"],
             }
             files[root / path] = (
-                _review.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
+                _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
             ).encode()
             evidence = [*common_evidence, restoration_capture, path]
             updated["write_capabilities"][feature] = {
@@ -112,12 +113,12 @@ def apply_tier_review_changes(
             }
             updated["write_capabilities"][feature]["physical_review"][
                 "evidence_sha256"
-            ] = _review._evidence_digests(evidence, files, root)
+            ] = _evidence_digests(evidence, files, root)
             applied_capabilities.append(feature)
             continue
         if feature not in {"ac_output", "dc_output", "light_output"}:
             continue
-        by_state: dict[str, dict[str, _review.Any]] = {}
+        by_state: dict[str, dict[str, _core.Any]] = {}
         for cycle in cycles:
             target = cycle["target_state"]
             if target in {"on", "off"} and target not in by_state:
@@ -170,7 +171,7 @@ def apply_tier_review_changes(
                 "restored_state": expected_initial,
             }
             files[root / artifact_path] = (
-                _review.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
+                _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
             ).encode()
             evidence.extend((capture, artifact_path))
             transitions.append(
@@ -206,7 +207,7 @@ def apply_tier_review_changes(
             },
         }
         updated["write_capabilities"][feature]["physical_review"]["evidence_sha256"] = (
-            _review._evidence_digests(evidence, files, root)
+            _evidence_digests(evidence, files, root)
         )
         applied_capabilities.append(feature)
 
@@ -217,7 +218,7 @@ def apply_tier_review_changes(
             "scenario": "reconnect_failover",
             "operation_id": "reconnect_failover",
             "direction": "write",
-            "frame_hex": _review.STATUS_REQUEST_HEX,
+            "frame_hex": _core.STATUS_REQUEST_HEX,
             "verdict": "ok",
             "physical_outcome": "pass",
             "source_trace_sha256": decision["trace_sha256"],
@@ -227,11 +228,9 @@ def apply_tier_review_changes(
             "source_step_id": decision["source_step_id"],
             "session_generation": decision["session_generation"],
         }
-        files[root / capture] = (
-            _review.json.dumps(row, sort_keys=True) + "\n"
-        ).encode()
+        files[root / capture] = (_core.json.dumps(row, sort_keys=True) + "\n").encode()
         evidence = [*common_evidence, capture]
-        result: dict[str, _review.Any] = {
+        result: dict[str, _core.Any] = {
             "status": "pass",
             "evidence": evidence,
             "physical_review": {
@@ -241,7 +240,7 @@ def apply_tier_review_changes(
                 "assurance": assurance,
             },
         }
-        result["physical_review"]["evidence_sha256"] = _review._evidence_digests(
+        result["physical_review"]["evidence_sha256"] = _evidence_digests(
             evidence, files, root
         )
         updated["scenarios"]["reconnect_failover"] = result
@@ -262,7 +261,7 @@ def apply_tier_review_changes(
             "assurance": assurance,
         }
         files[root / path] = (
-            _review.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
+            _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
         ).encode()
         evidence = [
             *common_evidence,
@@ -275,7 +274,7 @@ def apply_tier_review_changes(
             "reviewed_by": reviewer,
             "reviewed_at": reviewed_at,
             "assurance": assurance,
-            "evidence_sha256": _review._evidence_digests(evidence, files, root),
+            "evidence_sha256": _evidence_digests(evidence, files, root),
         }
         updated["write_capabilities"][feature] = {
             "status": "not_applicable",

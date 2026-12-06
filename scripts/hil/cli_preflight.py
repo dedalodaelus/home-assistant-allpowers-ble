@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-from . import cli as _cli
+from . import cli_common as _common
+
+_SWITCH_CONTROLS = {"ac_output", "dc_output", "light", "eco_mode", "car_charger"}
 
 
-def make_parser() -> _cli.argparse.ArgumentParser:
+def make_parser() -> _common.argparse.ArgumentParser:
     """Declare a small CLI; never accept tokens on the command line."""
-    parser = _cli.argparse.ArgumentParser(
+    parser = _common.argparse.ArgumentParser(
         prog="python -m scripts.hil",
         description="Non-destructive ALLPOWERS HIL preflight and read-only collector",
     )
-    common = _cli.argparse.ArgumentParser(add_help=False)
+    common = _common.argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--ha-url",
         default=None,
@@ -27,8 +29,8 @@ def make_parser() -> _cli.argparse.ArgumentParser:
     )
     common.add_argument(
         "--output-root",
-        type=_cli.Path,
-        default=_cli.Path("hil-results"),
+        type=_common.Path,
+        default=_common.Path("hil-results"),
         help="Local run directory",
     )
     common.add_argument(
@@ -44,18 +46,18 @@ def make_parser() -> _cli.argparse.ArgumentParser:
     report_parser = commands.add_parser(
         "report", help="Build a privacy-safe report offline"
     )
-    report_parser.add_argument("run_directory", type=_cli.Path)
+    report_parser.add_argument("run_directory", type=_common.Path)
     export_parser = commands.add_parser(
         "export", help="Preview and export public HIL evidence offline"
     )
-    export_parser.add_argument("run_directory", type=_cli.Path)
+    export_parser.add_argument("run_directory", type=_common.Path)
     export_parser.add_argument("--non-interactive", action="store_true")
     export_parser.add_argument("--confirm-export", action="store_true")
     import_parser = commands.add_parser(
         "import", help="Review and import a verified public HIL evidence ZIP"
     )
-    import_parser.add_argument("archive", type=_cli.Path)
-    import_parser.add_argument("--matrix", type=_cli.Path)
+    import_parser.add_argument("archive", type=_common.Path)
+    import_parser.add_argument("--matrix", type=_common.Path)
     import_modes = import_parser.add_mutually_exclusive_group()
     import_modes.add_argument(
         "--dry-run",
@@ -70,15 +72,15 @@ def make_parser() -> _cli.argparse.ArgumentParser:
     tiers_parser = commands.add_parser(
         "tiers", help="Calculate evidence-backed hardware support tiers as JSON"
     )
-    tiers_parser.add_argument("--matrix", type=_cli.Path)
+    tiers_parser.add_argument("--matrix", type=_common.Path)
     review_parser = commands.add_parser(
         "review", help="Attest physical observations for an imported HIL archive"
     )
-    review_parser.add_argument("--matrix", type=_cli.Path)
+    review_parser.add_argument("--matrix", type=_common.Path)
     review_parser.add_argument("--run-id", required=True)
     review_parser.add_argument(
         "--archive",
-        type=_cli.Path,
+        type=_common.Path,
         help="Previously imported public ZIP, used to prepare the reviewed PR handoff",
     )
     review_parser.add_argument(
@@ -88,7 +90,7 @@ def make_parser() -> _cli.argparse.ArgumentParser:
         help="Support tier to review (Bronze remains the default)",
     )
     review_mode_input = review_parser.add_mutually_exclusive_group(required=True)
-    review_mode_input.add_argument("--review-file", type=_cli.Path)
+    review_mode_input.add_argument("--review-file", type=_common.Path)
     review_mode_input.add_argument(
         "--interactive",
         action="store_true",
@@ -110,7 +112,7 @@ def make_parser() -> _cli.argparse.ArgumentParser:
         parents=[common],
         help="Capture a read-only snapshot or guided scenario suite",
     )
-    run_parser.add_argument("--suite", choices=(*_cli.SUITES, "all"))
+    run_parser.add_argument("--suite", choices=(*_common.SUITES, "all"))
     run_parser.add_argument(
         "--tier",
         choices=("bronze", "silver", "gold"),
@@ -139,7 +141,7 @@ def make_parser() -> _cli.argparse.ArgumentParser:
         "--list-suites", action="store_true", help="List available scenario suites"
     )
     run_parser.add_argument(
-        "--resume", type=_cli.Path, help="Resume a validated scenario run directory"
+        "--resume", type=_common.Path, help="Resume a validated scenario run directory"
     )
     trace_parser = commands.add_parser(
         "trace",
@@ -160,9 +162,9 @@ def make_parser() -> _cli.argparse.ArgumentParser:
     return parser
 
 
-def _shell_quote(value: str | _cli.Path, *, powershell: bool | None = None) -> str:
+def _shell_quote(value: str | _common.Path, *, powershell: bool | None = None) -> str:
     """Quote one argument for the current shell without expanding its contents."""
-    use_powershell = _cli.os.name == "nt" if powershell is None else powershell
+    use_powershell = _common.os.name == "nt" if powershell is None else powershell
     rendered = str(value)
     if use_powershell:
         return "'" + rendered.replace("'", "''") + "'"
@@ -172,17 +174,17 @@ def _shell_quote(value: str | _cli.Path, *, powershell: bool | None = None) -> s
 
 
 def _shell_join(
-    values: _cli.Sequence[str | _cli.Path], *, powershell: bool | None = None
+    values: _common.Sequence[str | _common.Path], *, powershell: bool | None = None
 ) -> str:
-    return " ".join(_cli._shell_quote(value, powershell=powershell) for value in values)
+    return " ".join(_shell_quote(value, powershell=powershell) for value in values)
 
 
 def _control_value_available(
-    key: str, state: dict[str, _cli.Any], expected: str
+    key: str, state: dict[str, _common.Any], expected: str
 ) -> bool:
     """Validate switch values or a select's server-advertised options."""
     current = state.get("state")
-    if key in _cli._SWITCH_CONTROLS:
+    if key in _SWITCH_CONTROLS:
         return current in {"on", "off"} and expected in {"on", "off"}
     options = state.get("options")
     return isinstance(options, list) and current in options and expected in options
@@ -196,48 +198,46 @@ def _cli_prompt(
     sensitive: bool = False,
 ) -> str:
     """Use typed prompts while preserving terminal and injected adapters."""
-    return _cli.prompt_text(
+    return _common.prompt_text(
         message, choices=choices, default=default, sensitive=sensitive
     )
 
 
-def _credential(args: _cli.argparse.Namespace) -> tuple[str, str]:
-    url = args.ha_url or _cli.os.environ.get("HA_HIL_URL", "")
+def _credential(args: _common.argparse.Namespace) -> tuple[str, str]:
+    url = args.ha_url or _common.os.environ.get("HA_HIL_URL", "")
     if not url and getattr(args, "onboarding", False):
-        url = _cli._cli_prompt(
+        url = _cli_prompt(
             "Home Assistant origin (for example https://home-assistant.local:8123): "
         ).strip()
     if not url:
-        raise _cli.HAAPIError(
+        raise _common.HAAPIError(
             "Set --ha-url or HA_HIL_URL to your Home Assistant origin"
         )
-    token = _cli.os.environ.get("HA_HIL_TOKEN", "")
+    token = _common.os.environ.get("HA_HIL_TOKEN", "")
     if not token:
         if args.non_interactive:
-            raise _cli.HAAPIError("Set HA_HIL_TOKEN for non-interactive runs")
-        token = _cli._cli_prompt(
-            "Home Assistant long-lived access token: ", sensitive=True
-        )
+            raise _common.HAAPIError("Set HA_HIL_TOKEN for non-interactive runs")
+        token = _cli_prompt("Home Assistant long-lived access token: ", sensitive=True)
     return url, token
 
 
 def _discovery(
-    api: _cli.HAClient,
-) -> tuple[dict[str, _cli.Any], dict[str, _cli.Any] | None, list[_cli.Device]]:
+    api: _common.HAClient,
+) -> tuple[dict[str, _common.Any], dict[str, _common.Any] | None, list[_common.Device]]:
     config = api.config()
-    _cli.check_ha_version(config.get("version"))
+    _common.check_ha_version(config.get("version"))
     entities, devices, manifest, entries = api.discovery()
-    return config, manifest, _cli.find_devices(entities, devices, entries)
+    return config, manifest, _common.find_devices(entities, devices, entries)
 
 
 def _scenario_controls(
-    api: _cli.HAClient,
-    device: _cli.Device,
-    capabilities: _cli.Mapping[str, _cli.Any] | None,
-) -> dict[str, _cli.Any]:
+    api: _common.HAClient,
+    device: _common.Device,
+    capabilities: _common.Mapping[str, _common.Any] | None,
+) -> dict[str, _common.Any]:
     """Record only safe control values and fail-closed eligibility decisions."""
     settings_controls = {"eco_mode", "car_charger", "work_mode", "eco_timeout"}
-    result: dict[str, _cli.Any] = {}
+    result: dict[str, _common.Any] = {}
     for key in (
         "ac_output",
         "dc_output",
@@ -249,7 +249,7 @@ def _scenario_controls(
     ):
         entity_id = device.control_entities.get(key)
         if entity_id is None:
-            observed: dict[str, _cli.Any] = {
+            observed: dict[str, _common.Any] = {
                 "available": False,
                 "state": None,
                 "options": [],
@@ -264,7 +264,7 @@ def _scenario_controls(
                 try:
                     observed = control_state(key, entity_id)
                     availability_verified = True
-                except _cli.HAAPIError:
+                except _common.HAAPIError:
                     observed = {"available": False, "state": None, "options": []}
                     availability_verified = False
         facts = capabilities or {}
@@ -274,14 +274,14 @@ def _scenario_controls(
         feature_key = "light_output" if key == "light" else key
         feature = feature_facts.get(feature_key)
         candidate_observed = (
-            _cli._candidate_output_state(facts, feature_key)
+            _common._candidate_output_state(facts, feature_key)
             if not settings_key
             else {"available": False, "state": None, "options": []}
         )
         plan_observed = (
             candidate_observed if candidate_observed["available"] else observed
         )
-        control_capable = _cli.feature_write_authorized(
+        control_capable = _common.feature_write_authorized(
             facts,
             key,
             "write_settings_controls" if settings_key else "write_output_controls",
@@ -328,22 +328,22 @@ def _scenario_controls(
 
 
 def _persist_exclusion_snapshot(
-    output_dir: _cli.Path,
+    output_dir: _common.Path,
     *,
-    capabilities: _cli.Mapping[str, _cli.Any] | None,
-    controls: dict[str, _cli.Any],
-    planned_step: dict[str, _cli.Any],
+    capabilities: _common.Mapping[str, _common.Any] | None,
+    controls: dict[str, _common.Any],
+    planned_step: dict[str, _common.Any],
 ) -> bool:
     """Atomically bind the current exclusion decision to its source snapshot."""
     import secrets
 
     session_path = output_dir / "session.json"
-    temporary_path: _cli.Path | None = None
+    temporary_path: _common.Path | None = None
     try:
         metadata = session_path.lstat()
-        if not _cli.stat.S_ISREG(metadata.st_mode) or metadata.st_size > 1024 * 1024:
+        if not _common.stat.S_ISREG(metadata.st_mode) or metadata.st_size > 1024 * 1024:
             return False
-        saved_session = _cli.json.loads(session_path.read_text(encoding="utf-8"))
+        saved_session = _common.json.loads(session_path.read_text(encoding="utf-8"))
         saved_plan = saved_session.get("test_plan")
         saved_steps = saved_plan.get("steps") if isinstance(saved_plan, dict) else None
         if not isinstance(saved_steps, list):
@@ -357,18 +357,22 @@ def _persist_exclusion_snapshot(
         saved_session["runtime_capabilities"] = capabilities
         saved_session["controls"] = controls
         encoded = (
-            _cli.json.dumps(saved_session, indent=2, sort_keys=True, ensure_ascii=True)
+            _common.json.dumps(
+                saved_session, indent=2, sort_keys=True, ensure_ascii=True
+            )
             + "\n"
         ).encode("utf-8")
         temporary_path = output_dir / f".session.{secrets.token_hex(8)}.tmp"
-        descriptor = _cli.os.open(
-            temporary_path, _cli.os.O_CREAT | _cli.os.O_EXCL | _cli.os.O_WRONLY, 0o600
+        descriptor = _common.os.open(
+            temporary_path,
+            _common.os.O_CREAT | _common.os.O_EXCL | _common.os.O_WRONLY,
+            0o600,
         )
-        with _cli.os.fdopen(descriptor, "wb") as stream:
+        with _common.os.fdopen(descriptor, "wb") as stream:
             stream.write(encoded)
             stream.flush()
-            _cli.os.fsync(stream.fileno())
-        _cli.os.replace(temporary_path, session_path)
+            _common.os.fsync(stream.fileno())
+        _common.os.replace(temporary_path, session_path)
         return True
     except OSError, UnicodeError, ValueError, TypeError, AttributeError:
         return False
@@ -380,7 +384,7 @@ def _persist_exclusion_snapshot(
                 pass
 
 
-def _pending_plan_status(step: dict[str, _cli.Any]) -> tuple[str, str]:
+def _pending_plan_status(step: dict[str, _common.Any]) -> tuple[str, str]:
     """Explain checks that still need evidence separately from hard blockers."""
     if step.get("eligibility") != "blocked":
         return str(step.get("eligibility", "blocked")), "; ".join(
@@ -397,9 +401,9 @@ def _pending_plan_status(step: dict[str, _cli.Any]) -> tuple[str, str]:
 
 
 def _candidate_step_needs_authorization(
-    step: dict[str, _cli.Any],
-    capabilities: _cli.Mapping[str, _cli.Any] | None,
-    controls: dict[str, _cli.Any],
+    step: dict[str, _common.Any],
+    capabilities: _common.Mapping[str, _common.Any] | None,
+    controls: dict[str, _common.Any],
     observed_route: str | None,
 ) -> bool:
     """Recognize an otherwise eligible output candidate awaiting its backend grant."""
@@ -426,14 +430,14 @@ def _candidate_step_needs_authorization(
 
 
 def _device_fingerprint(
-    run_id: str, device: _cli.Device, ha_origin: str, requested_route: str = "auto"
+    run_id: str, device: _common.Device, ha_origin: str, requested_route: str = "auto"
 ) -> str:
     """Create a run-scoped device/server fingerprint without persisting IDs."""
     material = f"{run_id}\0{ha_origin}\0{requested_route}\0{device.config_entry_id or ''}\0{device.device_id}".encode()
-    return _cli.hashlib.sha256(material).hexdigest()
+    return _common.hashlib.sha256(material).hexdigest()
 
 
-def _has_verified_telemetry(snapshot: _cli.Any) -> bool:
+def _has_verified_telemetry(snapshot: _common.Any) -> bool:
     """Require at least one finite numeric physical measurement per sample."""
     measurement_keys = {"battery", "input_power", "output_power", "remaining_time"}
     return isinstance(snapshot, dict) and any(
@@ -441,16 +445,16 @@ def _has_verified_telemetry(snapshot: _cli.Any) -> bool:
         and record.get("verified") is True
         and record.get("source") == "ha_rest_entity_state"
         and type(record.get("value")) in (int, float)
-        and _cli.math.isfinite(record["value"])
+        and _common.math.isfinite(record["value"])
         for key, record in snapshot.items()
         if key in measurement_keys
     )
 
 
-def _device_list(devices: list[_cli.Device]) -> None:
-    _cli.present(f"ALLPOWERS devices: {len(devices)}")
+def _device_list(devices: list[_common.Device]) -> None:
+    _common.present(f"ALLPOWERS devices: {len(devices)}")
     for index, device in enumerate(devices, start=1):
-        _cli.present(
+        _common.present(
             f"  [{index}] {device.model} "
             f"(hardware {device.hardware or 'unknown'}, "
             f"firmware {device.firmware or 'unknown'}, "
@@ -458,13 +462,15 @@ def _device_list(devices: list[_cli.Device]) -> None:
         )
 
 
-def _select_probe(listed: _cli.Any, args: _cli.argparse.Namespace) -> tuple[str, str]:
+def _select_probe(
+    listed: _common.Any, args: _common.argparse.Namespace
+) -> tuple[str, str]:
     """Select only server-issued opaque tokens, never a BLE address."""
     if not isinstance(listed, dict) or not isinstance(listed.get("flows"), list):
-        raise _cli.HAAPIError("Invalid probe list response")
+        raise _common.HAAPIError("Invalid probe list response")
     flows = listed["flows"]
     if len(flows) > 64:
-        raise _cli.HAAPIError("Too many eligible probe flows")
+        raise _common.HAAPIError("Too many eligible probe flows")
     available: list[tuple[str, str, str, int, str, str, int]] = []
     global_ordinal = 0
     for flow_ordinal, flow in enumerate(flows, start=1):
@@ -474,7 +480,7 @@ def _select_probe(listed: _cli.Any, args: _cli.argparse.Namespace) -> tuple[str,
             or not isinstance(flow.get("candidates"), list)
             or len(flow["candidates"]) > 32
         ):
-            raise _cli.HAAPIError("Invalid eligible probe flow")
+            raise _common.HAAPIError("Invalid eligible probe flow")
         source = flow.get("source")
         safe_source = (
             source if source in ("bluetooth", "user", "reconfigure") else "other"
@@ -486,10 +492,10 @@ def _select_probe(listed: _cli.Any, args: _cli.argparse.Namespace) -> tuple[str,
                 not isinstance(candidate, dict)
                 or not isinstance(candidate.get("token"), str)
                 or not isinstance(candidate.get("label"), str)
-                or _cli.re.fullmatch(r"Candidate [1-9][0-9]*", candidate["label"])
+                or _common.re.fullmatch(r"Candidate [1-9][0-9]*", candidate["label"])
                 is None
             ):
-                raise _cli.HAAPIError("Invalid opaque probe candidate")
+                raise _common.HAAPIError("Invalid opaque probe candidate")
             global_ordinal += 1
             available.append(
                 (
@@ -507,7 +513,7 @@ def _select_probe(listed: _cli.Any, args: _cli.argparse.Namespace) -> tuple[str,
     if args.candidate is not None:
         if args.candidate.isdecimal():
             if args.flow_id is None and len({item[0] for item in available}) > 1:
-                raise _cli.HAAPIError(
+                raise _common.HAAPIError(
                     "Numeric --candidate is ambiguous across flows; select "
                     "--flow-id, or omit "
                     "--candidate to choose interactively. Reopen only the "
@@ -518,24 +524,24 @@ def _select_probe(listed: _cli.Any, args: _cli.argparse.Namespace) -> tuple[str,
         else:
             available = [item for item in available if item[1] == args.candidate]
     if not available:
-        raise _cli.HAAPIError("No eligible config-flow probe; open a HA form first")
+        raise _common.HAAPIError("No eligible config-flow probe; open a HA form first")
     if len(available) == 1:
         return available[0][:2]
     if args.non_interactive:
-        raise _cli.HAAPIError(
+        raise _common.HAAPIError(
             "Multiple probe candidates; select --flow-id and --candidate, "
             "or run interactively to choose from the current listing"
         )
     if len({item[0] for item in available}) > 1:
-        _cli.present(
+        _common.present(
             "Flow source/step metadata does not identify a device. If you "
             "cannot verify the intended form, reopen only that form."
         )
     for _, _, label, flow_number, source, step, candidate_number in available:
-        _cli.present(
+        _common.present(
             f"  [{candidate_number}] Flow {flow_number} — {source}/{step} — {label}"
         )
-    choice = _cli._cli_prompt(
+    choice = _cli_prompt(
         "Select global candidate number from this listing after verifying "
         "the intended Home Assistant form: "
     ).strip()
@@ -548,5 +554,5 @@ def _select_probe(listed: _cli.Any, args: _cli.argparse.Namespace) -> tuple[str,
         else None
     )
     if selected is None:
-        raise _cli.HAAPIError("Invalid probe selection")
+        raise _common.HAAPIError("Invalid probe selection")
     return selected[:2]

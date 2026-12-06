@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from . import review as _review
+from . import review_core as _core
 
 
 def _validate_review_matrix(
-    matrix: dict[str, _review.Any],
+    matrix: dict[str, _core.Any],
     *,
-    root: _review.Path,
-    files: dict[_review.Path, bytes],
+    root: _core.Path,
+    files: dict[_core.Path, bytes],
 ) -> list[str]:
     """Validate a dry-run proposal against temporary copies of public evidence."""
-    with _review.tempfile.TemporaryDirectory(prefix="hil-tier-review-") as temporary:
-        validation_root = _review.Path(temporary)
-        for relative in _review._matrix_evidence_paths(matrix):
+    with _core.tempfile.TemporaryDirectory(prefix="hil-tier-review-") as temporary:
+        validation_root = _core.Path(temporary)
+        for relative in _matrix_evidence_paths(matrix):
             source = root / relative
-            _review._reject_symlink_components(source, root)
+            _core._reject_symlink_components(source, root)
             try:
                 source.resolve(strict=True).relative_to(root.resolve())
                 content = source.read_bytes()
@@ -31,8 +31,8 @@ def _validate_review_matrix(
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
         candidate = validation_root / "qualification_matrix.json"
-        candidate.write_text(_review.json.dumps(matrix), encoding="utf-8")
-        errors, _ = _review.validation.validate_matrix(
+        candidate.write_text(_core.json.dumps(matrix), encoding="utf-8")
+        errors, _ = _core.validation.validate_matrix(
             matrix,
             matrix_path=candidate,
             require_pass=False,
@@ -42,10 +42,10 @@ def _validate_review_matrix(
     return errors
 
 
-def _matrix_evidence_paths(matrix: dict[str, _review.Any]) -> set[str]:
+def _matrix_evidence_paths(matrix: dict[str, _core.Any]) -> set[str]:
     result: set[str] = set()
 
-    def collect(value: _review.Any) -> None:
+    def collect(value: _core.Any) -> None:
         if isinstance(value, dict):
             for item in value.values():
                 collect(item)
@@ -59,44 +59,43 @@ def _matrix_evidence_paths(matrix: dict[str, _review.Any]) -> set[str]:
     return result
 
 
-def _rows(content: bytes) -> list[dict[str, _review.Any]]:
+def _rows(content: bytes) -> list[dict[str, _core.Any]]:
     result = []
     for line in content.splitlines():
         if not line:
             continue
         try:
-            value = _review.json.loads(line)
+            value = _core.json.loads(line)
         except (UnicodeError, ValueError) as exc:
-            raise _review.HAAPIError("Imported GATT evidence is invalid") from exc
+            raise _core.HAAPIError("Imported GATT evidence is invalid") from exc
         if not isinstance(value, dict):
-            raise _review.HAAPIError("Imported GATT evidence is invalid")
+            raise _core.HAAPIError("Imported GATT evidence is invalid")
         result.append(value)
     return result
 
 
 def _claim_support(
     claim: str,
-    revision: dict[str, _review.Any],
-    run: dict[str, _review.Any],
+    revision: dict[str, _core.Any],
+    run: dict[str, _core.Any],
     members: dict[str, bytes],
-) -> tuple[bool, list[str], dict[str, _review.Any]]:
+) -> tuple[bool, list[str], dict[str, _core.Any]]:
     refs = run.get("evidence", [])
-    bronze = _review.json.loads(members.get("tier-bronze-read-only.json", b"{}"))
-    session = _review.json.loads(members.get("session.json", b"{}"))
+    bronze = _core.json.loads(members.get("tier-bronze-read-only.json", b"{}"))
+    session = _core.json.loads(members.get("session.json", b"{}"))
     session = session.get("data", {})
     device = session.get("device", {})
     runtime = session.get("runtime_capabilities", {})
-    manifest = _review.json.loads(members["manifest.json"])
+    manifest = _core.json.loads(members["manifest.json"])
     build = manifest.get("build_provenance", {})
     scope_checks = {
-        "verified_observed_route": run.get("route")
-        in _review.validation.VERIFIED_ROUTES,
+        "verified_observed_route": run.get("route") in _core.validation.VERIFIED_ROUTES,
         "complete_capture": run.get("capture_completeness") == "complete",
         "verified_build": run.get("build_verification") == "verified",
         "installed_checkout_match": run.get("installed_fingerprint")
         == run.get("checkout_fingerprint"),
         "valid_build_fingerprint": isinstance(run.get("build_fingerprint"), str)
-        and _review.re.fullmatch(r"[a-f0-9]{64}", run["build_fingerprint"]) is not None,
+        and _core.re.fullmatch(r"[a-f0-9]{64}", run["build_fingerprint"]) is not None,
         "session_matches_capture": run.get("captured_at") == session.get("started_at"),
         "session_id_present": run.get("session_id") not in {None, "", "unknown"},
         "read_only_session": session.get("mode") == "read_only_preflight",
@@ -130,7 +129,7 @@ def _claim_support(
         status_event = next(
             (
                 row
-                for row in _review._rows(members.get("events.jsonl", b""))
+                for row in _rows(members.get("events.jsonl", b""))
                 if row.get("seq") == status_evidence.get("decoded_response_seq")
                 and row.get("capture_id") == status_evidence.get("capture_id")
             ),
@@ -153,7 +152,7 @@ def _claim_support(
             if isinstance(sample, dict)
         )
         and len(samples) == 2
-        and _review._bronze_samples_fresh(
+        and _core._bronze_samples_fresh(
             samples,
             status_evidence=status_evidence,
             status_event=status_event,
@@ -169,7 +168,7 @@ def _claim_support(
     decoded_seq = bronze.get("protocol_decoded_response_seq")
     if (
         bronze.get("protocol_probe") == "verified"
-        and bronze.get("protocol_status_request_hex") == _review.STATUS_REQUEST_HEX
+        and bronze.get("protocol_status_request_hex") == _core.STATUS_REQUEST_HEX
         and bronze.get("protocol_route") == run.get("route")
         and bronze.get("qualification_status") == "inconclusive"
         and isinstance(capture_id, str)
@@ -183,8 +182,8 @@ def _claim_support(
         capture = next(
             (item for item in captures if item.get("capture_id") == capture_id), None
         )
-        events = _review._rows(members.get("events.jsonl", b""))
-        frames = _review._rows(members.get("frames.jsonl", b""))
+        events = _rows(members.get("events.jsonl", b""))
+        frames = _rows(members.get("frames.jsonl", b""))
         status = next(
             (
                 row
@@ -248,7 +247,7 @@ def _claim_support(
                 item
                 for item in refs
                 if isinstance(item, str)
-                and _review.Path(item).name in {"events.jsonl", "frames.jsonl"}
+                and _core.Path(item).name in {"events.jsonl", "frames.jsonl"}
             ]
     support = supported_scope and (
         identity
@@ -261,7 +260,7 @@ def _claim_support(
         item
         for item in refs
         if isinstance(item, str)
-        and _review.Path(item).name == "tier-bronze-read-only.json"
+        and _core.Path(item).name == "tier-bronze-read-only.json"
     ]
     if claim == "protocol_probe":
         evidence.extend(protocol_evidence)
@@ -269,7 +268,7 @@ def _claim_support(
         evidence.extend(
             item
             for item in refs
-            if isinstance(item, str) and _review.Path(item).name == "events.jsonl"
+            if isinstance(item, str) and _core.Path(item).name == "events.jsonl"
         )
     return (
         support,
@@ -284,7 +283,7 @@ def _claim_support(
 
 
 def _evidence_digests(
-    paths: list[str], files: dict[_review.Path, bytes], root: _review.Path
+    paths: list[str], files: dict[_core.Path, bytes], root: _core.Path
 ) -> dict[str, str]:
     result = {}
     for relative in paths:
@@ -292,15 +291,15 @@ def _evidence_digests(
         content = files.get(path)
         if content is None:
             content = path.read_bytes()
-        result[relative] = _review.hashlib.sha256(content).hexdigest()
+        result[relative] = _core.hashlib.sha256(content).hexdigest()
     return result
 
 
 def _suspend_legacy_tier_evidence(
-    run: dict[str, _review.Any],
-) -> dict[str, _review.Any]:
+    run: dict[str, _core.Any],
+) -> dict[str, _core.Any]:
     """Move unassured pre-v3 Silver evidence out of active qualification maps."""
-    archived: dict[str, _review.Any] = {
+    archived: dict[str, _core.Any] = {
         "scenarios": {},
         "write_capabilities": {},
         "feature_presence": {},
@@ -317,7 +316,7 @@ def _suspend_legacy_tier_evidence(
                 and isinstance(review, dict)
                 and "assurance" not in review
             ):
-                archived[category][name] = _review.json.loads(_review.json.dumps(item))
+                archived[category][name] = _core.json.loads(_core.json.dumps(item))
                 results[name] = {
                     "status": "inconclusive",
                     "evidence": [],
@@ -333,8 +332,8 @@ def _suspend_legacy_tier_evidence(
                 or "assurance" in item
             ):
                 continue
-            archived["feature_presence"][feature] = _review.json.loads(
-                _review.json.dumps(item)
+            archived["feature_presence"][feature] = _core.json.loads(
+                _core.json.dumps(item)
             )
             presence[feature] = {"status": "unknown", "evidence": []}
             if isinstance(capabilities, dict):
@@ -344,7 +343,7 @@ def _suspend_legacy_tier_evidence(
                     and capability.get("status") == "not_applicable"
                 ):
                     archived["write_capabilities"].setdefault(
-                        feature, _review.json.loads(_review.json.dumps(capability))
+                        feature, _core.json.loads(_core.json.dumps(capability))
                     )
                     capabilities[feature] = {
                         "status": "inconclusive",
@@ -355,8 +354,8 @@ def _suspend_legacy_tier_evidence(
 
 
 def _suspend_legacy_bronze_evidence(
-    run: dict[str, _review.Any],
-) -> dict[str, _review.Any]:
+    run: dict[str, _core.Any],
+) -> dict[str, _core.Any]:
     """Move unassured Bronze PASS records out of another run's active proof."""
     records = run.get("bronze_evidence")
     if not isinstance(records, dict):
@@ -371,7 +370,7 @@ def _suspend_legacy_bronze_evidence(
             or "assurance" in review
         ):
             continue
-        archived[claim] = _review.json.loads(_review.json.dumps(item))
+        archived[claim] = _core.json.loads(_core.json.dumps(item))
         records[claim] = {
             "status": "inconclusive",
             "evidence": [],
@@ -381,10 +380,10 @@ def _suspend_legacy_bronze_evidence(
 
 
 def _record_suspended_legacy_reviews(
-    run: dict[str, _review.Any],
+    run: dict[str, _core.Any],
     *,
-    bronze: dict[str, _review.Any],
-    tier: dict[str, _review.Any],
+    bronze: dict[str, _core.Any],
+    tier: dict[str, _core.Any],
 ) -> None:
     """Append unknown-provenance snapshots for evidence suspended in a run."""
     if not bronze and not tier:

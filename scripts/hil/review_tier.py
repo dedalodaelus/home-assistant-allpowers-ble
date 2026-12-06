@@ -2,37 +2,44 @@
 
 from __future__ import annotations
 
-from . import review as _review
+from . import review_core as _core
+from .review_claim_support import (
+    _evidence_digests,
+    _validate_review_matrix,
+)
+from .review_tier_evidence import (
+    _reconnect_review_candidate,
+    _tier_review_file,
+)
 
 
 def review_imported_tier_run(
-    matrix_path: _review.Path,
+    matrix_path: _core.Path,
     *,
     run_id: str,
-    review_file: _review.Path,
+    review_file: _core.Path,
     tier: str,
     apply: bool = False,
-    repo_root: _review.Path = _review.DEFAULT_ROOT,
+    repo_root: _core.Path = _core.DEFAULT_ROOT,
+    atomic_write: _core.Any = _core._atomic_write,
 ) -> int:
     """Dry-run or atomically apply trace-bound Silver/Gold physical review."""
     if tier not in {"silver", "gold"}:
-        raise _review.HAAPIError(
-            "Offline tier application supports Silver or Gold only"
-        )
+        raise _core.HAAPIError("Offline tier application supports Silver or Gold only")
     root = repo_root.absolute()
     matrix_path = matrix_path.absolute()
-    _review._reject_symlink_components(matrix_path, root)
+    _core._reject_symlink_components(matrix_path, root)
     try:
         matrix_path.relative_to(root)
         before = matrix_path.read_bytes()
-        matrix = _review.json.loads(before)
+        matrix = _core.json.loads(before)
     except (ValueError, OSError, UnicodeError) as exc:
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Unable to read in-repository qualification matrix"
         ) from exc
     if not isinstance(matrix, dict) or matrix.get("schema_version") != 3:
-        raise _review.HAAPIError("Qualification matrix must use schema v3")
-    errors, _ = _review.validation.validate_matrix(
+        raise _core.HAAPIError("Qualification matrix must use schema v3")
+    errors, _ = _core.validation.validate_matrix(
         matrix,
         matrix_path=matrix_path,
         require_pass=False,
@@ -42,7 +49,7 @@ def review_imported_tier_run(
         allow_legacy_tier_review=True,
     )
     if errors:
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Qualification matrix validation failed: " + "; ".join(errors)
         )
     found = next(
@@ -56,16 +63,16 @@ def review_imported_tier_run(
         None,
     )
     if found is None or not run_id.startswith("archive-"):
-        raise _review.HAAPIError("Imported archive run was not found")
+        raise _core.HAAPIError("Imported archive run was not found")
     revision, run = found
     review_file = review_file.absolute()
-    _review._reject_symlink_components(review_file, root)
+    _core._reject_symlink_components(review_file, root)
     try:
         review_file.relative_to(root)
-        if not _review.stat.S_ISREG(review_file.lstat().st_mode):
-            raise _review.HAAPIError("Tier review file must be a regular file")
+        if not _core.stat.S_ISREG(review_file.lstat().st_mode):
+            raise _core.HAAPIError("Tier review file must be a regular file")
     except ValueError as exc:
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Tier review file must be inside the repository"
         ) from exc
     (
@@ -76,23 +83,23 @@ def review_imported_tier_run(
         scenario_decisions,
         absence_decisions,
         exclusion_decisions,
-    ) = _review._tier_review_file(review_file, run, tier)
+    ) = _tier_review_file(review_file, run, tier)
     if assurance == "unknown":
-        _review.present(
+        _core.present(
             "This legacy review has no recorded assurance; no qualification result can be applied."
         )
         return 2
-    members = _review._verified_members(run, root)
-    execution = _review.json.loads(members.get("tier-execution.json", b"{}"))
-    artifacts = _review.json.loads(members.get("tier-artifacts.json", b"{}"))
+    members = _core._verified_members(run, root)
+    execution = _core.json.loads(members.get("tier-execution.json", b"{}"))
+    artifacts = _core.json.loads(members.get("tier-artifacts.json", b"{}"))
     if not isinstance(execution, dict) or not isinstance(artifacts, dict):
-        raise _review.HAAPIError("Imported guided tier proof is unavailable")
+        raise _core.HAAPIError("Imported guided tier proof is unavailable")
     execution_steps = {
         item.get("step_id"): item
         for item in execution.get("steps", [])
         if isinstance(item, dict) and isinstance(item.get("step_id"), str)
     }
-    trace_artifacts: dict[str, dict[str, _review.Any]] = {}
+    trace_artifacts: dict[str, dict[str, _core.Any]] = {}
     for artifact in artifacts.get("artifacts", []):
         if (
             isinstance(artifact, dict)
@@ -101,9 +108,9 @@ def review_imported_tier_run(
         ):
             trace_artifacts[artifact["source_sha256"]] = artifact["content"]
     artifact_rows = artifacts.get("artifacts", [])
-    reviewed_scenarios: list[dict[str, _review.Any]] = []
+    reviewed_scenarios: list[dict[str, _core.Any]] = []
     reconnect_step = execution_steps.get("basic_reconnect", {})
-    reconnect_candidate = _review._reconnect_review_candidate(
+    reconnect_candidate = _reconnect_review_candidate(
         run, reconnect_step, artifact_rows
     )
     for decision in scenario_decisions:
@@ -126,17 +133,17 @@ def review_imported_tier_run(
         ):
             reviewed_scenarios.append(reconnect_candidate)
     absence_plan: dict[str, str] = {}
-    session_data: dict[str, _review.Any] = {}
+    session_data: dict[str, _core.Any] = {}
     try:
-        session = _review.json.loads(members["session.json"])
+        session = _core.json.loads(members["session.json"])
         session_data = session.get("data", {})
         test_plan = session_data.get("test_plan", {})
         session_device = session_data.get("device", {})
-        session_model = _review._canonical_model(
+        session_model = _core._canonical_model(
             session_device.get("model", {}).get("value")
         )
-        revision_model = _review._canonical_model(revision.get("model"))
-        plan_model = _review._canonical_model(test_plan.get("device", {}).get("model"))
+        revision_model = _core._canonical_model(revision.get("model"))
+        plan_model = _core._canonical_model(test_plan.get("device", {}).get("model"))
         if (
             session_model is not None
             and session_model == revision_model == plan_model
@@ -173,15 +180,15 @@ def review_imported_tier_run(
         and decision.get("physical_absence_confirmed") is True
         and decision.get("safe_disable_confirmed") is True
     ]
-    updated = _review.json.loads(_review.json.dumps(run))
-    new_revision = _review.json.loads(_review.json.dumps(revision))
-    files: dict[_review.Path, bytes] = {}
-    run_rel = _review.Path("tests/hil/fixtures") / revision["id"] / "runs" / run_id
+    updated = _core.json.loads(_core.json.dumps(run))
+    new_revision = _core.json.loads(_core.json.dumps(revision))
+    files: dict[_core.Path, bytes] = {}
+    run_rel = _core.Path("tests/hil/fixtures") / revision["id"] / "runs" / run_id
     source_bundle = next(
         (
             item
             for item in run["evidence"]
-            if _review.Path(item).name == "tier-artifacts.json"
+            if _core.Path(item).name == "tier-artifacts.json"
         ),
         None,
     )
@@ -189,22 +196,22 @@ def review_imported_tier_run(
         (
             item
             for item in run["evidence"]
-            if _review.Path(item).name == "tier-execution.json"
+            if _core.Path(item).name == "tier-execution.json"
         ),
         None,
     )
     if source_bundle is None or source_execution is None:
-        raise _review.HAAPIError("Imported guided tier artifact graph is incomplete")
+        raise _core.HAAPIError("Imported guided tier artifact graph is incomplete")
     common_evidence = [source_bundle, source_execution]
     session_evidence = next(
         (
             item
             for item in run.get("evidence", [])
-            if _review.Path(item).name == "session.json"
+            if _core.Path(item).name == "session.json"
         ),
         None,
     )
-    accepted_cycles: dict[str, list[dict[str, _review.Any]]] = {}
+    accepted_cycles: dict[str, list[dict[str, _core.Any]]] = {}
     presence_evidence: dict[str, list[str]] = {}
     scope = {
         "revision_id": revision["id"],
@@ -219,7 +226,7 @@ def review_imported_tier_run(
     }
 
     for decision in decisions:
-        feature = _review._TIER_STEP_FEATURES[decision["step_id"]]
+        feature = _core._TIER_STEP_FEATURES[decision["step_id"]]
         if tier == "silver" and feature not in {
             "ac_output",
             "dc_output",
@@ -310,7 +317,7 @@ def review_imported_tier_run(
         and not reviewed_absences
         and not any(item.get("scope_confirmed") is True for item in exclusion_decisions)
     ):
-        _review.present(
+        _core.present(
             "No supported production-authorized physical result was confirmed under "
             "the selected assurance; the qualification matrix remains unchanged."
         )
@@ -318,16 +325,15 @@ def review_imported_tier_run(
 
     from .tiers import evaluate_tiers
 
-    updated["feature_presence"] = _review.json.loads(
-        _review.json.dumps(run["feature_presence"])
+    updated["feature_presence"] = _core.json.loads(
+        _core.json.dumps(run["feature_presence"])
     )
-    updated["write_capabilities"] = _review.json.loads(
-        _review.json.dumps(run["write_capabilities"])
+    updated["write_capabilities"] = _core.json.loads(
+        _core.json.dumps(run["write_capabilities"])
     )
     if not isinstance(updated.get("bronze_evidence"), dict):
         updated["bronze_evidence"] = {
-            claim: {"status": "inconclusive", "evidence": []}
-            for claim in _review.CLAIMS
+            claim: {"status": "inconclusive", "evidence": []} for claim in _core.CLAIMS
         }
     updated["qualification_status"] = "pending"
     history = updated.get("review_history")
@@ -364,7 +370,7 @@ def review_imported_tier_run(
         session_evidence=session_evidence,
     )
 
-    valid_exclusions: list[dict[str, _review.Any]] = []
+    valid_exclusions: list[dict[str, _core.Any]] = []
     if tier == "gold" and exclusion_decisions:
         from .guided import capability_identity_matches_session
 
@@ -390,7 +396,7 @@ def review_imported_tier_run(
             (
                 path
                 for path in run.get("evidence", [])
-                if isinstance(path, str) and _review.Path(path).name == "session.json"
+                if isinstance(path, str) and _core.Path(path).name == "session.json"
             ),
             None,
         )
@@ -433,11 +439,11 @@ def review_imported_tier_run(
             if decision.get("scope_confirmed") is True:
                 valid_exclusions.append(decision)
         if valid_exclusions:
-            source_session, source_session_path = _review._evidence(
+            source_session, source_session_path = _core._evidence(
                 run, root, "session.json"
             )
             content = source_session_path.read_bytes()
-            source_sha256 = _review.hashlib.sha256(content).hexdigest()
+            source_sha256 = _core.hashlib.sha256(content).hexdigest()
             source_execution_path = root / source_execution
             source_execution_content = source_execution_path.read_bytes()
             rationale = (
@@ -460,16 +466,16 @@ def review_imported_tier_run(
                 "source_session": source_session,
                 "source_session_sha256": source_sha256,
                 "source_execution": source_execution,
-                "source_execution_sha256": _review.hashlib.sha256(
+                "source_execution_sha256": _core.hashlib.sha256(
                     source_execution_content
                 ).hexdigest(),
                 "rationale": rationale,
             }
             files[root / path] = (
-                _review.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
+                _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
             ).encode()
             evidence = [path]
-            contract: dict[str, _review.Any] = {
+            contract: dict[str, _core.Any] = {
                 "status": "excluded",
                 "safely_disabled": True,
                 "rationale": rationale,
@@ -481,7 +487,7 @@ def review_imported_tier_run(
                     "assurance": assurance,
                     "reviewer_independent_from_operator": assurance
                     == "independently_reviewed",
-                    "evidence_sha256": _review._evidence_digests(evidence, files, root),
+                    "evidence_sha256": _evidence_digests(evidence, files, root),
                 },
             }
             feature_contracts = new_revision.setdefault("feature_contract", {})
@@ -508,17 +514,17 @@ def review_imported_tier_run(
         updated if item.get("run_id") == run_id else item for item in revision["runs"]
     ]
     proposed = dict(matrix)
-    proposed["generated_at"] = _review.datetime.now(_review.UTC).date().isoformat()
+    proposed["generated_at"] = _core.datetime.now(_core.UTC).date().isoformat()
     proposed["revisions"] = [
         new_revision if item is revision else item for item in matrix["revisions"]
     ]
-    validation_errors = _review._validate_review_matrix(
+    validation_errors = _validate_review_matrix(
         proposed,
         root=root,
         files=files,
     )
     if validation_errors:
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Tier review failed schema-v3 validation: " + "; ".join(validation_errors)
         )
     tier_result = evaluate_tiers(proposed, repo_root=root)
@@ -528,28 +534,26 @@ def review_imported_tier_run(
         "reviewed_by": reviewer,
         "reviewed_capabilities": applied_capabilities,
         "reviewed_scenarios": applied_scenarios,
-        "attained_tier": _review._attained_tier(tier_result, revision, updated),
-        "attained_assurance": _review._attained_assurance(
-            tier_result, revision, updated
-        ),
+        "attained_tier": _core._attained_tier(tier_result, revision, updated),
+        "attained_assurance": _core._attained_assurance(tier_result, revision, updated),
         "applied": apply,
     }
     if not apply:
-        _review.present(_review.json.dumps(summary, sort_keys=True, indent=2))
-        _review.present(_review.json.dumps(tier_result, sort_keys=True, indent=2))
+        _core.present(_core.json.dumps(summary, sort_keys=True, indent=2))
+        _core.present(_core.json.dumps(tier_result, sort_keys=True, indent=2))
         return 0
-    created: list[_review.Path] = []
+    created: list[_core.Path] = []
     try:
         for path, content in files.items():
-            _review._reject_symlink_components(path, root)
+            _core._reject_symlink_components(path, root)
             if path.exists():
                 if path.is_symlink() or path.read_bytes() != content:
-                    raise _review.HAAPIError("Tier review evidence path conflicts")
+                    raise _core.HAAPIError("Tier review evidence path conflicts")
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            _review._atomic_write(path, content)
+            atomic_write(path, content)
             created.append(path)
-        errors, _ = _review.validation.validate_matrix(
+        errors, _ = _core.validation.validate_matrix(
             proposed,
             matrix_path=matrix_path,
             require_pass=False,
@@ -558,21 +562,19 @@ def review_imported_tier_run(
             allow_legacy_bronze_review=True,
         )
         if errors:
-            raise _review.HAAPIError(
+            raise _core.HAAPIError(
                 "Tier reviewed matrix failed validation: " + "; ".join(errors)
             )
         if matrix_path.is_symlink() or matrix_path.read_bytes() != before:
-            raise _review.HAAPIError("Qualification matrix changed during tier review")
-        _review._atomic_write(
+            raise _core.HAAPIError("Qualification matrix changed during tier review")
+        atomic_write(
             matrix_path,
-            (
-                _review.json.dumps(proposed, indent=2, ensure_ascii=False) + "\n"
-            ).encode(),
+            (_core.json.dumps(proposed, indent=2, ensure_ascii=False) + "\n").encode(),
         )
     except BaseException:
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
-    _review.present(_review.json.dumps(summary, sort_keys=True, indent=2))
-    _review.present(_review.json.dumps(tier_result, sort_keys=True, indent=2))
+    _core.present(_core.json.dumps(summary, sort_keys=True, indent=2))
+    _core.present(_core.json.dumps(tier_result, sort_keys=True, indent=2))
     return 0

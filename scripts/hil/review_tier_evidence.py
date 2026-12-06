@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from . import review as _review
+from . import review_core as _core
 
 
 def _tier_review_file(
-    path: _review.Path, run: dict[str, _review.Any], tier: str
+    path: _core.Path, run: dict[str, _core.Any], tier: str
 ) -> tuple[
     str,
     str,
     str,
-    list[dict[str, _review.Any]],
-    list[dict[str, _review.Any]],
-    list[dict[str, _review.Any]],
-    list[dict[str, _review.Any]],
+    list[dict[str, _core.Any]],
+    list[dict[str, _core.Any]],
+    list[dict[str, _core.Any]],
+    list[dict[str, _core.Any]],
 ]:
     """Validate the exact run-bound local audit created by the tier wizard."""
-    value = _review._json(path)
+    value = _core._json(path)
     expected = {
         "schema_version",
         "tier",
@@ -38,7 +38,7 @@ def _tier_review_file(
             else "unknown"
         )
     if assurance not in {"operator_attested", "independently_reviewed", "unknown"}:
-        raise _review.HAAPIError("Tier review assurance is invalid")
+        raise _core.HAAPIError("Tier review assurance is invalid")
     accepted_keys = (
         {frozenset(expected), frozenset(expected | {"absences"})}
         if version == 1
@@ -56,7 +56,7 @@ def _tier_review_file(
         or value.get("archive_sha256") != run.get("archive_sha256")
         or value.get("run_id") != run.get("run_id")
         or not isinstance(value.get("reviewed_by"), str)
-        or _review.re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", value["reviewed_by"].strip())
+        or _core.re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", value["reviewed_by"].strip())
         is None
         or not isinstance(value.get("reviewed_at"), str)
         or type(value.get("reviewer_independent_from_operator")) is not bool
@@ -71,23 +71,23 @@ def _tier_review_file(
         or not isinstance(value.get("exclusions", []), list)
         or len(value.get("exclusions", [])) > 7
     ):
-        raise _review.HAAPIError("Tier review file does not match this imported run")
+        raise _core.HAAPIError("Tier review file does not match this imported run")
     try:
-        reviewed_at = _review.datetime.fromisoformat(
+        reviewed_at = _core.datetime.fromisoformat(
             value["reviewed_at"].replace("Z", "+00:00")
         )
-        captured_at = _review.datetime.fromisoformat(
+        captured_at = _core.datetime.fromisoformat(
             run["captured_at"].replace("Z", "+00:00")
         )
     except (ValueError, KeyError, TypeError) as exc:
-        raise _review.HAAPIError("Tier review timestamp is invalid") from exc
+        raise _core.HAAPIError("Tier review timestamp is invalid") from exc
     if (
         reviewed_at.tzinfo is None
         or captured_at.tzinfo is None
-        or reviewed_at.astimezone(_review.UTC) < captured_at.astimezone(_review.UTC)
-        or reviewed_at.astimezone(_review.UTC) > _review.datetime.now(_review.UTC)
+        or reviewed_at.astimezone(_core.UTC) < captured_at.astimezone(_core.UTC)
+        or reviewed_at.astimezone(_core.UTC) > _core.datetime.now(_core.UTC)
     ):
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Tier review timestamp must be timezone-aware and current"
         )
     transition_keys = {
@@ -120,7 +120,7 @@ def _tier_review_file(
     for item in value["transitions"]:
         step_name = item.get("step_id") if isinstance(item, dict) else None
         feature = (
-            _review._TIER_STEP_FEATURES.get(step_name)
+            _core._TIER_STEP_FEATURES.get(step_name)
             if isinstance(step_name, str)
             else None
         )
@@ -179,7 +179,7 @@ def _tier_review_file(
         if (
             not isinstance(item, dict)
             or set(item) != transition_keys
-            or item.get("step_id") not in _review._TIER_STEP_FEATURES
+            or item.get("step_id") not in _core._TIER_STEP_FEATURES
             or not isinstance(item.get("change_frame_evidence"), dict)
             or not isinstance(item.get("restore_frame_evidence"), dict)
             or not isinstance(item.get("final_restore_frame_evidence"), dict)
@@ -199,7 +199,7 @@ def _tier_review_file(
             or not isinstance(item.get("final_restore_trace_sha256"), list)
             or any(
                 not isinstance(digest, str)
-                or _review.re.fullmatch(r"[a-f0-9]{64}", digest) is None
+                or _core.re.fullmatch(r"[a-f0-9]{64}", digest) is None
                 for digest in (
                     item["change_trace_sha256"]
                     + item["restore_trace_sha256"]
@@ -216,7 +216,7 @@ def _tier_review_file(
                 )
             )
         ):
-            raise _review.HAAPIError("Tier review transition is malformed")
+            raise _core.HAAPIError("Tier review transition is malformed")
         for index, name in enumerate(
             (
                 "change_frame_evidence",
@@ -238,7 +238,7 @@ def _tier_review_file(
             if (
                 any(
                     not isinstance(reference.get(key), str)
-                    or _review.re.fullmatch(r"[a-f0-9]{64}", reference[key]) is None
+                    or _core.re.fullmatch(r"[a-f0-9]{64}", reference[key]) is None
                     for key in ("trace_sha256", "frame_sha256")
                 )
                 or type(reference.get("frame_seq")) is not int
@@ -267,21 +267,19 @@ def _tier_review_file(
                     else "restore_trace_sha256"
                 ]
             ):
-                raise _review.HAAPIError("Tier review frame reference is invalid")
+                raise _core.HAAPIError("Tier review frame reference is invalid")
         if (
             item["change_frame_evidence"]["session_generation"]
             != item["restore_frame_evidence"]["session_generation"]
         ):
-            raise _review.HAAPIError(
+            raise _core.HAAPIError(
                 "Tier review actions cross a GATT session generation"
             )
         final_reference = item["final_restore_frame_evidence"]
         if final_reference["session_generation"] != item["change_frame_evidence"][
             "session_generation"
         ] or (not output_feature and final_reference != item["restore_frame_evidence"]):
-            raise _review.HAAPIError(
-                "Tier review final restoration reference is invalid"
-            )
+            raise _core.HAAPIError("Tier review final restoration reference is invalid")
     scenario_keys = {
         "scenario",
         "source_step_id",
@@ -301,7 +299,7 @@ def _tier_review_file(
             or item.get("source_step_id") != "basic_reconnect"
             or any(
                 not isinstance(item.get(key), str)
-                or _review.re.fullmatch(r"[a-f0-9]{64}", item[key]) is None
+                or _core.re.fullmatch(r"[a-f0-9]{64}", item[key]) is None
                 for key in (
                     "trace_sha256",
                     "frame_sha256",
@@ -315,7 +313,7 @@ def _tier_review_file(
             or type(item.get("physical_action_confirmed")) is not bool
             or type(item.get("physical_recovery_confirmed")) is not bool
         ):
-            raise _review.HAAPIError("Tier review scenario is malformed")
+            raise _core.HAAPIError("Tier review scenario is malformed")
     absence_keys = {
         "feature",
         "source_step_id",
@@ -332,7 +330,7 @@ def _tier_review_file(
             or type(item.get("physical_absence_confirmed")) is not bool
             or type(item.get("safe_disable_confirmed")) is not bool
         ):
-            raise _review.HAAPIError("Tier review absence decision is malformed")
+            raise _core.HAAPIError("Tier review absence decision is malformed")
     exclusion_keys = {"feature", "source_step_id", "scope_confirmed"}
     for item in value.get("exclusions", []):
         if (
@@ -342,13 +340,13 @@ def _tier_review_file(
             or item.get("source_step_id") != "car_charger_reversal"
             or type(item.get("scope_confirmed")) is not bool
         ):
-            raise _review.HAAPIError(
+            raise _core.HAAPIError(
                 "Tier review optional exclusion decision is malformed"
             )
     if len({item["scenario"] for item in value["scenarios"]}) != len(
         value["scenarios"]
     ):
-        raise _review.HAAPIError("Tier review contains duplicate scenarios")
+        raise _core.HAAPIError("Tier review contains duplicate scenarios")
     return (
         value["reviewed_by"].strip(),
         reviewed_at.isoformat(),
@@ -361,15 +359,15 @@ def _tier_review_file(
 
 
 def _reconnect_review_candidate(
-    run: dict[str, _review.Any],
-    execution_step: dict[str, _review.Any],
-    artifact_rows: list[_review.Any],
-) -> dict[str, _review.Any] | None:
+    run: dict[str, _core.Any],
+    execution_step: dict[str, _core.Any],
+    artifact_rows: list[_core.Any],
+) -> dict[str, _core.Any] | None:
     """Find a complete, same-route reconnect trace eligible for physical review."""
     if (
         execution_step.get("step_id") != "basic_reconnect"
         or execution_step.get("outcome") != "pass"
-        or run.get("route") not in _review.validation.VERIFIED_ROUTES
+        or run.get("route") not in _core.validation.VERIFIED_ROUTES
         or run.get("capture_completeness") != "complete"
         or run.get("build_verification") != "verified"
     ):
@@ -487,11 +485,11 @@ def _reconnect_review_candidate(
                 and frame.get("frame_validation") == "validated_tx"
                 and frame.get("session_generation") == generation
                 and frame.get("frame_sha256")
-                == _review.hashlib.sha256(
-                    bytes.fromhex(_review.STATUS_REQUEST_HEX)
+                == _core.hashlib.sha256(
+                    bytes.fromhex(_core.STATUS_REQUEST_HEX)
                 ).hexdigest()
                 and isinstance(frame.get("transaction_sha256"), str)
-                and _review.re.fullmatch(r"[a-f0-9]{64}", frame["transaction_sha256"])
+                and _core.re.fullmatch(r"[a-f0-9]{64}", frame["transaction_sha256"])
             ):
                 continue
             write_ok = any(

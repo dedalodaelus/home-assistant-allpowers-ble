@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from . import review_wizard as _wizard
+from . import review_wizard_support as _wizard
 
 
 def _interactive_higher_tier_review(

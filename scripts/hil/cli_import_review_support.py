@@ -4,17 +4,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import cli as _cli
+from . import cli_common as _common
+from .cli_preflight import _shell_join, _shell_quote
+
 from . import importer
 from scripts.pr_body import render_pr_body
 
 
-def _public_bronze_summary(archive_path: _cli.Path) -> tuple[str, str, bool, bool]:
+def _public_bronze_summary(archive_path: _common.Path) -> tuple[str, str, bool, bool]:
     try:
         _, public_members, _ = importer._load_archive(archive_path)
-        bronze_evidence = _cli.json.loads(public_members["tier-bronze-read-only.json"])
+        bronze_evidence = _common.json.loads(
+            public_members["tier-bronze-read-only.json"]
+        )
         sampled = [
-            _cli.datetime.fromisoformat(item["sampled_at_utc"].replace("Z", "+00:00"))
+            _common.datetime.fromisoformat(
+                item["sampled_at_utc"].replace("Z", "+00:00")
+            )
             for item in bronze_evidence["samples"]
             if isinstance(item, dict) and isinstance(item.get("sampled_at_utc"), str)
         ]
@@ -30,12 +36,12 @@ def _public_bronze_summary(archive_path: _cli.Path) -> tuple[str, str, bool, boo
         decoded_seq = bronze_evidence.get("protocol_decoded_response_seq")
         session_generation = bronze_evidence.get("protocol_session_generation")
         public_events = [
-            _cli.json.loads(line)
+            _common.json.loads(line)
             for line in public_members["events.jsonl"].decode("utf-8").splitlines()
             if line
         ]
         public_frames = [
-            _cli.json.loads(line)
+            _common.json.loads(line)
             for line in public_members["frames.jsonl"].decode("utf-8").splitlines()
             if line
         ]
@@ -92,12 +98,12 @@ def _public_bronze_summary(archive_path: _cli.Path) -> tuple[str, str, bool, boo
             allow_missing_source=True,
         )
     except (
-        _cli.HAAPIError,
+        _common.HAAPIError,
         KeyError,
         TypeError,
         ValueError,
         UnicodeError,
-        _cli.json.JSONDecodeError,
+        _common.json.JSONDecodeError,
     ):
         sample_interval = "not available in the verified public archive"
         physical_observation = "unknown"
@@ -239,38 +245,42 @@ def _write_hil_pr_handoff(
             encoding="utf-8",
         )
     except (OSError, UnicodeError, ValueError) as ex:
-        _cli.present("Unable to generate the complete PR body:", ex)
+        _common.present("Unable to generate the complete PR body:", ex)
         return False
-    _cli.present(
+    _common.present(
         f"REVIEWED TIER: {attained_tier}; ASSURANCE: {expected_assurance} "
         f"({model} / {hardware} / {firmware} / {route})"
     )
-    _cli.present("READY FOR QUALIFICATION PR. Inspect the staged diff and body first.")
-    _cli.present("Local PR body:", body_path)
-    gh_executable = _cli.shutil.which("gh")
+    _common.present(
+        "READY FOR QUALIFICATION PR. Inspect the staged diff and body first."
+    )
+    _common.present("Local PR body:", body_path)
+    gh_executable = _common.shutil.which("gh")
     if gh_executable is None:
-        _cli.present("GitHub CLI is not installed; install gh before opening the PR.")
+        _common.present(
+            "GitHub CLI is not installed; install gh before opening the PR."
+        )
     else:
         try:
-            auth_status = _cli.subprocess.run(
+            auth_status = _common.subprocess.run(
                 [gh_executable, "auth", "status"],
                 capture_output=True,
                 text=True,
                 timeout=5,
                 check=False,
             )
-        except OSError, _cli.subprocess.SubprocessError:
+        except OSError, _common.subprocess.SubprocessError:
             auth_status = None
         if auth_status is None or auth_status.returncode != 0:
-            _cli.present(
+            _common.present(
                 "GitHub CLI authentication is unavailable; run `gh auth login` "
                 "before opening the PR."
             )
-    _cli.present("Exact allowlisted Git/gh commands:")
-    _cli.present("  git status --short")
-    _cli.present(
+    _common.present("Exact allowlisted Git/gh commands:")
+    _common.present("  git status --short")
+    _common.present(
         "  "
-        + _cli._shell_join(
+        + _shell_join(
             [
                 "python",
                 "scripts/validate_hil_qualification.py",
@@ -279,33 +289,31 @@ def _write_hil_pr_handoff(
             ]
         )
     )
-    _cli.present(
+    _common.present(
         "  "
-        + _cli._shell_join(
-            ["python", "-m", "scripts.hil", "tiers", "--matrix", matrix_path]
-        )
+        + _shell_join(["python", "-m", "scripts.hil", "tiers", "--matrix", matrix_path])
     )
-    _cli.present("  pre-commit run --all-files")
-    _cli.present("  git add " + _cli._shell_join(stage_paths))
-    _cli.present("  git diff --cached --check")
-    _cli.present("  git diff --cached")
-    _cli.present("  git diff --cached --stat")
-    _cli.present("  git commit -S -m " + _cli._shell_quote(title))
-    _cli.present("  git verify-commit HEAD")
-    _cli.present("  git push -u origin " + _cli._shell_quote(topic_branch))
-    _cli.present(
+    _common.present("  pre-commit run --all-files")
+    _common.present("  git add " + _shell_join(stage_paths))
+    _common.present("  git diff --cached --check")
+    _common.present("  git diff --cached")
+    _common.present("  git diff --cached --stat")
+    _common.present("  git commit -S -m " + _shell_quote(title))
+    _common.present("  git verify-commit HEAD")
+    _common.present("  git push -u origin " + _shell_quote(topic_branch))
+    _common.present(
         "  gh pr create --repo dedalodaelus/home-assistant-allpowers-ble "
         "--base devel --head "
-        + _cli._shell_quote(topic_branch)
+        + _shell_quote(topic_branch)
         + " --title "
-        + _cli._shell_quote(title)
+        + _shell_quote(title)
         + " --body-file "
-        + _cli._shell_quote(body_path)
+        + _shell_quote(body_path)
     )
-    _cli.present(
+    _common.present(
         "Do not stage private HIL results, ZIP archives, tokens, or raw traces."
     )
-    _cli.present(
+    _common.present(
         "After pushing, confirm GitHub shows the commit signature as Verified."
     )
     return True

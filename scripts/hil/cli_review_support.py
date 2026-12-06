@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from . import cli as _cli
+from . import cli_common as _common
+from .cli_preflight import _shell_join, _shell_quote
 
 
-def _current_feature_branch(repo_root: _cli.Path) -> str | None:
+def _current_feature_branch(
+    repo_root: _common.Path,
+    *,
+    run_git: _common.Callable[..., _common.Any] = _common.run_git_process,
+) -> str | None:
     """Return a current safe branch name from a clean checkout, if available."""
     try:
-        branch_output = _cli.run_git_process(
+        branch_output = run_git(
             ["branch", "--show-current"],
             cwd=repo_root,
             text=True,
@@ -18,14 +23,14 @@ def _current_feature_branch(repo_root: _cli.Path) -> str | None:
         if not isinstance(branch_output, str):
             return None
         branch = branch_output.strip()
-        status = _cli.run_git_process(
+        status = run_git(
             ["status", "--porcelain"],
             cwd=repo_root,
             text=True,
             check=True,
             timeout=3,
         ).stdout
-    except OSError, _cli.subprocess.SubprocessError:
+    except OSError, _common.subprocess.SubprocessError:
         return None
     if not isinstance(branch, str) or branch in {"", "devel", "main"} or status.strip():
         return None
@@ -33,7 +38,7 @@ def _current_feature_branch(repo_root: _cli.Path) -> str | None:
 
 
 def _review_checkout_safe(
-    repo_root: _cli.Path, matrix_path: _cli.Path, evidence_paths: list[str]
+    repo_root: _common.Path, matrix_path: _common.Path, evidence_paths: list[str]
 ) -> bool:
     """Allow review writes only on a topic branch without unrelated changes."""
     try:
@@ -41,7 +46,7 @@ def _review_checkout_safe(
         if any(not isinstance(path, str) for path in evidence_paths):
             return False
         allowed.update(evidence_paths)
-        branch_output = _cli.run_git_process(
+        branch_output = _common.run_git_process(
             ["branch", "--show-current"],
             cwd=repo_root,
             text=True,
@@ -49,17 +54,17 @@ def _review_checkout_safe(
             timeout=3,
         ).stdout
         if not isinstance(branch_output, str):
-            _cli.present("Cannot prepare a PR handoff from this checkout.")
+            _common.present("Cannot prepare a PR handoff from this checkout.")
             return False
         branch = branch_output.strip()
-        status = _cli.run_git_process(
+        status = _common.run_git_process(
             ["status", "--porcelain=v1", "--untracked-files=all", "-z"],
             cwd=repo_root,
             check=True,
             timeout=3,
             text=False,
         ).stdout
-    except OSError, _cli.subprocess.SubprocessError, ValueError:
+    except OSError, _common.subprocess.SubprocessError, ValueError:
         return False
     if branch in {"", "devel", "main"}:
         return False
@@ -85,20 +90,20 @@ def _review_checkout_safe(
     return changed_paths <= allowed
 
 
-def _review_evidence_paths(matrix_path: _cli.Path, run_id: str) -> list[str] | None:
+def _review_evidence_paths(matrix_path: _common.Path, run_id: str) -> list[str] | None:
     """Load matrix-referenced public paths after finding one target run."""
     try:
-        matrix = _cli.json.loads(matrix_path.read_text(encoding="utf-8"))
-    except OSError, UnicodeError, _cli.json.JSONDecodeError:
+        matrix = _common.json.loads(matrix_path.read_text(encoding="utf-8"))
+    except OSError, UnicodeError, _common.json.JSONDecodeError:
         return None
-    return _cli._matrix_evidence_paths(matrix, run_id)
+    return _matrix_evidence_paths(matrix, run_id)
 
 
-def _matrix_evidence_paths(matrix: _cli.Any, run_id: str) -> list[str] | None:
+def _matrix_evidence_paths(matrix: _common.Any, run_id: str) -> list[str] | None:
     """Return only the target run's referenced evidence paths."""
     if not isinstance(matrix, dict) or not isinstance(matrix.get("revisions"), list):
         return None
-    runs: list[tuple[dict[str, _cli.Any], dict[str, _cli.Any]]] = []
+    runs: list[tuple[dict[str, _common.Any], dict[str, _common.Any]]] = []
     for revision in matrix["revisions"]:
         if not isinstance(revision, dict) or not isinstance(revision.get("runs"), list):
             return None
@@ -112,12 +117,12 @@ def _matrix_evidence_paths(matrix: _cli.Any, run_id: str) -> list[str] | None:
     revision_id = revision.get("id")
     if (
         not isinstance(revision_id, str)
-        or _cli.re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", revision_id) is None
-        or _cli.re.fullmatch(r"archive-[a-f0-9]{64}", run_id) is None
+        or _common.re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", revision_id) is None
+        or _common.re.fullmatch(r"archive-[a-f0-9]{64}", run_id) is None
     ):
         return None
     expected_run_dir = (
-        _cli.PurePosixPath("tests/hil/fixtures") / revision_id / "runs" / run_id
+        _common.PurePosixPath("tests/hil/fixtures") / revision_id / "runs" / run_id
     )
     evidence = run.get("evidence")
     if (
@@ -141,7 +146,7 @@ def _matrix_evidence_paths(matrix: _cli.Any, run_id: str) -> list[str] | None:
         paths.extend(
             reference
             for reference in references
-            if _cli.PurePosixPath(reference).is_relative_to(expected_run_dir)
+            if _common.PurePosixPath(reference).is_relative_to(expected_run_dir)
         )
     for section in (
         "bronze_evidence",
@@ -162,7 +167,7 @@ def _matrix_evidence_paths(matrix: _cli.Any, run_id: str) -> list[str] | None:
                 return None
             paths.extend(references)
     for reference in paths:
-        relative = _cli.PurePosixPath(reference)
+        relative = _common.PurePosixPath(reference)
         if (
             "\\" in reference
             or relative.is_absolute()
@@ -174,11 +179,11 @@ def _matrix_evidence_paths(matrix: _cli.Any, run_id: str) -> list[str] | None:
 
 
 def _print_import_resume_commands(
-    archive_path: _cli.Path,
-    proposal: dict[str, _cli.Any],
+    archive_path: _common.Path,
+    proposal: dict[str, _common.Any],
     *,
-    repo_root: _cli.Path,
-    matrix_path: _cli.Path,
+    repo_root: _common.Path,
+    matrix_path: _common.Path,
     requested_tier: str = "bronze",
 ) -> None:
     """Print safe, exact offline commands to continue an exported acquisition."""
@@ -190,17 +195,17 @@ def _print_import_resume_commands(
     try:
         matrix = matrix_path.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
-        _cli.present(
+        _common.present(
             "Cannot resume safely: the qualification matrix is outside the checkout."
         )
         return
-    _cli.present(
+    _common.present(
         "The evidence ZIP is preserved; no tracked repository files were changed."
     )
-    _cli.present("Continue in a clean worktree created from origin/devel:")
-    _cli.present(
+    _common.present("Continue in a clean worktree created from origin/devel:")
+    _common.present(
         "  "
-        + _cli._shell_join(
+        + _shell_join(
             [
                 "git",
                 "-C",
@@ -214,10 +219,10 @@ def _print_import_resume_commands(
             ]
         )
     )
-    _cli.present("  cd " + _cli._shell_quote(worktree))
-    _cli.present(
+    _common.present("  cd " + _shell_quote(worktree))
+    _common.present(
         "  "
-        + _cli._shell_join(
+        + _shell_join(
             [
                 "python",
                 "-m",
@@ -230,9 +235,9 @@ def _print_import_resume_commands(
             ]
         )
     )
-    _cli.present(
+    _common.present(
         "  "
-        + _cli._shell_join(
+        + _shell_join(
             [
                 "python",
                 "-m",
@@ -245,59 +250,57 @@ def _print_import_resume_commands(
             ]
         )
     )
-    matrix_path = _cli.Path(matrix)
+    matrix_path = _common.Path(matrix)
     if requested_tier in {"silver", "gold"}:
-        _cli.present("  " + _cli._review_resume_command(matrix_path, run_id))
-        _cli.present(
+        _common.present("  " + _review_resume_command(matrix_path, run_id))
+        _common.present(
             "  "
-            + _cli._review_resume_command(
+            + _review_resume_command(
                 matrix_path, run_id, requested_tier, archive_path=archive_path
             )
         )
     else:
-        _cli.present(
+        _common.present(
             "  "
-            + _cli._review_resume_command(
-                matrix_path, run_id, archive_path=archive_path
-            )
+            + _review_resume_command(matrix_path, run_id, archive_path=archive_path)
         )
 
 
 def _review_resume_command(
-    matrix_path: _cli.Path,
+    matrix_path: _common.Path,
     run_id: str,
     tier: str = "bronze",
     *,
-    archive_path: _cli.Path | None = None,
+    archive_path: _common.Path | None = None,
 ) -> str:
     command = (
         "python -m scripts.hil review --matrix "
-        f"{_cli._shell_quote(matrix_path)} --run-id {_cli._shell_quote(run_id)} --interactive"
+        f"{_shell_quote(matrix_path)} --run-id {_shell_quote(run_id)} --interactive"
     )
     if tier != "bronze":
-        command += " --tier " + _cli._shell_quote(tier)
+        command += " --tier " + _shell_quote(tier)
     if archive_path is not None:
-        command += " --archive " + _cli._shell_quote(archive_path.resolve())
+        command += " --archive " + _shell_quote(archive_path.resolve())
     return command
 
 
 def _print_offline_review_resume(
-    matrix_path: _cli.Path,
+    matrix_path: _common.Path,
     run_id: str,
     *,
     requested_tier: str,
     pending_tier: str,
-    archive_path: _cli.Path | None = None,
+    archive_path: _common.Path | None = None,
 ) -> None:
     """Print the ordered commands needed to finish an imported review offline."""
     tiers = [pending_tier]
     if pending_tier == "bronze" and requested_tier in {"silver", "gold"}:
         tiers.append(requested_tier)
-    _cli.present("To continue the offline review, run these commands in order:")
+    _common.present("To continue the offline review, run these commands in order:")
     for index, tier in enumerate(tiers):
-        _cli.present(
+        _common.present(
             "  "
-            + _cli._review_resume_command(
+            + _review_resume_command(
                 matrix_path,
                 run_id,
                 tier,
@@ -307,9 +310,9 @@ def _print_offline_review_resume(
 
 
 def _verified_review_stage_paths(
-    matrix: dict[str, _cli.Any],
-    matrix_path: _cli.Path,
-    repo_root: _cli.Path,
+    matrix: dict[str, _common.Any],
+    matrix_path: _common.Path,
+    repo_root: _common.Path,
     *,
     revision_id: str,
     run_id: str,
@@ -320,8 +323,8 @@ def _verified_review_stage_paths(
     from .review import CLAIMS
 
     if (
-        _cli.re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", revision_id) is None
-        or _cli.re.fullmatch(r"archive-[a-f0-9]{64}", run_id) is None
+        _common.re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", revision_id) is None
+        or _common.re.fullmatch(r"archive-[a-f0-9]{64}", run_id) is None
     ):
         return None
     matches = [
@@ -345,7 +348,9 @@ def _verified_review_stage_paths(
             matrix_revision_id = matrix_revision.get("id")
             if (
                 not isinstance(matrix_revision_id, str)
-                or _cli.re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", matrix_revision_id)
+                or _common.re.fullmatch(
+                    r"[a-z0-9][a-z0-9._-]{0,63}", matrix_revision_id
+                )
                 is None
             ):
                 return None
@@ -355,7 +360,8 @@ def _verified_review_stage_paths(
                 matrix_run_id = matrix_run.get("run_id")
                 if (
                     not isinstance(matrix_run_id, str)
-                    or _cli.re.fullmatch(r"archive-[a-f0-9]{64}", matrix_run_id) is None
+                    or _common.re.fullmatch(r"archive-[a-f0-9]{64}", matrix_run_id)
+                    is None
                 ):
                     return None
                 references = matrix_run.get("evidence")
@@ -388,13 +394,13 @@ def _verified_review_stage_paths(
                                 return None
                             run_references.update(evidence_refs)
                 expected_run_dir = (
-                    _cli.PurePosixPath("tests/hil/fixtures")
+                    _common.PurePosixPath("tests/hil/fixtures")
                     / matrix_revision_id
                     / "runs"
                     / matrix_run_id
                 )
                 for reference in run_references:
-                    relative = _cli.PurePosixPath(reference)
+                    relative = _common.PurePosixPath(reference)
                     if (
                         "\\" in reference
                         or relative.is_absolute()
@@ -405,10 +411,10 @@ def _verified_review_stage_paths(
                     target = repo_root.joinpath(*relative.parts)
                     _reject_symlink_components(target, repo_root)
                     metadata = target.lstat()
-                    if not _cli.stat.S_ISREG(metadata.st_mode):
+                    if not _common.stat.S_ISREG(metadata.st_mode):
                         return None
                     if matrix_run_id == run_id:
-                        digests[reference] = _cli.hashlib.sha256(
+                        digests[reference] = _common.hashlib.sha256(
                             target.read_bytes()
                         ).hexdigest()
                 if matrix_run_id == run_id:
@@ -445,9 +451,9 @@ def _verified_review_stage_paths(
                 ):
                     return None
                 for reference in contract_references:
-                    relative = _cli.PurePosixPath(reference)
+                    relative = _common.PurePosixPath(reference)
                     fixture_prefix = (
-                        _cli.PurePosixPath("tests/hil/fixtures") / matrix_revision_id
+                        _common.PurePosixPath("tests/hil/fixtures") / matrix_revision_id
                     )
                     if (
                         "\\" in reference
@@ -459,13 +465,13 @@ def _verified_review_stage_paths(
                     target = repo_root.joinpath(*relative.parts)
                     _reject_symlink_components(target, repo_root)
                     metadata = target.lstat()
-                    if not _cli.stat.S_ISREG(metadata.st_mode):
+                    if not _common.stat.S_ISREG(metadata.st_mode):
                         return None
                     content = target.read_bytes()
-                    digest = _cli.hashlib.sha256(content).hexdigest()
+                    digest = _common.hashlib.sha256(content).hexdigest()
                     if reviewed_digests.get(reference) != digest:
                         return None
-                    artifact = _cli.json.loads(content)
+                    artifact = _common.json.loads(content)
                     source_run_id = (
                         artifact.get("source_run_id")
                         if isinstance(artifact, dict)
@@ -476,7 +482,7 @@ def _verified_review_stage_paths(
                     if (
                         source_run is None
                         or not isinstance(source_run_id, str)
-                        or _cli.re.fullmatch(r"archive-[a-f0-9]{64}", source_run_id)
+                        or _common.re.fullmatch(r"archive-[a-f0-9]{64}", source_run_id)
                         is None
                         or not relative.is_relative_to(expected_source_dir)
                         or artifact.get("artifact_type") != "feature_contract"
@@ -494,7 +500,7 @@ def _verified_review_stage_paths(
                     if matrix_revision_id == revision_id and source_run_id == run_id:
                         digests[reference] = digest
                         stage_references.add(reference)
-    except _cli.HAAPIError, OSError, ValueError:
+    except _common.HAAPIError, OSError, ValueError:
         return None
 
     if tier == "bronze":
@@ -549,6 +555,6 @@ def _verified_review_stage_paths(
     try:
         matrix_relative = matrix_path.relative_to(repo_root).as_posix()
         _reject_symlink_components(matrix_path, repo_root)
-    except _cli.HAAPIError, OSError, ValueError:
+    except _common.HAAPIError, OSError, ValueError:
         return None
     return [matrix_relative, *sorted(stage_references)]

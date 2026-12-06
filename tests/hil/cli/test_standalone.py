@@ -35,6 +35,45 @@ def test_cli_help_starts_without_site_packages() -> None:
         assert "usage:" in result.stdout.lower()
 
 
+@pytest.mark.parametrize(
+    "module",
+    (
+        "scripts.hil.cli_preflight",
+        "scripts.hil.cli_capture",
+        "scripts.hil.cli_import_review",
+        "scripts.hil.cli_suites",
+        "scripts.hil.review_bronze",
+        "scripts.hil.review_tier",
+        "scripts.hil.review_wizard_tier",
+    ),
+)
+def test_extracted_cli_and_review_modules_import_first(module: str) -> None:
+    """Extracted implementation modules import in a fresh interpreter."""
+    result = subprocess.run(
+        [sys.executable, "-c", f"import {module}"],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_cli_module_entrypoint_starts_in_fresh_interpreter() -> None:
+    """Direct CLI invocation defines its parser before dispatching main."""
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.hil.cli", "--help"],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "usage:" in result.stdout.lower()
+
+
 def test_doctor_reaches_preflight_without_site_packages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

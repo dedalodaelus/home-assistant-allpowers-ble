@@ -2,32 +2,42 @@
 
 from __future__ import annotations
 
-from . import review as _review
+from . import review_core as _core
+from .review_claim_support import (
+    _claim_support,
+    _evidence_digests,
+    _record_suspended_legacy_reviews,
+    _suspend_legacy_bronze_evidence,
+    _suspend_legacy_tier_evidence,
+)
 
 
 def review_imported_run(
-    matrix_path: _review.Path,
+    matrix_path: _core.Path,
     *,
     run_id: str,
-    review_file: _review.Path,
+    review_file: _core.Path,
     apply: bool = False,
-    repo_root: _review.Path = _review.DEFAULT_ROOT,
+    repo_root: _core.Path = _core.DEFAULT_ROOT,
+    atomic_write: _core.Any = None,
 ) -> int:
     """Preview/apply digest-bound Bronze claims for a previously imported archive."""
+    if atomic_write is None:
+        atomic_write = _core._atomic_write
     root = repo_root.absolute()
     matrix_path = matrix_path.absolute()
-    _review._reject_symlink_components(matrix_path, root)
+    _core._reject_symlink_components(matrix_path, root)
     try:
         matrix_path.relative_to(root)
         before = matrix_path.read_bytes()
-        matrix = _review.json.loads(before)
+        matrix = _core.json.loads(before)
     except (ValueError, OSError, UnicodeError) as exc:
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Unable to read in-repository qualification matrix"
         ) from exc
     if not isinstance(matrix, dict) or matrix.get("schema_version") != 3:
-        raise _review.HAAPIError("Qualification matrix must use schema v3")
-    errors, _ = _review.validation.validate_matrix(
+        raise _core.HAAPIError("Qualification matrix must use schema v3")
+    errors, _ = _core.validation.validate_matrix(
         matrix,
         matrix_path=matrix_path,
         require_pass=False,
@@ -37,7 +47,7 @@ def review_imported_run(
         allow_legacy_tier_review=True,
     )
     if errors:
-        raise _review.HAAPIError(
+        raise _core.HAAPIError(
             "Qualification matrix validation failed: " + "; ".join(errors)
         )
     found = next(
@@ -51,12 +61,12 @@ def review_imported_run(
         None,
     )
     if found is None or not run_id.startswith("archive-"):
-        raise _review.HAAPIError("Imported archive run was not found")
+        raise _core.HAAPIError("Imported archive run was not found")
     revision, run = found
-    reviewer, reviewed_at, assurance, decisions = _review._review_file(review_file, run)
-    members = _review._verified_members(run, root)
-    files: dict[_review.Path, bytes] = {}
-    updated = _review.json.loads(_review.json.dumps(run))
+    reviewer, reviewed_at, assurance, decisions = _core._review_file(review_file, run)
+    members = _core._verified_members(run, root)
+    files: dict[_core.Path, bytes] = {}
+    updated = _core.json.loads(_core.json.dumps(run))
     if not (
         updated.get("authorization_context") == "production"
         and updated.get("authorization_context_source") == "reviewed_production_session"
@@ -64,12 +74,12 @@ def review_imported_run(
         updated["authorization_context"] = "read_only"
         updated["authorization_context_source"] = "verified_read_only_session"
     updated["qualification_status"] = "pending"
-    legacy_tier_evidence = _review._suspend_legacy_tier_evidence(updated)
+    legacy_tier_evidence = _suspend_legacy_tier_evidence(updated)
     previous_bronze = updated.get("bronze_evidence")
     if not isinstance(previous_bronze, dict):
         previous_bronze = {}
     legacy_physical_reviews = {
-        claim: _review.json.loads(_review.json.dumps(item["physical_review"]))
+        claim: _core.json.loads(_core.json.dumps(item["physical_review"]))
         for claim, item in previous_bronze.items()
         if isinstance(item, dict)
         and item.get("status") == "pass"
@@ -78,17 +88,15 @@ def review_imported_run(
         not in {"operator_attested", "independently_reviewed"}
     }
     updated["bronze_evidence"] = dict(previous_bronze)
-    run_rel = _review.Path("tests/hil/fixtures") / revision["id"] / "runs" / run_id
-    for claim in _review.CLAIMS:
-        supported, evidence, _checks = _review._claim_support(
-            claim, revision, run, members
-        )
+    run_rel = _core.Path("tests/hil/fixtures") / revision["id"] / "runs" / run_id
+    for claim in _core.CLAIMS:
+        supported, evidence, _checks = _claim_support(claim, revision, run, members)
         passed = decisions[claim] == "pass" and supported and assurance != "unknown"
-        item: dict[str, _review.Any] = {"status": "inconclusive", "evidence": []}
+        item: dict[str, _core.Any] = {"status": "inconclusive", "evidence": []}
         if passed:
             if claim == "protocol_probe":
                 capture_rel = (run_rel / "bronze-protocol-capture.jsonl").as_posix()
-                bronze = _review.json.loads(members["tier-bronze-read-only.json"])
+                bronze = _core.json.loads(members["tier-bronze-read-only.json"])
                 capture_id = bronze["protocol_capture_id"]
                 status_seq = bronze["protocol_status_request_seq"]
                 write_ok_seq = bronze["protocol_status_write_ok_seq"]
@@ -115,7 +123,7 @@ def review_imported_run(
                         "operation_id": "read_only_snapshot",
                         "event": "write_attempt",
                         "direction": "write",
-                        "frame_hex": _review.STATUS_REQUEST_HEX,
+                        "frame_hex": _core.STATUS_REQUEST_HEX,
                         "verdict": "ok",
                     },
                     {
@@ -144,13 +152,13 @@ def review_imported_run(
                 capture_rows.sort(key=lambda row: row["seq"])
                 files[root / capture_rel] = (
                     "".join(
-                        _review.json.dumps(row, sort_keys=True) + "\n"
+                        _core.json.dumps(row, sort_keys=True) + "\n"
                         for row in capture_rows
                     )
                 ).encode()
                 evidence.append(capture_rel)
             artifact_rel = (run_rel / f"bronze-{claim}-claim.json").as_posix()
-            artifact: dict[str, _review.Any] = {
+            artifact: dict[str, _core.Any] = {
                 "artifact_type": "bronze_evidence",
                 "claim": claim,
                 "revision_id": revision["id"],
@@ -168,7 +176,7 @@ def review_imported_run(
             elif claim == "protocol_probe":
                 artifact["capture_evidence"] = capture_rel
             else:
-                samples = _review.json.loads(members["tier-bronze-read-only.json"])[
+                samples = _core.json.loads(members["tier-bronze-read-only.json"])[
                     "samples"
                 ]
                 ages = [
@@ -214,7 +222,7 @@ def review_imported_run(
                     ),
                 )
             files[root / artifact_rel] = (
-                _review.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
+                _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
             ).encode()
             evidence.append(artifact_rel)
             item = {
@@ -255,10 +263,10 @@ def review_imported_run(
                     updated["evidence"].append(relative)
     for item in updated["bronze_evidence"].values():
         if item.get("status") == "pass":
-            item["physical_review"]["evidence_sha256"] = _review._evidence_digests(
+            item["physical_review"]["evidence_sha256"] = _evidence_digests(
                 item["evidence"], files, root
             )
-    proposed = _review.json.loads(_review.json.dumps(matrix))
+    proposed = _core.json.loads(_core.json.dumps(matrix))
     for proposed_revision in proposed.get("revisions", []):
         if not isinstance(proposed_revision, dict):
             continue
@@ -273,12 +281,12 @@ def review_imported_run(
                 continue
             if not str(candidate.get("run_id", "")).startswith("archive-"):
                 continue
-            suspended_bronze = _review._suspend_legacy_bronze_evidence(candidate)
-            suspended_tier = _review._suspend_legacy_tier_evidence(candidate)
-            _review._record_suspended_legacy_reviews(
+            suspended_bronze = _suspend_legacy_bronze_evidence(candidate)
+            suspended_tier = _suspend_legacy_tier_evidence(candidate)
+            _record_suspended_legacy_reviews(
                 candidate, bronze=suspended_bronze, tier=suspended_tier
             )
-    proposed["generated_at"] = _review.datetime.now(_review.UTC).date().isoformat()
+    proposed["generated_at"] = _core.datetime.now(_core.UTC).date().isoformat()
     statuses = {
         claim: item["status"] for claim, item in updated["bronze_evidence"].items()
     }
@@ -312,7 +320,7 @@ def review_imported_run(
                 "assurance": "unknown",
                 "claims": {
                     claim: previous_bronze.get(claim, {}).get("status", "unknown")
-                    for claim in _review.CLAIMS
+                    for claim in _core.CLAIMS
                 },
                 "legacy_physical_reviews": legacy_physical_reviews,
                 "archive_sha256": run["archive_sha256"],
@@ -352,26 +360,26 @@ def review_imported_run(
     }
     if not apply:
         current_tier_result = evaluate_tiers(matrix, repo_root=root)
-        summary["current_attained_tier"] = _review._attained_tier(
+        summary["current_attained_tier"] = _core._attained_tier(
             current_tier_result, revision, run
         )
-        summary["current_attained_assurance"] = _review._attained_assurance(
+        summary["current_attained_assurance"] = _core._attained_assurance(
             current_tier_result, revision, run
         )
-        _review.present(_review.json.dumps(summary, sort_keys=True, indent=2))
+        _core.present(_core.json.dumps(summary, sort_keys=True, indent=2))
         return 0
-    created: list[_review.Path] = []
+    created: list[_core.Path] = []
     try:
         for path, content in files.items():
-            _review._reject_symlink_components(path, root)
+            _core._reject_symlink_components(path, root)
             if path.exists():
                 if path.is_symlink() or path.read_bytes() != content:
-                    raise _review.HAAPIError("Review evidence path conflicts")
+                    raise _core.HAAPIError("Review evidence path conflicts")
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            _review._atomic_write(path, content)
+            atomic_write(path, content)
             created.append(path)
-        errors, _ = _review.validation.validate_matrix(
+        errors, _ = _core.validation.validate_matrix(
             proposed,
             matrix_path=matrix_path,
             require_pass=False,
@@ -379,26 +387,24 @@ def review_imported_run(
             repo_root=root,
         )
         if errors:
-            raise _review.HAAPIError(
+            raise _core.HAAPIError(
                 "Reviewed matrix failed validation: " + "; ".join(errors)
             )
         tier_result = evaluate_tiers(proposed, repo_root=root)
-        summary["attained_tier"] = _review._attained_tier(tier_result, revision, run)
-        summary["attained_assurance"] = _review._attained_assurance(
+        summary["attained_tier"] = _core._attained_tier(tier_result, revision, run)
+        summary["attained_assurance"] = _core._attained_assurance(
             tier_result, revision, run
         )
         if matrix_path.is_symlink() or matrix_path.read_bytes() != before:
-            raise _review.HAAPIError("Qualification matrix changed during review")
-        _review._atomic_write(
+            raise _core.HAAPIError("Qualification matrix changed during review")
+        atomic_write(
             matrix_path,
-            (
-                _review.json.dumps(proposed, indent=2, ensure_ascii=False) + "\n"
-            ).encode(),
+            (_core.json.dumps(proposed, indent=2, ensure_ascii=False) + "\n").encode(),
         )
     except BaseException:
         for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
-    _review.present(_review.json.dumps(summary, sort_keys=True, indent=2))
-    _review.present(_review.json.dumps(tier_result, sort_keys=True, indent=2))
+    _core.present(_core.json.dumps(summary, sort_keys=True, indent=2))
+    _core.present(_core.json.dumps(tier_result, sort_keys=True, indent=2))
     return 0

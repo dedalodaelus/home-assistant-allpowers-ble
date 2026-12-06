@@ -2,17 +2,27 @@
 
 from __future__ import annotations
 
-from . import cli as _cli
+from typing import Callable
+
+from . import cli_common as _common
+
+from .cli_preflight import (
+    _cli_prompt,
+    _control_value_available,
+    _device_fingerprint,
+    _has_verified_telemetry,
+    _select_probe,
+)
 
 
 def _probe_capture_command(
-    api: _cli.HAClient, command: dict[str, _cli.Any]
-) -> _cli.Any:
+    api: _common.HAClient, command: dict[str, _common.Any]
+) -> _common.Any:
     try:
         return api.websocket([command])[0]
-    except _cli.HAAPIError as ex:
+    except _common.HAAPIError as ex:
         if ex.code in ("not_found", "expired"):
-            raise _cli.HAAPIError(
+            raise _common.HAAPIError(
                 "The probe capture is missing or expired. Reopen only the "
                 "intended Home Assistant form, then run probe-trace again.",
                 code=ex.code,
@@ -21,14 +31,18 @@ def _probe_capture_command(
 
 
 def _execute_probe_trace(
-    api: _cli.HAClient, args: _cli.argparse.Namespace, environment: dict[str, _cli.Any]
+    api: _common.HAClient,
+    args: _common.argparse.Namespace,
+    environment: dict[str, _common.Any],
+    *,
+    sleep_fn: Callable[[float], None] = _common.sleep,
 ) -> int:
     """Arm the real HA config-flow probe, never configure or connect via CLI."""
-    if _cli.re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", args.scenario_id) is None:
-        raise _cli.HAAPIError("Scenario ID must be 1-80 safe characters")
+    if _common.re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", args.scenario_id) is None:
+        raise _common.HAAPIError("Scenario ID must be 1-80 safe characters")
     listed = api.websocket([{"type": "allpowers_ble/hil/probe/list"}])[0]
-    flow_id, token = _cli._select_probe(listed, args)
-    run_id = _cli.new_run_id()
+    flow_id, token = _select_probe(listed, args)
+    run_id = _common.new_run_id()
     start = api.websocket(
         [
             {
@@ -47,7 +61,7 @@ def _execute_probe_trace(
         or not isinstance(start.get("capture_id"), str)
         or not isinstance(start.get("ttl_seconds"), int)
     ):
-        raise _cli.HAAPIError("Invalid private probe arming response")
+        raise _common.HAAPIError("Invalid private probe arming response")
     capture_id = start["capture_id"]
     session = {
         "schema_version": 1,
@@ -68,33 +82,33 @@ def _execute_probe_trace(
         "capture_id": capture_id,
     }
     try:
-        timestamp = _cli.datetime.now(_cli.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
-        output_dir = _cli.write_run(
+        timestamp = _common.datetime.now(_common.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
+        output_dir = _common.write_run(
             args.output_root, f"{timestamp}_{run_id}", environment, session
         )
-    except _cli.HAAPIError:
-        _cli._probe_capture_command(api, stop)
+    except _common.HAAPIError:
+        _probe_capture_command(api, stop)
         raise
-    _cli.present("Probe armed. Submit the ordinary matching Home Assistant form.")
+    _common.present("Probe armed. Submit the ordinary matching Home Assistant form.")
     fetch = {
         "type": "allpowers_ble/hil/probe/fetch",
         "flow_id": flow_id,
         "capture_id": capture_id,
     }
-    result: _cli.Any = None
+    result: _common.Any = None
     try:
         for _ in range(min(start["ttl_seconds"], 120) + 1):
-            result = _cli._probe_capture_command(api, fetch)
+            result = _probe_capture_command(api, fetch)
             if isinstance(result, dict) and result.get("closed") is True:
                 break
-            _cli.sleep(1)
+            sleep_fn(1)
         else:
-            result = _cli._probe_capture_command(api, stop)
+            result = _probe_capture_command(api, stop)
     except KeyboardInterrupt, EOFError:
-        result = _cli._probe_capture_command(api, stop)
+        result = _probe_capture_command(api, stop)
     if not isinstance(result, dict):
-        raise _cli.HAAPIError("Invalid final probe trace")
-    _cli._validate_trace_result(
+        raise _common.HAAPIError("Invalid final probe trace")
+    _common._validate_trace_result(
         result,
         run_id=run_id,
         scenario_id=args.scenario_id,
@@ -105,12 +119,12 @@ def _execute_probe_trace(
     )
 
     if result["flow_id"] != flow_id:
-        raise _cli.HAAPIError("Probe evidence belongs to another flow")
-    _cli._save_private_trace(output_dir, result)
-    _cli.present("Private config-flow probe saved to:", _cli.run_root(output_dir))
-    _cli.present("Probe outcome:", result["probe_outcome"])
-    _cli.present("Observed connection route:", result["observed_route"])
-    _cli.present("Physical HIL qualification: not permitted")
+        raise _common.HAAPIError("Probe evidence belongs to another flow")
+    _common._save_private_trace(output_dir, result)
+    _common.present("Private config-flow probe saved to:", _common.run_root(output_dir))
+    _common.present("Probe outcome:", result["probe_outcome"])
+    _common.present("Observed connection route:", result["observed_route"])
+    _common.present("Physical HIL qualification: not permitted")
     events = {row["event"] for row in result["events"]}
     required = {
         "probe_started",
@@ -135,11 +149,11 @@ def _execute_probe_trace(
 
 
 def _bronze_status_exchange(
-    events: list[dict[str, _cli.Any]], frames: list[dict[str, _cli.Any]]
+    events: list[dict[str, _common.Any]], frames: list[dict[str, _common.Any]]
 ) -> tuple[
-    dict[str, _cli.Any] | None,
-    dict[str, _cli.Any] | None,
-    dict[str, _cli.Any] | None,
+    dict[str, _common.Any] | None,
+    dict[str, _common.Any] | None,
+    dict[str, _common.Any] | None,
     bool,
 ]:
     """Find a correlated status write, its completion, and a later decoded reply."""
@@ -195,14 +209,16 @@ def _bronze_status_exchange(
     return status_tx, status_write_ok, decoded, write_failed
 
 
-def _bronze_status_marker(api: _cli.HAClient, entry_id: str) -> dict[str, _cli.Any]:
+def _bronze_status_marker(
+    api: _common.HAClient, entry_id: str
+) -> dict[str, _common.Any]:
     """Read the allowlisted current-session freshness marker for Bronze proof."""
     read_capabilities = getattr(api, "hil_capabilities", None)
     if not callable(read_capabilities):
         return {}
     try:
         snapshot = read_capabilities(entry_id)
-    except _cli.HAAPIError:
+    except _common.HAAPIError:
         return {}
     if not isinstance(snapshot, dict):
         return {}
@@ -215,13 +231,13 @@ def _bronze_status_marker(api: _cli.HAClient, entry_id: str) -> dict[str, _cli.A
 
 
 def _bronze_status_freshness(
-    before: dict[str, _cli.Any],
-    after: dict[str, _cli.Any],
-    decoded: dict[str, _cli.Any] | None,
-    events: list[dict[str, _cli.Any]],
+    before: dict[str, _common.Any],
+    after: dict[str, _common.Any],
+    decoded: dict[str, _common.Any] | None,
+    events: list[dict[str, _common.Any]],
     *,
     capture_id: str,
-) -> dict[str, _cli.Any] | None:
+) -> dict[str, _common.Any] | None:
     """Bind a new same-session status notification to the sample window."""
     if (
         decoded is None
@@ -268,48 +284,11 @@ def _bronze_status_freshness(
     }
 
 
-def _execute_tier_suite(
-    api: _cli.HAClient,
-    args: _cli.argparse.Namespace,
-    device: _cli.Device,
-    environment: dict[str, _cli.Any],
-    output_dir: _cli.Path,
-    run_id: str,
-    plan: dict[str, _cli.Any],
-    capabilities: _cli.Mapping[str, _cli.Any] | None,
-) -> int:
-    """Keep the established CLI/test entry point for guided tier execution."""
-    tier_services = _cli.TierExecutionServices(
-        suite_services_factory=_cli._suite_services,
-        scenario_controls=_cli._scenario_controls,
-        execute_experimental_output_step=_cli._execute_experimental_output_step,
-        pending_plan_status=_cli._pending_plan_status,
-        persist_exclusion_snapshot=_cli._persist_exclusion_snapshot,
-        bronze_status_exchange=_cli._bronze_status_exchange,
-        bronze_status_freshness=_cli._bronze_status_freshness,
-        bronze_status_marker=_cli._bronze_status_marker,
-        candidate_step_needs_authorization=_cli._candidate_step_needs_authorization,
-        collect_physical_inventory_preflight=_cli._collect_physical_inventory_preflight,
-        reviewable_tier_step_artifact=_cli._reviewable_tier_step_artifact,
-    )
-    return _cli._run_tier_suite(
-        api,
-        args,
-        device,
-        environment,
-        output_dir,
-        run_id,
-        plan,
-        capabilities,
-        tier_services,
-    )
-
-
 def _collect_physical_inventory_preflight(
-    capabilities: _cli.Mapping[str, _cli.Any] | None,
-    controls: dict[str, _cli.Any],
+    capabilities: _common.Mapping[str, _common.Any] | None,
+    controls: dict[str, _common.Any],
     *,
-    prompt: _cli.Callable[..., str],
+    prompt: _common.Callable[..., str],
 ) -> dict[str, dict[str, str]]:
     """Collect an operator inspection gate, separate from independent review."""
     features = (
@@ -364,27 +343,27 @@ def _collect_physical_inventory_preflight(
     return result
 
 
-def _suite_services() -> _cli.SuiteServices:
+def _suite_services() -> _common.SuiteServices:
     """Build the injected runtime dependencies for suite executors."""
-    return _cli.SuiteServices(
-        device_fingerprint=_cli._device_fingerprint,
-        has_verified_telemetry=_cli._has_verified_telemetry,
-        save_private_trace=_cli._save_private_trace,
-        validate_trace_result=_cli._validate_trace_result,
-        control_value_available=_cli._control_value_available,
-        write_scenario_progress=_cli.write_scenario_progress,
-        load_scenarios=_cli.load_scenarios,
-        correlate_transaction=_cli.correlate_transaction,
-        route_matches_request=_cli.route_matches_request,
-        verdict=_cli.verdict,
-        recovery_verdict=_cli.recovery_verdict,
-        soak_verdict=_cli.soak_verdict,
-        short_stability_verdict=_cli.short_stability_verdict,
-        read_only_sample=_cli.read_only_sample,
-        monotonic=_cli.monotonic,
-        sleep=_cli.sleep,
-        prompt=_cli._suite_prompt,
-        datetime=_cli.datetime,
+    return _common.SuiteServices(
+        device_fingerprint=_device_fingerprint,
+        has_verified_telemetry=_has_verified_telemetry,
+        save_private_trace=_common._save_private_trace,
+        validate_trace_result=_common._validate_trace_result,
+        control_value_available=_control_value_available,
+        write_scenario_progress=_common.write_scenario_progress,
+        load_scenarios=_common.load_scenarios,
+        correlate_transaction=_common.correlate_transaction,
+        route_matches_request=_common.route_matches_request,
+        verdict=_common.verdict,
+        recovery_verdict=_common.recovery_verdict,
+        soak_verdict=_common.soak_verdict,
+        short_stability_verdict=_common.short_stability_verdict,
+        read_only_sample=_common.read_only_sample,
+        monotonic=_common.monotonic,
+        sleep=_common.sleep,
+        prompt=_suite_prompt,
+        datetime=_common.datetime,
     )
 
 
@@ -395,17 +374,17 @@ def _suite_prompt(
     default: str | None = None,
 ) -> str:
     """Route suite prompts through the active typed interaction adapter."""
-    return _cli._cli_prompt(message, choices=choices, default=default)
+    return _cli_prompt(message, choices=choices, default=default)
 
 
 def _reviewable_tier_step_artifact(
     *,
-    parent_private: _cli.Path,
-    child_private: _cli.Path,
+    parent_private: _common.Path,
+    child_private: _common.Path,
     step_id: str,
     feature: str,
-    checkpoint_rows: list[dict[str, _cli.Any]],
-) -> dict[str, _cli.Any] | None:
+    checkpoint_rows: list[dict[str, _common.Any]],
+) -> dict[str, _common.Any] | None:
     """Bind standard production-suite actions for offline physical review."""
     actions = []
     scenario_target = "light" if feature == "light_output" else feature
@@ -421,12 +400,12 @@ def _reviewable_tier_step_artifact(
         },
     }
 
-    def protocol_state(value: _cli.Any) -> _cli.Any:
+    def protocol_state(value: _common.Any) -> _common.Any:
         if feature in setting_states and isinstance(value, str):
             return setting_states[feature].get(value)
         return value
 
-    def physical_outcome(row: dict[str, _cli.Any]) -> str:
+    def physical_outcome(row: dict[str, _common.Any]) -> str:
         value = row.get("physical_outcome")
         return (
             physical.get(value, "unable_to_observe")
@@ -443,18 +422,18 @@ def _reviewable_tier_step_artifact(
         trace_dir = (child_private / trace_name).resolve()
         try:
             trace_dir.relative_to(child_private.resolve())
-            trace = _cli.json.loads(
+            trace = _common.json.loads(
                 (trace_dir / "trace.json").read_text(encoding="utf-8")
             )
             trace["events"] = [
-                _cli.json.loads(line)
+                _common.json.loads(line)
                 for line in (trace_dir / "events.jsonl")
                 .read_text(encoding="utf-8")
                 .splitlines()
                 if line
             ]
             trace["frames"] = [
-                _cli.json.loads(line)
+                _common.json.loads(line)
                 for line in (trace_dir / "frames.jsonl")
                 .read_text(encoding="utf-8")
                 .splitlines()
@@ -467,13 +446,13 @@ def _reviewable_tier_step_artifact(
             source = trace_dir / filename
             if not source.is_file():
                 continue
-            relative = _cli.Path(
-                _cli.os.path.relpath(source, parent_private)
+            relative = _common.Path(
+                _common.os.path.relpath(source, parent_private)
             ).as_posix()
             evidence.append(
                 {
                     "path": relative,
-                    "sha256": _cli.hashlib.sha256(source.read_bytes()).hexdigest(),
+                    "sha256": _common.hashlib.sha256(source.read_bytes()).hexdigest(),
                 }
             )
         transaction = row.get("transaction")
@@ -485,7 +464,9 @@ def _reviewable_tier_step_artifact(
             else "settings"
         )
         correlated = (
-            _cli.correlate_transaction(trace, expected_generation=generation, kind=kind)
+            _common.correlate_transaction(
+                trace, expected_generation=generation, kind=kind
+            )
             if type(generation) is int
             else None
         )
