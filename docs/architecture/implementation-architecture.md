@@ -61,6 +61,7 @@ flowchart TB
 | `protocol/models.py` | Immutable decoded protocol values and enums. |
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
 | `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog, and statistics. |
+| `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
 | `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation transition decisions. The live client remains their only runtime state owner. |
 | `client_maintenance.py` | Home Assistant-independent maintenance poll, watchdog, freshness, and settings-keepalive deadline decisions. The live client retains its task and wakeup ownership. |
 | `models.py` | Integration-level snapshots and connection counters. |
@@ -86,13 +87,29 @@ GATT. The client applies the returned transition and emits observer events.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
 
+Session identity and freshness decisions follow the same boundary. The client
+continues to own the current generation, transport reference, connection state,
+notification registration, and timestamps. `client_session.py` compares the
+callback generation and transport identity and evaluates supplied monotonic
+timestamps against the existing configured freshness bounds. It does not
+activate or invalidate a session, start or cancel a callback, or select a
+timeout policy. This keeps the runtime initialization deadline and cleanup
+ownership in `runtime_setup.py` and `client.py` unchanged.
+
 ```mermaid
 flowchart LR
     HA[HA config flow and Bluetooth routing] -->|connectable BLEDevice and route| CLIENT[AllpowersBLEClient: sole live transport owner]
     CLIENT -->|generation, version, freshness result, target match| TX[client_transactions: pure typed decision]
     TX -->|transaction transition and event| CLIENT
+    CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[client_session: pure identity and freshness decisions]
+    SESSION -->|identity match and freshness flags| CLIENT
     CLIENT -->|serialized GATT and HA snapshots| HA
 ```
+
+Runtime import direction is one-way: `client.py` imports the session,
+transaction, and maintenance decision modules; `runtime_setup.py` imports the
+session identity predicate; `client_session.py` imports only the Python
+standard library. No extracted decision module imports `client.py` or HA.
 
 The decision module has no runtime Home Assistant import. Its focused tests
 load the file directly while rejecting `homeassistant` imports. This direct
