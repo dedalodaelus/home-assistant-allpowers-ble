@@ -38,6 +38,10 @@ from .client_maintenance import (
     settings_keepalive_deadline,
     settings_keepalive_recovery_action,
 )
+from .client_identity import (
+    ModelIdentityPersistenceAction,
+    decide_model_identity_persistence,
+)
 from .client_session import freshness_state, telemetry_is_fresh
 from .client_transactions import (
     PendingOutputTransaction,
@@ -56,7 +60,6 @@ from .model_support import (
     ModelFeature,
     ModelSupport,
     canonical_model_identity,
-    has_specific_model_identity,
     identify_model,
     model_feature_capability,
     PhysicalPresence,
@@ -1257,45 +1260,37 @@ class AllpowersBLEClient:
 
     def _persist_model_identity_if_validated(self) -> None:
         """Persist the latest candidate only with matching current-session settings."""
-        if not self._settings_are_fresh() or self._settings is None:
-            return
         pending_identity = self._pending_model_identity
-        if pending_identity is not None:
-            if (
-                self._pending_model_identity_generation is not None
-                and self._pending_model_identity_generation
-                != self._active_session_generation
-            ):
-                return
-            pending_support = identify_model(
-                pending_identity,
-                hardware_version=self._settings.hardware_version,
-                raw_hardware_version=self._settings.raw_hardware_version,
-            )
-            if (
-                pending_identity == self._device_identity or not self._device_identity
-            ) and (
-                pending_support.verified
-                or (
-                    pending_identity == self._device_identity
-                    and pending_support.supported
-                )
-                or (not self._device_identity and pending_support.supported)
-            ):
-                self._device_identity = pending_identity
-                self._pending_model_identity = None
-                self._pending_model_identity_generation = None
-                self._identity_conflicted = False
-                if self._identity_conflict_callback is not None:
-                    self._identity_conflict_callback(False)
-                if self._model_identity_callback is not None:
-                    self._model_identity_callback(self._device_identity)
-            return
-        if (
-            has_specific_model_identity(self._device_identity)
+        settings = self._settings if self._settings_are_fresh() else None
+        decision = decide_model_identity_persistence(
+            current_identity=self._device_identity,
+            pending_identity=pending_identity,
+            pending_generation=self._pending_model_identity_generation,
+            active_generation=self._active_session_generation,
+            settings_fresh=settings is not None,
+            hardware_version=settings.hardware_version
+            if settings is not None
+            else None,
+            raw_hardware_version=(
+                settings.raw_hardware_version if settings is not None else None
+            ),
+        )
+        if decision.action is ModelIdentityPersistenceAction.ADOPT_PENDING:
+            assert decision.identity is not None
+            self._device_identity = decision.identity
+            self._pending_model_identity = None
+            self._pending_model_identity_generation = None
+            self._identity_conflicted = False
+            if self._identity_conflict_callback is not None:
+                self._identity_conflict_callback(False)
+            if self._model_identity_callback is not None:
+                self._model_identity_callback(decision.identity)
+        elif (
+            decision.action is ModelIdentityPersistenceAction.PERSIST_CURRENT
             and self._model_identity_callback
         ):
-            self._model_identity_callback(self._device_identity)
+            assert decision.identity is not None
+            self._model_identity_callback(decision.identity)
 
     def _require_feature_write_capability_unlocked(self, feature: ModelFeature) -> None:
         """Reject a write unless its exact feature is authorized by the profile."""
