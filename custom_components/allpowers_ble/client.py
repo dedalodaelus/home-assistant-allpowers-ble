@@ -30,6 +30,8 @@ from .const import (
 )
 from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
 from .client_maintenance import (
+    WatchdogKind,
+    expired_watchdog_kind,
     next_maintenance_deadline,
     settings_keepalive_authorization_pending,
     settings_keepalive_deadline,
@@ -2247,11 +2249,14 @@ class AllpowersBLEClient:
             maintenance_poll_id: int | None = None
             self._emit_freshness_change(now)
 
-            packet_reference = self._last_packet_monotonic or self._connected_monotonic
-            if (
-                packet_reference is not None
-                and now - packet_reference > self._options.watchdog_timeout
-            ):
+            watchdog_kind = expired_watchdog_kind(
+                now=now,
+                watchdog_timeout=self._options.watchdog_timeout,
+                last_packet_monotonic=self._last_packet_monotonic,
+                status_monotonic=self._status_monotonic,
+                connected_monotonic=self._connected_monotonic,
+            )
+            if watchdog_kind is WatchdogKind.TRANSPORT:
                 self._statistics = replace(
                     self._statistics,
                     watchdog_resets=self._statistics.watchdog_resets + 1,
@@ -2261,22 +2266,16 @@ class AllpowersBLEClient:
                 )
                 await self.async_reconnect("Transport watchdog expired")
                 action_taken = True
-
-            if not action_taken:
-                status_reference = self._status_monotonic or self._connected_monotonic
-                if (
-                    status_reference is not None
-                    and now - status_reference > self._options.watchdog_timeout
-                ):
-                    self._statistics = replace(
-                        self._statistics,
-                        watchdog_resets=self._statistics.watchdog_resets + 1,
-                        telemetry_watchdog_resets=(
-                            self._statistics.telemetry_watchdog_resets + 1
-                        ),
-                    )
-                    await self.async_reconnect("Telemetry watchdog expired")
-                    action_taken = True
+            elif watchdog_kind is WatchdogKind.TELEMETRY:
+                self._statistics = replace(
+                    self._statistics,
+                    watchdog_resets=self._statistics.watchdog_resets + 1,
+                    telemetry_watchdog_resets=(
+                        self._statistics.telemetry_watchdog_resets + 1
+                    ),
+                )
+                await self.async_reconnect("Telemetry watchdog expired")
+                action_taken = True
 
             if not action_taken:
                 keepalive_deadline = self._settings_keepalive_deadline(now)

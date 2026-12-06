@@ -3489,21 +3489,16 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
     status_frame: bytes,
     settings_frame: bytes,
 ) -> None:
+    transport_expired = "Transport watchdog expired"
+    telemetry_expired = "Telemetry watchdog expired"
     cases = (
-        ("no_packet", (), "Transport watchdog expired", 0, 1, 0),
-        ("total_silence", (("status", 110.0),), "Transport watchdog expired", 1, 1, 0),
-        (
-            "non_status_only",
-            (("settings", 160.0),),
-            "Telemetry watchdog expired",
-            1,
-            0,
-            1,
-        ),
+        ("no_packet", (), transport_expired, 0, 1, 0),
+        ("total_silence", (("status", 110.0),), transport_expired, 1, 1, 0),
+        ("non_status_only", (("settings", 160.0),), telemetry_expired, 1, 0, 1),
         (
             "stale_status_recent_packet",
             (("status", 110.0), ("settings", 160.0)),
-            "Telemetry watchdog expired",
+            telemetry_expired,
             2,
             0,
             1,
@@ -3511,7 +3506,7 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
         (
             "invalid_after_last_packet",
             (("status", 110.0), ("invalid", 160.0)),
-            "Transport watchdog expired",
+            transport_expired,
             1,
             1,
             0,
@@ -3546,10 +3541,7 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
             callback(FakeCharacteristic(), bytearray(frame))
 
         assert client.snapshot().statistics.valid_packets == valid_packets, name
-        if name == "exact_timeout":
-            clock[0] = 150.0
-        else:
-            clock[0] = 161.0
+        clock[0] = 150.0 if name == "exact_timeout" else 161.0
 
         reasons: list[str] = []
 
@@ -3557,10 +3549,18 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
             reasons.append(reason)
 
         monkeypatch.setattr(client, "async_reconnect", reconnect)
+        client._last_status_request_monotonic = clock[0] - options.status_interval
         client._stop_event = IterationStop()  # type: ignore[assignment]
+        writes_before_maintenance = len(fake.writes)
         await client._maintenance_loop()
 
         assert reasons == ([] if expected_reason is None else [expected_reason]), name
+        expected_writes = (
+            []
+            if expected_reason is not None
+            else [client_module.encode_status_request()]
+        )
+        assert fake.writes[writes_before_maintenance:] == expected_writes, name
         statistics = client.snapshot().statistics
         assert statistics.watchdog_resets == transport + telemetry, name
         assert statistics.transport_watchdog_resets == transport, name
