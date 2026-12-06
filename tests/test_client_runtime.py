@@ -3767,7 +3767,7 @@ async def test_maintenance_waits_without_deadline(
 async def test_sleep_fresh_device_and_freshness_notifications(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client = make_client()
+    client = make_client(ConnectionOptions(stale_timeout=20, settings_stale_timeout=10))
     await client._sleep_until_retry(0.001)
     client._stop_event.set()
     await client._sleep_until_retry(1)
@@ -3781,22 +3781,20 @@ async def test_sleep_fresh_device_and_freshness_notifications(
     assert client._fresh_ble_device() is sentinel
 
     client._connected = True
-    client._status_monotonic = monotonic()
-    client._settings_monotonic = monotonic()
-    updates = 0
-
-    def update() -> None:
-        nonlocal updates
-        updates += 1
-
-    client.set_update_callback(update)
-    client._emit_freshness_change(monotonic())
-    client._emit_freshness_change(monotonic())
-    assert updates == 1
-    client._emit_freshness_change(
-        monotonic() + client.options.settings_stale_timeout + 1
+    updates = Mock()
+    client.set_update_callback(updates)
+    transitions = (
+        (100.0, 100.0, 100.0, 1),
+        (111.0, 111.0, 100.0, 2),
+        (111.0, 111.0, 100.0, 2),
+        (132.0, 111.0, 132.0, 3),
+        (132.0, 111.0, 132.0, 3),
     )
-    assert updates == 2
+    for now, status_time, settings_time, expected_updates in transitions:
+        client._status_monotonic = status_time
+        client._settings_monotonic = settings_time
+        client._emit_freshness_change(now)
+        assert updates.call_count == expected_updates
 
 
 @pytest.mark.asyncio

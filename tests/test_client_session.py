@@ -100,6 +100,22 @@ def test_freshness_state_requires_connection_and_tracks_each_stream(
         settings_stale_timeout=20.0,
     ) == (False, False)
     assert module.freshness_state(
+        connected=True,
+        status_monotonic=100.0,
+        settings_monotonic=79.0,
+        now=100.0,
+        stale_timeout=10.0,
+        settings_stale_timeout=20.0,
+    ) == (True, False)
+    assert module.freshness_state(
+        connected=True,
+        status_monotonic=89.0,
+        settings_monotonic=100.0,
+        now=100.0,
+        stale_timeout=10.0,
+        settings_stale_timeout=20.0,
+    ) == (False, True)
+    assert module.freshness_state(
         connected=False,
         status_monotonic=100.0,
         settings_monotonic=100.0,

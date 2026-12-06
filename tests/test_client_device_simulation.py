@@ -444,6 +444,13 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
     station.state = StationState(output_bits=0x22, setting_bits=0xA1)
     station.publish(group, callback=old_callback)
 
+    try:
+        with pytest.raises(StateUnavailableError, match="confirmation"):
+            await second(True if group == "output" else WorkMode.FAST)
+    finally:
+        assert len(station.writes) == 1, (
+            "old-generation telemetry authorized a dependent GATT write"
+        )
     assert (
         client._status_version if group == "output" else client._settings_version
     ) == version
@@ -454,9 +461,6 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
     ) is pending
     assert client.snapshot().status == observed.status
     assert client.snapshot().settings == observed.settings
-    with pytest.raises(StateUnavailableError, match="confirmation"):
-        await second(True if group == "output" else WorkMode.FAST)
-    assert len(station.writes) == 1
     station.publish(group)
     current = client.snapshot()
     assert current.status is not None
