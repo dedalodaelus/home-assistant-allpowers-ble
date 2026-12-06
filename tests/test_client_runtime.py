@@ -3786,15 +3786,15 @@ async def test_sleep_fresh_device_and_freshness_notifications(
     transitions = (
         (100.0, 100.0, 100.0, 1),
         (111.0, 111.0, 100.0, 2),
-        (111.0, 111.0, 100.0, 2),
-        (132.0, 111.0, 132.0, 3),
-        (132.0, 111.0, 132.0, 3),
+        (112.0, 111.0, 112.0, 3),
+        (132.0, 111.0, 132.0, 4),
     )
     for now, status_time, settings_time, expected_updates in transitions:
         client._status_monotonic = status_time
         client._settings_monotonic = settings_time
-        client._emit_freshness_change(now)
-        assert updates.call_count == expected_updates
+        for _ in range(2):
+            client._emit_freshness_change(now)
+            assert updates.call_count == expected_updates
 
 
 @pytest.mark.asyncio
