@@ -218,7 +218,11 @@ def _valid_public_frame_capture(
             "eco_timeout": "eco_timeout_reversal",
             "car_charger": "car_charger_reversal",
         }.get(feature)
-        stage_index = {"transition": 0, "restoration": 1}.get(action_stage)
+        stage_index = (
+            {"transition": 0, "restoration": 1}.get(action_stage)
+            if isinstance(action_stage, str)
+            else None
+        )
         expected_guided_state = (
             ("on" if requested_state else "off")
             if feature in {"ac_output", "dc_output", "light_output"}

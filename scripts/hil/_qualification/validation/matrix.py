@@ -327,8 +327,6 @@ def validate_matrix(
         if not isinstance(legacy_v2_runs, list):
             _error(errors, f"revision {revision_id} legacy_v2_runs must be a list")
             legacy_v2_runs = []
-        if not isinstance(legacy_v2_runs, list):
-            legacy_v2_runs = []
         _validate_legacy_v2_history(revision_id, legacy_v2_runs, errors)
         strict_candidates: dict[tuple[str, str], list[tuple[datetime, Any]]] = {}
         reported_firmwares: set[str] = set()

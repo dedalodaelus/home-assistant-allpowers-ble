@@ -59,7 +59,7 @@ def _project_guided_tier_execution(
                 raise HAAPIError("Duplicate private guided tier step")
             seen_step_ids.add(step["step_id"])
             evidence_hashes = []
-            evidence_refs = []
+            evidence_refs: list[dict[str, str]] = []
             seen_sources: set[Path] = set()
             child_run_id: str | None = None
             child_private: Path | None = None
@@ -189,11 +189,18 @@ def _project_guided_tier_execution(
                                 if line
                             ],
                         }
+                        if not isinstance(expected_scenario_id, str) or not isinstance(
+                            expected_requested_route, str
+                        ):
+                            raise HAAPIError("Private HIL trace identity is incomplete")
+                        trace_capture_id = trace_meta.get("capture_id")
+                        if not isinstance(trace_capture_id, str):
+                            raise HAAPIError("Private HIL trace has no capture ID")
                         _validate_trace_result(
                             trace,
                             run_id=child_run_id or raw_run_id,
                             scenario_id=expected_scenario_id,
-                            capture_id=trace_meta.get("capture_id"),
+                            capture_id=trace_capture_id,
                             requested_route=expected_requested_route,
                             expected_version=trace_meta.get("schema_version"),
                             expected_scope=trace_meta.get(
@@ -275,10 +282,14 @@ def _project_guided_tier_execution(
             }
             authorization_context = step.get("authorization_context")
             authorization_source = step.get("authorization_context_source")
-            expected_authorization_source = {
-                "production": "runtime_production_authorized",
-                "experimental_hil": "experimental_hil_grant",
-            }.get(authorization_context)
+            expected_authorization_source = (
+                {
+                    "production": "runtime_production_authorized",
+                    "experimental_hil": "experimental_hil_grant",
+                }.get(authorization_context)
+                if isinstance(authorization_context, str)
+                else None
+            )
             if authorization_context is not None:
                 if authorization_source != expected_authorization_source or step[
                     "step_id"

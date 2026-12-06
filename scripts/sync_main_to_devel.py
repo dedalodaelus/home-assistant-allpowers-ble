@@ -294,10 +294,13 @@ def prepare_sync() -> SyncResult:
             body=body,
             draft=False,
         )
-        url = created.get("html_url")
+        url_value = created.get("html_url")
+        if not isinstance(url_value, str):
+            raise SyncError("GitHub did not return a pull request URL")
+        pull_request_url: str = url_value
         number = created.get("number")
         url = validate_pull_request_url(
-            url,
+            pull_request_url,
             number,
             owner=api.owner,
             repo=api.repo,

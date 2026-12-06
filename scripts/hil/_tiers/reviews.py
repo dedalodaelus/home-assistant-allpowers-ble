@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .tiers import evaluate_tiers
+from ..tiers import evaluate_tiers
 
 
 def _isolated_run_tier(

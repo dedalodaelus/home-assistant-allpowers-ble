@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 
 def feature_write_authorized(
-    snapshot: dict[str, Any], feature: str, legacy_group: str
+    snapshot: Mapping[str, Any], feature: str, legacy_group: str
 ) -> bool:
     """Check one feature in schema v2; retain the schema-v1 group fallback."""
     if snapshot.get("schema_version") != 2:

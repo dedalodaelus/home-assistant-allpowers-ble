@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import hashlib
 from pathlib import Path
 from typing import Any
 
-from .api import HAClient
-from .discovery import Device
-from .interaction import present
-from .scenarios import load_scenarios
-from .storage import write_run
-from .tier_exclusions import execute_excluded_step
-from .tier_probe import execute_bronze_read_only_probe
-from .tier_runtime import TierExecutionServices
+from ..api import HAClient
+from ..discovery import Device
+from ..interaction import present
+from ..scenarios import load_scenarios
+from ..storage import write_run
+from .exclusions import execute_excluded_step
+from .probe import execute_bronze_read_only_probe
+from .runtime import TierExecutionServices
 
 
 def run_tier_suite(
@@ -25,7 +26,7 @@ def run_tier_suite(
     output_dir: Path,
     run_id: str,
     plan: dict[str, Any],
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     tier_services: TierExecutionServices,
 ) -> int:
     """Dispatch applicable guided steps through the existing scenario runners."""
@@ -33,9 +34,9 @@ def run_tier_suite(
     import json
     import secrets
 
-    from .outputs import _execute_output_suite
-    from .recovery import _execute_recovery_suite
-    from .settings import _execute_settings_suite
+    from ..outputs import _execute_output_suite
+    from ..recovery import _execute_recovery_suite
+    from ..settings import _execute_settings_suite
 
     services = tier_services.suite_services_factory()
     runtime_controls = tier_services.scenario_controls(api, device, capabilities)
@@ -365,11 +366,11 @@ def run_tier_suite(
                 review_evidence_path.chmod(0o600)
         reconnect_reason = None
         if passed and step_id == "basic_reconnect":
-            action_row = next(
+            action_row: dict[str, Any] = next(
                 (row for row in rows if row.get("step_id") == "operator_action"),
                 {},
             )
-            reconnect_row = next(
+            reconnect_row: dict[str, Any] = next(
                 (row for row in rows if row.get("step_id") == "recovered_session"),
                 {},
             )

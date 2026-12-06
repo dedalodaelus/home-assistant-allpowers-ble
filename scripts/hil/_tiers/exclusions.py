@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import json
 from pathlib import Path
 from typing import Any
 
-from .api import HAAPIError, HAClient
-from .discovery import Device, find_devices
-from .tier_runtime import ExclusionOutcome, TierExecutionServices
+from ..api import HAAPIError, HAClient
+from ..discovery import Device, find_devices
+from .runtime import ExclusionOutcome, TierExecutionServices
 
 
 def execute_excluded_step(
@@ -22,14 +23,14 @@ def execute_excluded_step(
     plan: dict[str, Any],
     planned: dict[str, Any],
     step_id: str,
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     features: dict[str, Any],
     runtime_controls: dict[str, Any],
     overall: int,
     execution: dict[str, Any],
     tier_services: TierExecutionServices,
 ) -> ExclusionOutcome:
-    from .guided import build_tier_plan
+    from ..guided import build_tier_plan
 
     current_capabilities = None
     current_controls = dict(runtime_controls)
@@ -107,7 +108,7 @@ def execute_excluded_step(
     )
     control = runtime_controls.get("car_charger")
     facts = features.get("car_charger", {}) if isinstance(features, dict) else {}
-    from .guided import capability_identity_matches_session
+    from ..guided import capability_identity_matches_session
 
     try:
         saved_session = json.loads(

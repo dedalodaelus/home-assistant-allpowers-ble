@@ -59,7 +59,7 @@ def local_commit() -> dict[str, Any]:
     except GitExecutionError:
         return unknown("checkout Git commit unavailable")
     sha = result.stdout.strip()
-    if not re.fullmatch(r"[a-f0-9]{40}", sha):
+    if not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha):
         return unknown("checkout Git commit unavailable")
     return observed(sha, "runner_git_checkout")
 
@@ -270,10 +270,10 @@ def integration_build(
         "build_match": match,
         "installed_fingerprint": observed(remote_fingerprint, "ha_ws_hil_build")
         if remote_fingerprint
-        else unknown(reason),
+        else unknown(reason or "installed build fingerprint unavailable"),
         "checkout_fingerprint": observed(local_fingerprint, "runner_integration_files")
         if local_fingerprint
-        else unknown(reason),
+        else unknown(reason or "checkout build fingerprint unavailable"),
         "checkout_clean": clean,
         "verification_reason": reason,
         "qualification_allowed": False,
@@ -422,6 +422,8 @@ def read_only_sample(api: HAClient, device: Device) -> dict[str, Any]:
             continue
         record = observed(data, "ha_rest_entity_state")
         updated = state.get("last_updated") if isinstance(state, dict) else None
+        if not isinstance(updated, str):
+            updated = ""
         try:
             updated_at = datetime.fromisoformat(updated.replace("Z", "+00:00"))
         except AttributeError, TypeError, ValueError:

@@ -8,7 +8,7 @@ The targeted Home Assistant release requires Python 3.14.2 or newer.
 python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements_test.txt
+python -m pip install -r requirements_test.txt -r requirements_hil.txt
 pre-commit install
 ```
 
@@ -46,7 +46,7 @@ python scripts/sync_ha_test_deps.py \
   --sync \
   --ha-version "$HA_VERSION" \
   --fixture-version "$FIXTURE_VERSION"
-uv pip install --python "$(command -v python)" -r requirements_test.txt
+uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 uv pip check --python "$(command -v python)"
 python scripts/sync_ha_test_deps.py --check
 USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant
@@ -188,7 +188,7 @@ For step-by-step real hardware execution and evidence capture, follow
 ```bash
 ruff format --check custom_components scripts tests
 ruff check custom_components scripts tests
-mypy custom_components/allpowers_ble
+mypy custom_components/allpowers_ble scripts
 pylint --errors-only custom_components/allpowers_ble
 ```
 

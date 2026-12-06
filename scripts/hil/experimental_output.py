@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Mapping
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -14,8 +15,14 @@ from .interaction import present
 from .suite_runtime import SuiteServices
 
 
+def _feature_facts(capabilities: Mapping[str, Any], feature: str) -> dict[str, Any]:
+    features = capabilities.get("features")
+    facts = features.get(feature) if isinstance(features, dict) else None
+    return dict(facts) if isinstance(facts, dict) else {}
+
+
 def _candidate_output_state(
-    capabilities: dict[str, Any] | None, feature: str
+    capabilities: Mapping[str, Any] | None, feature: str
 ) -> dict[str, Any]:
     """Read one output state from the fresh, entry-scoped HIL snapshot."""
     snapshot = capabilities if isinstance(capabilities, dict) else {}
@@ -74,7 +81,7 @@ def _execute_experimental_output_step(
             "reason": "fresh candidate preflight unavailable",
         }
     before_state = _candidate_output_state(before_caps, feature)
-    facts = before_caps.get("features", {}).get(feature, {})
+    facts = _feature_facts(before_caps, feature)
     generation = before_caps.get("session_generation")
     initial = before_state.get("state")
     if (
@@ -142,7 +149,7 @@ def _execute_experimental_output_step(
             "reason": "pre-write state unavailable; no BLE action sent",
         }
     current_state = _candidate_output_state(current_caps, feature)
-    current_facts = current_caps.get("features", {}).get(feature, {})
+    current_facts = _feature_facts(current_caps, feature)
     if (
         current_caps.get("verified") is not True
         or current_caps.get("identity_conflicted") is not False
@@ -162,6 +169,7 @@ def _execute_experimental_output_step(
         }
 
     machine_actions: list[dict[str, Any]] = []
+    reason: str | None = None
 
     try:
         changed = _execute_output_action(
@@ -178,7 +186,7 @@ def _execute_experimental_output_step(
             target_state=target,
         )
     except HAAPIError:
-        evidence = {
+        evidence: dict[str, Any] = {
             "schema_version": 1,
             "step_id": step_id,
             "actions": machine_actions,
@@ -187,26 +195,28 @@ def _execute_experimental_output_step(
         outcome = "inconclusive"
         reason = "backend grant denied, expired, or execution unconfirmed; no retry"
     else:
+        after_capabilities: dict[str, Any]
         try:
-            after_caps = api.hil_capabilities(entry_id)
+            after_capabilities = dict(api.hil_capabilities(entry_id))
         except HAAPIError:
-            after_caps, after_state = {}, {"available": False}
+            after_capabilities = {}
+            after_state = {"available": False}
         else:
-            after_state = _candidate_output_state(after_caps, feature)
+            after_state = _candidate_output_state(after_capabilities, feature)
         change_readback_confirmed = (
             changed.get("outcome") == "confirmed"
             and changed.get("confirmed") is True
             and changed.get("session_generation") == generation
             and changed.get("route") in {"local_adapter", "active_proxy"}
-            and after_caps.get("verified") is True
-            and after_caps.get("identity_conflicted") is False
-            and after_caps.get("connected") is True
-            and after_caps.get("status_fresh") is True
-            and after_caps.get("pending_transaction") is False
-            and after_caps.get("session_generation") == generation
-            and after_caps.get("features", {})
-            .get(feature, {})
-            .get("candidate_hil_eligible")
+            and after_capabilities.get("verified") is True
+            and after_capabilities.get("identity_conflicted") is False
+            and after_capabilities.get("connected") is True
+            and after_capabilities.get("status_fresh") is True
+            and after_capabilities.get("pending_transaction") is False
+            and after_capabilities.get("session_generation") == generation
+            and _feature_facts(after_capabilities, feature).get(
+                "candidate_hil_eligible"
+            )
             is True
             and after_state.get("available") is True
             and after_state.get("state") == target_name
@@ -286,9 +296,9 @@ def _execute_experimental_output_step(
                         or restore_caps.get("status_fresh") is not True
                         or restore_caps.get("pending_transaction") is not False
                         or restore_caps.get("session_generation") != generation
-                        or restore_caps.get("features", {})
-                        .get(feature, {})
-                        .get("candidate_hil_eligible")
+                        or _feature_facts(restore_caps, feature).get(
+                            "candidate_hil_eligible"
+                        )
                         is not True
                         or restore_state.get("available") is not True
                         or restore_state.get("state") != target_name
@@ -320,9 +330,9 @@ def _execute_experimental_output_step(
                         and final_caps.get("status_fresh") is True
                         and final_caps.get("pending_transaction") is False
                         and final_caps.get("session_generation") == generation
-                        and final_caps.get("features", {})
-                        .get(feature, {})
-                        .get("candidate_hil_eligible")
+                        and _feature_facts(final_caps, feature).get(
+                            "candidate_hil_eligible"
+                        )
                         is True
                         and final_state.get("available") is True
                         and final_state.get("state") == initial

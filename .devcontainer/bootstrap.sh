@@ -32,7 +32,7 @@ elif [[ ! -x "$VIRTUAL_ENV/bin/python" ]]; then
   "$uv_bin" venv --python "$base_python" "$VIRTUAL_ENV"
 fi
 
-"$uv_bin" pip install --python "$VIRTUAL_ENV/bin/python" -r requirements_test.txt
+"$uv_bin" pip install --python "$VIRTUAL_ENV/bin/python" -r requirements_test.txt -r requirements_hil.txt
 python scripts/sync_ha_test_deps.py --check
 python scripts/validate_ha_candidate.py
 "$uv_bin" pip check --python "$VIRTUAL_ENV/bin/python"

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import pytest
 from scripts.hil.evidence import verify_public_archive
+from scripts.hil.api import HAAPIError
 from scripts.hil.importer import import_archive
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import (
@@ -18,6 +19,31 @@ from tests.hil.support.import_review_fixtures import (
     _operator_review_answers,
     _tty,
 )
+
+
+def test_onboard_import_review_default_root_and_matrix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.hil import importer
+    from scripts.hil._cli.import_review import _onboard_import_review
+
+    observed: dict[str, Path] = {}
+    expected_root = tmp_path / "checkout"
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", expected_root)
+
+    def stop_after_proposal(
+        _archive: Path, matrix_path: Path, *, repo_root: Path
+    ) -> dict:
+        observed["matrix"] = matrix_path
+        observed["root"] = repo_root
+        raise HAAPIError("stop after proposal")
+
+    monkeypatch.setattr(importer, "_build_proposal", stop_after_proposal)
+    assert not _onboard_import_review(tmp_path / "archive.zip", tmp_path, "bronze")
+    assert observed == {
+        "root": expected_root.resolve(),
+        "matrix": expected_root.resolve() / "tests/hil/qualification_matrix.json",
+    }
 
 
 def test_onboard_operator_attestation_stages_the_complete_reviewed_run(

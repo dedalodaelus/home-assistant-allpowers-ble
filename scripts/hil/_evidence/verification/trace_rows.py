@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import math
 import re
+from typing import TypeGuard
 
 from ...api import HAAPIError
 from ..schema.common import (
@@ -13,6 +14,10 @@ from ..schema.common import (
     _load_public_json,
     _valid_status_measurement,
 )
+
+
+def _finite_elapsed(value: object) -> TypeGuard[float]:
+    return (type(value) is int or type(value) is float) and math.isfinite(value)
 
 
 def _validate_public_jsonl(name: str, raw: bytes) -> None:
@@ -104,7 +109,7 @@ def _validate_public_jsonl(name: str, raw: bytes) -> None:
                 or not isinstance(event.get("capture_id"), str)
                 or re.fullmatch(r"capture-[0-9]{4}", event["capture_id"]) is None
                 or type(event.get("seq")) is not int
-                or event.get("seq") < 1
+                or event["seq"] < 1
                 or not isinstance(event.get("event"), str)
                 or event.get("event") not in PUBLIC_EVENT_NAMES
                 or "status_measurement" in event
@@ -114,11 +119,6 @@ def _validate_public_jsonl(name: str, raw: bytes) -> None:
                 )
                 or event.get("layer") != "gatt_api"
                 or not isinstance(event.get("utc"), str)
-                or datetime.fromisoformat(event["utc"]).utcoffset() is None
-                or datetime.fromisoformat(event["utc"]).utcoffset().total_seconds() != 0
-                or type(event.get("elapsed_ms")) not in (int, float)
-                or not math.isfinite(event["elapsed_ms"])
-                or event.get("elapsed_ms") < 0
                 or (
                     event.get("session_generation") is not None
                     and (
@@ -131,6 +131,18 @@ def _validate_public_jsonl(name: str, raw: bytes) -> None:
                 not in {"local_adapter", "active_proxy", "unverified", "mixed"}
                 or event.get("transaction_kind") not in {None, "output", "settings"}
             ):
+                raise ValueError
+            elapsed_ms = event.get("elapsed_ms")
+            if not _finite_elapsed(elapsed_ms) or elapsed_ms < 0:
+                raise ValueError
+            utc_value = event["utc"]
+            if not isinstance(utc_value, str):
+                raise ValueError
+            try:
+                offset = datetime.fromisoformat(utc_value).utcoffset()
+            except ValueError as ex:
+                raise ValueError from ex
+            if offset is None or offset.total_seconds() != 0:
                 raise ValueError
     except (UnicodeError, ValueError, TypeError) as exc:
         raise HAAPIError("Malformed JSONL in HIL archive") from exc

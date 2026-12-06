@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
+from collections.abc import Iterator
 import sys
 from typing import IO, Literal, Protocol
 
@@ -48,7 +49,7 @@ _ACTIVE_ADAPTER: ContextVar[InteractionAdapter | None] = ContextVar(
 @contextmanager
 def use_interaction(
     adapter: InteractionAdapter | None,
-):
+) -> Iterator[None]:
     """Temporarily route CLI events through an injected adapter."""
     if adapter is None:
         yield

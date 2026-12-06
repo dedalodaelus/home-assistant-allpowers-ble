@@ -94,6 +94,46 @@ def test_verified_build_provenance_survives_report_and_public_zip(
     assert manifest["qualification_status"] == "inconclusive"
 
 
+@pytest.mark.parametrize("verified", [False, True])
+def test_export_projects_only_verified_runtime_capabilities(
+    tmp_path: Path, verified: bool
+) -> None:
+    session = {
+        "schema_version": 1,
+        "run_id": "0123456789abcdef",
+        "qualification_status": "inconclusive",
+        "runtime_capabilities": {
+            "verified": verified,
+            "connected": True,
+            "status_fresh": True,
+            "settings_fresh": True,
+            "pending_transaction": False,
+            "capabilities": {
+                "read_telemetry": True,
+                "write_output_controls": True,
+            },
+        },
+    }
+    run = write_run(tmp_path, f"runtime-{verified}", {"schema_version": 1}, session)
+
+    archive = export_archive(run, confirmed=True)
+    _manifest, members, _digest = verify_public_archive(archive, include_contents=True)
+    public = json.loads(members["session.json"])["data"]["runtime_capabilities"]
+
+    assert public["available"] is verified
+    assert public["capabilities"] == (
+        {"read_telemetry": True, "write_output_controls": True} if verified else {}
+    )
+    for field in (
+        "connected",
+        "status_fresh",
+        "settings_fresh",
+        "pending_transaction",
+    ):
+        expected = session["runtime_capabilities"][field] if verified else None
+        assert public[field] is expected
+
+
 def test_candidate_pending_authorization_survives_real_public_preview_and_export(
     tmp_path: Path,
 ) -> None:

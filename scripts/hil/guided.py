@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 
@@ -54,7 +55,7 @@ def capability_identity_matches_session(
 
 def build_tier_plan(
     tier: str,
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     controls: dict[str, Any] | None,
     *,
     observed_route: str | None,
@@ -273,12 +274,10 @@ def build_tier_plan(
             ["checkpoint", "verified route", "physical confirmation"],
         )
     if tier in {"silver", "gold"}:
-        output_facts = [
-            feature_map.get(feature)
-            if isinstance(feature_map.get(feature), dict)
-            else {}
-            for feature in _OUTPUTS
-        ]
+        output_facts: list[dict[str, Any]] = []
+        for feature in _OUTPUTS:
+            facts = feature_map.get(feature)
+            output_facts.append(facts if isinstance(facts, dict) else {})
         output_presence = [
             facts.get("physical_presence", "unknown") for facts in output_facts
         ]

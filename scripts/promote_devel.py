@@ -232,7 +232,10 @@ def prepare_promotion(template: str) -> str | None:
     """Preflight current refs and create or reuse a draft promotion PR."""
     existing = open_promotion()
     if existing:
-        inspected = inspect_promotion(str(existing["url"]), int(existing["number"]))
+        number = existing.get("number")
+        if not isinstance(number, int):
+            raise PromotionError("Existing promotion PR has an invalid number")
+        inspected = inspect_promotion(str(existing["url"]), number)
         return str(inspected["url"])
 
     run(["git", "fetch", "--no-tags", REMOTE, "main", "devel"])
@@ -268,7 +271,10 @@ def prepare_promotion(template: str) -> str | None:
         )
     existing = open_promotion()
     if existing:
-        inspected = inspect_promotion(str(existing["url"]), int(existing["number"]))
+        number = existing.get("number")
+        if not isinstance(number, int):
+            raise PromotionError("Existing promotion PR has an invalid number")
+        inspected = inspect_promotion(str(existing["url"]), number)
         return str(inspected["url"])
     try:
         api = client_from_env(allow_pull_request_creation=True)
@@ -295,7 +301,12 @@ def prepare_promotion(template: str) -> str | None:
     except (PromotionError, GitHubApiError) as create_error:
         existing = open_promotion()
         if existing:
-            inspected = inspect_promotion(str(existing["url"]), int(existing["number"]))
+            number = existing.get("number")
+            if not isinstance(number, int):
+                raise PromotionError(
+                    "Existing promotion PR has an invalid number"
+                ) from create_error
+            inspected = inspect_promotion(str(existing["url"]), number)
             if (
                 inspected.get("isDraft") is True
                 and inspected.get("baseSha") == base_sha
