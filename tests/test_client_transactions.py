@@ -51,6 +51,22 @@ def make_pending(module: object, phase_name: str = "AWAITING_CONFIRMATION") -> o
     )
 
 
+def decide_snapshot(module: object, **overrides: object) -> object:
+    inputs = {
+        "connected": True,
+        "disconnecting": False,
+        "now": 30.0,
+        "pending_transaction": None,
+        "blocked_until_version": None,
+        "current_version": 11,
+        "snapshot_available": True,
+        "snapshot_monotonic": 20.0,
+        "stale_timeout": 10.0,
+    }
+    inputs.update(overrides)
+    return module.decide_snapshot_readiness(**inputs)
+
+
 @pytest.mark.parametrize(
     ("generation", "now", "expected_event", "timed_out"),
     [
@@ -177,3 +193,141 @@ def test_module_imports_without_home_assistant_or_package_import_barrier(
     module = load_transactions_module(monkeypatch)
 
     assert module.TransactionPhase.AWAITING_CONFIRMATION.name == "AWAITING_CONFIRMATION"
+
+
+def test_snapshot_readiness_preserves_disconnect_and_pending_precedence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+    pending = make_pending(module)
+
+    disconnected = decide_snapshot(
+        module,
+        connected=False,
+        pending_transaction=pending,
+    )
+    disconnecting = decide_snapshot(
+        module,
+        disconnecting=True,
+        pending_transaction=pending,
+    )
+    awaiting = decide_snapshot(
+        module,
+        now=30.0,
+        pending_transaction=pending,
+    )
+
+    assert disconnected.readiness is module.SnapshotReadiness.DISCONNECTED
+    assert disconnecting.readiness is module.SnapshotReadiness.DISCONNECTED
+    assert awaiting.readiness is module.SnapshotReadiness.CONFIRMATION_PENDING
+    assert awaiting.pending_transaction is pending
+
+
+def test_snapshot_timeout_returns_client_owned_state_transition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+    pending = make_pending(module)
+
+    decision = decide_snapshot(
+        module,
+        now=30.01,
+        pending_transaction=pending,
+        current_version=14,
+    )
+
+    assert decision.readiness is module.SnapshotReadiness.CONFIRMATION_TIMED_OUT
+    assert decision.pending_transaction is pending
+    assert decision.blocked_until_version == 15
+
+
+def test_snapshot_readiness_requires_time_for_a_connected_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+
+    with pytest.raises(ValueError, match="Monotonic time is required"):
+        decide_snapshot(module, now=None)
+
+
+@pytest.mark.parametrize(
+    ("readiness_name", "snapshot_kind", "expected"),
+    [
+        (
+            "DISCONNECTED",
+            "output",
+            "A fresh status snapshot is required before changing outputs",
+        ),
+        (
+            "CONFIRMATION_PENDING",
+            "settings",
+            "Settings command confirmation is pending; wait for a settings update",
+        ),
+        (
+            "CONFIRMATION_TIMED_OUT",
+            "output",
+            "Output command confirmation timed out; wait for a fresh status update",
+        ),
+        (
+            "AMBIGUOUS_STATE",
+            "settings",
+            "Settings command state is ambiguous; wait for a fresh settings update",
+        ),
+        (
+            "STALE_TELEMETRY",
+            "output",
+            "A fresh status snapshot is required before changing outputs",
+        ),
+    ],
+)
+def test_snapshot_readiness_message_preserves_client_error_text(
+    readiness_name: str,
+    snapshot_kind: str,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+
+    message = module.snapshot_readiness_message(
+        getattr(module.SnapshotReadiness, readiness_name),
+        snapshot_kind=snapshot_kind,
+    )
+
+    assert message == expected
+
+
+def test_snapshot_readiness_message_rejects_ready_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+
+    with pytest.raises(ValueError, match="ready snapshot"):
+        module.snapshot_readiness_message(
+            module.SnapshotReadiness.READY,
+            snapshot_kind="output",
+        )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        (
+            {"blocked_until_version": 12, "current_version": 11},
+            "AMBIGUOUS_STATE",
+        ),
+        ({"snapshot_available": False}, "STALE_TELEMETRY"),
+        ({"snapshot_monotonic": None}, "STALE_TELEMETRY"),
+        ({"snapshot_monotonic": 19.99}, "STALE_TELEMETRY"),
+        ({"snapshot_monotonic": 20.0}, "READY"),
+    ],
+)
+def test_snapshot_readiness_checks_ambiguity_and_freshness(
+    overrides: dict[str, object],
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+
+    decision = decide_snapshot(module, **overrides)
+
+    assert decision.readiness.name == expected

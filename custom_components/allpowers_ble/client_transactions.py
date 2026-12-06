@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import Enum, auto
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from typing import Any, Generic, Self, TypeVar, overload
 
 if TYPE_CHECKING:
@@ -72,6 +72,99 @@ class ConfirmationDecision(Generic[_TransactionT]):
     reason: str | None
     transaction: _TransactionT | None
     timed_out: bool = False
+
+
+class SnapshotReadiness(Enum):
+    """Pure preconditions for using a telemetry snapshot as a write base."""
+
+    READY = auto()
+    DISCONNECTED = auto()
+    CONFIRMATION_PENDING = auto()
+    CONFIRMATION_TIMED_OUT = auto()
+    AMBIGUOUS_STATE = auto()
+    STALE_TELEMETRY = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotReadinessDecision:
+    """Snapshot guard result and any timeout transition for the client to apply."""
+
+    readiness: SnapshotReadiness
+    pending_transaction: (
+        PendingOutputTransaction | PendingSettingsTransaction | None
+    ) = None
+    blocked_until_version: int | None = None
+
+
+def decide_snapshot_readiness(
+    *,
+    connected: bool,
+    disconnecting: bool,
+    now: float | None,
+    pending_transaction: PendingOutputTransaction | PendingSettingsTransaction | None,
+    blocked_until_version: int | None,
+    current_version: int,
+    snapshot_available: bool,
+    snapshot_monotonic: float | None,
+    stale_timeout: float,
+) -> SnapshotReadinessDecision:
+    """Decide whether telemetry is an authoritative base for a dependent write.
+
+    This function reports state transitions but never mutates the client-owned
+    transaction, version, or connection state.
+    """
+    if not connected or disconnecting:
+        return SnapshotReadinessDecision(SnapshotReadiness.DISCONNECTED)
+    if now is None:
+        raise ValueError("Monotonic time is required for a connected snapshot")
+
+    if pending_transaction is not None:
+        if now <= pending_transaction.confirm_deadline_monotonic:
+            return SnapshotReadinessDecision(
+                SnapshotReadiness.CONFIRMATION_PENDING,
+                pending_transaction=pending_transaction,
+            )
+        return SnapshotReadinessDecision(
+            SnapshotReadiness.CONFIRMATION_TIMED_OUT,
+            pending_transaction=pending_transaction,
+            blocked_until_version=current_version + 1,
+        )
+
+    if blocked_until_version is not None and current_version < blocked_until_version:
+        return SnapshotReadinessDecision(SnapshotReadiness.AMBIGUOUS_STATE)
+
+    if (
+        not snapshot_available
+        or snapshot_monotonic is None
+        or now - snapshot_monotonic > stale_timeout
+    ):
+        return SnapshotReadinessDecision(SnapshotReadiness.STALE_TELEMETRY)
+
+    return SnapshotReadinessDecision(SnapshotReadiness.READY)
+
+
+def snapshot_readiness_message(
+    readiness: SnapshotReadiness,
+    *,
+    snapshot_kind: Literal["output", "settings"],
+) -> str:
+    """Describe a rejected snapshot without depending on client exceptions."""
+    is_output = snapshot_kind == "output"
+    subject = "Output" if is_output else "Settings"
+    snapshot_type = "status" if is_output else "settings"
+    write_target = "outputs" if is_output else "settings"
+    if readiness in {
+        SnapshotReadiness.DISCONNECTED,
+        SnapshotReadiness.STALE_TELEMETRY,
+    }:
+        return f"A fresh {snapshot_type} snapshot is required before changing {write_target}"
+    if readiness is SnapshotReadiness.CONFIRMATION_PENDING:
+        return f"{subject} command confirmation is pending; wait for a {snapshot_type} update"
+    if readiness is SnapshotReadiness.CONFIRMATION_TIMED_OUT:
+        return f"{subject} command confirmation timed out; wait for a fresh {snapshot_type} update"
+    if readiness is SnapshotReadiness.AMBIGUOUS_STATE:
+        return f"{subject} command state is ambiguous; wait for a fresh {snapshot_type} update"
+    raise ValueError("A ready snapshot has no rejection message")
 
 
 @overload

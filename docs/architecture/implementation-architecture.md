@@ -62,7 +62,7 @@ flowchart TB
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
 | `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog, and statistics. |
 | `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
-| `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation transition decisions. The live client remains their only runtime state owner. |
+| `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation and snapshot-readiness decisions. The live client remains their only runtime state owner. |
 | `client_maintenance.py` | Home Assistant-independent maintenance poll, watchdog, freshness, and settings-keepalive deadline decisions. The live client retains its task and wakeup ownership. |
 | `models.py` | Integration-level snapshots and connection counters. |
 | `options.py` | Home Assistant-independent option defaults and relationship validation. |
@@ -78,12 +78,14 @@ flowchart TB
 `AllpowersBLEClient` remains the only owner of the live connection, operation
 lock, active session generation, pending transaction instances, callbacks, and
 serialized GATT writes. The extraction in `client_transactions.py` owns only
-immutable transaction data and a pure decision function. It accepts a typed
-pending transaction plus the current generation, monotonic time, packet
-version, semantic-validity result, and target-match result. It returns a typed
-decision containing the next transaction value and an optional observation
-event; it does not acquire locks, inspect HA services, call a scanner, or write
-GATT. The client applies the returned transition and emits observer events.
+immutable transaction data and pure decision functions. Confirmation accepts
+a typed pending transaction plus the current generation, monotonic time,
+packet version, semantic-validity result, and target-match result. Snapshot
+readiness accepts connection status, a pending transaction deadline, version
+barriers, snapshot availability and age, and the configured freshness bound.
+The functions return typed decisions; the client applies timeout transitions,
+emits observer events, and maps rejected states to HA-facing errors. They do
+not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
 

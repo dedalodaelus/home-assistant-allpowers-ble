@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 import logging
 from random import Random
 from time import monotonic
-from typing import Any
+from typing import Any, Literal, cast
 
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -38,8 +38,12 @@ from .client_session import freshness_state, telemetry_is_fresh
 from .client_transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
+    SnapshotReadiness,
+    SnapshotReadinessDecision,
     TransactionPhase,
     decide_confirmation,
+    decide_snapshot_readiness,
+    snapshot_readiness_message,
 )
 from .route_attribution import ConnectedRoute, connected_route
 from .runtime_setup import RuntimeSetupDeadline, check_setup_deadline
@@ -1061,118 +1065,111 @@ class AllpowersBLEClient:
                     )
                 )
 
-    def _safe_output_snapshot(self) -> tuple[bool, bool, bool]:
-        if not self._connected or self._disconnect_event.is_set():
-            self._observe_rejection("output", "disconnected")
-            raise StateUnavailableError(
-                "A fresh status snapshot is required before changing outputs"
-            )
-        now = self._loop_time()
-        pending = self._pending_output_transaction
-        if pending is not None:
-            if now <= pending.confirm_deadline_monotonic:
-                self._observe_transaction(
-                    "transaction_rejected", pending, reason="confirmation_pending"
-                )
-                self._observe_rejection("output", "confirmation_pending")
-                raise StateUnavailableError(
-                    "Output command confirmation is pending; wait for a status update"
-                )
+    def _require_snapshot_readiness(
+        self,
+        decision: SnapshotReadinessDecision,
+        *,
+        control_kind: str,
+        snapshot_kind: Literal["output", "settings"],
+    ) -> None:
+        """Apply a pure snapshot decision while retaining client state ownership."""
+        readiness = decision.readiness
+        if readiness is SnapshotReadiness.READY:
+            return
+        message = snapshot_readiness_message(readiness, snapshot_kind=snapshot_kind)
+        is_output = snapshot_kind == "output"
+        if readiness in {
+            SnapshotReadiness.CONFIRMATION_PENDING,
+            SnapshotReadiness.CONFIRMATION_TIMED_OUT,
+        }:
+            pending = decision.pending_transaction
+            assert pending is not None
+            timed_out = readiness is SnapshotReadiness.CONFIRMATION_TIMED_OUT
             self._observe_transaction(
-                "transaction_timed_out", pending, reason="no_confirming_telemetry"
+                "transaction_timed_out" if timed_out else "transaction_rejected",
+                pending,
+                reason=(
+                    "no_confirming_telemetry" if timed_out else "confirmation_pending"
+                ),
             )
-            self._pending_output_transaction = None
-            self._output_blocked_until_version = self._status_version + 1
-            self._observe_rejection("output", "confirmation_timed_out")
-            raise StateUnavailableError(
-                "Output command confirmation timed out; wait for a fresh status update"
-            )
+            if timed_out:
+                if is_output:
+                    self._pending_output_transaction = None
+                    self._output_blocked_until_version = decision.blocked_until_version
+                else:
+                    self._pending_settings_transaction = None
+                    self._settings_blocked_until_version = (
+                        decision.blocked_until_version
+                    )
+        self._observe_rejection(control_kind, readiness.name.lower())
+        raise StateUnavailableError(message)
 
-        blocked_until = self._output_blocked_until_version
-        if blocked_until is not None and self._status_version < blocked_until:
-            self._observe_rejection("output", "ambiguous_state")
-            raise StateUnavailableError(
-                "Output command state is ambiguous; wait for a fresh status update"
-            )
-
-        if (
-            self._status is None
-            or self._status_monotonic is None
-            or now - self._status_monotonic > self._options.stale_timeout
-        ):
-            self._observe_rejection("output", "stale_telemetry")
-            raise StateUnavailableError(
-                "A fresh status snapshot is required before changing outputs"
-            )
+    def _safe_output_snapshot(self) -> tuple[bool, bool, bool]:
+        status = self._status
+        connected, disconnecting = self._connected, self._disconnect_event.is_set()
+        decision = decide_snapshot_readiness(
+            connected=connected,
+            disconnecting=disconnecting,
+            now=self._loop_time() if connected and not disconnecting else None,
+            pending_transaction=self._pending_output_transaction,
+            blocked_until_version=self._output_blocked_until_version,
+            current_version=self._status_version,
+            snapshot_available=status is not None,
+            snapshot_monotonic=self._status_monotonic,
+            stale_timeout=self._options.stale_timeout,
+        )
+        self._require_snapshot_readiness(
+            decision,
+            control_kind="output",
+            snapshot_kind="output",
+        )
+        status = cast(StatusData, status)
 
         support = self._runtime_model_support()
-        errors = status_write_validation_errors(support.profile, self._status)
+        errors = status_write_validation_errors(support.profile, status)
         if errors:
             self._observe_rejection("output", "semantic_validation")
             raise StateUnavailableError(
                 "Output writes are blocked by semantic validation: " + "; ".join(errors)
             )
         return (
-            self._status.dc_enabled,
-            self._status.ac_enabled,
-            self._status.light_enabled,
+            status.dc_enabled,
+            status.ac_enabled,
+            status.light_enabled,
         )
 
     def _safe_settings_snapshot(
         self, *, control_kind: str = "settings"
     ) -> SettingsData:
-        if not self._connected or self._disconnect_event.is_set():
-            self._observe_rejection(control_kind, "disconnected")
-            raise StateUnavailableError(
-                "A fresh settings snapshot is required before changing settings"
-            )
-        now = self._loop_time()
-        pending = self._pending_settings_transaction
-        if pending is not None:
-            if now <= pending.confirm_deadline_monotonic:
-                self._observe_transaction(
-                    "transaction_rejected", pending, reason="confirmation_pending"
-                )
-                self._observe_rejection(control_kind, "confirmation_pending")
-                raise StateUnavailableError(
-                    "Settings command confirmation is pending; wait for a settings update"
-                )
-            self._observe_transaction(
-                "transaction_timed_out", pending, reason="no_confirming_telemetry"
-            )
-            self._pending_settings_transaction = None
-            self._settings_blocked_until_version = self._settings_version + 1
-            self._observe_rejection(control_kind, "confirmation_timed_out")
-            raise StateUnavailableError(
-                "Settings command confirmation timed out; wait for a fresh settings update"
-            )
-
-        blocked_until = self._settings_blocked_until_version
-        if blocked_until is not None and self._settings_version < blocked_until:
-            self._observe_rejection(control_kind, "ambiguous_state")
-            raise StateUnavailableError(
-                "Settings command state is ambiguous; wait for a fresh settings update"
-            )
-
-        if (
-            self._settings is None
-            or self._settings_monotonic is None
-            or now - self._settings_monotonic > self._options.settings_stale_timeout
-        ):
-            self._observe_rejection(control_kind, "stale_telemetry")
-            raise StateUnavailableError(
-                "A fresh settings snapshot is required before changing settings"
-            )
+        settings = self._settings
+        connected, disconnecting = self._connected, self._disconnect_event.is_set()
+        decision = decide_snapshot_readiness(
+            connected=connected,
+            disconnecting=disconnecting,
+            now=self._loop_time() if connected and not disconnecting else None,
+            pending_transaction=self._pending_settings_transaction,
+            blocked_until_version=self._settings_blocked_until_version,
+            current_version=self._settings_version,
+            snapshot_available=settings is not None,
+            snapshot_monotonic=self._settings_monotonic,
+            stale_timeout=self._options.settings_stale_timeout,
+        )
+        self._require_snapshot_readiness(
+            decision,
+            control_kind=control_kind,
+            snapshot_kind="settings",
+        )
+        settings = cast(SettingsData, settings)
 
         support = self._runtime_model_support()
-        errors = settings_write_validation_errors(support.profile, self._settings)
+        errors = settings_write_validation_errors(support.profile, settings)
         if errors:
             self._observe_rejection(control_kind, "semantic_validation")
             raise StateUnavailableError(
                 "Settings writes are blocked by semantic validation: "
                 + "; ".join(errors)
             )
-        return self._settings
+        return settings
 
     def _runtime_model_support(self) -> ModelSupport:
         """Resolve support from revision evidence received in this GATT session."""
