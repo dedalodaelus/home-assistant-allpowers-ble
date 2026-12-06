@@ -58,7 +58,7 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     enable_custom_integrations: None,
     hass_ws_client,
     hass_admin_user,
-    status_frame: bytes,
+    notification_builder,
     settings_frame: bytes,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -129,8 +129,17 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     assert armed["success"] is True
     capture_id = armed["result"]["capture_id"]
 
-    probe = ProbeClientWithStopNotify([settings_frame, status_frame])
-    runtime = AutoStatusClient(status_frame)
+    probe_status_frame = notification_builder(
+        0x01,
+        bytes((0x13, 73, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78)),
+    )
+    runtime_status_frame = notification_builder(
+        0x01,
+        bytes((0x13, 61, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78)),
+    )
+    assert probe_status_frame != runtime_status_frame
+    probe = ProbeClientWithStopNotify([settings_frame, probe_status_frame])
+    runtime = AutoStatusClient(runtime_status_frame)
     connections = [probe, runtime]
 
     async def establish(*args: Any, **kwargs: Any) -> Any:
@@ -254,8 +263,11 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     assert len(loaded_entries) == 1
     runtime_client = loaded_entries[0].runtime_data.client
     assert runtime_client._ready_event.is_set()
-    assert runtime_client.snapshot().status is not None
+    runtime_status = runtime_client.snapshot().status
+    assert runtime_status is not None
+    assert runtime_status.battery_percent == 61
     assert runtime.status_requests == 1
+    assert runtime.writes == [client_module.encode_status_request()]
     for entry in loaded_entries:
         assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -308,13 +320,17 @@ async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
     monkeypatch.setattr(const_module, "INITIAL_DATA_TIMEOUT", 0.01)
 
     registered_callbacks: list[Any] = []
+    registration_history: list[Any] = []
+    unsubscription_history: list[Any] = []
 
     def register_callback(hass, callback, matcher, mode):
         del hass, matcher, mode
         registered_callbacks.append(callback)
+        registration_history.append(callback)
 
         def unsubscribe() -> None:
             registered_callbacks.remove(callback)
+            unsubscription_history.append(callback)
 
         return unsubscribe
 
@@ -343,7 +359,7 @@ async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
     entries = hass.config_entries.async_entries(DOMAIN)
     assert len(entries) == 1
     entry = entries[0]
-    assert entry.state is not ConfigEntryState.LOADED
+    assert entry.state is ConfigEntryState.SETUP_RETRY
     assert not hasattr(entry, "runtime_data")
     assert observed_timeouts == [0.01]
     assert connection_count == 2
@@ -353,6 +369,8 @@ async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
     assert runtime.writes == [client_module.encode_status_request()]
     assert runtime.disconnect_calls == 1
     assert not runtime.is_connected
+    assert len(registration_history) == 1
+    assert unsubscription_history == registration_history
     assert registered_callbacks == []
 
 
