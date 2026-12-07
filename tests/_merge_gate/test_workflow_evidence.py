@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from email.message import Message
-from typing import Any
+from typing import Any, Self
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
@@ -388,7 +388,8 @@ def test_rewritten_associations_do_not_make_old_revision_evidence_current() -> N
             "head": {"sha": api.head_sha},
         }
     ]
-    for check in api.runs:
+    runs: list[dict[str, Any]] = api.runs
+    for check in runs:
         check["pull_requests"] = rewritten
     for workflow in api.workflow_runs.values():
         workflow["pull_requests"] = rewritten
@@ -411,7 +412,8 @@ def test_fork_pr_with_empty_associations_uses_bound_run_evidence() -> None:
         files=[{"filename": "README.md"}],
         head_repo="fork/repo",
     )
-    for check in api.runs:
+    runs: list[dict[str, Any]] = api.runs
+    for check in runs:
         check["pull_requests"] = []
     for workflow in api.workflow_runs.values():
         workflow["pull_requests"] = []
@@ -440,10 +442,16 @@ def test_fork_pr_with_empty_associations_uses_bound_run_evidence() -> None:
 
 
 def test_api_failure_and_malformed_check_response_fail_closed() -> None:
-    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    api.runs = ["not a check run"]  # type: ignore[list-item]
+    class MalformedCheckResponseApi(FakeApi):
+        def check_runs(self, ref: str) -> list[dict[str, Any]]:
+            assert ref == self.head_sha
+            return ["not a check run"]  # type: ignore[list-item]
+
+    malformed_api = MalformedCheckResponseApi(
+        head_ref="feature/docs", files=[{"filename": "README.md"}]
+    )
     with pytest.raises(GateError, match="malformed check-run entry"):
-        _run(api)
+        _run(malformed_api)
 
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
 
@@ -484,7 +492,7 @@ def test_rest_api_paginates_check_runs_and_uses_read_only_get_requests(
         def __init__(self, payload: dict[str, Any]) -> None:
             self.payload = payload
 
-        def __enter__(self) -> Response:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: Any) -> None:
@@ -536,7 +544,7 @@ def test_rest_api_reads_jobs_for_the_exact_workflow_attempt(
         def __init__(self, payload: dict[str, Any]) -> None:
             self.payload = payload
 
-        def __enter__(self) -> Response:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: Any) -> None:
@@ -601,7 +609,7 @@ def test_rest_api_malformed_response_and_permission_failure_are_actionable(
     class Response:
         headers: dict[str, str] = {}
 
-        def __enter__(self) -> Response:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: Any) -> None:
@@ -654,7 +662,7 @@ def test_rest_api_rejects_unsupported_or_malformed_file_content(
     class Response:
         headers: dict[str, str] = {}
 
-        def __enter__(self) -> Response:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: Any) -> None:
@@ -682,7 +690,7 @@ def test_rest_api_content_decodes_line_wrapped_base64(
     class Response:
         headers: dict[str, str] = {}
 
-        def __enter__(self) -> Response:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: Any) -> None:

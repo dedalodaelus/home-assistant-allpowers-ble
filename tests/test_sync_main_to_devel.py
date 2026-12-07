@@ -6,7 +6,7 @@ import json
 from http.client import IncompleteRead
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urlparse
 from unittest.mock import patch
 
@@ -255,7 +255,7 @@ def test_interrupted_post_uses_real_rest_client_and_reconciles_once(
             self.value = value
             self.interrupted = interrupted
 
-        def __enter__(self) -> JsonResponse:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: object) -> None:
