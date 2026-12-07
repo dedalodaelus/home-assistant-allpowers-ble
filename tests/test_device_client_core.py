@@ -11,7 +11,8 @@ from types import ModuleType
 import pytest
 
 
-def test_device_client_core_imports_and_constructs_without_home_assistant(
+@pytest.mark.asyncio
+async def test_device_client_core_imports_and_constructs_without_home_assistant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     package_dir = Path(__file__).parents[1] / "custom_components" / "allpowers_ble"
@@ -45,6 +46,17 @@ def test_device_client_core_imports_and_constructs_without_home_assistant(
         assert client.is_connected is False
         assert client.observed_route == "unverified"
         assert client._route_provider(object()).evidence == "no_ha_wrapper"
+        protocol = import_module(f"{package_name}.protocol")
+        with pytest.raises(protocol.StateUnavailableError, match="preflight failed"):
+            await client.async_hil_set_output(
+                module.ModelFeature.AC_OUTPUT,
+                False,
+                expected_generation=0,
+                semantic_validator=lambda _profile, _status: True,
+                expected_model="R600",
+                expected_hardware="0.3",
+                expected_firmware=None,
+            )
         home_assistant_modules_after = {
             name
             for name in sys.modules

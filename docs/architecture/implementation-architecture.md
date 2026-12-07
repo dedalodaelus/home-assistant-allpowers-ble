@@ -63,8 +63,8 @@ flowchart TB
 |---|---|
 | `protocol/models.py` | Immutable decoded protocol values and enums. |
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
-| `client.py` | Home Assistant adapter. Resolves fresh `BLEDevice` instances and connected routes, supplies connector and lifecycle callbacks, and revokes entry-scoped HIL grants. It owns no BLE session state. |
-| `device_client.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. It receives discovery, route, connector, and HA cleanup behavior through injected callbacks and imports no Home Assistant modules. |
+| `client.py` | Home Assistant adapter. Resolves fresh `BLEDevice` instances and connected routes, supplies connector and lifecycle callbacks, provides the HIL candidate-policy lookup, and revokes entry-scoped HIL grants. It owns no BLE session state. |
+| `device_client.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. It receives discovery, route, connector, HIL policy, and HA cleanup behavior through injected callbacks and imports no Home Assistant modules. |
 | `device_client_api.py` | HA-independent public operations, snapshots, and option access exposed by the core. |
 | `device_client_commands.py` | Serialized output, settings, and keepalive commands operating on the single core owner. |
 | `device_client_connection.py`, `device_client_notifications.py`, `device_client_maintenance.py`, `device_client_supervision.py` | Cohesive connection, notification, maintenance, and task-supervision operations. Each receives the core owner explicitly; none creates a second transport or lock. |
@@ -89,11 +89,12 @@ flowchart TB
 lock, active session generation, pending transaction instances, callbacks, and
 serialized GATT writes. `AllpowersBLEClient` in `client.py` adapts Home
 Assistant discovery and route attribution to that owner. It injects the fresh
-device provider, connected-route provider, connector, timeout policy, and
-entry-scoped HIL grant revoker. The core and its operation modules contain no
-Home Assistant imports; they depend on Bleak, the protocol package, and plain
-Python types. The extraction in `client_transactions.py` owns only
-immutable transaction data and pure decision functions. Confirmation accepts
+device provider, connected-route provider, connector, timeout policy, HIL
+candidate-policy provider, and entry-scoped HIL grant revoker. The core and its
+operation modules contain no Home Assistant imports; they depend on Bleak, the
+protocol package, and plain Python types. The extraction in
+`client_transactions.py` owns only immutable transaction data and pure decision
+functions. Confirmation accepts
 a typed pending transaction plus the current generation, monotonic time,
 packet version, semantic-validity result, and target-match result. Snapshot
 readiness accepts connection status, a pending transaction deadline, version
@@ -170,8 +171,9 @@ starting boundary for extracting protocol models/codecs, capability and
 transaction decisions, and the single Bleak/GATT device client with its locks,
 generations, and command serialization. Home Assistant must continue to
 own discovery, scanner and adapter/proxy route selection, config entries,
-entity/coordinator mapping, lifecycle, UI permissions, and translation of
-library errors into HA-facing errors. The adapter passes the selected
+entity/coordinator mapping, lifecycle, UI permissions, HIL grant management,
+and the HIL candidate-policy registry, plus translation of library errors into
+HA-facing errors. The adapter passes the selected
 connectable device and verified route through injected providers; the core
 does not launch a competing scanner. The seam uses typed callbacks, plain
 results, and domain errors, with no HA-only exceptions crossing into the core.

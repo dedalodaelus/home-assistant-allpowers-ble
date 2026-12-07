@@ -12,7 +12,7 @@ from .client_transactions import (
 )
 from .model_support import ModelFeature, PhysicalPresence
 from .protocol import StateUnavailableError, StatusData, WorkMode, updated_settings
-from .device_client_models import NotConnectedError
+from .device_client_models import CandidatePolicy, NotConnectedError
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -102,8 +102,6 @@ async def async_hil_set_output(
         raise StateUnavailableError("Unsupported experimental output target")
 
     async with owner._operation_lock:
-        from .hil_write import CANDIDATE_POLICIES, CandidatePolicy
-
         support = owner._runtime_model_support()
         hardware = (
             owner._session_hardware_revision[0]
@@ -116,7 +114,9 @@ async def async_hil_set_output(
             else None
         )
         policy = (
-            CANDIDATE_POLICIES.get((support.model, hardware, firmware, feature))
+            owner._hil_candidate_policy_provider().get(
+                (support.model, hardware, firmware, feature)
+            )
             if isinstance(hardware, str)
             else None
         )
@@ -215,8 +215,6 @@ async def async_hil_set_output(
             else None
         )
         final_route = owner._connected_route
-        from .hil_write import CANDIDATE_POLICIES
-
         final_capability = owner._model_feature_capability(final_support, feature)
         if (
             owner._identity_conflicted
@@ -224,7 +222,7 @@ async def async_hil_set_output(
             != (expected_model, support.profile)
             or final_hardware != expected_hardware
             or final_firmware != expected_firmware
-            or CANDIDATE_POLICIES.get(
+            or owner._hil_candidate_policy_provider().get(
                 (final_support.model, final_hardware, final_firmware, feature)
             )
             is not policy

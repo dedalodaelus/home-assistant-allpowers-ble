@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from random import Random
 from typing import Any, Literal
@@ -38,7 +38,7 @@ from .protocol import (
     settings_write_validation_errors,
     status_write_validation_errors,
 )
-from .device_client_models import ConnectedRoute
+from .device_client_models import CandidatePolicy, ConnectedRoute
 from collections.abc import Awaitable
 from .device_client_api import DeviceClientPublicAPI
 from . import device_client_commands as _commands
@@ -71,6 +71,10 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         options: ConnectionOptions,
         device_provider: Callable[[str], BLEDevice | None],
         route_provider: Callable[[object], ConnectedRoute] | None = None,
+        hil_candidate_policy_provider: Callable[
+            [], Mapping[tuple[str, str, str | None, ModelFeature], CandidatePolicy]
+        ]
+        | None = None,
         hil_grant_revoker: Callable[[], None] | None = None,
         establish_connection_callback: Callable[..., Awaitable[BleakClient]]
         | None = None,
@@ -90,6 +94,9 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self.address = address.upper()
         self._device_provider = device_provider
         self._route_provider = route_provider or _unverified_route
+        self._hil_candidate_policy_provider = hil_candidate_policy_provider or (
+            lambda: {}
+        )
         self._hil_grant_revoker = hil_grant_revoker or (lambda: None)
         self._establish_connection = (
             establish_connection_callback or establish_connection

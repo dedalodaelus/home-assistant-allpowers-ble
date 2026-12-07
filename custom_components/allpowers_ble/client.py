@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from random import Random
 from typing import Any
 
@@ -27,6 +27,7 @@ from .device_client import AllpowersDeviceClient
 from .device_client_gatt import _required_characteristics, _write_with_response
 from .device_client_models import (
     AllpowersClientError,
+    CandidatePolicy,
     ConnectedRoute,
     DeviceNotFoundError,
     NotConnectedError,
@@ -159,6 +160,13 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             if isinstance(grants, GrantStore):
                 grants.revoke_entry(self._config_entry_id)
 
+        def hil_candidate_policy_provider() -> Mapping[
+            tuple[str, str, str | None, ModelFeature], CandidatePolicy
+        ]:
+            from .hil_write import CANDIDATE_POLICIES
+
+            return CANDIDATE_POLICIES
+
         def runtime_connector(*args: Any, **kwargs: Any) -> Awaitable[BleakClient]:
             return establish_connection(*args, **kwargs)
 
@@ -175,6 +183,7 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             options=options,
             device_provider=device_provider,
             route_provider=route_provider,
+            hil_candidate_policy_provider=hil_candidate_policy_provider,
             hil_grant_revoker=revoke_hil_grants,
             establish_connection_callback=runtime_connector,
             bleak_client_factory=lambda: brc.BleakClientWithServiceCache,

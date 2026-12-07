@@ -25,6 +25,7 @@ from bleak.exc import BleakError
 
 from .const import DOMAIN, NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
 from .client import AllpowersClientError
+from .device_client_models import CandidatePolicy
 from .entity import runtime_model_support
 from .model_support import ModelFeature, PhysicalPresence, model_feature_capability
 from .protocol import StateUnavailableError
@@ -33,20 +34,6 @@ KEY = DOMAIN + "_hil_write_grants"
 TTL = 30.0
 MAX_OUTSTANDING_GRANTS = 64
 API_VERSION = 1
-
-
-@dataclass(frozen=True, slots=True)
-class CandidatePolicy:
-    """Exact profile contract; the deployed policy registry intentionally stays empty."""
-
-    model: str
-    hardware: str
-    firmware: str | None
-    profile: str
-    feature: ModelFeature
-    gatt_contract: tuple[str, str, str]
-    physical_presence: PhysicalPresence
-    semantic_validator: Callable[[str, Any], bool]
 
 
 # Reviewed real-device candidates are intentionally absent. Tests may patch this

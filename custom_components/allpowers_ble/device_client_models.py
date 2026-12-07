@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
-from .model_support import ModelSupport
+from .model_support import ModelFeature, ModelSupport, PhysicalPresence
 from .protocol import SettingsData, StatusData
 
 Route = Literal["local_adapter", "active_proxy", "unverified"]
@@ -34,6 +35,20 @@ class ConnectedRoute:
     evidence: RouteEvidence = "missing_tracking"
     adapter_id: str | None = None
     proxy_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatePolicy:
+    """Exact reviewed HIL candidate contract, independent of HA authorization."""
+
+    model: str
+    hardware: str
+    firmware: str | None
+    profile: str
+    feature: ModelFeature
+    gatt_contract: tuple[str, str, str]
+    physical_presence: PhysicalPresence
+    semantic_validator: Callable[[str, Any], bool]
 
 
 class AllpowersClientError(RuntimeError):
