@@ -44,6 +44,7 @@ def test_device_client_core_imports_and_constructs_without_home_assistant(
         assert client.address == "AA:BB:CC:DD:EE:FF"
         assert client.is_connected is False
         assert client.observed_route == "unverified"
+        assert client._route_provider(object()).evidence == "no_ha_wrapper"
         home_assistant_modules_after = {
             name
             for name in sys.modules
