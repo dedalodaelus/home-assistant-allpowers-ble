@@ -8,8 +8,8 @@ from scripts.validate_ha_candidate import (
 )
 
 ACTIVE = """# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)
-homeassistant==2026.10.4
-pytest-homeassistant[bluetooth]==2026.10.4
+homeassistant==2026.11.3
+pytest-homeassistant[bluetooth]==2026.11.3
 # END HA TEST STACK
 """
 
@@ -29,23 +29,23 @@ updates:
 
 
 def test_candidate_must_match_active_ha_baseline() -> None:
-    assert validate_candidate(ACTIVE, "homeassistant==2026.10.4\n") == []
-    errors = validate_candidate(ACTIVE, "homeassistant==2026.11.0\n")
+    assert validate_candidate(ACTIVE, "homeassistant==2026.11.3\n") == []
+    errors = validate_candidate(ACTIVE, "homeassistant==2026.11.4\n")
     assert "must contain only the selected baseline" in errors[0]
 
 
 def test_candidate_must_contain_only_one_homeassistant_pin() -> None:
-    errors = validate_candidate(ACTIVE, "homeassistant==2026.10.4\nbleak==3.0.2\n")
+    errors = validate_candidate(ACTIVE, "homeassistant==2026.11.3\nbleak==3.0.2\n")
     assert "must contain only the selected baseline" in errors[0]
 
 
 def test_candidate_rejects_mismatched_official_fixture_version() -> None:
     active = ACTIVE.replace(
-        "pytest-homeassistant[bluetooth]==2026.10.4",
         "pytest-homeassistant[bluetooth]==2026.11.3",
+        "pytest-homeassistant[bluetooth]==2026.11.2",
     )
 
-    errors = validate_candidate(active, "homeassistant==2026.10.4\n")
+    errors = validate_candidate(active, "homeassistant==2026.11.3\n")
 
     assert "must match the selected Home Assistant" in errors[0]
 

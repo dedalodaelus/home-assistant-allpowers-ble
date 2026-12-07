@@ -741,7 +741,7 @@ def test_environment_export_rejects_embedded_ip_and_hostname_values(
     )
     monkeypatch.setattr(environment, "local_manifest_version", lambda: "1.2.3")
 
-    malicious_version = "2026.10.4.192.168.1.25"
+    malicious_version = "2026.11.3.192.168.1.25"
     env = environment.build_environment(
         {"version": malicious_version, "installation_type": "Home Assistant OS"},
         {"version": "1.2.3"},
@@ -767,7 +767,7 @@ def test_environment_export_rejects_embedded_ip_and_hostname_values(
         lambda: "Intel Core i7-10700K",
     )
     normal_env = environment.build_environment(
-        {"version": "2026.10.4", "installation_type": "Home Assistant OS"},
+        {"version": "2026.11.3", "installation_type": "Home Assistant OS"},
         {"version": "1.2.3"},
     )
     write_run(
@@ -779,7 +779,7 @@ def test_environment_export_rejects_embedded_ip_and_hostname_values(
     normal_archive = export_archive(tmp_path / "ordinary-environment", confirmed=True)
     with zipfile.ZipFile(normal_archive) as exported:
         normal_public = json.loads(exported.read("public/environment.json"))
-    assert normal_public["data"]["home_assistant"]["version"]["value"] == "2026.10.4"
+    assert normal_public["data"]["home_assistant"]["version"]["value"] == "2026.11.3"
     assert (
         normal_public["data"]["runner_host"]["cpu"]["value"] == "Intel Core i7-10700K"
     )
@@ -869,7 +869,7 @@ def test_archive_verifier_rejects_contradictory_manifest(
     )
     monkeypatch.setattr(environment, "_checkout_clean", lambda paths: True)
     env = environment.build_environment(
-        {"version": "2026.10.4", "installation_type": "Home Assistant OS"},
+        {"version": "2026.11.3", "installation_type": "Home Assistant OS"},
         {"version": "1.0.0"},
         remote_fingerprint="b" * 64,
     )

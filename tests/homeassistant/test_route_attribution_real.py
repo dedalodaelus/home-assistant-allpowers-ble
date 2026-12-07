@@ -1,4 +1,4 @@
-"""Verify HA 2026.10.4's installed Bluetooth patch and real WS route evidence."""
+"""Verify HA 2026.11.3's Bluetooth backend and real WS route evidence."""
 
 from __future__ import annotations
 

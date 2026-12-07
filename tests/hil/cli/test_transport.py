@@ -425,7 +425,7 @@ def test_no_ambient_http_proxy_can_receive_loopback_bearer(monkeypatch: Any) -> 
             return False
 
         def read(self: Any, _limit: Any) -> Any:
-            return b'{"version":"2026.10.4"}'
+            return b'{"version":"2026.11.3"}'
 
         def info(self: Any) -> Any:
             return {}
@@ -447,7 +447,7 @@ def test_no_ambient_http_proxy_can_receive_loopback_bearer(monkeypatch: Any) -> 
         monkeypatch.setenv(name, "")
 
     client = api.HAClient("http://127.0.0.1:8123", "DUMMY_TEST_TOKEN")
-    assert client.config()["version"] == "2026.10.4"
+    assert client.config()["version"] == "2026.11.3"
     assert seen == [("127.0.0.1:8123", "Bearer DUMMY_TEST_TOKEN")]
 
 

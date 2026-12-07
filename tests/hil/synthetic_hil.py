@@ -87,7 +87,7 @@ class SyntheticHILHA:
 
     def config(self) -> dict[str, str]:
         self.calls.append(("read", "config"))
-        return {"version": "2026.10.4", "time_zone": "UTC"}
+        return {"version": "2026.11.3", "time_zone": "UTC"}
 
     def discovery(
         self,

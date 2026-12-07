@@ -1,4 +1,4 @@
-"""Defensive, connection-time attribution for HA 2026.10 Bluetooth backends.
+"""Defensive, connection-time attribution for Home Assistant Bluetooth backends.
 
 Only a successfully connected HA Bleak wrapper is authoritative. Scanner
 advertisements and the requested route are never evidence. All inspected

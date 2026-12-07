@@ -56,11 +56,13 @@ required by this integration.
 
 ### Marketplace (recommended, Home Assistant 2026.11+)
 
-The Marketplace is built into Home Assistant; no separate HACS installation
-is needed. It is available to administrators. The first time you open it,
-review and accept its warning about community-published content. Home Assistant
-blocks Marketplace installs and updates until you accept the warning. Catalog
-installs do not require a GitHub account; adding a custom repository does.
+Home Assistant 2026.11 replaced the separately installed HACS integration with
+the built-in Marketplace. HACS is no longer installed separately on supported
+releases. The Marketplace is available to administrators. The first time you
+open it, review and accept its warning about community-published content. Home
+Assistant blocks Marketplace installs and updates until you accept the warning.
+Catalog installs do not require a GitHub account; adding a custom repository
+does.
 
 1. Go to **Settings → Marketplace** and search for **ALLPOWERS BLE**.
 2. Open its repository page, select **Install**, review the community-content
@@ -85,9 +87,9 @@ outside this project's support policy.
 
 ### Custom repository fallback (optional)
 
-ALLPOWERS BLE is listed in the shared Marketplace/HACS catalog. If it is not
-visible yet, clear search filters and allow the catalog to refresh. You can
-optionally add the repository directly if it is still missing.
+ALLPOWERS BLE is listed in the Marketplace catalog. If it is not visible yet,
+clear search filters and allow the catalog to refresh. You can optionally add
+the repository directly if it is still missing.
 
 #### Marketplace custom repository
 
@@ -263,8 +265,8 @@ To remove the integration cleanly:
 
 1. Disable or remove automations that reference ALLPOWERS entities.
 2. Remove the ALLPOWERS BLE config entry from Home Assistant Devices and services.
-3. If installed through Marketplace or HACS, uninstall ALLPOWERS BLE from the
-   corresponding store and restart Home Assistant.
+3. If installed through Marketplace, uninstall ALLPOWERS BLE from Marketplace
+   and restart Home Assistant.
 4. If installed manually, delete `custom_components/allpowers_ble` and restart.
 5. Confirm that entity and device records are gone; remove orphaned helpers if present.
 

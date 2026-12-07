@@ -96,7 +96,7 @@ class FakeHA:
     def config(self) -> dict[str, str | float]:
         self.calls.append(("get", "/api/config"))
         return {
-            "version": "2026.10.4",
+            "version": "2026.11.3",
             "latitude": 39.4699,
             "longitude": -0.3763,
             "location_name": "My House",
