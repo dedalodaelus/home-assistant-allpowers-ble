@@ -79,7 +79,7 @@ def _capture_fixture(
             checksum ^= byte
         return (data[:-1] + bytes((checksum,))).hex()
 
-    rows = [
+    rows: list[dict[str, Any]] = [
         {
             "route": route,
             "revision_id": "r600-hw03",

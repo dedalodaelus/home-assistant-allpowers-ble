@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 import json
+from typing import Any, cast
 import pytest
 from scripts.hil import api, cli, discovery
 
 
+def _execute_recovery_suite(*args: Any) -> Any:
+    return cast(Any, cli._execute_recovery_suite)(*args)
+
+
 def test_recovery_suite_only_observes_operator_action_and_new_route(
-    monkeypatch, tmp_path, capsys
-):
+    monkeypatch: Any, tmp_path: Any, capsys: Any
+) -> None:
     from types import SimpleNamespace
 
     from scripts.hil.discovery import Device
@@ -16,12 +21,12 @@ def test_recovery_suite_only_observes_operator_action_and_new_route(
     class RecoveryHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.capabilities = iter(((True, 4), (False, 4), (True, 5)))
-            self.commands = []
-            self.capture = None
+            self.commands: list[Any] = []
+            self.capture: Any = None
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             connected, generation = next(self.capabilities)
             return {
                 "verified": True,
@@ -32,7 +37,7 @@ def test_recovery_suite_only_observes_operator_action_and_new_route(
                 "observed_route": "local_adapter",
             }
 
-        def request_read_only_refresh(self, button):
+        def request_read_only_refresh(self: Any, button: Any) -> Any:
             from custom_components.allpowers_ble.protocol.codec import (
                 encode_status_request,
             )
@@ -62,7 +67,7 @@ def test_recovery_suite_only_observes_operator_action_and_new_route(
                 decoded_packet_types=["StatusData"],
             )
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             self.commands.extend(commands)
             if commands[0]["type"].endswith("/start"):
                 from custom_components.allpowers_ble.hil_trace import Capture
@@ -117,12 +122,15 @@ def test_recovery_suite_only_observes_operator_action_and_new_route(
     monkeypatch.setattr(cli, "_validate_trace_result", lambda *args, **kwargs: None)
     monkeypatch.setattr(cli, "_save_private_trace", lambda *args, **kwargs: None)
 
-    result = cli._execute_recovery_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            guided_reconnect_required=True,
+    result = _execute_recovery_suite(
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                guided_reconnect_required=True,
+            ),
         ),
         device,
         output_dir,
@@ -157,8 +165,8 @@ def test_recovery_suite_only_observes_operator_action_and_new_route(
 
 
 def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation(
-    monkeypatch, tmp_path
-):
+    monkeypatch: Any, tmp_path: Any
+) -> None:
     from types import SimpleNamespace
 
     from custom_components.allpowers_ble.hil_trace import Capture
@@ -167,15 +175,15 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
     class DelayedReconnectHA:
         origin = "https://ha.example.test"
 
-        def __init__(self, clock):
+        def __init__(self: Any, clock: Any) -> None:
             self.clock = clock
-            self.capture = None
+            self.capture: Any = None
             self.capture_started_at = None
             self.status_recorded = False
             self.capability_calls = 0
             self.refresh_requested = False
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             self.capability_calls += 1
             connected = self.capability_calls != 2
             generation = 4 if self.capability_calls <= 2 else 5
@@ -188,7 +196,7 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
                 "observed_route": "active_proxy",
             }
 
-        def request_read_only_refresh(self, button):
+        def request_read_only_refresh(self: Any, button: Any) -> Any:
             from custom_components.allpowers_ble.protocol.codec import (
                 encode_status_request,
             )
@@ -208,7 +216,7 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
             )
             self.refresh_requested = True
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.capture = Capture(
@@ -287,12 +295,15 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
         cli, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
     )
 
-    result = cli._execute_recovery_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            guided_reconnect_required=True,
+    result = _execute_recovery_suite(
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                guided_reconnect_required=True,
+            ),
         ),
         device,
         output_dir,
@@ -305,7 +316,8 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
     assert api_fake.capability_calls >= 2
     assert api_fake.status_recorded is True
     assert api_fake.refresh_requested is True
-    assert clock[0] - api_fake.capture_started_at >= 8
+    assert cast(Any, api_fake).capture_started_at is not None
+    assert clock[0] - cast(float, api_fake.capture_started_at) >= 8
     assert observation["disconnect_observed"] is True
     assert observation["session_generation_before"] == 4
     assert observation["session_generation_after"] == 5
@@ -317,18 +329,18 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
 
 
 def test_guided_reconnect_is_inconclusive_without_explicit_disconnect(
-    monkeypatch, tmp_path, capsys
-):
+    monkeypatch: Any, tmp_path: Any, capsys: Any
+) -> None:
     from types import SimpleNamespace
 
     class NoObservedOutageHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.calls = 0
-            self.trace_commands = []
+            self.trace_commands: list[Any] = []
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             self.calls += 1
             if self.calls == 2:
                 raise cli.HAAPIError("temporary unavailable")
@@ -341,7 +353,7 @@ def test_guided_reconnect_is_inconclusive_without_explicit_disconnect(
                 "observed_route": "active_proxy",
             }
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             self.trace_commands.extend(commands)
             raise AssertionError("must not start recovery trace without disconnect")
 
@@ -365,12 +377,15 @@ def test_guided_reconnect_is_inconclusive_without_explicit_disconnect(
     answers = iter(("1", "1"))
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
 
-    result = cli._execute_recovery_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            guided_reconnect_required=True,
+    result = _execute_recovery_suite(
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                guided_reconnect_required=True,
+            ),
         ),
         device,
         output_dir,
@@ -391,18 +406,18 @@ def test_guided_reconnect_is_inconclusive_without_explicit_disconnect(
 
 
 def test_guided_reconnect_does_not_pass_without_restoration_confirmation(
-    monkeypatch, tmp_path
-):
+    monkeypatch: Any, tmp_path: Any
+) -> None:
     from types import SimpleNamespace
 
     class InterruptedRouteHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.calls = 0
             self.trace_started = False
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             self.calls += 1
             return {
                 "verified": True,
@@ -413,7 +428,7 @@ def test_guided_reconnect_does_not_pass_without_restoration_confirmation(
                 "observed_route": "active_proxy",
             }
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             self.trace_started = True
             raise AssertionError("must not capture before restoration is confirmed")
 
@@ -433,12 +448,15 @@ def test_guided_reconnect_does_not_pass_without_restoration_confirmation(
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     monkeypatch.setattr(cli, "sleep", lambda _: None)
 
-    result = cli._execute_recovery_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            guided_reconnect_required=True,
+    result = _execute_recovery_suite(
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                guided_reconnect_required=True,
+            ),
         ),
         device,
         output_dir,
@@ -455,15 +473,15 @@ def test_guided_reconnect_does_not_pass_without_restoration_confirmation(
 
 
 def test_guided_reconnect_cancellation_after_disconnect_keeps_inconclusive_checkpoint(
-    monkeypatch, tmp_path
-):
+    monkeypatch: Any, tmp_path: Any
+) -> None:
     from types import SimpleNamespace
 
     class InterruptedRouteHA:
         origin = "https://ha.example.test"
         calls = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             self.calls += 1
             return {
                 "verified": True,
@@ -488,7 +506,7 @@ def test_guided_reconnect_cancellation_after_disconnect_keeps_inconclusive_check
     output_dir.mkdir(mode=0o700)
     answers = iter(("1", "1"))
 
-    def cancel_at_restore(_prompt):
+    def cancel_at_restore(_prompt: Any) -> Any:
         try:
             return next(answers)
         except StopIteration as ex:
@@ -498,7 +516,7 @@ def test_guided_reconnect_cancellation_after_disconnect_keeps_inconclusive_check
     monkeypatch.setattr(cli, "sleep", lambda _: None)
 
     with pytest.raises(cli.HAAPIError, match="Recovery run interrupted"):
-        cli._execute_recovery_suite(
+        _execute_recovery_suite(
             api_fake,
             SimpleNamespace(
                 non_interactive=False,
@@ -519,18 +537,18 @@ def test_guided_reconnect_cancellation_after_disconnect_keeps_inconclusive_check
 
 
 def test_recovery_transient_api_failure_does_not_prove_new_ble_session(
-    monkeypatch, tmp_path
-):
+    monkeypatch: Any, tmp_path: Any
+) -> None:
     from types import SimpleNamespace
 
     class TransientFailureHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.calls = 0
             self.trace_starts = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             self.calls += 1
             if self.calls == 2:
                 raise cli.HAAPIError("transient websocket failure")
@@ -542,7 +560,7 @@ def test_recovery_transient_api_failure_does_not_prove_new_ble_session(
                 "session_generation": 4,
             }
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             if commands[0]["type"].endswith("/start"):
                 self.trace_starts += 1
                 return [{"schema_version": 2, "capture_id": "unexpected"}]
@@ -563,14 +581,14 @@ def test_recovery_transient_api_failure_does_not_prove_new_ble_session(
     clock = [100.0]
     monkeypatch.setattr(cli, "monotonic", lambda: clock[0])
 
-    def advance(seconds):
+    def advance(seconds: Any) -> Any:
         clock[0] += seconds
 
     monkeypatch.setattr(cli, "sleep", advance)
     answers = iter(("1", "1", "1"))
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
-    result = cli._execute_recovery_suite(
-        api_fake,
+    result = _execute_recovery_suite(
+        cast(Any, api_fake),
         SimpleNamespace(non_interactive=False, route="auto"),
         device,
         output_dir,
@@ -585,17 +603,17 @@ def test_recovery_transient_api_failure_does_not_prove_new_ble_session(
 
 
 def test_recovery_resume_observes_only_and_does_not_repeat_operator_action(
-    monkeypatch, tmp_path
-):
+    monkeypatch: Any, tmp_path: Any
+) -> None:
     from types import SimpleNamespace
 
     class RecoveryHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
-            self.commands = []
+        def __init__(self: Any) -> None:
+            self.commands: list[Any] = []
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -604,7 +622,7 @@ def test_recovery_resume_observes_only_and_does_not_repeat_operator_action(
                 "session_generation": 5,
             }
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             self.commands.extend(commands)
             if commands[0]["type"].endswith("/start"):
                 return [{"schema_version": 2, "capture_id": "capture-resumed"}]
@@ -628,8 +646,13 @@ def test_recovery_resume_observes_only_and_does_not_repeat_operator_action(
     )
     output_dir = tmp_path / "resume"
     output_dir.mkdir(mode=0o700)
-    prompts = []
-    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "1")
+    prompts: list[str] = []
+
+    def record_prompt(prompt: str) -> str:
+        prompts.append(prompt)
+        return "1"
+
+    monkeypatch.setattr("builtins.input", record_prompt)
     monkeypatch.setattr(cli, "sleep", lambda _: None)
     monkeypatch.setattr(cli, "_validate_trace_result", lambda *args, **kwargs: None)
     monkeypatch.setattr(cli, "_save_private_trace", lambda *args, **kwargs: None)
@@ -657,8 +680,8 @@ def test_recovery_resume_observes_only_and_does_not_repeat_operator_action(
         ],
     }
 
-    result = cli._execute_recovery_suite(
-        api_fake,
+    result = _execute_recovery_suite(
+        cast(Any, api_fake),
         SimpleNamespace(non_interactive=False, route="auto"),
         device,
         output_dir,

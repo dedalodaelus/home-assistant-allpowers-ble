@@ -242,7 +242,7 @@ def _bronze_records(
         for row in protocol_rows:
             stream.write(json.dumps(row, sort_keys=True) + "\n")
     records = {}
-    claims = {
+    claims: dict[str, dict[str, Any]] = {
         "identity": {"identity_confirmed": True},
         "protocol_probe": {},
         "fresh_telemetry": {

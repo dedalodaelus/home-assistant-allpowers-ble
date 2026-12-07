@@ -15,7 +15,7 @@ from tests.hil.support.qualification_fixtures import (
 
 def test_schema_valid_reviewed_outputs_and_absent_light_earn_silver(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "silver")
     errors, result = _validate_and_evaluate(tmp_path, matrix)
     assert errors == []
@@ -26,7 +26,7 @@ def test_schema_valid_reviewed_outputs_and_absent_light_earn_silver(
 @pytest.mark.parametrize("tier", ["silver", "gold"])
 def test_tier_assurance_includes_operator_attested_absent_feature(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tier: str
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, tier)
     light_presence = matrix["revisions"][0]["runs"][0]["feature_presence"][
         "light_output"
@@ -43,7 +43,7 @@ def test_tier_assurance_includes_operator_attested_absent_feature(
 
 def test_v3_capture_scope_does_not_require_model_or_hardware_revision_fields(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "silver")
     run = matrix["revisions"][0]["runs"][0]
     capture = run["evidence"][0]
@@ -66,7 +66,7 @@ def test_v3_capture_scope_does_not_require_model_or_hardware_revision_fields(
 
 def test_off_only_capture_does_not_satisfy_output_transition_pair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "silver")
     run = matrix["revisions"][0]["runs"][0]
     output = _output_result(
@@ -113,7 +113,7 @@ def test_off_only_capture_does_not_satisfy_output_transition_pair(
 @pytest.mark.parametrize("action_stage", ["transition", "restoration"])
 def test_malformed_output_frame_on_claimed_row_cannot_borrow_other_valid_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action_stage: str
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "silver")
     revision = matrix["revisions"][0]
     run = revision["runs"][0]

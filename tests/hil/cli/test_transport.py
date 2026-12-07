@@ -3,13 +3,14 @@
 from __future__ import annotations
 import json
 import sys
+from typing import Any, Literal, cast
 from types import ModuleType
 from urllib.error import HTTPError
 import pytest
 from scripts.hil import api, cli
 
 
-def test_url_validation_rejects_plaintext_remote_and_embedded_secrets():
+def test_url_validation_rejects_plaintext_remote_and_embedded_secrets() -> None:
     assert (
         api.normalize_url("https://example.test:8123/") == "https://example.test:8123"
     )
@@ -37,20 +38,22 @@ def test_url_validation_rejects_plaintext_remote_and_embedded_secrets():
     )
 
 
-def test_https_remains_enforced_no_disable_tls_switch():
+def test_https_remains_enforced_no_disable_tls_switch() -> None:
     parser = cli.make_parser()
     with pytest.raises(SystemExit):
         parser.parse_args(["doctor", "--no-verify-tls"])
     assert "--token" not in parser.format_help()
 
 
-def test_bounded_rest_handles_redirect_http_error_and_invalid_json(monkeypatch):
+def test_bounded_rest_handles_redirect_http_error_and_invalid_json(
+    monkeypatch: Any,
+) -> None:
     client = api.HAClient("https://example.test", "SECRET_TOKEN")
 
     class FakeOpener:
-        def open(self, req, timeout):
+        def open(self: Any, req: Any, timeout: Any) -> Any:
             assert req.get_header("Authorization") == "Bearer SECRET_TOKEN"
-            raise HTTPError(req.full_url, 302, "Location: secret", {}, None)
+            raise HTTPError(req.full_url, 302, "Location: secret", cast(Any, {}), None)
 
     monkeypatch.setattr(api.request, "build_opener", lambda *args: FakeOpener())
     with pytest.raises(api.HAAPIError, match="HTTP 302") as exc:
@@ -63,23 +66,25 @@ def test_bounded_rest_handles_redirect_http_error_and_invalid_json(monkeypatch):
         api._json_object([], "REST")
 
 
-def test_websocket_auth_and_command_protocol_never_echo_sensitive_error(monkeypatch):
+def test_websocket_auth_and_command_protocol_never_echo_sensitive_error(
+    monkeypatch: Any,
+) -> None:
     sent = []
 
     class FakeWS:
-        def __init__(self, replies):
+        def __init__(self: Any, replies: Any) -> None:
             self.replies = iter(replies)
 
-        def __enter__(self):
+        def __enter__(self: Any) -> Any:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self: Any, *args: Any) -> Literal[False]:
             return False
 
-        def recv(self, timeout):
+        def recv(self: Any, timeout: Any) -> Any:
             return json.dumps(next(self.replies))
 
-        def send(self, message):
+        def send(self: Any, message: Any) -> Any:
             sent.append(json.loads(message))
 
     replies = [
@@ -91,11 +96,13 @@ def test_websocket_auth_and_command_protocol_never_echo_sensitive_error(monkeypa
     websocket_package = ModuleType("websockets")
     websocket_package.__path__ = []
     exceptions_module = ModuleType("websockets.exceptions")
-    exceptions_module.WebSocketException = type("WebSocketException", (Exception,), {})
+    cast(Any, exceptions_module).WebSocketException = type(
+        "WebSocketException", (Exception,), {}
+    )
     sync_package = ModuleType("websockets.sync")
     sync_package.__path__ = []
     client_module = ModuleType("websockets.sync.client")
-    client_module.connect = lambda url, **kwargs: FakeWS(replies)
+    cast(Any, client_module).connect = lambda url, **kwargs: FakeWS(replies)
     for name, module in (
         ("websockets", websocket_package),
         ("websockets.exceptions", exceptions_module),
@@ -112,7 +119,7 @@ def test_websocket_auth_and_command_protocol_never_echo_sensitive_error(monkeypa
         {"type": "auth_required"},
         {"type": "auth_invalid", "message": "PRIVATE_TOKEN"},
     ]
-    client_module.connect = lambda url, **kwargs: FakeWS(denied)
+    cast(Any, client_module).connect = lambda url, **kwargs: FakeWS(denied)
     with pytest.raises(api.HAAPIError, match="authentication failed") as exc:
         ha.websocket([{"type": "manifest/get"}])
     assert "PRIVATE_TOKEN" not in str(exc.value)
@@ -123,14 +130,14 @@ def test_websocket_auth_and_command_protocol_never_echo_sensitive_error(monkeypa
     [("confirmed", True), ("unchanged", False), ("inconclusive", False)],
 )
 def test_experimental_write_sequence_reuses_one_authenticated_socket(
-    monkeypatch, outcome, confirmed
-):
+    monkeypatch: Any, outcome: Any, confirmed: Any
+) -> None:
     sent = []
     opened = []
     receive_timeouts = []
 
     class PersistentWS:
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.replies = iter(
                 [
                     {"type": "auth_required"},
@@ -160,17 +167,17 @@ def test_experimental_write_sequence_reuses_one_authenticated_socket(
                 ]
             )
 
-        def recv(self, timeout):
+        def recv(self: Any, timeout: Any) -> Any:
             receive_timeouts.append(timeout)
             return json.dumps(next(self.replies))
 
-        def send(self, message):
+        def send(self: Any, message: Any) -> Any:
             sent.append(json.loads(message))
 
-        def close(self):
+        def close(self: Any) -> None:
             pass
 
-    def connect(url, **kwargs):
+    def connect(url: Any, **kwargs: Any) -> Any:
         opened.append((url, kwargs))
         return PersistentWS()
 
@@ -179,7 +186,7 @@ def test_experimental_write_sequence_reuses_one_authenticated_socket(
     sync_package = ModuleType("websockets.sync")
     sync_package.__path__ = []
     client_module = ModuleType("websockets.sync.client")
-    client_module.connect = connect
+    cast(Any, client_module).connect = connect
     monkeypatch.setitem(sys.modules, "websockets", websocket_package)
     monkeypatch.setitem(sys.modules, "websockets.sync", sync_package)
     monkeypatch.setitem(sys.modules, "websockets.sync.client", client_module)
@@ -208,20 +215,20 @@ def test_experimental_write_sequence_reuses_one_authenticated_socket(
     assert receive_timeouts[3] >= 327.0
 
 
-def test_persistent_websocket_normalizes_transport_exception(monkeypatch):
+def test_persistent_websocket_normalizes_transport_exception(monkeypatch: Any) -> None:
     websocket_package = ModuleType("websockets")
     websocket_package.__path__ = []
     exceptions_module = ModuleType("websockets.exceptions")
     websocket_error = type("WebSocketException", (Exception,), {})
-    exceptions_module.WebSocketException = websocket_error
+    cast(Any, exceptions_module).WebSocketException = websocket_error
     monkeypatch.setitem(sys.modules, "websockets", websocket_package)
     monkeypatch.setitem(sys.modules, "websockets.exceptions", exceptions_module)
 
     class BrokenSocket:
-        def send(self, _message):
+        def send(self: Any, _message: Any) -> Any:
             pass
 
-        def recv(self, *, timeout):
+        def recv(self: Any, *, timeout: Any) -> Any:
             raise websocket_error("synthetic transport failure")
 
     session = api.AuthenticatedWebSocketSession(
@@ -240,12 +247,14 @@ def test_persistent_websocket_normalizes_transport_exception(monkeypatch):
         ("private/topology", "unsupported_or_denied"),
     ],
 )
-def test_websocket_error_code_is_structured_and_sanitized(wire_code, expected_code):
+def test_websocket_error_code_is_structured_and_sanitized(
+    wire_code: Any, expected_code: Any
+) -> None:
     class ErrorSocket:
-        def send(self, _message):
+        def send(self: Any, _message: Any) -> Any:
             pass
 
-        def recv(self, *, timeout):
+        def recv(self: Any, *, timeout: Any) -> Any:
             del timeout
             return json.dumps(
                 {
@@ -274,11 +283,13 @@ def test_websocket_error_code_is_structured_and_sanitized(wire_code, expected_co
 
 
 @pytest.mark.parametrize("schema_version", [2, None])
-def test_authorize_response_schema_mismatch_never_executes(monkeypatch, schema_version):
+def test_authorize_response_schema_mismatch_never_executes(
+    monkeypatch: Any, schema_version: Any
+) -> None:
     sent = []
 
     class PersistentWS:
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.replies = iter(
                 [
                     {"type": "auth_required"},
@@ -301,14 +312,14 @@ def test_authorize_response_schema_mismatch_never_executes(monkeypatch, schema_v
                 ]
             )
 
-        def recv(self, timeout):
+        def recv(self: Any, timeout: Any) -> Any:
             del timeout
             return json.dumps(next(self.replies))
 
-        def send(self, message):
+        def send(self: Any, message: Any) -> Any:
             sent.append(json.loads(message))
 
-        def close(self):
+        def close(self: Any) -> None:
             pass
 
     websocket_package = ModuleType("websockets")
@@ -316,7 +327,7 @@ def test_authorize_response_schema_mismatch_never_executes(monkeypatch, schema_v
     sync_package = ModuleType("websockets.sync")
     sync_package.__path__ = []
     client_module = ModuleType("websockets.sync.client")
-    client_module.connect = lambda *_args, **_kwargs: PersistentWS()
+    cast(Any, client_module).connect = lambda *_args, **_kwargs: PersistentWS()
     monkeypatch.setitem(sys.modules, "websockets", websocket_package)
     monkeypatch.setitem(sys.modules, "websockets.sync", sync_package)
     monkeypatch.setitem(sys.modules, "websockets.sync.client", client_module)
@@ -337,39 +348,41 @@ def test_authorize_response_schema_mismatch_never_executes(monkeypatch, schema_v
     ]
 
 
-def test_mixed_case_https_never_downgrades_websocket(monkeypatch):
+def test_mixed_case_https_never_downgrades_websocket(monkeypatch: Any) -> None:
     """Regression: validated HTTPS origins must never send a token over ws://."""
     attempted_urls = []
 
     class FakeWS:
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.replies = iter([{"type": "auth_required"}, {"type": "auth_ok"}])
 
-        def __enter__(self):
+        def __enter__(self: Any) -> Any:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self: Any, *args: Any) -> Literal[False]:
             return False
 
-        def recv(self, timeout):
+        def recv(self: Any, timeout: Any) -> Any:
             return json.dumps(next(self.replies))
 
-        def send(self, message):
+        def send(self: Any, message: Any) -> Any:
             assert json.loads(message)["access_token"] == "SECRET_TOKEN"
 
     websocket_package = ModuleType("websockets")
     websocket_package.__path__ = []
     exceptions_module = ModuleType("websockets.exceptions")
-    exceptions_module.WebSocketException = type("WebSocketException", (Exception,), {})
+    cast(Any, exceptions_module).WebSocketException = type(
+        "WebSocketException", (Exception,), {}
+    )
     sync_package = ModuleType("websockets.sync")
     sync_package.__path__ = []
     client_module = ModuleType("websockets.sync.client")
 
-    def fake_connect(url, **kwargs):
+    def fake_connect(url: Any, **kwargs: Any) -> Any:
         attempted_urls.append(url)
         return FakeWS()
 
-    client_module.connect = fake_connect
+    cast(Any, client_module).connect = fake_connect
     for name, module in (
         ("websockets", websocket_package),
         ("websockets.exceptions", exceptions_module),
@@ -391,7 +404,7 @@ def test_mixed_case_https_never_downgrades_websocket(monkeypatch):
     assert attempted_urls[-1] == "ws://127.0.0.1:8123/api/websocket"
 
 
-def test_no_ambient_http_proxy_can_receive_loopback_bearer(monkeypatch):
+def test_no_ambient_http_proxy_can_receive_loopback_bearer(monkeypatch: Any) -> None:
     """Use urllib's actual proxy dispatch with an in-memory HTTP transport.
 
     HA's unit-test harness forbids real sockets. If the client regresses to
@@ -405,26 +418,26 @@ def test_no_ambient_http_proxy_can_receive_loopback_bearer(monkeypatch):
         status = 200
         msg = "OK"
 
-        def __enter__(self):
+        def __enter__(self: Any) -> Any:
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self: Any, *args: Any) -> Literal[False]:
             return False
 
-        def read(self, _limit):
+        def read(self: Any, _limit: Any) -> Any:
             return b'{"version":"2026.10.4"}'
 
-        def info(self):
+        def info(self: Any) -> Any:
             return {}
 
     class MemoryHTTPHandler(api.request.HTTPHandler):
-        def http_open(self, req):
+        def http_open(self: Any, req: Any) -> Any:
             seen.append((req.host, req.get_header("Authorization")))
             return FakeResponse()
 
     original_build_opener = api.request.build_opener
 
-    def build_with_memory_transport(*handlers):
+    def build_with_memory_transport(*handlers: Any) -> Any:
         return original_build_opener(*handlers, MemoryHTTPHandler())
 
     monkeypatch.setattr(api.request, "build_opener", build_with_memory_transport)
@@ -438,16 +451,16 @@ def test_no_ambient_http_proxy_can_receive_loopback_bearer(monkeypatch):
     assert seen == [("127.0.0.1:8123", "Bearer DUMMY_TEST_TOKEN")]
 
 
-def test_rest_disables_proxy_handler_even_under_https(monkeypatch):
+def test_rest_disables_proxy_handler_even_under_https(monkeypatch: Any) -> None:
     """Verify the default urllib proxy handler is replaced, not just bypassed."""
-    observed_handlers = []
+    observed_handlers: list[Any] = []
 
     class FakeOpener:
-        def open(self, req, timeout):
+        def open(self: Any, req: Any, timeout: Any) -> Any:
             del timeout
-            raise HTTPError(req.full_url, 503, "fake", {}, None)
+            raise HTTPError(req.full_url, 503, "fake", cast(Any, {}), None)
 
-    def spy(*handlers):
+    def spy(*handlers: Any) -> Any:
         observed_handlers.extend(handlers)
         return FakeOpener()
 
@@ -456,7 +469,8 @@ def test_rest_disables_proxy_handler_even_under_https(monkeypatch):
     with pytest.raises(api.HAAPIError, match="HTTP 503"):
         client.config()
     assert any(
-        isinstance(handler, api.request.ProxyHandler) and handler.proxies == {}
+        isinstance(handler, api.request.ProxyHandler)
+        and getattr(handler, "proxies", None) == {}
         for handler in observed_handlers
     )
     assert any(

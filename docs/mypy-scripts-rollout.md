@@ -44,20 +44,19 @@ qualification, evidence, and standalone tooling modules.
 
 The shared Mypy configuration sets `explicit_package_bases = true` so scripts
 resolved from the repository root have one module name, including when a module
-is reached through both the CLI and the integration. The CI and documented local
-command is:
+is reached through both the CLI and the integration. The shared command reads
+its configured targets from `[tool.mypy].files` and is:
 
 ```bash
-mypy custom_components/allpowers_ble scripts
+mypy
 ```
 
-The integration remains checked by the same command. The final tree selects
-150 script modules and 34 integration modules (184 first-party source files).
+The #438 completion tree selected 150 script modules and 34 integration
+modules (184 first-party source files). The current shared command also checks
+the staged test modules listed in [the test rollout](mypy-tests-rollout.md).
 The earlier 109-script/286-diagnostic count above is the historical baseline,
-not the final checked scope. `tests` remains outside this issue's checked scope
-for coordination with the separate test typing workstream; no files under
-`scripts` are excluded. There are no temporary or permanent script exclusions
-and no broad import-following or
+not the final checked scope. No files under `scripts` are excluded. There are
+no temporary or permanent script exclusions and no broad import-following or
 `ignore_missing_imports` overrides for owned modules. The existing narrow
 third-party metadata exceptions in `pyproject.toml` remain limited to Bleak,
 Home Assistant, and Voluptuous packages. `websockets` is installed from

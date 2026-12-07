@@ -176,7 +176,7 @@ def validate_branch_workflow_contract(errors: list[str]) -> None:
         except OSError as ex:
             errors.append(f"failed reading CI workflow for Merge gate tests: {ex}")
             ci_workflow = ""
-        if "pytest tests/test_merge_gate.py" not in ci_workflow:
+        if "pytest tests/_merge_gate" not in ci_workflow:
             errors.append("CI must execute the Merge gate behavior tests")
 
 

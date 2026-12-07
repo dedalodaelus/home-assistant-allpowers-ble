@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import logging
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +19,17 @@ from custom_components.allpowers_ble.options import ConnectionOptions
 
 from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient, FakeDevice
 from tests.helpers import FakeHass, settings
+from tests._support.bleak_types import (
+    require_bleak_characteristic,
+    require_bleak_client,
+)
+from tests._support.client_state import (
+    active_session_generation,
+    assert_client_telemetry_present,
+    assert_client_transport_released,
+    assert_fake_transport_disconnected,
+    assert_no_active_session_generation,
+)
 
 
 class Services:
@@ -61,8 +73,8 @@ async def test_runtime_write_failure_after_session_revocation_does_not_publish()
 ):
     client = make_client()
     fake = FakeClient()
-    client._client = fake
-    client._write_characteristic = FakeCharacteristic()
+    client._client = require_bleak_client(fake)
+    client._write_characteristic = require_bleak_characteristic(FakeCharacteristic())
     client._connected = True
     client._active_session_generation = 1
     updates = 0
@@ -122,7 +134,7 @@ async def test_runtime_notification_clock_guard_rejects_late_telemetry(
     client = make_client()
     fake = FakeClient()
     generation = client._activate_session_generation()
-    client._client = fake  # type: ignore[assignment]
+    client._client = require_bleak_client(fake)
     client._connected = True
     expired: list[None] = []
 
@@ -133,10 +145,14 @@ async def test_runtime_notification_clock_guard_rejects_late_telemetry(
     deadline = runtime_setup.RuntimeSetupDeadline(expire)
 
     async with deadline:
-        handler = client._make_notification_handler(generation, fake, deadline)
+        handler = client._make_notification_handler(
+            generation, require_bleak_client(fake), deadline
+        )
         deadline._deadline = asyncio.get_running_loop().time() - 1
 
-        handler(FakeCharacteristic(), bytearray(status_frame))
+        handler(
+            require_bleak_characteristic(FakeCharacteristic()), bytearray(status_frame)
+        )
 
         assert expired == [None]
         assert not client.snapshot().connected
@@ -429,8 +445,10 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
             callback(FakeCharacteristic(), bytearray(settings_frame))
             assert client.snapshot().connected
             assert client._ready_event.is_set()
-            assert client._status_monotonic is not None
-            assert client._settings_monotonic is not None
+            assert all(
+                value is not None
+                for value in (client._status_monotonic, client._settings_monotonic)
+            )
             assert any(
                 snapshot.connected
                 and snapshot.status_monotonic is not None
@@ -460,8 +478,8 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
                 assert not setup.done()
                 assert fake.is_connected
                 assert fake.disconnect_calls == 0
-                assert client._client is fake
-                assert client.active_session_generation is None
+                assert client._client is require_bleak_client(fake)
+                assert_no_active_session_generation(client)
                 assert not client.snapshot().connected
                 assert not client._ready_event.is_set()
                 assert client._status_monotonic is None
@@ -478,8 +496,8 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
                 await asyncio.wait_for(setup, timeout=1.0)
 
             assert fake.disconnect_calls == 1
-            assert not fake.is_connected
-            assert client._client is None
+            assert_fake_transport_disconnected(fake)
+            assert_client_transport_released(client)
             assert (
                 client.snapshot().last_error == "TimeoutError: initial_status_request"
             )
@@ -533,7 +551,7 @@ async def test_runtime_late_initial_write_cannot_restore_expired_session(
 @pytest.mark.asyncio
 async def test_runtime_late_subscription_cannot_restore_authority_and_retries(
     monkeypatch: pytest.MonkeyPatch,
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
     settings_frame: bytes,
 ) -> None:
@@ -609,8 +627,8 @@ async def test_runtime_late_subscription_cannot_restore_authority_and_retries(
 
         old_callback = first.notification_callback
         assert old_callback is not None
-        assert client._client is first
-        assert client.active_session_generation is None
+        assert client._client is require_bleak_client(first)
+        assert_no_active_session_generation(client)
         assert not client.snapshot().connected
         assert not client._ready_event.is_set()
         assert first.disconnect_calls == 0
@@ -647,14 +665,13 @@ async def test_runtime_late_subscription_cannot_restore_authority_and_retries(
         with pytest.raises(client_module.NotConnectedError):
             await asyncio.wait_for(writer, timeout=1.0)
 
-        recovered_generation = client.active_session_generation
+        recovered_generation = active_session_generation(client)
         assert recovered_generation is not None
         assert recovered_generation > 1
         assert establish_calls == 2
         assert first.disconnect_calls == 1
         assert not first.is_connected
-        assert client._status_monotonic is not None
-        assert client._settings_monotonic is not None
+        assert_client_telemetry_present(client)
 
         status_version = client._status_version
         old_callback(FakeCharacteristic(), bytearray(old_status))
@@ -725,19 +742,21 @@ async def test_runtime_setup_cleanup_timeout_is_terminal_and_retains_transport(
         assert establish_calls == 1
         assert fake.is_connected
         assert fake.disconnect_calls >= 1
-        assert client._client is fake
+        assert client._client is require_bleak_client(fake)
         assert client.runtime_failure_reason is not None
 
         allow_disconnect.set()
         await client._disconnect_client()
-        assert not fake.is_connected
-        assert client._client is None
+        assert_fake_transport_disconnected(fake)
+        assert_client_transport_released(client)
     finally:
         allow_disconnect.set()
         await client.async_stop()
 
 
-def test_connection_failure_logs_sanitized_stage_without_observer(caplog) -> None:
+def test_connection_failure_logs_sanitized_stage_without_observer(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Runtime failures retain a direct log when HIL tracing is not attached."""
     client = make_client()
     sensitive_error = "backend failed for aa:bb:cc:dd:ee:ff"

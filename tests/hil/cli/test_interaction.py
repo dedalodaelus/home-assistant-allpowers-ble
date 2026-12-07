@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
+from typing import Any, cast
 import sys
+
+import pytest
 
 from scripts.hil import cli
 from scripts.hil.discovery import Device
@@ -31,10 +35,10 @@ class ScriptedAdapter:
 
 
 def test_experimental_output_denial_uses_typed_adapter_without_console_or_ble(
-    tmp_path, monkeypatch
-):
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     class FakeAPI:
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self, _entry_id: str) -> dict[str, Any]:
             return {
                 "schema_version": 2,
                 "verified": True,
@@ -53,13 +57,13 @@ def test_experimental_output_denial_uses_typed_adapter_without_console_or_ble(
                 },
             }
 
-        def websocket(self, *_args, **_kwargs):
+        def websocket(self, *_args: Any, **_kwargs: Any) -> None:
             raise AssertionError("consent denial must not touch the BLE websocket")
 
-        def websocket_session(self, *_args, **_kwargs):
+        def websocket_session(self, *_args: Any, **_kwargs: Any) -> None:
             raise AssertionError("consent denial must not open a BLE session")
 
-    def forbidden_output(*_args, **_kwargs):
+    def forbidden_output(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("consent denial must not write an output")
 
     monkeypatch.setattr(
@@ -78,7 +82,7 @@ def test_experimental_output_denial_uses_typed_adapter_without_console_or_ble(
     )
     with use_interaction(adapter):
         result = cli._execute_experimental_output_step(
-            FakeAPI(),
+            cast(Any, FakeAPI()),
             argparse.Namespace(route="auto", non_interactive=False),
             device,
             tmp_path,
@@ -95,7 +99,9 @@ def test_experimental_output_denial_uses_typed_adapter_without_console_or_ble(
     assert "scripts.hil.console_interaction" not in sys.modules
 
 
-def test_device_selection_uses_injected_adapter_without_terminal_input(monkeypatch):
+def test_device_selection_uses_injected_adapter_without_terminal_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from scripts.hil.discovery import choose_device
 
     devices = [

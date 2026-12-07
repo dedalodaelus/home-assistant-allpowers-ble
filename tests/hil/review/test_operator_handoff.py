@@ -93,6 +93,7 @@ def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
     _manifest, archive_members, _digest = verify_public_archive(
         archive, include_contents=True
     )
+    assert isinstance(archive_members, dict)
     assert "scenarios.json" not in archive_members
     public_bronze = json.loads(archive_members["tier-bronze-read-only.json"])
     assert public_bronze["fresh_verified_samples"] is True

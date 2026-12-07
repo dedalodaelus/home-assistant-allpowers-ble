@@ -243,7 +243,9 @@ def test_recovery_route_observation_exports_with_controlled_scenario_summary(
         assert b"observed `inconclusive`" in report
         assert b"ha_observation `inconclusive`" in report
         assert b"fresh_status_telemetry `False`" in report
-        assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+        verified = verify_public_archive(archive)
+        assert isinstance(verified, dict)
+        assert verified["qualification_status"] == "inconclusive"
 
 
 def test_ordinary_recovery_export_preserves_reconnected_semantics_when_inconclusive(
@@ -340,7 +342,9 @@ def test_soak_summary_exports_metrics_without_private_samples(tmp_path: Path) ->
         assert b"192.168.1.25" not in b"".join(
             exported.read(name) for name in exported.namelist()
         )
-        assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+        verified = verify_public_archive(archive)
+        assert isinstance(verified, dict)
+        assert verified["qualification_status"] == "inconclusive"
 
 
 def test_short_stability_export_keeps_its_own_scenario_identity(tmp_path: Path) -> None:

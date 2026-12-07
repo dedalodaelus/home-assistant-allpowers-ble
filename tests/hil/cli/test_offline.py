@@ -1,22 +1,29 @@
 """Offline parser, import, and review handoff contracts."""
 
 from __future__ import annotations
-import json
-import subprocess
+
 import builtins
+import json
 import shlex
+import subprocess
+from pathlib import Path
+from typing import Any
+
 import pytest
+
 from scripts.hil import cli
 
 
-def test_onboard_parser_declares_interactive_command():
+def test_onboard_parser_declares_interactive_command() -> None:
     args = cli.make_parser().parse_args(["onboard", "--ha-url", "https://ha.example"])
     assert args.command == "onboard"
     assert args.ha_url == "https://ha.example"
     assert not hasattr(args, "token")
 
 
-def test_review_parser_accepts_archive_for_post_review_handoff(tmp_path):
+def test_review_parser_accepts_archive_for_post_review_handoff(
+    tmp_path: Path,
+) -> None:
     archive = tmp_path / "hil-evidence.zip"
     args = cli.make_parser().parse_args(
         [
@@ -33,8 +40,11 @@ def test_review_parser_accepts_archive_for_post_review_handoff(tmp_path):
 
 @pytest.mark.parametrize(("review_result", "expected_result"), [(0, 0), (2, 2)])
 def test_review_resume_hands_off_only_after_applied_review(
-    monkeypatch, tmp_path, review_result, expected_result
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    review_result: int,
+    expected_result: int,
+) -> None:
     from scripts.hil import review_wizard
     from scripts.hil import importer
 
@@ -69,11 +79,16 @@ def test_review_resume_hands_off_only_after_applied_review(
         "interactive_review",
         lambda *_args, **_kwargs: review_result,
     )
-    handoffs = []
+    handoffs: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def record_handoff(*args: object, **kwargs: object) -> bool:
+        handoffs.append((args, kwargs))
+        return True
+
     monkeypatch.setattr(
         cli,
         "_onboard_import_review",
-        lambda *args, **kwargs: handoffs.append((args, kwargs)) or True,
+        record_handoff,
     )
     args = cli.make_parser().parse_args(
         [
@@ -102,7 +117,10 @@ def test_review_resume_hands_off_only_after_applied_review(
         assert handoffs == []
 
 
-def test_ordered_offline_resume_only_attaches_handoff_to_final_tier(tmp_path, capsys):
+def test_ordered_offline_resume_only_attaches_handoff_to_final_tier(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     archive = tmp_path / "archive.zip"
     matrix = tmp_path / "custom matrix.json"
     cli._print_offline_review_resume(
@@ -134,8 +152,11 @@ def test_ordered_offline_resume_only_attaches_handoff_to_final_tier(tmp_path, ca
     ],
 )
 def test_import_branch_eligibility_uses_real_git_state(
-    tmp_path, branch, dirty_path, expected
-):
+    tmp_path: Path,
+    branch: str,
+    dirty_path: str | None,
+    expected: str | None,
+) -> None:
     repo = tmp_path / "checkout"
     repo.mkdir()
     subprocess.run(["git", "init", "-b", branch, str(repo)], check=True)
@@ -148,7 +169,16 @@ def test_import_branch_eligibility_uses_real_git_state(
     tracked.write_text("clean\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "tracked.txt"], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "test: initialize checkout"],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-C",
+            str(repo),
+            "commit",
+            "-m",
+            "test: initialize checkout",
+        ],
         check=True,
         stdout=subprocess.DEVNULL,
     )
@@ -161,8 +191,10 @@ def test_import_branch_eligibility_uses_real_git_state(
 
 
 def test_unsafe_onboard_import_prints_offline_resume_without_writing(
-    monkeypatch, tmp_path, capsys
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from scripts.hil import importer
 
     repo = tmp_path / "checkout"
@@ -176,7 +208,16 @@ def test_unsafe_onboard_import_prints_offline_resume_without_writing(
     (repo / "tracked.txt").write_text("clean\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "tracked.txt"], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "test: initialize checkout"],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-C",
+            str(repo),
+            "commit",
+            "-m",
+            "test: initialize checkout",
+        ],
         check=True,
         stdout=subprocess.DEVNULL,
     )
@@ -214,8 +255,10 @@ def test_unsafe_onboard_import_prints_offline_resume_without_writing(
 
 
 def test_standalone_import_apply_requires_safe_topic_branch(
-    monkeypatch, tmp_path, capsys
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from scripts.hil import importer
 
     archive = tmp_path / "evidence.zip"
@@ -239,7 +282,10 @@ def test_standalone_import_apply_requires_safe_topic_branch(
     assert archive.exists()
 
 
-def test_standalone_review_apply_requires_safe_topic_branch(monkeypatch, capsys):
+def test_standalone_review_apply_requires_safe_topic_branch(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from scripts.hil import review
 
     monkeypatch.setattr(cli, "_review_evidence_paths", lambda *_args: ["evidence.json"])
@@ -266,7 +312,7 @@ def test_standalone_review_apply_requires_safe_topic_branch(monkeypatch, capsys)
     assert "Cannot apply review safely from this checkout" in capsys.readouterr().out
 
 
-def test_review_checkout_allows_only_scoped_hil_changes(tmp_path):
+def test_review_checkout_allows_only_scoped_hil_changes(tmp_path: Path) -> None:
     repo = tmp_path / "checkout"
     repo.mkdir()
     subprocess.run(["git", "init", "-b", "devel", str(repo)], check=True)
@@ -283,7 +329,16 @@ def test_review_checkout_allows_only_scoped_hil_changes(tmp_path):
         path.write_text("base\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "test: initialize review checkout"],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-C",
+            str(repo),
+            "commit",
+            "-m",
+            "test: initialize review checkout",
+        ],
         check=True,
         stdout=subprocess.DEVNULL,
     )
@@ -309,7 +364,7 @@ def test_review_checkout_allows_only_scoped_hil_changes(tmp_path):
     )
 
 
-def test_review_checkout_only_allows_target_run_evidence(tmp_path):
+def test_review_checkout_only_allows_target_run_evidence(tmp_path: Path) -> None:
     repo = tmp_path / "checkout"
     repo.mkdir()
     subprocess.run(["git", "init", "-b", "devel", str(repo)], check=True)
@@ -325,7 +380,7 @@ def test_review_checkout_only_allows_target_run_evidence(tmp_path):
     target_claim = "tests/hil/fixtures/r600-hw03/runs/" + target_run + "/claim.json"
     older_evidence = "tests/hil/fixtures/r600-hw03/runs/" + older_run + "/report.md"
     matrix_path.parent.mkdir(parents=True)
-    matrix = {
+    matrix: dict[str, Any] = {
         "schema_version": 3,
         "revisions": [
             {
@@ -351,7 +406,16 @@ def test_review_checkout_only_allows_target_run_evidence(tmp_path):
         path.write_text("base\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "test: initialize review checkout"],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-C",
+            str(repo),
+            "commit",
+            "-m",
+            "test: initialize review checkout",
+        ],
         check=True,
         stdout=subprocess.DEVNULL,
     )
@@ -373,7 +437,9 @@ def test_review_checkout_only_allows_target_run_evidence(tmp_path):
     assert cli._review_evidence_paths(matrix_path, target_run) is None
 
 
-def test_review_checkout_rejects_staged_rename_from_unrelated_path(tmp_path):
+def test_review_checkout_rejects_staged_rename_from_unrelated_path(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "checkout"
     repo.mkdir()
     subprocess.run(["git", "init", "-b", "devel", str(repo)], check=True)
@@ -391,7 +457,16 @@ def test_review_checkout_rejects_staged_rename_from_unrelated_path(tmp_path):
     unrelated_source.write_text("unrelated tracked content\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "test: initialize rename checkout"],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-C",
+            str(repo),
+            "commit",
+            "-m",
+            "test: initialize rename checkout",
+        ],
         check=True,
         stdout=subprocess.DEVNULL,
     )

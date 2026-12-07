@@ -6,6 +6,7 @@ from scripts.hil._qualification import context as qualification_context
 
 import json
 from pathlib import Path
+from typing import Any
 import subprocess
 import zipfile
 
@@ -33,7 +34,7 @@ def _start_synthetic_capture(fake: SyntheticHILHA, scenario_id: str) -> None:
     )
 
 
-def _stop_synthetic_capture(fake: SyntheticHILHA) -> dict[str, object]:
+def _stop_synthetic_capture(fake: SyntheticHILHA) -> dict[str, Any]:
     return fake.websocket(
         [
             {
@@ -427,6 +428,7 @@ def test_onboard_silver_runs_acquisition_export_review_and_evaluation(
     _manifest, public_members, _archive_digest = verify_public_archive(
         archive, include_contents=True
     )
+    assert isinstance(public_members, dict)
     public_artifacts = json.loads(public_members["tier-artifacts.json"])["artifacts"]
     public_session = json.loads(public_members["session.json"])
     silver_plan = public_session["data"]["test_plan"]

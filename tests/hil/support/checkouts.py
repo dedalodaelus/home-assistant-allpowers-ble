@@ -53,6 +53,10 @@ def _temporary_checkout(root: Path) -> tuple[Path, Path]:
         check=True,
     )
     subprocess.run(
+        ["git", "-C", str(root), "config", "commit.gpgsign", "false"],
+        check=True,
+    )
+    subprocess.run(
         [
             "git",
             "-C",

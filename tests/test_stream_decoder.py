@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from custom_components.allpowers_ble.protocol import (
@@ -74,7 +76,7 @@ def test_invalid_checksum_is_discarded_and_next_frame_recovers(
 
 
 def test_invalid_payload_is_discarded(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
 ) -> None:
     decoder = NotificationStreamDecoder()
@@ -118,7 +120,7 @@ def test_incomplete_admissible_length_recovers_after_two_valid_frames(
 
 
 def test_incomplete_admissible_length_recovers_two_split_status_frames(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     decoder = NotificationStreamDecoder()
     invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
@@ -185,15 +187,15 @@ def test_incomplete_admissible_length_recovers_two_split_status_frames(
 @pytest.mark.parametrize("invalid_kind", ["checksum", "payload"])
 def test_invalid_lookahead_cannot_confirm_early_recovery(
     invalid_kind: str,
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
 ) -> None:
     decoder = NotificationStreamDecoder()
     invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
     if invalid_kind == "checksum":
-        invalid_lookahead = bytearray(status_frame)
-        invalid_lookahead[-1] ^= 1
-        invalid_lookahead = bytes(invalid_lookahead)
+        invalid_candidate = bytearray(status_frame)
+        invalid_candidate[-1] ^= 1
+        invalid_lookahead = bytes(invalid_candidate)
     else:
         invalid_lookahead = notification_builder(
             0x01,
@@ -208,7 +210,7 @@ def test_invalid_lookahead_cannot_confirm_early_recovery(
 
 
 def test_incomplete_extended_payload_with_one_embedded_frame_is_preserved(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
 ) -> None:
     decoder = NotificationStreamDecoder()
@@ -230,7 +232,7 @@ def test_incomplete_extended_payload_with_one_embedded_frame_is_preserved(
 
 
 def test_fragmented_extended_status_does_not_promote_embedded_packets(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
     settings_frame: bytes,
 ) -> None:
@@ -254,7 +256,7 @@ def test_fragmented_extended_status_does_not_promote_embedded_packets(
 
 
 def test_recovery_preserves_later_plausible_extended_status(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
     settings_frame: bytes,
 ) -> None:
@@ -282,7 +284,7 @@ def test_recovery_preserves_later_plausible_extended_status(
 
 
 def test_recovery_does_not_skip_complete_candidate_for_later_pair(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
 ) -> None:
     prefix = bytes.fromhex("A5 65 00 00 00 80 01")
@@ -371,9 +373,9 @@ def test_incomplete_lookahead_rejects_nonviable_candidates(
     elif candidate_kind == "short_status":
         candidate = bytes.fromhex("A5 65 00 00 00 07 01")
     else:
-        candidate = bytearray(settings_frame[:7])
-        candidate[5] = 5
-        candidate = bytes(candidate)
+        invalid_candidate = bytearray(settings_frame[:7])
+        invalid_candidate[5] = 5
+        candidate = bytes(invalid_candidate)
 
     data = invalid_prefix + filler + candidate
 
@@ -400,7 +402,7 @@ def test_recovery_skips_complete_invalid_candidate_for_valid_pair(
 
 
 def test_recovery_skips_incomplete_invalid_status_candidate_for_valid_pair(
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     decoder = NotificationStreamDecoder()
     invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
@@ -460,7 +462,7 @@ def test_buffer_limit_drops_oldest_bytes_and_recovers(status_frame: bytes) -> No
     assert isinstance(packets[0], StatusData)
 
 
-def test_feed_overflow_trims_oldest_bytes(monkeypatch) -> None:
+def test_feed_overflow_trims_oldest_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     decoder = NotificationStreamDecoder()
     decoder._buffer.extend(b"\x00" * 4096)
 

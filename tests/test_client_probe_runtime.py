@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -30,7 +31,7 @@ async def test_probe_success_and_cleanup(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
     settings_frame: bytes,
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     fake = ProbeClient([settings_frame, status_frame])
 

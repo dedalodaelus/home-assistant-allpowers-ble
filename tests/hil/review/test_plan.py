@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 import pytest
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import export_archive, verify_public_archive
@@ -43,7 +43,7 @@ def test_tier_review_audit_is_bound_to_feature_phase_and_archive(
             "requested_state": state,
         }
 
-    payload = {
+    payload: dict[str, Any] = {
         "schema_version": 1,
         "tier": "gold",
         "archive_sha256": run["archive_sha256"],
@@ -252,14 +252,14 @@ def test_interactive_higher_tier_review_does_not_infer_off_from_on_restoration(
     }
     traces_by_digest = {change_sha: trace(True), restore_sha: trace(False)}
     assert _has_trace_operation(
-        guide["actions"][0],
+        cast(dict[str, Any], guide["actions"][0]),
         traces_by_digest,
         feature="ac_output",
         state="on",
         route="local_adapter",
     )
     assert _has_trace_operation(
-        guide["actions"][1],
+        cast(dict[str, Any], guide["actions"][1]),
         traces_by_digest,
         feature="ac_output",
         state="off",
@@ -493,7 +493,7 @@ def test_safe_disabled_car_charger_public_export_review_and_gold_are_end_to_end(
         config_entry_id="private-entry",
         control_entities={},
     )
-    controls = cli._scenario_controls(object(), device, capabilities)
+    controls = cli._scenario_controls(cast(Any, object()), device, capabilities)
     assert controls["car_charger"] == {
         "available": False,
         "state": None,
@@ -560,7 +560,7 @@ def test_safe_disabled_car_charger_public_export_review_and_gold_are_end_to_end(
     focused_plan = {**plan, "steps": [exclusion]}
     assert (
         cli._execute_tier_suite(
-            api_fake,
+            cast(Any, api_fake),
             Namespace(route="local_adapter", output_root=private, non_interactive=True),
             device,
             {},
@@ -583,6 +583,7 @@ def test_safe_disabled_car_charger_public_export_review_and_gold_are_end_to_end(
     _manifest, public, _archive_sha = verify_public_archive(
         archive, include_contents=True
     )
+    assert isinstance(public, dict)
     public_execution = json.loads(public["tier-execution.json"])
     public_exclusion = next(
         row

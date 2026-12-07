@@ -4,6 +4,7 @@ import json
 import hashlib
 from copy import deepcopy
 from pathlib import Path
+from typing import Any
 import zipfile
 import pytest
 from scripts.hil.api import HAAPIError
@@ -85,7 +86,7 @@ def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
         "frame_validation": "unvalidated_chunk",
         "hex": "deadbeef",
     }
-    trace = {
+    trace: dict[str, Any] = {
         "schema_version": 2,
         "capture_scope": "runtime_entry",
         "capture_id": "capture-private-id",
@@ -197,10 +198,10 @@ def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
 
     archive = export_archive(tmp_path / "trace-run", confirmed=True)
     with zipfile.ZipFile(archive) as evidence:
-        members = evidence.namelist()
-        assert "public/events.jsonl" in members
-        assert "public/frames.jsonl" in members
-        combined = b"".join(evidence.read(name) for name in members)
+        archive_names = evidence.namelist()
+        assert "public/events.jsonl" in archive_names
+        assert "public/frames.jsonl" in archive_names
+        combined = b"".join(evidence.read(name) for name in archive_names)
         tier_artifacts = json.loads(evidence.read("public/tier-artifacts.json"))[
             "artifacts"
         ]
@@ -246,18 +247,20 @@ def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
     assert b"capture-private-id" not in combined
     assert b"private-tx-id" not in combined
     assert b"capture-0001" in combined
-    assert verify_public_archive(archive)["captures"]["complete"] is True
+    verified = verify_public_archive(archive)
+    assert isinstance(verified, dict)
+    assert verified["captures"]["complete"] is True
 
     with zipfile.ZipFile(archive) as source:
-        members = {name: source.read(name) for name in source.namelist()}
-    base_manifest = json.loads(members["public/manifest.json"])
+        archive_members = {name: source.read(name) for name in source.namelist()}
+    base_manifest = json.loads(archive_members["public/manifest.json"])
 
     duplicate_events = [
-        json.loads(line) for line in members["public/events.jsonl"].splitlines()
+        json.loads(line) for line in archive_members["public/events.jsonl"].splitlines()
     ]
     duplicate_events.append(deepcopy(duplicate_events[1]))
     duplicate_frames = [
-        json.loads(line) for line in members["public/frames.jsonl"].splitlines()
+        json.loads(line) for line in archive_members["public/frames.jsonl"].splitlines()
     ]
     duplicate_frames.append(deepcopy(duplicate_frames[0]))
     duplicate_frames[-1]["command_type"] = "status_request"
@@ -291,7 +294,7 @@ def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
         verify_public_archive(ambiguous)
 
     duplicate_frame_rows = [
-        json.loads(line) for line in members["public/frames.jsonl"].splitlines()
+        json.loads(line) for line in archive_members["public/frames.jsonl"].splitlines()
     ]
     duplicate_frame_rows.append(deepcopy(duplicate_frame_rows[0]))
     duplicate_frame_rows[-1]["command_type"] = "status_request"
@@ -331,7 +334,7 @@ def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
         verify_public_archive(duplicate_capture)
 
     undeclared_events = [
-        json.loads(line) for line in members["public/events.jsonl"].splitlines()
+        json.loads(line) for line in archive_members["public/events.jsonl"].splitlines()
     ]
     undeclared_events[0]["capture_id"] = "capture-9999"
     undeclared = tmp_path / "undeclared-event-capture.zip"

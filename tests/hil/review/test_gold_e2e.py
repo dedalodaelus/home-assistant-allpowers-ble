@@ -373,6 +373,9 @@ def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
     manifest, public_members, archive_digest = verify_public_archive(
         archive, include_contents=True
     )
+    assert isinstance(manifest, dict)
+    assert isinstance(public_members, dict)
+    assert isinstance(archive_digest, str)
     assert imported["source_run_id"] == manifest["run_id"]
     assert imported["archive_sha256"] == archive_digest
     contract_path = car_charger_contract["evidence"][0]

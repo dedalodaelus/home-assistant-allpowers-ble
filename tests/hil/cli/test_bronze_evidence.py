@@ -1,15 +1,21 @@
 """Bronze evidence acquisition and validation contracts."""
 
 from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
 import zipfile
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import api, cli, discovery, storage
 
 
-def _rewrite_public_json_member(archive_path, destination, member_name, mutate):
+def _rewrite_public_json_member(
+    archive_path: Path, destination: Path, member_name: str, mutate: Any
+) -> Path:
     """Rewrite one public JSON member and reseal the ordinary manifest hashes."""
     with zipfile.ZipFile(archive_path) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
@@ -47,7 +53,9 @@ def _rewrite_public_json_member(archive_path, destination, member_name, mutate):
         "missing_status_measurement",
     ],
 )
-def test_bronze_stale_rest_samples_need_bound_status_freshness(mutation):
+def test_bronze_stale_rest_samples_need_bound_status_freshness(
+    mutation: str,
+) -> None:
     from scripts.hil.evidence import _bronze_samples_fresh
 
     samples = [
@@ -76,7 +84,7 @@ def test_bronze_stale_rest_samples_need_bound_status_freshness(mutation):
             },
         },
     ]
-    proof = {
+    proof: Any = {
         "capture_id": "capture-0001",
         "session_generation": 4,
         "status_notification_count_before": 7,
@@ -129,8 +137,8 @@ def test_bronze_stale_rest_samples_need_bound_status_freshness(mutation):
 
 @pytest.mark.parametrize("clock_offset_seconds", [-90, 90])
 def test_bronze_freshness_uses_capture_order_across_host_clock_offsets(
-    clock_offset_seconds,
-):
+    clock_offset_seconds: int,
+) -> None:
     from datetime import UTC, datetime, timedelta
 
     from scripts.hil.evidence import _bronze_samples_fresh
@@ -257,16 +265,16 @@ def test_bronze_freshness_uses_capture_order_across_host_clock_offsets(
     ],
 )
 def test_bronze_protocol_probe_requires_status_data_through_public_export(
-    monkeypatch,
-    tmp_path,
-    notification_builder,
-    packet_types,
-    write_completion,
-    notification_mode,
-    rest_sample_age,
-    expected_probe,
-    expected_public_event,
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    notification_builder: Any,
+    packet_types: list[str],
+    write_completion: str,
+    notification_mode: str,
+    rest_sample_age: int,
+    expected_probe: str,
+    expected_public_event: str | None,
+) -> None:
     from argparse import Namespace
     from datetime import UTC, datetime
 
@@ -274,7 +282,6 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     from custom_components.allpowers_ble.hil_client import HilClientTracer
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
     from scripts.hil.evidence import export_archive, verify_public_archive
-    from tests.ha_stubs import FakeCharacteristic
     from tests.test_client_logic import _connected_client
 
     run_id = "0123456789abcdef"
@@ -301,27 +308,29 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     )
     elapsed_sleep = [0.0]
 
-    def advance_sleep(seconds):
+    def advance_sleep(seconds: float) -> None:
         elapsed_sleep[0] += seconds
 
-    def deliver_status_notification():
+    def deliver_status_notification() -> None:
         packet = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
+        from tests._client_logic.support import fake_notification_characteristic
+
         real_status_client._notification_handler(
-            FakeCharacteristic(), bytearray(packet)
+            fake_notification_characteristic(), bytearray(packet)
         )
 
     class BronzeProbeHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
-            self.capture = None
-            self.observer = None
+        def __init__(self) -> None:
+            self.capture: Any = None
+            self.observer: Any = None
             self.notification_delivered = False
             self.fetch_count = 0
-            self.refresh_service_calls = []
+            self.refresh_service_calls: list[dict[str, Any]] = []
             self.synthetic_status_count = 0
 
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self, _entry_id: str) -> dict[str, Any]:
             count = (
                 real_status_client.session_status_notification_count
                 if use_production_client
@@ -334,7 +343,7 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
                 "status_notification_count": count,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.capture = Capture(
@@ -384,25 +393,32 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
             self.capture.stop()
             return [self.capture.snapshot()]
 
-        def request_read_only_refresh(self, button):
+        def request_read_only_refresh(self, button: Any) -> None:
             assert button.entity_id == "button.r600_actualizar_estado"
             refresh_client = api.HAClient("http://127.0.0.1:8123", "token")
-            refresh_client.websocket = lambda commands: (
-                self.refresh_service_calls.extend(commands) or [{"context": {}}]
-            )
+
+            def refresh_websocket(
+                commands: list[dict[str, Any]],
+            ) -> list[dict[str, Any]]:
+                self.refresh_service_calls.extend(commands)
+                return [{"context": {}}]
+
+            cast(Any, refresh_client).websocket = refresh_websocket
             refresh_client.request_read_only_refresh(button)
             if notification_mode == "refresh_rejected":
                 raise api.HAAPIError("safe internal failure")
             if use_production_client:
 
-                async def write_and_notify(characteristic, frame, *, response):
+                async def write_and_notify(
+                    characteristic: Any, frame: bytes, *, response: bool
+                ) -> None:
                     await real_write(characteristic, frame, response=response)
                     assert frame == status_request
                     if notification_mode == "during_write":
                         deliver_status_notification()
                         self.notification_delivered = True
 
-                fake_ble.write_gatt_char = write_and_notify
+                cast(Any, fake_ble).write_gatt_char = write_and_notify
                 asyncio.run(real_status_client.async_request_status())
                 return
             self.capture.record(
@@ -548,7 +564,7 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
 
     sample_times = []
 
-    def read_sample(*_args):
+    def read_sample(*_args: Any) -> dict[str, Any]:
         sample_times.append(elapsed_sleep[0])
         return sample
 
@@ -558,7 +574,7 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     monkeypatch.setattr("builtins.input", lambda _prompt: "1")
 
     result = cli._execute_tier_suite(
-        api_fake,
+        cast(Any, api_fake),
         Namespace(route="active_proxy", non_interactive=False),
         device,
         environment_data,
@@ -656,7 +672,9 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
             for blocker in blockers
         )
     archive = export_archive(run_dir.parent, confirmed=True)
-    _, public, _ = verify_public_archive(archive, include_contents=True)
+    archive_result = verify_public_archive(archive, include_contents=True)
+    assert isinstance(archive_result, tuple)
+    _, public, _ = archive_result
     public_bronze = json.loads(public["tier-bronze-read-only.json"])
     public_events = [
         json.loads(line) for line in public.get("events.jsonl", "").splitlines()
@@ -673,6 +691,7 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
         "verified" if expected_probe == "pass" else "inconclusive"
     )
     if rest_sample_age > 60 and expected_probe == "pass":
+        assert decoded is not None
         assert public_bronze["fresh_verified_samples"] is True
         assert (
             public_bronze["status_freshness"]["status_notification_count_after"]

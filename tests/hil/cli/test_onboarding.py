@@ -1,30 +1,37 @@
 """Guided onboarding consent, gating, and recovery contracts."""
 
 from __future__ import annotations
+
 import json
 import sys
 import builtins
 import zipfile
 import pytest
+from pathlib import Path
+from typing import Any, cast
 from scripts.hil import api, cli, discovery, storage
 from tests.hil.support.cli_fixtures import FakeHA
 
 
-def test_onboard_rejects_non_interactive_invocation(monkeypatch):
+def test_onboard_rejects_non_interactive_invocation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     args = cli.make_parser().parse_args(["onboard"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     with pytest.raises(api.HAAPIError, match="interactive terminal"):
         cli.execute(args)
 
 
-def test_onboard_prompts_for_origin_and_hides_missing_token(monkeypatch):
+def test_onboard_prompts_for_origin_and_hides_missing_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("HA_HIL_URL", raising=False)
     monkeypatch.delenv("HA_HIL_TOKEN", raising=False)
     prompts = iter(["https://ha.example"])
     monkeypatch.setattr(builtins, "input", lambda _prompt: next(prompts))
     hidden_prompts = []
 
-    def hidden_input(prompt):
+    def hidden_input(prompt: str) -> str:
         hidden_prompts.append(prompt)
         return "secret-token"
 
@@ -35,16 +42,18 @@ def test_onboard_prompts_for_origin_and_hides_missing_token(monkeypatch):
     assert hidden_prompts == ["Home Assistant long-lived access token: "]
 
 
-def test_onboard_export_requires_two_explicit_confirmations(monkeypatch, tmp_path):
+def test_onboard_export_requires_two_explicit_confirmations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     output_dir = storage.write_run(tmp_path, "export-run", {}, {})
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(cli, "write_report", lambda _path: tmp_path / "report.md")
     (tmp_path / "report.md").write_text("# Public report\n", encoding="utf-8")
     prompts = iter(["yes", "EXPORT"])
     monkeypatch.setattr(builtins, "input", lambda _prompt: next(prompts))
-    calls = []
+    calls: list[bool] = []
 
-    def export_archive(_path, *, confirmed):
+    def export_archive(_path: Path, *, confirmed: bool) -> Path:
         calls.append(confirmed)
         if not confirmed:
             raise api.HAAPIError("Export requires explicit confirmation")
@@ -57,7 +66,9 @@ def test_onboard_export_requires_two_explicit_confirmations(monkeypatch, tmp_pat
     assert calls == [False, True]
 
 
-def test_onboard_export_decline_never_creates_archive(monkeypatch, tmp_path):
+def test_onboard_export_decline_never_creates_archive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     output_dir = storage.write_run(tmp_path, "declined-run", {}, {})
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(cli, "write_report", lambda _path: tmp_path / "report.md")
@@ -71,7 +82,9 @@ def test_onboard_export_decline_never_creates_archive(monkeypatch, tmp_path):
     assert cli._onboard_export(output_dir, 0) == 2
 
 
-def test_failed_onboard_gate_never_prompts_or_exports(monkeypatch, tmp_path, capsys):
+def test_failed_onboard_gate_never_prompts_or_exports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     output_dir = storage.write_run(
         tmp_path, "failed-run", {"schema_version": 1}, {"schema_version": 1}
     )
@@ -122,7 +135,7 @@ def test_failed_onboard_gate_never_prompts_or_exports(monkeypatch, tmp_path, cap
     assert "HA_HIL_TOKEN" not in output
 
 
-def _onboard_tty(monkeypatch, responses):
+def _onboard_tty(monkeypatch: pytest.MonkeyPatch, responses: list[str]) -> None:
     answers = iter(responses)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(builtins, "input", lambda _prompt: next(answers))
@@ -130,10 +143,13 @@ def _onboard_tty(monkeypatch, responses):
 
 
 def test_onboard_bronze_drives_wizard_and_real_public_export(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: Any,
+) -> None:
     fake = FakeHA(allpowers_registry)
     fake.scanners = {"bluetooth": 2, "esphome": 1}
+    output_root = tmp_path / "onboard-bronze"
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(
@@ -143,8 +159,6 @@ def test_onboard_bronze_drives_wizard_and_real_public_export(
     )
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _onboard_tty(monkeypatch, ["1", "RUN", "yes", "EXPORT"])
-    output_root = tmp_path / "onboard-bronze"
-
     monkeypatch.setattr(cli, "_execute_tier_suite", lambda *_args: 0)
     assert (
         cli.main(
@@ -171,8 +185,11 @@ def test_onboard_bronze_drives_wizard_and_real_public_export(
 
 
 def test_onboard_keeps_platinum_explicitly_blocked_before_starting_hil(
-    monkeypatch, tmp_path, allpowers_registry, capsys
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(
@@ -228,12 +245,18 @@ def test_onboard_keeps_platinum_explicitly_blocked_before_starting_hil(
     ],
 )
 def test_onboard_dispatches_existing_silver_and_gold_tier_plan(
-    monkeypatch, tmp_path, allpowers_registry, choice, tier, required_steps
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: Any,
+    choice: str,
+    tier: str,
+    required_steps: set[str],
+) -> None:
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "assess_run_gate", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(cli, "_onboard_import_review", lambda *_args, **_kwargs: True)
+    received: dict[str, Any] = {}
     monkeypatch.setattr(
         cli,
         "_onboard_export",
@@ -243,11 +266,17 @@ def test_onboard_dispatches_existing_silver_and_gold_tier_plan(
     )
     monkeypatch.setattr(cli, "_current_feature_branch", lambda _root: "feat/test")
     _onboard_tty(monkeypatch, [choice, "RUN"])
-    received = {}
 
     def finish_existing_runner(
-        _api, _args, _device, _environment, _output_dir, _run_id, plan, _capabilities
-    ):
+        _api: Any,
+        _args: Any,
+        _device: Any,
+        _environment: Any,
+        _output_dir: Path,
+        _run_id: str,
+        plan: dict[str, Any],
+        _capabilities: Any,
+    ) -> int:
         received["tier"] = plan["requested_tier"]
         received["steps"] = {step["id"] for step in plan["steps"]}
         return 0
@@ -271,8 +300,11 @@ def test_onboard_dispatches_existing_silver_and_gold_tier_plan(
 
 
 def test_onboard_acquisition_does_not_require_clean_topic_branch(
-    monkeypatch, tmp_path, allpowers_registry, capsys
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: Any,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(
@@ -284,7 +316,7 @@ def test_onboard_acquisition_does_not_require_clean_topic_branch(
     )
     prompts = []
 
-    def answer(prompt):
+    def answer(prompt: str) -> str:
         prompts.append(prompt)
         if prompt == "Desired tier: ":
             return "1"
@@ -328,9 +360,9 @@ def test_onboard_acquisition_does_not_require_clean_topic_branch(
     assert not any(call[0] == "service" for call in fake.calls)
 
 
-def test_candidate_control_preflight_does_not_require_production_permission():
+def test_candidate_control_preflight_does_not_require_production_permission() -> None:
     class CandidateHA:
-        def control_state(self, _key, _entity):
+        def control_state(self, _key: str, _entity: str) -> str:
             raise AssertionError("HIL candidate state must come from the HIL snapshot")
 
     capabilities = {
@@ -365,7 +397,7 @@ def test_candidate_control_preflight_does_not_require_production_permission():
         control_entities={},
     )
 
-    controls = cli._scenario_controls(CandidateHA(), device, capabilities)
+    controls = cli._scenario_controls(cast(Any, CandidateHA()), device, capabilities)
     step = {
         "feature": "ac_output",
         "reasons": ["candidate needs a fresh, single-use backend HIL grant"],
@@ -390,11 +422,13 @@ def test_candidate_control_preflight_does_not_require_production_permission():
     )
 
     stale_caps = {**capabilities, "status_fresh": False}
-    stale_controls = cli._scenario_controls(CandidateHA(), device, stale_caps)
+    stale_controls = cli._scenario_controls(
+        cast(Any, CandidateHA()), device, stale_caps
+    )
     assert stale_controls["ac_output"]["candidate_eligible"] is False
 
 
-def test_onboard_never_dispatches_a_blocked_reconnect_step(tmp_path):
+def test_onboard_never_dispatches_a_blocked_reconnect_step(tmp_path: Path) -> None:
     from argparse import Namespace
 
     device = discovery.Device(
@@ -409,11 +443,11 @@ def test_onboard_never_dispatches_a_blocked_reconnect_step(tmp_path):
     output_dir = storage.write_run(tmp_path, "blocked-reconnect", {}, {})
 
     class NoCallHA:
-        def __getattr__(self, name):
+        def __getattr__(self, name: str) -> Any:
             pytest.fail(f"blocked plan must not call HA method {name}")
 
     result = cli._execute_tier_suite(
-        NoCallHA(),
+        cast(Any, NoCallHA()),
         Namespace(
             onboarding=True,
             route="auto",
@@ -449,8 +483,10 @@ def test_onboard_never_dispatches_a_blocked_reconnect_step(tmp_path):
 
 
 def test_onboard_multiple_device_cancel_stops_before_run(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: Any,
+) -> None:
     entities, devices, entries = allpowers_registry
     devices.append(
         {
@@ -492,8 +528,10 @@ def test_onboard_multiple_device_cancel_stops_before_run(
 
 
 def test_nonzero_platinum_run_stops_before_export_and_shows_resume_command(
-    monkeypatch, tmp_path, capsys
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     run_dir = storage.write_run(
         tmp_path / "runs",
         "platinum-run",

@@ -3,7 +3,7 @@
 import json
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 import zipfile
 import pytest
 from scripts.hil.api import HAAPIError
@@ -14,6 +14,12 @@ from tests.hil.support.export_archive_fixtures import (
     _rewrite_archive_members,
     _run,
 )
+
+
+def _verified_archive(path: Path) -> dict[str, Any]:
+    result = verify_public_archive(path)
+    assert isinstance(result, dict)
+    return result
 
 
 def test_public_settings_projection_preserves_encoder_reserved_bits(
@@ -33,6 +39,7 @@ def test_public_settings_projection_preserves_encoder_reserved_bits(
 
     projected = _public_setting_states(request)
 
+    assert current.work_mode is not None
     assert projected == {
         "eco_mode": current.eco_enabled,
         "work_mode": int(current.work_mode),
@@ -64,7 +71,7 @@ def test_export_requires_confirmation_and_archive_verifies(
     assert not (run / "hil-evidence.zip").exists()
 
     archive = export_archive(run, confirmed=True)
-    manifest = verify_public_archive(archive)
+    manifest = _verified_archive(archive)
     assert manifest["export_confirmed"] is True
     assert manifest["qualification_status"] == "inconclusive"
     previous = archive.read_bytes()
@@ -261,7 +268,7 @@ def test_guided_tier_execution_exports_only_bound_privacy_safe_summary(
         sample["telemetry"]["battery"]["value"] for sample in bronze["samples"]
     ] == ([None, None] if invalid_measurement else [50, 51])
     assert b"sensor.private_battery" not in bronze_payload
-    assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+    assert _verified_archive(archive)["qualification_status"] == "inconclusive"
 
     artifact.write_text(json.dumps({"outcome": "tampered"}), encoding="utf-8")
     with pytest.raises(HAAPIError, match="(?i)guided tier evidence digest mismatch"):
@@ -361,7 +368,7 @@ def test_blocked_output_run_is_retained_in_public_report(tmp_path: Path) -> None
     )
 
     result = _execute_output_suite(
-        SimpleNamespace(origin="http://home-assistant.local"),
+        cast(Any, SimpleNamespace(origin="http://home-assistant.local")),
         Namespace(
             scenario_id="output_ac_cycle", non_interactive=False, route="local_adapter"
         ),
@@ -369,7 +376,7 @@ def test_blocked_output_run_is_retained_in_public_report(tmp_path: Path) -> None
         {},
         run,
         run_id,
-        services,
+        cast(Any, services),
     )
 
     assert result == 2
@@ -386,7 +393,7 @@ def test_blocked_output_run_is_retained_in_public_report(tmp_path: Path) -> None
     assert step["limitation_reason"] == "precondition_or_observation_incomplete"
     assert "`output_preflight`: **not_applicable**" in report
     assert "limitation `precondition_or_observation_incomplete`" in report
-    assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+    assert _verified_archive(archive)["qualification_status"] == "inconclusive"
 
 
 def test_interrupted_zip_export_cleans_temp_and_can_retry(
@@ -397,7 +404,7 @@ def test_interrupted_zip_export_cleans_temp_and_can_retry(
     archive = export_archive(run, confirmed=True)
     previous = archive.read_bytes()
 
-    def interrupt_write(*args, **kwargs):
+    def interrupt_write(*args: Any, **kwargs: Any) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(zipfile.ZipFile, "writestr", interrupt_write)
@@ -409,7 +416,7 @@ def test_interrupted_zip_export_cleans_temp_and_can_retry(
     monkeypatch.undo()
     retried = export_archive(run, confirmed=True)
     assert retried == archive
-    assert verify_public_archive(retried)["export_confirmed"] is True
+    assert _verified_archive(retried)["export_confirmed"] is True
 
 
 def test_archive_reimport_rejects_tampered_public_member(tmp_path: Path) -> None:
@@ -627,7 +634,7 @@ def test_tier_plan_export_drops_unrecognized_sensitive_reason(tmp_path: Path) ->
 
 
 def test_tier_plan_export_and_verifier_reject_forged_pass(tmp_path: Path) -> None:
-    plan = {
+    plan: dict[str, Any] = {
         "schema_version": 1,
         "requested_tier": "bronze",
         "attained_tier": None,
@@ -805,7 +812,7 @@ def test_device_version_export_omits_ip_and_verifier_rejects_forged_ip(
     assert ip_address.encode() not in combined
     assert "hardware_version" not in session["data"]["device"]
     assert session["data"]["device"]["firmware_version"]["value"] == "1.2.3"
-    assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+    assert _verified_archive(archive)["qualification_status"] == "inconclusive"
 
     session["data"]["device"]["hardware_version"] = {
         "value": ip_address,

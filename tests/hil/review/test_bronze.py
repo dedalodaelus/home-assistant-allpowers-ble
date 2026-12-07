@@ -47,6 +47,7 @@ def test_export_import_and_independent_bronze_review_requires_status_data(
     )
 
     _, public_members, _ = verify_public_archive(archive, include_contents=True)
+    assert isinstance(public_members, dict)
     bronze_public = json.loads(public_members["tier-bronze-read-only.json"])
     public_events = [
         json.loads(line) for line in public_members["events.jsonl"].splitlines()
@@ -644,7 +645,7 @@ def test_multi_run_legacy_bronze_reviews_can_be_reattested_sequentially(
 
     legacy = json.loads(matrix_path.read_text(encoding="utf-8"))
     legacy_records = {}
-    legacy_audits = {}
+    legacy_audits: dict[str, tuple[Path, bytes]] = {}
     legacy_histories = {}
     audit_dir = tmp_path / "hil-results" / "bronze-reviews"
     audit_dir.mkdir(parents=True)
@@ -681,10 +682,7 @@ def test_multi_run_legacy_bronze_reviews_can_be_reattested_sequentially(
             },
         }
         audit_path.write_text(json.dumps(audit_payload, indent=2) + "\n")
-        legacy_audits[route] = {
-            "path": audit_path,
-            "bytes": audit_path.read_bytes(),
-        }
+        legacy_audits[route] = (audit_path, audit_path.read_bytes())
     matrix_path.write_text(
         json.dumps(legacy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -740,8 +738,8 @@ def test_multi_run_legacy_bronze_reviews_can_be_reattested_sequentially(
             hashlib.sha256(archives[route].read_bytes()).hexdigest()
             == archive_digests[route]
         )
-        for _prior_route, prior_audit in legacy_audits.items():
-            assert prior_audit["path"].read_bytes() == prior_audit["bytes"]
+        for audit_path, audit_bytes in legacy_audits.values():
+            assert audit_path.read_bytes() == audit_bytes
         for prior_route, prior_history in legacy_histories.items():
             current_run = next(
                 item

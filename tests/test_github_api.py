@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from email.message import Message
 from http.client import IncompleteRead, RemoteDisconnected
 import json
 from typing import Any
@@ -155,7 +156,11 @@ def test_api_failure_and_timeout_do_not_expose_token(
 
     def denied(*_args: object, **_kwargs: object) -> None:
         raise HTTPError(
-            "https://api.github.com/repos/owner/repo/pulls", 403, "Forbidden", {}, None
+            "https://api.github.com/repos/owner/repo/pulls",
+            403,
+            "Forbidden",
+            Message(),
+            None,
         )
 
     monkeypatch.setattr(github_api, "urlopen", denied)

@@ -21,7 +21,7 @@ def test_qualification_requires_status_typed_bronze_event(
     monkeypatch: pytest.MonkeyPatch,
     decoded_event: str,
     expected_tier: str,
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "bronze", bronze_decoded_event=decoded_event)
     errors, result = _validate_and_evaluate(tmp_path, matrix)
     assert result["tiers"][0]["tier"] == expected_tier
@@ -36,7 +36,7 @@ def test_qualification_requires_successful_bronze_status_write(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     completion_event: str | None,
-):
+) -> None:
     matrix = _matrix_fixture(
         tmp_path,
         "bronze",
@@ -49,7 +49,7 @@ def test_qualification_requires_successful_bronze_status_write(
 
 def test_validator_and_evaluator_allow_bronze_while_write_gates_are_pending(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "bronze")
     errors, result = _validate_and_evaluate(tmp_path, matrix)
     assert errors == []
@@ -63,7 +63,7 @@ def test_validator_and_evaluator_allow_bronze_while_write_gates_are_pending(
 
 def test_read_only_review_can_earn_bronze_but_never_write_tiers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "bronze")
     run = matrix["revisions"][0]["runs"][0]
     run["authorization_context"] = "read_only"
@@ -87,7 +87,7 @@ def test_read_only_review_can_earn_bronze_but_never_write_tiers(
 
 def test_incomplete_provenance_stays_unqualified(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "bronze")
     run = matrix["revisions"][0]["runs"][0]
     run["capture_completeness"] = "incomplete"
@@ -99,7 +99,7 @@ def test_incomplete_provenance_stays_unqualified(
 @pytest.mark.parametrize("mutation", ["missing", "tampered"])
 def test_missing_or_tampered_bronze_evidence_cannot_earn_bronze(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "bronze")
     proof = matrix["revisions"][0]["runs"][0]["bronze_evidence"]["identity"]
     if mutation == "missing":

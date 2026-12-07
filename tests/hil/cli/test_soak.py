@@ -1,12 +1,16 @@
 """Soak duration, keepalive, and evidence scope contracts."""
 
 from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import cli, discovery
 
 
-def test_soak_requires_a_verified_normalized_telemetry_value():
+def test_soak_requires_a_verified_normalized_telemetry_value() -> None:
     assert cli._has_verified_telemetry(
         {"battery": {"value": 89, "source": "ha_rest_entity_state", "verified": True}}
     )
@@ -30,8 +34,8 @@ def test_soak_requires_a_verified_normalized_telemetry_value():
 
 
 def test_soak_without_numeric_measurements_cannot_start_a_passing_segment(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from types import SimpleNamespace
 
     device = discovery.Device(
@@ -47,7 +51,7 @@ def test_soak_without_numeric_measurements_cannot_start_a_passing_segment(
     class SoakHA:
         origin = "https://ha.example.test"
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -65,7 +69,7 @@ def test_soak_without_numeric_measurements_cannot_start_a_passing_segment(
                 "capabilities": {"write_settings_keepalive": True},
             }
 
-    def interrupt_sleep(_seconds):
+    def interrupt_sleep(_seconds: float) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "monotonic", lambda: 100.0)
@@ -87,8 +91,8 @@ def test_soak_without_numeric_measurements_cannot_start_a_passing_segment(
     output_dir.mkdir(mode=0o700)
 
     result = cli._execute_soak_suite(
-        SoakHA(),
-        SimpleNamespace(route="auto"),
+        cast(Any, SoakHA()),
+        cast(Any, SimpleNamespace(route="auto")),
         device,
         output_dir,
         "0123456789abcdef",
@@ -105,10 +109,10 @@ class _SoakObserverStarted(Exception):
     """Stop gate tests at the first point where soak observation would begin."""
 
 
-def _soak_gate_services(prompt):
+def _soak_gate_services(prompt: Any) -> Any:
     from types import SimpleNamespace
 
-    def start_observer():
+    def start_observer() -> None:
         raise _SoakObserverStarted
 
     scenario = SimpleNamespace(
@@ -124,7 +128,9 @@ def _soak_gate_services(prompt):
     )
 
 
-def _soak_gate_snapshot(*, enabled, supported=True, include_settings=True):
+def _soak_gate_snapshot(
+    *, enabled: bool, supported: bool = True, include_settings: bool = True
+) -> dict[str, Any]:
     snapshot = {
         "verified": True,
         "identity_conflicted": False,
@@ -142,7 +148,14 @@ def _soak_gate_snapshot(*, enabled, supported=True, include_settings=True):
     return snapshot
 
 
-def _run_soak_gate(api_fake, services, tmp_path, *, non_interactive, allow=False):
+def _run_soak_gate(
+    api_fake: Any,
+    services: Any,
+    tmp_path: Path,
+    *,
+    non_interactive: bool,
+    allow: bool = False,
+) -> int:
     from types import SimpleNamespace
 
     from scripts.hil.soak import _execute_soak_suite
@@ -150,34 +163,44 @@ def _run_soak_gate(api_fake, services, tmp_path, *, non_interactive, allow=False
     device = SimpleNamespace(config_entry_id="entry-safe", entry_state="loaded")
     return _execute_soak_suite(
         api_fake,
-        SimpleNamespace(
-            route="auto",
-            non_interactive=non_interactive,
-            allow_keepalive_disabled=allow,
+        cast(
+            Any,
+            SimpleNamespace(
+                route="auto",
+                non_interactive=non_interactive,
+                allow_keepalive_disabled=allow,
+            ),
         ),
-        device,
+        cast(Any, device),
         tmp_path,
         "0123456789abcdef",
         services,
     )
 
 
-def test_soak_keepalive_gate_blocks_noninteractive_without_override(tmp_path, capsys):
+def test_soak_keepalive_gate_blocks_noninteractive_without_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     class FakeHA:
         origin = "https://ha.example.test"
-        websocket_calls = []
+        websocket_calls: list[dict[str, Any]] = []
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             return _soak_gate_snapshot(enabled=False)
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[Any]:
             self.websocket_calls.extend(commands)
             return []
 
     api_fake = FakeHA()
-    samples = []
+    samples: list[str] = []
     services = _soak_gate_services(prompt=lambda _question, **_kwargs: "")
-    services.read_only_sample = lambda *_: samples.append("sample") or {}
+
+    def read_sample(*_args: Any) -> dict[str, Any]:
+        samples.append("sample")
+        return {}
+
+    services.read_only_sample = read_sample
 
     result = _run_soak_gate(api_fake, services, tmp_path, non_interactive=True)
 
@@ -187,30 +210,37 @@ def test_soak_keepalive_gate_blocks_noninteractive_without_override(tmp_path, ca
     assert api_fake.websocket_calls == []
 
 
-def test_soak_keepalive_gate_rereads_after_interactive_enable(tmp_path):
+def _record_prompt(prompts: list[str], question: str) -> str:
+    prompts.append(question)
+    return ""
+
+
+def test_soak_keepalive_gate_rereads_after_interactive_enable(
+    tmp_path: Path,
+) -> None:
     class FakeHA:
         origin = "https://ha.example.test"
         websocket_calls = []
 
-        def __init__(self):
-            self.snapshots = [
+        def __init__(self) -> None:
+            self.snapshots: list[dict[str, Any]] = [
                 _soak_gate_snapshot(enabled=False),
                 _soak_gate_snapshot(enabled=True),
             ]
             self.capability_reads = 0
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             self.capability_reads += 1
             return self.snapshots.pop(0)
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[Any]:
             self.websocket_calls.extend(commands)
             return []
 
     api_fake = FakeHA()
-    prompts = []
+    prompts: list[str] = []
     services = _soak_gate_services(
-        prompt=lambda question, **_kwargs: prompts.append(question) or ""
+        prompt=lambda question, **_kwargs: _record_prompt(prompts, question)
     )
 
     with pytest.raises(_SoakObserverStarted):
@@ -221,15 +251,17 @@ def test_soak_keepalive_gate_rereads_after_interactive_enable(tmp_path):
     assert api_fake.websocket_calls == []
 
 
-def test_soak_keepalive_override_starts_with_warning_and_no_writes(tmp_path, capsys):
+def test_soak_keepalive_override_starts_with_warning_and_no_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     class FakeHA:
         origin = "https://ha.example.test"
         websocket_calls = []
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             return _soak_gate_snapshot(enabled=False)
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[Any]:
             self.websocket_calls.extend(commands)
             return []
 
@@ -254,20 +286,20 @@ def test_soak_keepalive_override_starts_with_warning_and_no_writes(tmp_path, cap
     [(False, True), (True, False)],
 )
 def test_soak_keepalive_override_still_requires_verified_supported_option(
-    tmp_path, include_settings, supported
-):
+    tmp_path: Path, include_settings: bool, supported: bool
+) -> None:
     class FakeHA:
         origin = "https://ha.example.test"
         websocket_calls = []
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             return _soak_gate_snapshot(
                 enabled=False,
                 supported=supported,
                 include_settings=include_settings,
             )
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[Any]:
             self.websocket_calls.extend(commands)
             return []
 
@@ -308,8 +340,12 @@ def test_soak_keepalive_override_still_requires_verified_supported_option(
     ],
 )
 def test_soak_fake_clock_preserves_scope_and_fails_closed(
-    monkeypatch, tmp_path, suite, mode, expected_outcome
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suite: str,
+    mode: str,
+    expected_outcome: str,
+) -> None:
     from datetime import UTC, datetime, timedelta
     import os
     from types import SimpleNamespace
@@ -320,10 +356,10 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
         value = 10_000.0
         overlong_gap_injected = False
 
-        def monotonic(self):
+        def monotonic(self) -> float:
             return self.value
 
-        def sleep(self, seconds):
+        def sleep(self, seconds: float) -> None:
             self.value += seconds
             if (
                 mode in {"overlong_gap", "recovering_gap"}
@@ -336,7 +372,7 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
 
     class FakeDateTime:
         @staticmethod
-        def now(tz=UTC):
+        def now(tz: Any = UTC) -> datetime:
             base = datetime(2026, 1, 1, tzinfo=tz)
             elapsed = clock.value - 10_000.0
             if mode == "clock_jump" and elapsed >= 600:
@@ -348,11 +384,11 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
     class SoakHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.capture = 0
-            self.commands = []
+            self.commands: list[str] = []
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             elapsed = clock.value - 10_000
             connected = not (
                 (mode == "cutoff" and elapsed >= 600)
@@ -397,7 +433,7 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
                 "capabilities": {"write_settings_keepalive": True},
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             self.commands.append(command["type"])
             if command["type"].endswith("/start"):
@@ -534,7 +570,7 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
         ),
     )
 
-    def save_trace(trace_dir, trace):
+    def save_trace(trace_dir: Path, trace: dict[str, Any]) -> None:
         fd = os.open(
             trace_dir / "trace.json", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
         )
@@ -560,7 +596,7 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
     if mode == "storage_cap":
         load_scenarios = cli.load_scenarios
 
-        def load_capped_scenarios():
+        def load_capped_scenarios() -> tuple[Any, ...]:
             scenarios = load_scenarios()
             for scenario in scenarios:
                 if scenario.id == "short_stability_observation":
@@ -570,8 +606,8 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
         monkeypatch.setattr(cli, "load_scenarios", load_capped_scenarios)
 
     result = cli._execute_soak_suite(
-        api_fake,
-        SimpleNamespace(route="auto", suite=suite),
+        cast(Any, api_fake),
+        cast(Any, SimpleNamespace(route="auto", suite=suite)),
         device,
         output_dir,
         "0123456789abcdef",
@@ -595,7 +631,7 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
     if suite == "stability-short" and mode == "steady":
         segment = checkpoint["steps"][-1]
         assert segment["status_notifications_observed"] == 30
-        sample_rows = []
+        sample_rows: list[dict[str, Any]] = []
         for sample_path in sorted(output_dir.glob("stability_samples_*.jsonl")):
             sample_rows.extend(
                 json.loads(line)

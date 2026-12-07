@@ -1,7 +1,7 @@
 """Registry migration preflight, preservation, and replacement tests."""
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -14,8 +14,7 @@ from custom_components.allpowers_ble.const import (
     CONF_REPLACE_DEVICE,
     DOMAIN,
 )
-from tests.helpers import FakeHass
-from tests.test_init import make_entry
+from tests.test_init import _fake_hass, make_entry
 
 
 class RegistryFake:
@@ -24,7 +23,9 @@ class RegistryFake:
         self.devices: dict[str, Any] = {}
         self.device_updates: list[tuple[str, dict[str, Any]]] = []
 
-    def async_get_entity_id(self, domain: str, platform: str, unique_id: str):
+    def async_get_entity_id(
+        self, domain: str, platform: str, unique_id: str
+    ) -> str | None:
         return next(
             (
                 entity.entity_id
@@ -35,7 +36,9 @@ class RegistryFake:
             None,
         )
 
-    def async_get_device_by_identifier(self, identifier, config_entry_id):
+    def async_get_device_by_identifier(
+        self, identifier: Any, config_entry_id: str
+    ) -> Any:
         return next(
             (
                 device
@@ -46,7 +49,9 @@ class RegistryFake:
             None,
         )
 
-    def async_get_device_by_connection(self, connection, config_entry_id):
+    def async_get_device_by_connection(
+        self, connection: Any, config_entry_id: str
+    ) -> Any:
         return next(
             (
                 device
@@ -57,10 +62,10 @@ class RegistryFake:
             None,
         )
 
-    def async_update_entity(self, entity_id: str, *, new_unique_id: str):
+    def async_update_entity(self, entity_id: str, *, new_unique_id: str) -> None:
         self.entities[entity_id].unique_id = new_unique_id
 
-    def async_update_device(self, device_id: str, **kwargs):
+    def async_update_device(self, device_id: str, **kwargs: Any) -> None:
         self.device_updates.append((device_id, kwargs))
         device = self.devices[device_id]
         if "new_identifiers" in kwargs:
@@ -68,17 +73,17 @@ class RegistryFake:
         if "new_connections" in kwargs:
             device.connections = kwargs["new_connections"]
 
-    def async_remove(self, entity_id: str):
+    def async_remove(self, entity_id: str) -> None:
         del self.entities[entity_id]
 
-    def async_remove_device(self, device_id: str):
+    def async_remove_device(self, device_id: str) -> None:
         device = self.devices.pop(device_id)
         assert device.connections == set()
         assert device.identifiers == {(DOMAIN, f"retired_{device_id}")}
 
 
 @pytest.fixture
-def registries(monkeypatch: pytest.MonkeyPatch):
+def registries(monkeypatch: pytest.MonkeyPatch) -> RegistryFake:
     fake = RegistryFake()
     monkeypatch.setattr(registry.er, "async_get", lambda hass: fake)
     monkeypatch.setattr(registry.dr, "async_get", lambda hass: fake)
@@ -103,7 +108,9 @@ def registries(monkeypatch: pytest.MonkeyPatch):
     return fake
 
 
-def entity(unique_id: str, *, entry_id: str = "entry-id", platform: str = DOMAIN):
+def entity(
+    unique_id: str, *, entry_id: str = "entry-id", platform: str = DOMAIN
+) -> Any:
     return SimpleNamespace(
         entity_id=f"sensor.{unique_id}",
         unique_id=unique_id,
@@ -113,7 +120,7 @@ def entity(unique_id: str, *, entry_id: str = "entry-id", platform: str = DOMAIN
     )
 
 
-def device(identifier: str, *, address: str = "A", entry_id: str = "entry-id"):
+def device(identifier: str, *, address: str = "A", entry_id: str = "entry-id") -> Any:
     return SimpleNamespace(
         id=identifier,
         identifiers={(DOMAIN, identifier)},
@@ -136,7 +143,9 @@ def device(identifier: str, *, address: str = "A", entry_id: str = "entry-id"):
         "extra_device",
     ],
 )
-def test_preflight_detects_conflicts_without_mutating_records(registries, collision):
+def test_preflight_detects_conflicts_without_mutating_records(
+    registries: RegistryFake, collision: str
+) -> None:
     entry = make_entry()
     entry.data.update({CONF_PREVIOUS_REGISTRY_ID: "A", CONF_REGISTRY_ID: "B"})
     source = entity("A_battery")
@@ -160,8 +169,8 @@ def test_preflight_detects_conflicts_without_mutating_records(registries, collis
             address="B" if collision == "connection" else "extra",
         )
         registries.devices[other_device.id] = other_device
-    assert registry.async_registry_transition_conflicts(
-        FakeHass(), entry, "B", "B"
+    assert cast(Any, registry.async_registry_transition_conflicts)(
+        _fake_hass(), entry, "B", "B"
     ) == (collision not in ("none", "foreign_platform"))
     assert source.unique_id == "A_battery"
     assert source_device.connections == {("bluetooth", "A")}
@@ -169,8 +178,8 @@ def test_preflight_detects_conflicts_without_mutating_records(registries, collis
 
 @pytest.mark.parametrize("replace_device", [False, True])
 def test_transition_preserves_or_discards_only_owned_records(
-    registries, replace_device
-):
+    registries: RegistryFake, replace_device: bool
+) -> None:
     entry = make_entry()
     entry.data.update(
         {
@@ -186,7 +195,7 @@ def test_transition_preserves_or_discards_only_owned_records(
     source_device = device("A")
     other_device = device("other", entry_id="other")
     registries.devices = {"A": source_device, "other": other_device}
-    registry.async_apply_registry_transition(FakeHass(), entry)
+    cast(Any, registry.async_apply_registry_transition)(_fake_hass(), entry)
     assert registries.entities[other.entity_id] is other
     assert registries.devices["other"] is other_device
     if replace_device:
@@ -198,7 +207,9 @@ def test_transition_preserves_or_discards_only_owned_records(
         assert source_device.connections == {("bluetooth", "B")}
 
 
-def test_replacement_removes_only_current_entry_device(registries):
+def test_replacement_removes_only_current_entry_device(
+    registries: RegistryFake,
+) -> None:
     entry = make_entry()
     entry.data.update(
         {
@@ -217,7 +228,7 @@ def test_replacement_removes_only_current_entry_device(registries):
     registries.entities = {source.entity_id: source, other.entity_id: other}
     registries.devices = {owned.id: owned, other_device.id: other_device}
 
-    registry.async_apply_registry_transition(FakeHass(), entry)
+    cast(Any, registry.async_apply_registry_transition)(_fake_hass(), entry)
 
     assert source.entity_id not in registries.entities
     assert registries.entities[other.entity_id] is other
@@ -240,7 +251,9 @@ def test_replacement_removes_only_current_entry_device(registries):
     ]
 
 
-def test_transition_rechecks_collisions_before_any_mutation(registries):
+def test_transition_rechecks_collisions_before_any_mutation(
+    registries: RegistryFake,
+) -> None:
     entry = make_entry()
     entry.data.update(
         {
@@ -254,11 +267,13 @@ def test_transition_rechecks_collisions_before_any_mutation(registries):
     conflicting = entity("B_battery", entry_id="other")
     registries.entities = {source.entity_id: source, conflicting.entity_id: conflicting}
     with pytest.raises(HomeAssistantError, match="conflicts"):
-        registry.async_apply_registry_transition(FakeHass(), entry)
+        cast(Any, registry.async_apply_registry_transition)(_fake_hass(), entry)
     assert source.unique_id == "A_battery"
 
 
-def test_transition_keeps_stable_ids_and_unrelated_device_metadata(registries):
+def test_transition_keeps_stable_ids_and_unrelated_device_metadata(
+    registries: RegistryFake,
+) -> None:
     entry = make_entry()
     entry.data.update(
         {
@@ -275,7 +290,7 @@ def test_transition_keeps_stable_ids_and_unrelated_device_metadata(registries):
     source_device.connections.add(("mac", "other"))
     registries.entities = {stable.entity_id: stable, foreign.entity_id: foreign}
     registries.devices = {"A": source_device}
-    registry.async_apply_registry_transition(FakeHass(), entry)
+    cast(Any, registry.async_apply_registry_transition)(_fake_hass(), entry)
     assert stable.unique_id == "A_battery"
     assert foreign.unique_id == "foreign"
     assert source_device.identifiers == {(DOMAIN, "A"), ("other", "extra")}
@@ -287,23 +302,23 @@ def test_transition_keeps_stable_ids_and_unrelated_device_metadata(registries):
     [None, set(), {("bluetooth", "A")}, {("bluetooth", "A"), ("bluetooth", "B")}],
 )
 def test_source_address_only_identifies_an_intact_unambiguous_device(
-    registries, connections
-):
+    registries: RegistryFake, connections: set[tuple[str, str]] | None
+) -> None:
     entry = make_entry()
     entry.data[CONF_PREVIOUS_REGISTRY_ID] = "source"
     if connections is not None:
         source = device("source")
         source.connections = connections | {("mac", "unrelated")}
         registries.devices[source.id] = source
-    assert registry.async_registry_source_address(FakeHass(), entry) == (
+    assert cast(Any, registry.async_registry_source_address)(_fake_hass(), entry) == (
         "A" if connections == {("bluetooth", "A")} else None
     )
 
 
 @pytest.mark.parametrize("device_migrated", [False, True])
 def test_partially_migrated_records_are_idempotently_retryable(
-    registries, device_migrated
-):
+    registries: RegistryFake, device_migrated: bool
+) -> None:
     entry = make_entry()
     entry.data.update(
         {
@@ -321,23 +336,25 @@ def test_partially_migrated_records_are_idempotently_retryable(
         address="B" if device_migrated else "A",
     )
     registries.devices[record.id] = record
-    assert not registry.async_registry_transition_conflicts(
-        FakeHass(), entry, "target", "B"
+    assert not cast(Any, registry.async_registry_transition_conflicts)(
+        _fake_hass(), entry, "target", "B"
     )
-    registry.async_apply_registry_transition(FakeHass(), entry)
-    registry.async_apply_registry_transition(FakeHass(), entry)
+    cast(Any, registry.async_apply_registry_transition)(_fake_hass(), entry)
+    cast(Any, registry.async_apply_registry_transition)(_fake_hass(), entry)
     assert original.unique_id == "target_battery"
     assert migrated.unique_id == "target_temperature"
     assert record.identifiers == {(DOMAIN, "target")}
     assert record.connections == {("bluetooth", "B")}
 
 
-def test_partial_migration_rejects_duplicate_logical_entities(registries):
+def test_partial_migration_rejects_duplicate_logical_entities(
+    registries: RegistryFake,
+) -> None:
     entry = make_entry()
     entry.data.update({CONF_PREVIOUS_REGISTRY_ID: "source", CONF_REGISTRY_ID: "target"})
     source = entity("source_battery")
     duplicate = entity("target_battery")
     registries.entities = {source.entity_id: source, duplicate.entity_id: duplicate}
-    assert registry.async_registry_transition_conflicts(
-        FakeHass(), entry, "target", "B"
+    assert cast(Any, registry.async_registry_transition_conflicts)(
+        _fake_hass(), entry, "target", "B"
     )

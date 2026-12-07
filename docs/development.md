@@ -130,7 +130,7 @@ USE_REAL_HOMEASSISTANT=0 pytest \
   --cov-report=xml
 
 # Dedicated config-flow gate (must stay at 100% line+branch coverage)
-USE_REAL_HOMEASSISTANT=0 pytest tests/test_config_flow.py \
+USE_REAL_HOMEASSISTANT=0 pytest tests/_config_flow \
   --cov=custom_components.allpowers_ble.config_flow \
   --cov-branch \
   --cov-report=term-missing \
@@ -188,7 +188,7 @@ For step-by-step real hardware execution and evidence capture, follow
 ```bash
 ruff format --check custom_components scripts tests
 ruff check custom_components scripts tests
-mypy custom_components/allpowers_ble scripts
+mypy
 pylint --errors-only custom_components/allpowers_ble
 ```
 

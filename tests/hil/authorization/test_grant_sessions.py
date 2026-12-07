@@ -2,22 +2,34 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import hil_write
 
-from tests.hil.support.write_grants import _Connection, _api_harness
+from tests.hil.support.write_grants import _Connection, _FakeHass, _api_harness
+
+
+def _invoke_endpoint(
+    endpoint: Any, hass: Any, connection: Any, message: dict[str, Any]
+) -> Awaitable[None]:
+    handler = cast(
+        Callable[[HomeAssistant, Any, dict[str, Any]], Awaitable[None]], endpoint
+    )
+    return handler(cast(HomeAssistant, hass), connection, message)
 
 
 def test_connection_session_requires_manageable_close_subscription() -> None:
-    hass = SimpleNamespace(data={})
+    hass = cast(HomeAssistant, _FakeHass())
     assert (
         hil_write._connection_session(
             hass,
             SimpleNamespace(),
-            create=True,  # type: ignore[arg-type]
+            create=True,
         )
         is None
     )
@@ -26,7 +38,7 @@ def test_connection_session_requires_manageable_close_subscription() -> None:
         hil_write._connection_session(
             hass,
             connection,
-            create=False,  # type: ignore[arg-type]
+            create=False,
         )
         is None
     )
@@ -35,7 +47,7 @@ def test_connection_session_requires_manageable_close_subscription() -> None:
         hil_write._connection_session(
             hass,
             connection,
-            create=True,  # type: ignore[arg-type]
+            create=True,
         )
         is None
     )
@@ -48,7 +60,8 @@ async def test_websocket_endpoints_fail_closed_without_session_cleanup_support(
     hass, _support, _policy = _api_harness(monkeypatch)
     connection = _Connection()
     del connection.subscriptions
-    await hil_write.ws_write_authorize(
+    await _invoke_endpoint(
+        hil_write.ws_write_authorize,
         hass,
         connection,
         {
@@ -60,7 +73,8 @@ async def test_websocket_endpoints_fail_closed_without_session_cleanup_support(
     )
     assert connection.errors[-1][1] == "invalid_session"
 
-    await hil_write.ws_write_execute(
+    await _invoke_endpoint(
+        hil_write.ws_write_execute,
         hass,
         connection,
         {"id": 2, "entry_id": "entry-a", "token": "A" * 43},
@@ -80,7 +94,8 @@ async def test_execute_burns_grant_if_session_cleanup_record_is_missing(
 ) -> None:
     hass, _support, _policy = _api_harness(monkeypatch)
     connection = _Connection()
-    await hil_write.ws_write_authorize(
+    await _invoke_endpoint(
+        hil_write.ws_write_authorize,
         hass,
         connection,
         {
@@ -92,11 +107,14 @@ async def test_execute_burns_grant_if_session_cleanup_record_is_missing(
     )
     token = connection.results[-1][1]["token"]
     monkeypatch.setattr(hil_write, "_connection_session_cleanup", lambda _conn: None)
-    await hil_write.ws_write_execute(
-        hass, connection, {"id": 2, "entry_id": "entry-a", "token": token}
+    await _invoke_endpoint(
+        hil_write.ws_write_execute,
+        hass,
+        connection,
+        {"id": 2, "entry_id": "entry-a", "token": token},
     )
     assert connection.errors[-1][1] == "invalid_grant"
-    assert token not in hil_write.store(hass).grants
+    assert token not in hil_write.store(cast(HomeAssistant, hass)).grants
     assert (
         hass.config_entries.async_get_entry(
             "entry-a"

@@ -5,12 +5,23 @@ from scripts.hil._qualification import context as qualification_context
 import hashlib
 import json
 from pathlib import Path
+from typing import Any, TypedDict
 import zipfile
 import pytest
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import verify_public_archive
 from tests.hil.support.guided_setting_archive import _guided_setting_review_archive
 from tests.hil.support.import_archive_fixtures import _rewrite_capture_archive
+
+
+class CaptureScope(TypedDict):
+    route: str
+    revision_id: str
+    firmware_version: str
+    run_id: str
+    captured_at: str
+    session_id: str
+    build_fingerprint: str
 
 
 def test_public_guided_frame_projection_keeps_semantics_and_omits_payload() -> None:
@@ -138,7 +149,7 @@ def test_reconnect_capture_is_bound_to_source_status_frame(
         "frame_sha256": hashlib.sha256(validation.STATUS_REQUEST).hexdigest(),
         "transaction_sha256": "e" * 64,
     }
-    trace = {
+    trace: dict[str, Any] = {
         "kind": "gatt_trace_metadata",
         "schema_version": 2,
         "scenario_id": "recovery_reconnect",
@@ -173,7 +184,7 @@ def test_reconnect_capture_is_bound_to_source_status_frame(
         ],
         "frames": [frame],
     }
-    bundle = {
+    bundle: dict[str, Any] = {
         "artifacts": [
             {
                 "artifact_id": "step-01-evidence-01",
@@ -224,7 +235,7 @@ def test_reconnect_capture_is_bound_to_source_status_frame(
     }
     (tmp_path / "tier-artifacts.json").write_text(json.dumps(bundle))
     (tmp_path / "tier-execution.json").write_text(json.dumps(execution))
-    scope = {
+    scope: CaptureScope = {
         "route": "local_adapter",
         "revision_id": "sample",
         "firmware_version": "1.1",

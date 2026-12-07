@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,14 +14,8 @@ from custom_components.allpowers_ble.protocol import encode_status_request
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli
 from scripts.hil.api import HAAPIError
-from tests.hil.support.cli_fixtures import allpowers_registry as _registry_fixture
+from tests.hil.support.cli_fixtures import APIObject, RegistryData
 from tests.hil.support.cli_trace_fixtures import TraceHA
-
-
-@pytest.fixture
-def allpowers_registry():
-    """Reuse the existing CLI fixture for v2 route-proof roundtrips."""
-    return _registry_fixture.__wrapped__()
 
 
 LOCAL = ConnectedRoute("local_adapter", "bluez", "bluez_device_path", adapter_id="hci1")
@@ -32,7 +28,9 @@ PROXY = ConnectedRoute(
 UNKNOWN = ConnectedRoute(evidence="no_ha_wrapper")
 
 
-def route_capture(route=LOCAL, *, requested="local_adapter"):
+def route_capture(
+    route: ConnectedRoute = LOCAL, *, requested: str = "local_adapter"
+) -> dict[str, Any]:
     capture = Capture("entry", "admin", "run12345", "status", requested)
     capture.observe_route(1, route)
     capture.record(
@@ -46,7 +44,7 @@ def route_capture(route=LOCAL, *, requested="local_adapter"):
     return capture.snapshot()
 
 
-def validate(result):
+def validate(result: dict[str, Any]) -> None:
     cli._validate_trace_result(
         result,
         run_id=result["run_id"],
@@ -58,7 +56,9 @@ def validate(result):
 
 
 @pytest.mark.parametrize("route", [LOCAL, PROXY, UNKNOWN])
-def test_v2_accepts_real_capture_with_correct_connected_proof(route):
+def test_v2_accepts_real_capture_with_correct_connected_proof(
+    route: ConnectedRoute,
+) -> None:
     result = route_capture(route)
     validate(result)
     assert result["schema_version"] == 2
@@ -95,7 +95,7 @@ def test_v2_accepts_real_capture_with_correct_connected_proof(route):
         "missing_observation",
     ],
 )
-def test_v2_rejects_malformed_route_and_frame_evidence(change):
+def test_v2_rejects_malformed_route_and_frame_evidence(change: str) -> None:
     result = route_capture()
     observation = result["route_observations"][0]
     if change == "generation":
@@ -143,7 +143,7 @@ def test_v2_rejects_malformed_route_and_frame_evidence(change):
         validate(result)
 
 
-def test_v2_mixed_then_unknown_route_summary_and_original_frame_identity():
+def test_v2_mixed_then_unknown_route_summary_and_original_frame_identity() -> None:
     capture = Capture("entry", "admin", "run12345", "status", "auto")
     capture.record("connect_attempt", session_generation=1)
     capture.observe_route(1, LOCAL)
@@ -189,11 +189,14 @@ def test_v2_mixed_then_unknown_route_summary_and_original_frame_identity():
 class V2TraceHA(TraceHA):
     """Return a private v2 capture over the CLI's authenticated WS contract."""
 
-    def websocket(self, commands):
+    def websocket(self, commands: list[APIObject]) -> list[APIObject]:
         response = super().websocket(commands)
         if commands[0]["type"] == "allpowers_ble/hil/start":
             response[0]["schema_version"] = 2
             return response
+        assert self.run_id is not None
+        assert self.scenario_id is not None
+        assert self.requested_route is not None
         capture = Capture(
             "entry", "admin", self.run_id, self.scenario_id, self.requested_route
         )
@@ -215,8 +218,11 @@ class V2TraceHA(TraceHA):
 
 @pytest.mark.parametrize("invalid", [False, True])
 def test_v2_cli_roundtrip_private_files_never_public_ids(
-    monkeypatch, tmp_path, allpowers_registry, invalid
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    invalid: bool,
+) -> None:
     fake = V2TraceHA(allpowers_registry)
     if invalid:
         fake.bad_result = "bad_v2_summary"
@@ -260,7 +266,7 @@ def test_v2_cli_roundtrip_private_files_never_public_ids(
             assert "PRIVATE-PROXY-ID" not in (directory / name).read_text()
 
 
-def test_structurally_valid_other_hci_is_not_claimed_as_independent_proof():
+def test_structurally_valid_other_hci_is_not_claimed_as_independent_proof() -> None:
     """Only the connected backend, not the CLI, can verify hci1 vs hci9."""
     result = route_capture()
     result["route_observations"][0]["adapter_id"] = "hci9"
@@ -268,7 +274,7 @@ def test_structurally_valid_other_hci_is_not_claimed_as_independent_proof():
     assert result["qualification_allowed"] is False
 
 
-def test_v2_rejects_excessively_many_route_observations():
+def test_v2_rejects_excessively_many_route_observations() -> None:
     """A malicious private response cannot force unbounded route metadata."""
     result = route_capture()
     result["route_observations"] *= 257

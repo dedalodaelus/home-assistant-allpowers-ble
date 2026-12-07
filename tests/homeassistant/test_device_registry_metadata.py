@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import cast
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from homeassistant.core import HomeAssistant
 
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH
 
+from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.const import DOMAIN
 from custom_components.allpowers_ble.coordinator import AllpowersCoordinator
 
@@ -21,7 +25,7 @@ pytestmark = pytest.mark.homeassistant
 
 @pytest.mark.asyncio
 async def test_device_registry_metadata_refreshes_when_settings_arrive(
-    hass,
+    hass: HomeAssistant,
 ) -> None:
     """Late settings should update hardware and firmware once in real registry."""
     entry = MockConfigEntry(
@@ -38,7 +42,9 @@ async def test_device_registry_metadata_refreshes_when_settings_arrive(
     client = FakeIntegrationClient(
         state=replace(snapshot(), settings=None, settings_monotonic=None)
     )
-    coordinator = AllpowersCoordinator(hass, entry, client)
+    # This coordinator test fake provides the client contract exercised here;
+    # the runtime object remains the real Home Assistant config entry.
+    coordinator = AllpowersCoordinator(hass, entry, cast(AllpowersBLEClient, client))
 
     registry = dr.async_get(hass)
     device = registry.async_get_or_create(
@@ -65,7 +71,7 @@ async def test_device_registry_metadata_refreshes_when_settings_arrive(
     )
 
     updated = registry.async_get(device.id)
-    assert updated is not None
+    assert isinstance(updated, dr.DeviceEntry)
     assert updated.hw_version == "0.3"
     assert updated.sw_version == "3.4"
 
@@ -82,7 +88,7 @@ async def test_device_registry_metadata_refreshes_when_settings_arrive(
     )
 
     unchanged = registry.async_get(device.id)
-    assert unchanged is not None
+    assert isinstance(unchanged, dr.DeviceEntry)
     assert unchanged.hw_version == "0.3"
     assert unchanged.sw_version == "3.4"
 

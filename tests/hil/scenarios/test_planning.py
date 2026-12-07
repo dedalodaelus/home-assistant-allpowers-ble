@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -170,7 +171,7 @@ def test_transaction_safety_plan_is_simulation_only() -> None:
     ],
 )
 def test_incomplete_evidence_never_passes(evidence: dict[str, object]) -> None:
-    assert verdict(**evidence) == "inconclusive"
+    assert verdict(**cast(Any, evidence)) == "inconclusive"
 
 
 def test_contradictory_physical_result_fails_and_unsupported_is_not_applicable() -> (
@@ -244,11 +245,21 @@ def test_soak_verdict_requires_full_duration_samples_and_complete_traces() -> No
         "minimum_traces": 24,
         "dropped_traces": 0,
     }
-    assert soak_verdict(**evidence) == "pass"
-    assert soak_verdict(**{**evidence, "measured_seconds": 86399}) == "inconclusive"
-    assert soak_verdict(**{**evidence, "maximum_gap_seconds": 601}) == "inconclusive"
-    assert soak_verdict(**{**evidence, "dropped_traces": 1}) == "inconclusive"
-    assert soak_verdict(**{**evidence, "interrupted": True}) == "inconclusive"
+    assert soak_verdict(**cast(Any, evidence)) == "pass"
+    assert (
+        soak_verdict(**cast(Any, {**evidence, "measured_seconds": 86399}))
+        == "inconclusive"
+    )
+    assert (
+        soak_verdict(**cast(Any, {**evidence, "maximum_gap_seconds": 601}))
+        == "inconclusive"
+    )
+    assert (
+        soak_verdict(**cast(Any, {**evidence, "dropped_traces": 1})) == "inconclusive"
+    )
+    assert (
+        soak_verdict(**cast(Any, {**evidence, "interrupted": True})) == "inconclusive"
+    )
 
 
 def test_short_stability_verdict_is_scoped_to_its_declared_duration() -> None:
@@ -265,21 +276,24 @@ def test_short_stability_verdict_is_scoped_to_its_declared_duration() -> None:
         "minimum_traces": 6,
         "dropped_traces": 0,
     }
-    assert short_stability_verdict(**evidence) == "pass"
+    assert short_stability_verdict(**cast(Any, evidence)) == "pass"
     assert (
-        short_stability_verdict(**{**evidence, "measured_seconds": 1799})
+        short_stability_verdict(**cast(Any, {**evidence, "measured_seconds": 1799}))
         == "inconclusive"
     )
     assert (
-        short_stability_verdict(**{**evidence, "dropped_traces": 1}) == "inconclusive"
+        short_stability_verdict(**cast(Any, {**evidence, "dropped_traces": 1}))
+        == "inconclusive"
     )
     assert (
-        short_stability_verdict(**{**evidence, "data_limit_hit": True})
+        short_stability_verdict(**cast(Any, {**evidence, "data_limit_hit": True}))
         == "inconclusive"
     )
 
 
-def test_transaction_correlation_requires_submitted_then_confirmed_same_session():
+def test_transaction_correlation_requires_submitted_then_confirmed_same_session() -> (
+    None
+):
     from scripts.hil.runner import correlate_transaction
 
     write_event = {
@@ -327,7 +341,7 @@ def test_transaction_correlation_requires_submitted_then_confirmed_same_session(
     }
 
 
-def test_transaction_correlation_rejects_missing_or_competing_control_frames():
+def test_transaction_correlation_rejects_missing_or_competing_control_frames() -> None:
     from scripts.hil.runner import correlate_transaction
 
     write = {
@@ -385,7 +399,9 @@ def test_transaction_correlation_rejects_missing_or_competing_control_frames():
         ("local_adapter", "unverified", False),
     ],
 )
-def test_route_eligibility_respects_requested_lane(requested, observed, allowed):
+def test_route_eligibility_respects_requested_lane(
+    requested: str, observed: str, allowed: bool
+) -> None:
     from scripts.hil.runner import route_matches_request
 
     assert route_matches_request(requested, observed) is allowed
