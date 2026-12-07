@@ -145,17 +145,43 @@ async def test_probe_rejects_invalid_gatt_properties_before_io(
     kind: str,
     properties: tuple[str, ...],
 ) -> None:
-    fake = ProbeClientWithStopNotify([])
+    class RecordingProbeClient(ProbeClientWithStopNotify):
+        def __init__(self) -> None:
+            super().__init__([])
+            self.notify_target: object | None = None
+            self.write_target: object | None = None
+
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            self.notify_target = characteristic
+            await super().start_notify(characteristic, callback)
+
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            self.write_target = characteristic
+            await super().write_gatt_char(characteristic, data, response=response)
+
+    fake = RecordingProbeClient()
     fake.services = Services()
     getattr(fake.services, kind).properties = list(properties)
 
-    with pytest.raises(
-        ProbeGattValidationError, match=f"fff{1 if kind == 'notify' else 2}"
-    ):
-        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
+    try:
+        with pytest.raises(
+            ProbeGattValidationError, match=f"fff{1 if kind == 'notify' else 2}"
+        ):
+            await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
+    finally:
+        assert (
+            fake.notify_target is None
+            and fake.write_target is None
+            and fake.writes == []
+        ), (
+            "invalid GATT characteristic reached I/O: "
+            f"notify_target={fake.notify_target!r}, "
+            f"write_target={fake.write_target!r}, writes={fake.writes!r}"
+        )
+        assert fake.notification_callback is None
 
-    assert fake.notification_callback is None
-    assert fake.writes == []
     assert fake.stop_notify_calls == 0
     assert fake.disconnect_calls == 1
 
