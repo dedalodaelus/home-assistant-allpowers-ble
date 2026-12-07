@@ -22,22 +22,24 @@ def test_grant_is_opaque_and_consumed_once() -> None:
     store = GrantStore()
     token = _issue(store)
     assert len(token) >= 32
-    assert store.consume(token, **cast(Any, _scope())) is not None
-    assert store.consume(token, **cast(Any, _scope())) is None
+    assert store.consume(token, **_scope()) is not None
+    assert store.consume(token, **_scope()) is None
 
 
 def test_grant_scope_mismatch_consumes_and_denies() -> None:
     store = GrantStore()
     token = _issue(store)
-    assert store.consume(token, **cast(Any, _scope() | {"target": False})) is None
-    assert store.consume(token, **cast(Any, _scope())) is None
+    mismatched_scope = _scope()
+    mismatched_scope["target"] = False
+    assert store.consume(token, **mismatched_scope) is None
+    assert store.consume(token, **_scope()) is None
 
 
 def test_grant_target_requires_exact_type_and_value() -> None:
     store = GrantStore()
     token = _issue(store)
-    assert store.consume(token, **cast(Any, _scope() | {"target": 1})) is None
-    assert store.consume(token, **cast(Any, _scope())) is None
+    assert store.consume(token, **(_scope() | {"target": 1})) is None
+    assert store.consume(token, **_scope()) is None
 
 
 @pytest.mark.parametrize(
@@ -59,7 +61,7 @@ def test_scope_mismatch_denies_and_burns_token(field: str, wrong_value: object) 
     token = _issue(store)
     wrong_scope = _scope() | {field: wrong_value}
     assert store.consume(token, **cast(Any, wrong_scope)) is None
-    assert store.consume(token, **cast(Any, _scope())) is None
+    assert store.consume(token, **_scope()) is None
 
 
 @pytest.mark.parametrize("target", [{"enabled": True}, [True], (True,)])
@@ -76,13 +78,13 @@ def test_compound_consume_target_denies_and_burns_grant() -> None:
         store.consume(token, **cast(Any, _scope() | {"target": {"enabled": True}}))
         is None
     )
-    assert store.consume(token, **cast(Any, _scope())) is None
+    assert store.consume(token, **_scope()) is None
 
 
 def test_long_string_target_is_rejected() -> None:
     store = GrantStore()
     with pytest.raises(ValueError, match="limited to 128 characters"):
-        store.issue(**cast(Any, _scope() | {"target": "x" * 129}))
+        store.issue(**(_scope() | {"target": "x" * 129}))
 
 
 def test_expired_grants_are_pruned_on_issue_and_access() -> None:
@@ -92,7 +94,7 @@ def test_expired_grants_are_pruned_on_issue_and_access() -> None:
     assert len(store.grants) == 1
 
     now[0] += TTL
-    assert store.consume(token, **cast(Any, _scope())) is None
+    assert store.consume(token, **_scope()) is None
     assert not store.grants
 
     _issue(store)
@@ -121,10 +123,12 @@ def test_grant_revoke_and_entry_cleanup() -> None:
     assert not store.revoke(token, connection_id="session-a", user_id="other-user")
     assert token in store.grants
     assert store.revoke(token, connection_id="session-a", user_id="admin-user")
-    assert store.consume(token, **cast(Any, _scope())) is None
+    assert store.consume(token, **_scope()) is None
 
     _issue(store)
-    other_entry = store.issue(**cast(Any, _scope() | {"entry_id": "entry-b"}))
+    other_scope = _scope()
+    other_scope["entry_id"] = "entry-b"
+    other_entry = store.issue(**other_scope)
     store.revoke_entry("entry-a")
     assert list(store.grants) == [other_entry.token]
 
