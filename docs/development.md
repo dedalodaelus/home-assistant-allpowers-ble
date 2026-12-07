@@ -32,6 +32,9 @@ The selected baseline is HA `2026.11.3` with
 The official plugin loads automatically and must not be installed alongside
 `pytest-homeassistant-custom-component`. The `-p no:respx` pytest option disables
 respx's separate plugin while keeping the `respx` API available to tests.
+The [HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+specifies the matching release, automatic plugin loading, and the prohibition
+on installing the overlapping legacy plugin.
 The suite installs the `bluetooth` extra because real HA tests import the
 Bluetooth component, whose dependency chain includes the supervisor package.
 The synchronizer also pins HA-owned Bluetooth, ESPHome, and USB component

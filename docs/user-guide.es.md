@@ -57,15 +57,20 @@ conexión GATT necesaria.
 ### Marketplace (recomendado, Home Assistant 2026.11+)
 
 Marketplace está integrado en Home Assistant; no es necesario instalar HACS
-por separado.
+por separado. Solo los administradores pueden abrirlo. La primera vez, revisa y
+acepta el aviso sobre contenido publicado por la comunidad. Home Assistant
+bloquea las instalaciones y actualizaciones de Marketplace hasta que lo aceptes.
+No hace falta una cuenta de GitHub para instalar desde el catálogo; sí para
+añadir un repositorio personalizado.
 
 1. Abre **Ajustes → Marketplace** y busca **ALLPOWERS BLE**.
-2. Abre la página de su repositorio, selecciona **Instalar** y confirma.
-3. Reinicia Home Assistant si se solicita.
-
-Completa la configuración de la integración cuando se solicite, o abre
-**Ajustes → Dispositivos y servicios** y acepta el descubrimiento o selecciona
-**Añadir integración → ALLPOWERS BLE**.
+2. Abre la página de su repositorio, selecciona **Instalar**, revisa el aviso
+   sobre contenido comunitario y confirma.
+3. Si Marketplace indica que hace falta reiniciar antes de la configuración,
+   reinicia Home Assistant primero. De lo contrario, completa la configuración
+   cuando Home Assistant abra el flujo de la integración. Si lo cierras, abre
+   **Ajustes → Dispositivos y servicios** y acepta el descubrimiento o selecciona
+   **Añadir integración → ALLPOWERS BLE**.
 
 ### Instalación mediante HACS
 
@@ -78,9 +83,16 @@ con HACS instalado:
 4. Abre **Ajustes → Dispositivos y servicios** y acepta el descubrimiento o
    selecciona **Añadir integración → ALLPOWERS BLE**.
 
-Al actualizar Home Assistant a 2026.11 o posterior, Marketplace migra
-automáticamente las instalaciones existentes de HACS. No elimines ni reinstales
-una integración que funciona solo por la inclusión en el catálogo o la migración.
+Cuando Home Assistant arranca después de actualizar a 2026.11 o posterior,
+Marketplace migra automáticamente el contenido instalado con HACS y elimina la
+integración HACS antigua y sus archivos. Las integraciones instaladas permanecen;
+los repositorios personalizados y sus entidades de actualización también se
+conservan. Un repositorio personalizado sin archivo `hacs.json` permanece
+instalado, pero Marketplace no puede actualizarlo. No elimines ni reinstales
+ALLPOWERS BLE solo porque aparezca en el catálogo o se produzca la migración.
+Consulta las [notas oficiales sobre la migración a
+Marketplace](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
+para conocer otros cambios de HACS.
 
 ### Alternativa mediante repositorio personalizado (opcional)
 

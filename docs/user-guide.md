@@ -58,15 +58,18 @@ required by this integration.
 ### Marketplace (recommended, Home Assistant 2026.11+)
 
 The Marketplace is built into Home Assistant; no separate HACS installation
-is needed.
+is needed. It is available to administrators. The first time you open it,
+review and accept its warning about community-published content. Home Assistant
+blocks Marketplace installs and updates until you accept the warning. Catalog
+installs do not require a GitHub account; adding a custom repository does.
 
 1. Go to **Settings → Marketplace** and search for **ALLPOWERS BLE**.
-2. Open its repository page, select **Install**, and confirm.
-3. Restart Home Assistant if requested.
-
-Complete the integration setup when prompted, or open
-**Settings → Devices & services** and accept discovery or select
-**Add integration → ALLPOWERS BLE**.
+2. Open its repository page, select **Install**, review the community-content
+   notice, and confirm.
+3. If Marketplace says a restart is required before setup, restart Home
+   Assistant first. Otherwise, complete setup when Home Assistant opens the
+   integration flow. If you close it, open **Settings → Devices & services**
+   and accept discovery or select **Add integration → ALLPOWERS BLE**.
 
 ### HACS (Home Assistant 2026.10.x)
 
@@ -78,9 +81,15 @@ If you use a supported Home Assistant release before 2026.11 with HACS installed
 4. Open **Settings → Devices & services** and accept discovery or select
    **Add integration → ALLPOWERS BLE**.
 
-When upgrading Home Assistant to 2026.11 or later, the Marketplace automatically
-migrates existing HACS installations. Do not remove or reinstall a working
-integration merely because of catalog inclusion or migration.
+When Home Assistant starts after an upgrade to 2026.11 or later, it automatically
+migrates installed HACS content to the Marketplace and removes the old HACS
+integration and its files. Installed integrations remain installed; custom
+repositories and their update entities carry over. A custom repository without
+a `hacs.json` file remains installed but cannot be updated by the Marketplace.
+Do not remove or reinstall a working ALLPOWERS BLE integration merely because
+of catalog inclusion or migration. See the [official Marketplace migration
+notes](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
+for other HACS changes.
 
 ### Custom repository fallback (optional)
 

@@ -76,9 +76,14 @@ features by [contributing hardware test results](docs/hil-contributor-quickstart
 
 Recommended for Home Assistant 2026.11 and later.
 
+Marketplace is available to administrators. The first time you open it, review
+and accept the warning about community-published content; Home Assistant blocks
+installs and updates until you accept it.
+
 1. Open **Settings → Marketplace** and search for **ALLPOWERS BLE**.
 2. Open its repository page, select **Install**, and confirm.
-3. Restart Home Assistant if requested.
+3. Complete setup when Home Assistant opens the integration flow. If Marketplace
+   says a restart is required before setup, restart Home Assistant first.
 
 For supported Home Assistant 2026.10.x versions using HACS or alternative
 installation methods, see the [installation guide](docs/user-guide.md#installation).
