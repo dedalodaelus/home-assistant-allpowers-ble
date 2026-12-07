@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 import json
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import cli, discovery, environment
-from tests.hil.support.cli_fixtures import FakeHA, make_args
+from tests.hil.support.cli_fixtures import FakeHA, RegistryData, make_args
 
 
 def test_read_only_snapshot_excludes_rest_attributes_and_arbitrary_states(
-    allpowers_registry,
-):
+    allpowers_registry: RegistryData,
+) -> None:
     fake = FakeHA(allpowers_registry)
     chosen = discovery.find_devices(*allpowers_registry)[0]
-    sample = environment.read_only_sample(fake, chosen)
+    sample = environment.read_only_sample(cast(Any, fake), chosen)
     assert sample["battery"]["value"] == 76
     assert sample["firmware_version"]["value"] == "0.2"
     assert "secret" not in json.dumps(sample)
@@ -22,8 +25,11 @@ def test_read_only_snapshot_excludes_rest_attributes_and_arbitrary_states(
 
 
 def test_doctor_performs_read_only_checks_and_writes_nothing(
-    monkeypatch, capsys, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SECRET_BEARER_TOKEN")
@@ -45,12 +51,14 @@ def test_doctor_performs_read_only_checks_and_writes_nothing(
 
 
 def test_doctor_prints_verified_installed_commit(
-    monkeypatch, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fingerprint = "a" * 64
     commit = "b" * 40
     fake = FakeHA(allpowers_registry)
-    fake.integration_build_fingerprint = lambda: fingerprint
+    cast(Any, fake).integration_build_fingerprint = lambda: fingerprint
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(
         environment, "_local_integration_snapshot", lambda: (fingerprint, [])
@@ -87,8 +95,12 @@ def test_doctor_prints_verified_installed_commit(
     ],
 )
 def test_doctor_reports_actual_config_entry_readiness(
-    monkeypatch, capsys, allpowers_registry, state, expected_exit
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+    state: str | None,
+    expected_exit: int,
+) -> None:
     """A stale device-registry row cannot qualify as a running integration."""
     fake = FakeHA(allpowers_registry)
     fake.entries[0]["state"] = state
@@ -112,11 +124,14 @@ def test_doctor_reports_actual_config_entry_readiness(
 
 
 def test_doctor_missing_entry_permissions_remains_unknown_but_run_is_available(
-    monkeypatch, tmp_path, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     """Missing optional entry data must not block a read-only snapshot."""
     entities, devices, _ = allpowers_registry
-    fake = FakeHA((entities, devices, None))
+    fake = FakeHA(cast(Any, (entities, devices, None)))
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SECRET_VALUE")
     args = ["--ha-url", "https://example.test", "--non-interactive"]
@@ -130,7 +145,11 @@ def test_doctor_missing_entry_permissions_remains_unknown_but_run_is_available(
     assert "SECRET_VALUE" not in capsys.readouterr().out
 
 
-def test_doctor_detects_disabled_entries(monkeypatch, capsys, allpowers_registry):
+def test_doctor_detects_disabled_entries(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = FakeHA(allpowers_registry)
     fake.entries[0]["disabled_by"] = "user"
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
@@ -153,8 +172,13 @@ def test_doctor_detects_disabled_entries(monkeypatch, capsys, allpowers_registry
     ],
 )
 def test_doctor_checks_connection_and_telemetry_independently(
-    monkeypatch, capsys, allpowers_registry, connected, telemetry, expected
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+    connected: str,
+    telemetry: str,
+    expected: str,
+) -> None:
     fake = FakeHA(allpowers_registry)
     fake.state_overrides = {
         "binary_sensor.my_name_connected": connected,
@@ -173,8 +197,10 @@ def test_doctor_checks_connection_and_telemetry_independently(
 
 
 def test_disabled_telemetry_sensor_is_unknown_not_hardware_failure(
-    monkeypatch, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     entities, devices, entries = allpowers_registry
     for entity in entities:
         if entity.get("entity_id") == "binary_sensor.my_name_telemetry_available":

@@ -5,6 +5,7 @@ from scripts.hil._qualification import context as qualification_context
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+from typing import Any, cast
 import pytest
 from scripts.hil.evidence import export_archive, verify_public_archive
 from scripts.hil.importer import import_archive
@@ -195,7 +196,7 @@ def test_inventory_preflight_survives_public_archive_and_import(
     _verified, public_members, _digest = verify_public_archive(
         archive, include_contents=True
     )
-    public_session = json.loads(public_members["session.json"])
+    public_session = json.loads(cast(Any, public_members)["session.json"])
     exported_plan = public_session["data"]["test_plan"]
     assert (
         exported_plan["physical_inventory_preflight"]["features"]

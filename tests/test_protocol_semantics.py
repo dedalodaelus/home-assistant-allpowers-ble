@@ -1,5 +1,7 @@
 """Tests for profile-driven semantic write validation."""
 
+from typing import TypedDict, Unpack
+
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
 from custom_components.allpowers_ble.protocol.semantics import (
     settings_write_validation_errors,
@@ -7,8 +9,54 @@ from custom_components.allpowers_ble.protocol.semantics import (
 )
 
 
-def _status(**changes: object) -> StatusData:
-    values: dict[str, object] = {
+class _StatusOverrides(TypedDict, total=False):
+    dc_enabled: bool
+    ac_enabled: bool
+    light_enabled: bool
+    battery_percent: int
+    input_power_w: int
+    output_power_w: int
+    remaining_minutes: int
+    raw_flags: int
+
+
+class _StatusValues(TypedDict):
+    dc_enabled: bool
+    ac_enabled: bool
+    light_enabled: bool
+    battery_percent: int
+    input_power_w: int
+    output_power_w: int
+    remaining_minutes: int
+    raw_flags: int
+
+
+class _SettingsOverrides(TypedDict, total=False):
+    eco_enabled: bool
+    work_mode: WorkMode | None
+    car_charger_enabled: bool
+    eco_timeout_hours: int
+    hardware_version: str
+    firmware_version: str
+    raw_flags: int
+    raw_hardware_version: int
+    raw_firmware_version: int
+
+
+class _SettingsValues(TypedDict):
+    eco_enabled: bool
+    work_mode: WorkMode | None
+    car_charger_enabled: bool
+    eco_timeout_hours: int
+    hardware_version: str
+    firmware_version: str
+    raw_flags: int
+    raw_hardware_version: int
+    raw_firmware_version: int
+
+
+def _status(**changes: Unpack[_StatusOverrides]) -> StatusData:
+    values: _StatusValues = {
         "dc_enabled": False,
         "ac_enabled": False,
         "light_enabled": False,
@@ -22,8 +70,8 @@ def _status(**changes: object) -> StatusData:
     return StatusData(**values)
 
 
-def _settings(**changes: object) -> SettingsData:
-    values: dict[str, object] = {
+def _settings(**changes: Unpack[_SettingsOverrides]) -> SettingsData:
+    values: _SettingsValues = {
         "eco_enabled": False,
         "work_mode": WorkMode.MUTE,
         "car_charger_enabled": False,

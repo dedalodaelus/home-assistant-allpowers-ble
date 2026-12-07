@@ -24,7 +24,7 @@ def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(
 
     class FrozenDateTime(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
+        def now(cls, tz: Any = None) -> Any:
             return review_time if tz is not None else review_time.replace(tzinfo=None)
 
     monkeypatch.setattr(fixture_module, "datetime", FrozenDateTime)

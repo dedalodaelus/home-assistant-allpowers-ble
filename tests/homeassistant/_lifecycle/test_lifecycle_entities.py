@@ -1,40 +1,36 @@
-"""Real Home Assistant lifecycle tests for entities."""
+"""Real Home Assistant lifecycle tests: entities."""
 
 from __future__ import annotations
-
 from dataclasses import replace
+from collections.abc import Callable
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
+from bleak import BleakClient
+from bleak.backends.characteristic import BleakGATTCharacteristic
 import pytest
-
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-
-from custom_components.allpowers_ble.const import (
-    DOMAIN,
-)
-
+from custom_components.allpowers_ble.const import DOMAIN
 from tests.helpers import settings, snapshot, status
-
-from tests.homeassistant.lifecycle_support import (
-    bluetooth_callbacks as _bluetooth_callbacks,  # noqa: F401
+from tests.ha_stubs import FakeCharacteristic
+from tests.ha_stubs import FakeClient
+from custom_components.allpowers_ble.client import AllpowersBLEClient
+from tests.homeassistant._lifecycle.support import (
     StatefulFakeClient,
-    _count_unique_id,
-    _keys_for_address,
     _make_entry,
-    reset_stateful_client,  # noqa: F401
-    strict_reload_listener_contract,  # noqa: F401
+    _keys_for_address,
+    _count_unique_id,
 )
-
 
 pytestmark = pytest.mark.homeassistant
 
 
 @pytest.mark.asyncio
 async def test_command_errors_surface_via_real_service_call(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
 ) -> None:
@@ -76,31 +72,35 @@ async def test_command_errors_surface_via_real_service_call(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings", "keepalive"])
 async def test_pending_transaction_blocks_real_service_until_notification(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     group: str,
 ) -> None:
     """Use the production transaction client under HA with only BLE replaced."""
     del enable_custom_integrations, bluetooth_callbacks
     import custom_components.allpowers_ble.client as client_module
     from custom_components.allpowers_ble.protocol import WorkMode
-    from tests.ha_stubs import FakeCharacteristic, FakeClient
+    from tests.ha_stubs import FakeClient
 
     real_client_type = client_module.AllpowersBLEClient
-    clients = []
-    transports = []
+    clients: list[AllpowersBLEClient] = []
+    transports: list[FakeClient] = []
 
-    def create_client(**kwargs):
+    def create_client(**kwargs: Any) -> AllpowersBLEClient:
         client = real_client_type(**kwargs)
         transport = FakeClient()
 
         async def start() -> None:
             now = monotonic()
-            client._client = transport
-            client._write_characteristic = FakeCharacteristic()
+            # BLE is fully replaced here; these objects only drive client state
+            # and notification callbacks in this service transaction test.
+            client._client = cast(BleakClient, transport)
+            client._write_characteristic = cast(
+                BleakGATTCharacteristic, FakeCharacteristic()
+            )
             client._activate_session_generation()
             client._connected = True
             client._status = status(dc_enabled=False, raw_flags=0x10)
@@ -138,8 +138,11 @@ async def test_pending_transaction_blocks_real_service_until_notification(
         "switch", "turn_on", {"entity_id": first_id}, blocking=True
     )
     assert len(transport.writes) == 1
-    assert client.snapshot().status.ac_enabled is False
-    assert client.snapshot().settings.eco_enabled is False
+    current_snapshot = client.snapshot()
+    assert current_snapshot.status is not None
+    assert current_snapshot.settings is not None
+    assert current_snapshot.status.ac_enabled is False
+    assert current_snapshot.settings.eco_enabled is False
 
     second_domain = "button" if group == "keepalive" else "switch"
     second_key = (
@@ -172,6 +175,7 @@ async def test_pending_transaction_blocks_real_service_until_notification(
         )
     assert error.value.translation_domain == DOMAIN
     assert error.value.translation_key == "command_unconfirmed"
+    assert len(transport.writes) == 1
     if group == "output":
         # AC has been submitted but is unconfirmed: the dependent DC service
         # call must produce no second output_control frame.
@@ -183,7 +187,9 @@ async def test_pending_transaction_blocks_real_service_until_notification(
         if group == "output"
         else bytes((0xA0, 2, 0, 0, 0x03, 0x11)),
     )
-    client._notification_handler(FakeCharacteristic(), bytearray(contradictory))
+    client._notification_handler(
+        cast(BleakGATTCharacteristic, FakeCharacteristic()), bytearray(contradictory)
+    )
     await hass.async_block_till_done()
     try:
         with pytest.raises(HomeAssistantError) as error:
@@ -196,6 +202,7 @@ async def test_pending_transaction_blocks_real_service_until_notification(
             f"writes={transport.writes!r}"
         )
     assert error.value.translation_key == "command_unconfirmed"
+    assert len(transport.writes) == 1
 
     notification = notification_builder(
         0x01 if group == "output" else 0x03,
@@ -203,7 +210,9 @@ async def test_pending_transaction_blocks_real_service_until_notification(
         if group == "output"
         else bytes((0xA1, 4, 0, 0, 0x03, 0x34)),
     )
-    client._notification_handler(FakeCharacteristic(), bytearray(notification))
+    client._notification_handler(
+        cast(BleakGATTCharacteristic, FakeCharacteristic()), bytearray(notification)
+    )
     await hass.async_block_till_done()
     await hass.services.async_call(
         second_domain, second_service, {"entity_id": second_id}, blocking=True
@@ -221,8 +230,8 @@ async def test_pending_transaction_blocks_real_service_until_notification(
 
 @pytest.mark.asyncio
 async def test_status_before_settings_adds_controls_once_without_reload(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
 ) -> None:
@@ -312,8 +321,8 @@ async def test_status_before_settings_adds_controls_once_without_reload(
 
 @pytest.mark.asyncio
 async def test_settings_before_status_and_status_before_settings_converge_to_same_entities(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
 ) -> None:
@@ -361,8 +370,8 @@ async def test_settings_before_status_and_status_before_settings_converge_to_sam
 
 @pytest.mark.asyncio
 async def test_settings_never_arrive_keeps_controls_uncreated(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
 ) -> None:
@@ -404,8 +413,8 @@ async def test_settings_never_arrive_keeps_controls_uncreated(
 
 @pytest.mark.asyncio
 async def test_capability_downgrade_marks_existing_controls_unavailable(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
 ) -> None:
@@ -445,9 +454,11 @@ async def test_capability_downgrade_marks_existing_controls_unavailable(
     )
     await hass.async_block_till_done()
 
-    assert hass.states.get(ac_entity_id) is not None
-    assert hass.states.get(mode_entity_id) is not None
-    assert hass.states.get(ac_entity_id).state == "unavailable"
-    assert hass.states.get(mode_entity_id).state == "unavailable"
+    ac_state = hass.states.get(ac_entity_id)
+    mode_state = hass.states.get(mode_entity_id)
+    assert ac_state is not None
+    assert mode_state is not None
+    assert ac_state.state == "unavailable"
+    assert mode_state.state == "unavailable"
     assert _count_unique_id(hass, f"{address}_ac_output", domain="switch") == 1
     assert _count_unique_id(hass, f"{address}_work_mode", domain="select") == 1

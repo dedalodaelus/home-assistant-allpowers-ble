@@ -44,7 +44,7 @@ def _matrix_fixture(
     bronze_decoded_event: str = "status_data_decoded",
     bronze_write_completion_event: str | None = "write_ok",
 ) -> dict[str, Any]:
-    revision = dict(REVISION)
+    revision: dict[str, Any] = dict(REVISION)
     run_time = captured_at or datetime.now(UTC).replace(microsecond=0)
     stamp = run_time.isoformat()
     run: dict[str, Any] = {

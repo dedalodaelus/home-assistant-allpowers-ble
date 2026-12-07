@@ -1,7 +1,7 @@
 """Tests for conservative model-family detection."""
 
 from dataclasses import replace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -168,8 +168,16 @@ def test_volix_p1800_hw_0_3_uses_verified_r600_profile() -> None:
 
 
 def test_volix_p1800_unknown_revision_stays_read_only() -> None:
-    for kwargs in ({}, {"hardware_version": "9.9", "raw_hardware_version": 0x99}):
-        support = identify_model("VOLIX P1800", **kwargs)
+    revisions: tuple[tuple[str | None, int | None], ...] = (
+        (None, None),
+        ("9.9", 0x99),
+    )
+    for hardware_version, raw_hardware_version in revisions:
+        support = identify_model(
+            "VOLIX P1800",
+            hardware_version=hardware_version,
+            raw_hardware_version=raw_hardware_version,
+        )
         assert support.supported is True
         assert support.verified is False
         assert support.capabilities.write_output_controls is False
@@ -293,8 +301,8 @@ def test_unknown_feature_profile_and_metadata_are_fail_closed_and_immutable() ->
 
     support = identify_model("AP R600", hardware_version="0.3", raw_hardware_version=3)
     with pytest.raises((AttributeError, TypeError)):
-        model_feature_capability(
-            support, ModelFeature.AC_OUTPUT
+        cast(
+            Any, model_feature_capability(support, ModelFeature.AC_OUTPUT)
         ).production_authorized = False
 
 

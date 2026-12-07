@@ -16,7 +16,7 @@ from tests.hil.support.qualification_fixtures import (
 
 def test_later_reviewed_failure_supersedes_prior_feature_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     now = datetime.now(UTC).replace(microsecond=0)
     older = _matrix_fixture(
         tmp_path, "gold", run_id="older", captured_at=now - timedelta(seconds=2)
@@ -43,7 +43,7 @@ def test_later_reviewed_failure_supersedes_prior_feature_pass(
 
 def test_experimental_hil_result_cannot_qualify_production_feature(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "bronze")
     run = matrix["revisions"][0]["runs"][0]
     run["authorization_context"] = "experimental_hil"

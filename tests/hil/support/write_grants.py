@@ -29,7 +29,9 @@ class _Connection:
 
 
 class _FakeHass:
-    def __init__(self, runtime: Any = None, *, state=ConfigEntryState.LOADED):
+    def __init__(
+        self, runtime: Any = None, *, state: ConfigEntryState = ConfigEntryState.LOADED
+    ) -> None:
         self.data: dict[str, Any] = {}
         entry = SimpleNamespace(
             entry_id="entry-a",
@@ -70,7 +72,9 @@ def _scope() -> dict[str, object]:
     }
 
 
-def _api_harness(monkeypatch: pytest.MonkeyPatch):
+def _api_harness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[_FakeHass, Any, hil_write.CandidatePolicy]:
     support = SimpleNamespace(model="SYNTHETIC", profile="synthetic-v1")
 
     class Client:
@@ -80,7 +84,9 @@ def _api_harness(monkeypatch: pytest.MonkeyPatch):
         _connected_route = (5, SimpleNamespace(observed_route="local_adapter"))
         execution_calls = 0
 
-        async def async_hil_set_output(self, feature, target, **kwargs):
+        async def async_hil_set_output(
+            self, feature: ModelFeature, target: bool, **kwargs: Any
+        ) -> dict[str, Any]:
             self.execution_calls += 1
             return {
                 "outcome": "confirmed",
@@ -113,7 +119,7 @@ def _api_harness(monkeypatch: pytest.MonkeyPatch):
         ),
     )
 
-    def validator(_profile, _status):
+    def validator(_profile: Any, _status: Any) -> bool:
         return True
 
     policy = hil_write.CandidatePolicy(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import FrozenInstanceError, fields
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -245,7 +246,7 @@ def test_error_write_paths_stay_private_and_causally_distinct() -> None:
     assert "AA:BB" not in str(capture.events)
 
 
-def _capture_of(client) -> Capture | None:
+def _capture_of(client: Any) -> Capture | None:
     """Keep the production client's capture identity private to the observer."""
     slot = client._observer
     return slot.target.capture if slot is not None else None
@@ -437,12 +438,12 @@ def test_write_error_reason_is_private_value_only() -> None:
 
 
 @pytest.mark.parametrize("invalid_id", [None, "", "   ", 0])
-def test_invalid_observer_transaction_id_fails_closed(invalid_id) -> None:
+def test_invalid_observer_transaction_id_fails_closed(invalid_id: object) -> None:
     """No malformed identifier may silently produce a purportedly complete HIL."""
     capture = _capture()
     tracer = HilClientTracer(capture)
     slot = ObserverSlot(tracer)
-    tracer.new_transaction_id = lambda: invalid_id  # type: ignore[method-assign]
+    cast(Any, tracer).new_transaction_id = lambda: invalid_id
     assert slot.transaction_id() is None
     assert capture.dropped_events == 1
     assert not capture.frames

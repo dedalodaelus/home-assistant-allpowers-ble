@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Sequence
+from typing import Any
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -53,13 +54,13 @@ def test_doctor_agent_mode_fails_when_a_credential_prerequisite_is_missing() -> 
 
 
 def test_agent_diagnostics_do_not_print_command_output_or_token(
-    monkeypatch, capsys
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Never include raw command output, which may contain secrets, in reports."""
     secret = "ghp_example_sensitive_value"
     monkeypatch.setenv("GH_TOKEN", secret)
 
-    def run(arguments: Sequence[str], *, stdin: str | None = None):
+    def run(arguments: Sequence[str], *, stdin: str | None = None) -> Any:
         del stdin
         output = secret if arguments == ("git", "branch", "--show-current") else ""
         return doctor.subprocess.CompletedProcess(arguments, 1, output, secret)
@@ -71,7 +72,9 @@ def test_agent_diagnostics_do_not_print_command_output_or_token(
     assert secret not in output
 
 
-def test_branch_name_is_redacted_if_it_contains_a_secret(monkeypatch) -> None:
+def test_branch_name_is_redacted_if_it_contains_a_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A surprising branch name must not reflect an environment secret."""
     monkeypatch.setenv("GH_TOKEN", "ghp_example_sensitive_value")
 
@@ -80,7 +83,9 @@ def test_branch_name_is_redacted_if_it_contains_a_secret(monkeypatch) -> None:
     )
 
 
-def test_version_parser_accepts_codex_cli_output(monkeypatch) -> None:
+def test_version_parser_accepts_codex_cli_output(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Extract the pinned release version from the standalone Codex CLI."""
     monkeypatch.setattr(
         doctor,
@@ -93,12 +98,16 @@ def test_version_parser_accepts_codex_cli_output(monkeypatch) -> None:
     assert doctor._version("codex") == "0.172.0"
 
 
-def _completed(arguments: Sequence[str], code: int = 0, stdout: str = ""):
+def _completed(
+    arguments: Sequence[str], code: int = 0, stdout: str = ""
+) -> subprocess.CompletedProcess[str]:
     return doctor.subprocess.CompletedProcess(arguments, code, stdout, "")
 
 
 def test_base_mode_checks_active_interpreter_inside_managed_environment(
-    monkeypatch, tmp_path, capsys
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Base readiness reflects the running interpreter, not only VIRTUAL_ENV."""
     venv = tmp_path / ".venvs" / "allpowers-test"
@@ -135,7 +144,7 @@ def test_base_mode_checks_active_interpreter_inside_managed_environment(
 
 
 def test_git_credential_readiness_requires_effective_gh_helper_and_exact_token(
-    monkeypatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Audit real Git config chains and resolve only the trusted gh executable."""
     git = doctor.shutil.which("git")
@@ -188,7 +197,7 @@ def test_git_credential_readiness_requires_effective_gh_helper_and_exact_token(
     def run_git_config(*arguments: str) -> None:
         subprocess.run((git, *arguments), check=True, env=env)
 
-    def run(arguments: Sequence[str], *, stdin: str | None = None):
+    def run(arguments: Sequence[str], *, stdin: str | None = None) -> Any:
         return subprocess.run(
             arguments,
             cwd=repo,
@@ -268,7 +277,9 @@ def test_git_credential_readiness_requires_effective_gh_helper_and_exact_token(
     assert not unrelated_called.exists()
 
 
-def test_allowed_signer_requires_exact_principal_and_public_key(tmp_path) -> None:
+def test_allowed_signer_requires_exact_principal_and_public_key(
+    tmp_path: Path,
+) -> None:
     """Match exact principal/key fields while ignoring the public-key comment."""
     selected = tmp_path / "selected.pub"
     allowed = tmp_path / "allowed_signers"
@@ -297,7 +308,9 @@ def test_allowed_signer_requires_exact_principal_and_public_key(tmp_path) -> Non
 
 
 def test_agent_checks_pass_with_real_predicates_and_valid_prerequisites(
-    monkeypatch, tmp_path, capsys
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Agent readiness composes the Git, Codex, key, and signer predicates."""
     ssh = tmp_path / ".ssh"
@@ -317,7 +330,7 @@ def test_agent_checks_pass_with_real_predicates_and_valid_prerequisites(
     )
     helper = "!/usr/bin/gh auth git-credential"
 
-    def run(arguments: Sequence[str], *, stdin: str | None = None):
+    def run(arguments: Sequence[str], *, stdin: str | None = None) -> Any:
         if arguments == ("git", "remote", "get-url", "origin"):
             return _completed(
                 arguments, stdout="https://github.com/example/project.git\n"
@@ -385,8 +398,8 @@ def test_agent_checks_pass_with_real_predicates_and_valid_prerequisites(
     ],
 )
 def test_agent_signing_identity_rejects_missing_wrong_or_multiple_keys(
-    monkeypatch,
-    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     identities: str,
     expected_agent: bool,
     expected_selected: bool,
@@ -416,14 +429,14 @@ def test_agent_signing_identity_rejects_missing_wrong_or_multiple_keys(
 
 
 def test_agent_readiness_rejects_public_anonymous_read_without_token_or_gh_helper(
-    monkeypatch, capsys
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An anonymously readable public origin is not authenticated readiness."""
     monkeypatch.delenv("GH_TOKEN", raising=False)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     assert _completed(("git", "ls-remote", "origin", "HEAD")).returncode == 0
 
-    def run(arguments: Sequence[str], *, stdin: str | None = None):
+    def run(arguments: Sequence[str], *, stdin: str | None = None) -> Any:
         del stdin
         if arguments == ("git", "remote", "get-url", "origin"):
             return _completed(

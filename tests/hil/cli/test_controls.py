@@ -1,11 +1,15 @@
 """Home Assistant control discovery and action contracts."""
 
 from __future__ import annotations
+
+from typing import Any, cast
+
 import pytest
+
 from scripts.hil import api, discovery
 
 
-def test_discovery_maps_only_unambiguous_integration_control_entities():
+def test_discovery_maps_only_unambiguous_integration_control_entities() -> None:
     """Renamed controls resolve by owner/domain/key and ambiguous keys disappear."""
     entities = [
         {
@@ -81,7 +85,7 @@ def test_discovery_maps_only_unambiguous_integration_control_entities():
     assert device.config_entry_id == "entry-1"
 
 
-def test_discovery_maps_only_linked_integration_read_only_refresh_button():
+def test_discovery_maps_only_linked_integration_read_only_refresh_button() -> None:
     entities = [
         {
             "device_id": "device-1",
@@ -125,7 +129,9 @@ def test_discovery_maps_only_linked_integration_read_only_refresh_button():
         {"config_entry_id": "other-entry"},
     ],
 )
-def test_refresh_discovery_rejects_untrusted_or_invalid_registry_rows(changes):
+def test_refresh_discovery_rejects_untrusted_or_invalid_registry_rows(
+    changes: dict[str, str],
+) -> None:
     entity = {
         "device_id": "device-1",
         "platform": "allpowers_ble",
@@ -150,7 +156,7 @@ def test_refresh_discovery_rejects_untrusted_or_invalid_registry_rows(changes):
     assert device.refresh_button is None
 
 
-def test_refresh_discovery_rejects_ambiguous_owned_buttons():
+def test_refresh_discovery_rejects_ambiguous_owned_buttons() -> None:
     first = {
         "device_id": "device-1",
         "platform": "allpowers_ble",
@@ -175,7 +181,9 @@ def test_refresh_discovery_rejects_ambiguous_owned_buttons():
     assert device.refresh_button is None
 
 
-def test_control_state_filters_unavailable_states_and_unknown_options(monkeypatch):
+def test_control_state_filters_unavailable_states_and_unknown_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Only current values and select choices defined by the integration survive."""
     client = api.HAClient("http://127.0.0.1:8123", "token")
     payloads = {
@@ -204,11 +212,13 @@ def test_control_state_filters_unavailable_states_and_unknown_options(monkeypatc
     ]
 
 
-def test_call_control_only_sends_allowlisted_service_targets(monkeypatch):
+def test_call_control_only_sends_allowlisted_service_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
-    commands = []
+    commands: list[dict[str, Any]] = []
 
-    def websocket(rows):
+    def websocket(rows: list[dict[str, Any]]) -> list[Any]:
         commands.extend(rows)
         return [{"context": {}}]
 
@@ -242,15 +252,17 @@ def test_call_control_only_sends_allowlisted_service_targets(monkeypatch):
     ],
 )
 def test_request_read_only_refresh_uses_only_the_discovered_button(
-    monkeypatch, entity_id
-):
+    monkeypatch: pytest.MonkeyPatch,
+    entity_id: str,
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
-    commands = []
-    monkeypatch.setattr(
-        client,
-        "websocket",
-        lambda rows: commands.extend(rows) or [{"context": {}}],
-    )
+    commands: list[dict[str, Any]] = []
+
+    def websocket(rows: list[dict[str, Any]]) -> list[Any]:
+        commands.extend(rows)
+        return [{"context": {}}]
+
+    monkeypatch.setattr(client, "websocket", websocket)
 
     button = api.ReadOnlyRefreshButton(
         entity_id=entity_id,
@@ -287,7 +299,7 @@ def test_request_read_only_refresh_uses_only_the_discovered_button(
         ),
     ):
         with pytest.raises(api.HAAPIError):
-            client.request_read_only_refresh(untrusted)
+            client.request_read_only_refresh(cast(api.ReadOnlyRefreshButton, untrusted))
     assert len(commands) == 1
 
 
@@ -322,12 +334,18 @@ def test_request_read_only_refresh_uses_only_the_discovered_button(
     ],
 )
 def test_call_control_maps_supported_controls_to_narrow_services(
-    monkeypatch, key, entity_id, value, domain, service, service_data
-):
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    entity_id: str,
+    value: str,
+    domain: str,
+    service: str,
+    service_data: dict[str, str] | None,
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
-    commands = []
+    commands: list[dict[str, Any]] = []
 
-    def websocket(rows):
+    def websocket(rows: list[dict[str, Any]]) -> list[Any]:
         commands.extend(rows)
         return [{"context": {}}]
 
@@ -354,7 +372,11 @@ def test_call_control_maps_supported_controls_to_narrow_services(
         ("ac_output", "light.station_ac", "on"),
     ],
 )
-def test_call_control_rejects_unallowlisted_actions(key, entity_id, value):
+def test_call_control_rejects_unallowlisted_actions(
+    key: str,
+    entity_id: str,
+    value: str,
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
     with pytest.raises(api.HAAPIError):
         client.call_control(key, entity_id, value)

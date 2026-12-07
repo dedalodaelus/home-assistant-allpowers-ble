@@ -7,7 +7,7 @@ next mutation. No mutation tooling or production changes remain.
 Baseline on Python 3.14, before and after the assertion changes:
 
 - `USE_REAL_HOMEASSISTANT=0 pytest tests/test_protocol_codec.py tests/test_client_logic.py tests/test_client_runtime.py tests/test_gatt_topology.py` — 312 passed.
-- Historical command before the lifecycle test split: `USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant/test_lifecycle_runtime.py` — 61 passed. The scenarios now live in [setup](../../tests/homeassistant/test_lifecycle_setup.py), [reconfigure](../../tests/homeassistant/test_lifecycle_reconfigure.py), [registry](../../tests/homeassistant/test_lifecycle_registry.py), [unload](../../tests/homeassistant/test_lifecycle_unload.py), [identity](../../tests/homeassistant/test_lifecycle_identity.py), and [entity](../../tests/homeassistant/test_lifecycle_entities.py) tests; their shared fixtures are in [lifecycle_support.py](../../tests/homeassistant/lifecycle_support.py).
+- Historical command before the lifecycle test split: `USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant/test_lifecycle_runtime.py` — 61 passed. The scenarios now live in [setup](../../tests/homeassistant/_lifecycle/test_lifecycle_setup.py), [reconfigure](../../tests/homeassistant/_lifecycle/test_lifecycle_reconfigure.py), [migration](../../tests/homeassistant/_lifecycle/test_lifecycle_migration.py), [client recovery](../../tests/homeassistant/_lifecycle/test_lifecycle_client_recovery.py), and [entity](../../tests/homeassistant/_lifecycle/test_lifecycle_entities.py) tests; shared fixtures are in [support.py](../../tests/homeassistant/_lifecycle/support.py).
 
 ## Mutations
 

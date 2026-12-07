@@ -2,10 +2,13 @@
 
 import pytest
 
-from tests.hil.support.cli_fixtures import allpowers_registry as _registry_fixture
+from tests.hil.support.cli_fixtures import (
+    RegistryData,
+    build_allpowers_registry,
+)
 
 
 @pytest.fixture
-def allpowers_registry():
+def allpowers_registry() -> RegistryData:
     """Return a fresh realistic Home Assistant registry for each CLI test."""
-    return _registry_fixture.__wrapped__()
+    return build_allpowers_registry()

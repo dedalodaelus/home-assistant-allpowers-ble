@@ -11,20 +11,26 @@ from types import ModuleType
 import pytest
 
 
-def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> object:
+def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     package_dir = Path(__file__).parents[1] / "custom_components" / "allpowers_ble"
     package_name = "isolated_client_identity_package"
     package = ModuleType(package_name)
-    package.__path__ = [str(package_dir)]  # type: ignore[attr-defined]
+    package.__path__ = [str(package_dir)]
     sys.modules[package_name] = package
     support_name = f"{package_name}.model_support"
     module_name = f"{package_name}.client_identity"
     original_import = builtins.__import__
 
-    def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
+    def reject_home_assistant(
+        name: str,
+        global_namespace: dict[str, object] | None = None,
+        local_namespace: dict[str, object] | None = None,
+        fromlist: tuple[str, ...] | list[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
         if name == "homeassistant" or name.startswith("homeassistant."):
             raise AssertionError(f"unexpected Home Assistant import: {name}")
-        return original_import(name, *args, **kwargs)
+        return original_import(name, global_namespace, local_namespace, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
     try:

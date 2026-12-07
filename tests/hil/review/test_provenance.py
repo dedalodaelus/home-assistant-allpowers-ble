@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
+from typing import Any, cast
 import shutil
 import subprocess
 import zipfile
@@ -507,7 +508,7 @@ def test_public_archive_metadata_only_route_mismatch_is_not_reviewable(
     _manifest, public_members, _archive_digest = verify_public_archive(
         metadata_only_archive, include_contents=True
     )
-    public_run = json.loads(public_members["tier-artifacts.json"])
+    public_run = json.loads(cast(Any, public_members)["tier-artifacts.json"])
     assert {
         item["content"]["observed_route"]
         for item in public_run["artifacts"]

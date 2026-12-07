@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 import json
+from pathlib import Path
+from typing import Any
 import pytest
 from scripts.hil import cli
-from tests.hil.support.cli_fixtures import FakeHA
+from tests.hil.support.cli_fixtures import FakeHA, RegistryData
 from tests.hil.support.cli_trace_fixtures import TraceHA
 
 
 @pytest.mark.parametrize("lose_reply", [False, True])
 def test_trace_cli_private_jsonl_agrees_with_manifest_and_recovers_lost_stop(
-    monkeypatch, tmp_path, allpowers_registry, lose_reply
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    lose_reply: bool,
+) -> None:
     fake = TraceHA(allpowers_registry)
     fake.lose_stop_reply = lose_reply
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
@@ -77,15 +82,19 @@ def test_trace_cli_private_jsonl_agrees_with_manifest_and_recovers_lost_stop(
     ],
 )
 def test_trace_cli_never_qualifies_missing_or_interrupted_evidence(
-    monkeypatch, tmp_path, allpowers_registry, mode, exit_code
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    mode: str,
+    exit_code: int,
+) -> None:
     fake = TraceHA(allpowers_registry)
     fake.tamper = mode == "tamper"
     fake.no_frames = mode == "no_frames"
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
 
-    def sleep_once(_):
+    def sleep_once(_duration: float) -> None:
         if mode == "interrupt":
             raise KeyboardInterrupt
 
@@ -117,8 +126,12 @@ def test_trace_cli_never_qualifies_missing_or_interrupted_evidence(
 
 @pytest.mark.parametrize("scenario,duration", [("not safe!", "1"), ("ok", "31")])
 def test_trace_cli_rejects_bad_scenario_and_oversized_run_before_capture(
-    monkeypatch, tmp_path, allpowers_registry, scenario, duration
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    scenario: str,
+    duration: str,
+) -> None:
     fake = TraceHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
@@ -145,8 +158,10 @@ def test_trace_cli_rejects_bad_scenario_and_oversized_run_before_capture(
 
 
 def test_runtime_stopped_trace_returns_two_even_when_it_has_valid_frames(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = TraceHA(allpowers_registry)
     fake.runtime_stopped = True
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
@@ -215,8 +230,11 @@ def test_runtime_stopped_trace_returns_two_even_when_it_has_valid_frames(
     ],
 )
 def test_trace_cli_fails_closed_on_malformed_v1_evidence(
-    monkeypatch, tmp_path, allpowers_registry, mode
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    mode: str,
+) -> None:
     fake = TraceHA(allpowers_registry)
     fake.bad_result = mode
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
@@ -252,8 +270,12 @@ def test_trace_cli_fails_closed_on_malformed_v1_evidence(
     [("equal_elapsed", 0), ("orphan_with_drops", 2)],
 )
 def test_trace_cli_accepts_equal_timestamps_and_explains_dropped_orphan(
-    monkeypatch, tmp_path, allpowers_registry, mode, expected_return
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    mode: str,
+    expected_return: int,
+) -> None:
     fake = TraceHA(allpowers_registry)
     fake.bad_result = mode
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
@@ -298,8 +320,11 @@ def test_trace_cli_accepts_equal_timestamps_and_explains_dropped_orphan(
 
 
 def test_private_trace_second_file_open_failure_erases_all_partial_bytes(
-    monkeypatch, tmp_path, allpowers_registry, capsys
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from pathlib import Path
 
     fake = TraceHA(allpowers_registry)
@@ -308,7 +333,9 @@ def test_private_trace_second_file_open_failure_erases_all_partial_bytes(
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
     actual_open = cli.os.open
 
-    def fail_second_private_file(path, flags, mode=0o777):
+    def fail_second_private_file(
+        path: str | Path, flags: int, mode: int = 0o777
+    ) -> int:
         if Path(path).name == "frames.jsonl":
             raise OSError("PRIVATE path/unsafe-space")
         return actual_open(path, flags, mode)
@@ -346,15 +373,17 @@ def test_private_trace_second_file_open_failure_erases_all_partial_bytes(
 
 
 def test_private_trace_manifest_write_failure_scrubs_created_jsonl(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = TraceHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "sleep", lambda _: None)
     monkeypatch.setenv("HA_HIL_TOKEN", "PRIVATE_TOKEN")
     actual_dump = cli.json.dump
 
-    def fail_manifest(data, stream, *args, **kwargs):
+    def fail_manifest(data: Any, stream: Any, *args: Any, **kwargs: Any) -> Any:
         if isinstance(data, dict) and data.get("capture_id") == "private-capture":
             stream.write("PRIVATE_PARTIAL")
             raise OSError("full disk")
@@ -386,8 +415,10 @@ def test_private_trace_manifest_write_failure_scrubs_created_jsonl(
 
 
 def test_trace_cli_with_observer_loss_fails_with_valid_gatt_frame(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     """Recorded GATT bytes cannot make a failed observer capture successful."""
     fake = TraceHA(allpowers_registry)
     fake.bad_result = "observer_loss"
@@ -421,9 +452,14 @@ def test_trace_cli_with_observer_loss_fails_with_valid_gatt_frame(
 
 @pytest.mark.parametrize("command", ("doctor", "run", "trace"))
 def test_cli_route_text_distinguishes_preflight_and_connected_trace(
-    monkeypatch, tmp_path, capsys, allpowers_registry, command
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+    command: str,
+) -> None:
     """Requested route is never proof; trace prints the actual v2 route."""
+    fake: Any
     if command == "trace":
         from tests.hil.cli.test_route_v2 import V2TraceHA
 

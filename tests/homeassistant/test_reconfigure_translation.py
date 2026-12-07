@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
+from bleak.backends.device import BLEDevice
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -73,7 +74,7 @@ async def test_same_device_reconfigure_uses_home_assistant_success_translation(
                 service_data={},
                 service_uuids=[SERVICE_UUID],
                 source="test",
-                device=None,
+                device=BLEDevice(ADDRESS, "ALLPOWERS R600", details={}),
                 advertisement=None,
                 connectable=connectable,
                 time=monotonic(),
@@ -82,7 +83,7 @@ async def test_same_device_reconfigure_uses_home_assistant_success_translation(
         ],
     )
 
-    async def probe(*_args, **_kwargs) -> None:
+    async def probe(*_args: object, **_kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(config_flow, "async_probe_device", probe)

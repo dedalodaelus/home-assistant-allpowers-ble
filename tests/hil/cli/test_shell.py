@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,12 +13,12 @@ from scripts.hil import cli
 
 
 @pytest.fixture(autouse=True)
-def configure_event_loop():
+def configure_event_loop() -> Generator[None, None, None]:
     """Pure shell-rendering tests do not need Home Assistant event-loop setup."""
     yield
 
 
-def test_posix_shell_arguments_are_quoted_without_expansion():
+def test_posix_shell_arguments_are_quoted_without_expansion() -> None:
     assert (
         cli._shell_quote("space and 'quote", powershell=False)
         == "'space and '\"'\"'quote'"
@@ -26,7 +28,7 @@ def test_posix_shell_arguments_are_quoted_without_expansion():
     )
 
 
-def test_powershell_arguments_escape_single_quotes():
+def test_powershell_arguments_escape_single_quotes() -> None:
     assert cli._shell_quote("C:\\work dir\\it's safe", powershell=True) == (
         "'C:\\work dir\\it''s safe'"
     )
@@ -36,8 +38,9 @@ def test_powershell_arguments_escape_single_quotes():
 
 
 def test_current_feature_branch_requires_clean_nonprotected_checkout(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     outputs = iter(("feat/issue-330\n", ""))
     monkeypatch.setattr(
         cli,
@@ -53,8 +56,12 @@ def test_current_feature_branch_requires_clean_nonprotected_checkout(
     [("devel", "", None), ("main", "", None), ("feature", " M file.py", None)],
 )
 def test_current_feature_branch_rejects_protected_or_dirty_checkout(
-    monkeypatch, tmp_path, branch, status, expected
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    branch: str,
+    status: str,
+    expected: str | None,
+) -> None:
     outputs = iter((branch, status))
     monkeypatch.setattr(
         cli,
@@ -65,7 +72,10 @@ def test_current_feature_branch_rejects_protected_or_dirty_checkout(
     assert cli._current_feature_branch(tmp_path) is expected
 
 
-def test_current_feature_branch_fails_closed_on_git_error(monkeypatch, tmp_path):
+def test_current_feature_branch_fails_closed_on_git_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setattr(
         cli,
         "run_git_process",

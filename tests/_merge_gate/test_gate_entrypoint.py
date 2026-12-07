@@ -1,0 +1,690 @@
+"""Behavioral tests for the Python policy module used by Merge gate."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from scripts import merge_gate
+from scripts.merge_gate import (
+    GateError,
+    REQUIRED_CHECKS,
+    REQUIRED_EVIDENCE_IDS,
+    REQUIRED_WORKFLOWS,
+    run_gate,
+)
+
+BASE_SHA = "base-current"
+HEAD_SHA = "head-current"
+TESTED_SHA = "merge-current"
+PR_NUMBER = 396
+OWNER = "owner"
+REPO = "repo"
+
+
+def _heading(version: str) -> str:
+    return f"## [{version}](https://example.test/compare/previous...{version})"
+
+
+class FakeApi:
+    def __init__(
+        self,
+        *,
+        base_ref: str = "devel",
+        head_ref: str = "main",
+        base_sha: str = BASE_SHA,
+        head_sha: str = HEAD_SHA,
+        base_version: str = "1.0.0",
+        head_version: str = "1.2.0",
+        base_repo: str | None = f"{OWNER}/{REPO}",
+        head_repo: str | None = f"{OWNER}/{REPO}",
+        files: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.base_ref = base_ref
+        self.head_ref = head_ref
+        self.base_sha = base_sha
+        self.head_sha = head_sha
+        self.base_version = base_version
+        self.head_version = head_version
+        self.base_repo = base_repo
+        self.head_repo = head_repo
+        self.files = files or []
+        self.runs = self._success_runs()
+        self.contents = self._metadata_contents()
+        self.current_pr_overrides: dict[str, Any] = {}
+        self.run_pages: list[list[dict[str, Any]]] | None = None
+
+    def _metadata_contents(self) -> dict[tuple[str, str], str]:
+        base_changelog = f"# Changelog\n\n{_heading(self.base_version)}\n"
+        head_changelog = (
+            f"# Changelog\n\n{_heading(self.head_version)}\n"
+            f"\n{_heading(self.base_version)}\n"
+        )
+        return {
+            (
+                self.base_sha,
+                "custom_components/allpowers_ble/manifest.json",
+            ): json.dumps({"version": self.base_version}),
+            (
+                self.head_sha,
+                "custom_components/allpowers_ble/manifest.json",
+            ): json.dumps({"version": self.head_version}),
+            (self.base_sha, ".release-please-manifest.json"): json.dumps(
+                {".": self.base_version}
+            ),
+            (self.head_sha, ".release-please-manifest.json"): json.dumps(
+                {".": self.head_version}
+            ),
+            (self.base_sha, "CHANGELOG.md"): base_changelog,
+            (self.head_sha, "CHANGELOG.md"): head_changelog,
+        }
+
+    def _success_runs(self) -> list[dict[str, Any]]:
+        values = []
+        self.workflow_runs = {}
+        self.workflows = {}
+        self.workflow_jobs = {}
+        for index, name in enumerate(REQUIRED_CHECKS, start=10):
+            workflow_id = index + 1000
+            association = {
+                "number": PR_NUMBER,
+                "base": {"sha": self.base_sha},
+                "head": {"sha": self.head_sha},
+            }
+            self.workflow_runs[workflow_id] = {
+                "event": "pull_request",
+                "id": workflow_id,
+                "workflow_id": workflow_id,
+                "run_number": index,
+                "run_attempt": 1,
+                "status": "completed",
+                "head_sha": self.head_sha,
+                "display_title": (
+                    f"evidence w={REQUIRED_EVIDENCE_IDS[name][0]} "
+                    f"j={REQUIRED_EVIDENCE_IDS[name][1]} pr={PR_NUMBER} "
+                    f"r={OWNER}/{REPO} b={self.base_sha} h={self.head_sha} "
+                    f"s={TESTED_SHA}"
+                ),
+            }
+            workflow_name = REQUIRED_WORKFLOWS[name]
+            self.workflows[workflow_id] = {
+                "name": workflow_name,
+                "path": merge_gate.WORKFLOW_PATHS[workflow_name],
+            }
+            values.append(
+                {
+                    "id": index,
+                    "name": name,
+                    "head_sha": self.head_sha,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "pull_requests": [association],
+                    "details_url": (
+                        f"https://github.com/{OWNER}/{REPO}/actions/runs/"
+                        f"{workflow_id}/job/1"
+                    ),
+                }
+            )
+            self.workflow_jobs[(workflow_id, 1)] = [
+                {
+                    "id": workflow_id + 10000,
+                    "run_id": workflow_id,
+                    "run_attempt": 1,
+                    "name": name,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "check_run_url": (
+                        f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{index}"
+                    ),
+                }
+            ]
+        return values
+
+    def pull_request(self, number: int) -> dict[str, Any]:
+        assert number == PR_NUMBER
+        value = {
+            "number": number,
+            "merge_commit_sha": TESTED_SHA,
+            "title": "chore(ci): synchronize main into devel",
+            "draft": False,
+            "user": {"login": "maintainer", "type": "User"},
+            "base": {
+                "ref": self.base_ref,
+                "sha": self.base_sha,
+                "repo": {"full_name": self.base_repo},
+            },
+            "head": {
+                "ref": self.head_ref,
+                "sha": self.head_sha,
+                "repo": {"full_name": self.head_repo},
+            },
+        }
+        value.update(self.current_pr_overrides)
+        return value
+
+    def pull_request_files(self, number: int) -> list[dict[str, Any]]:
+        assert number == PR_NUMBER
+        return self.files
+
+    def compare(self, base: str, head: str) -> dict[str, Any]:
+        assert (base, head) == ("main", self.head_sha)
+        return {"status": "ahead"}
+
+    def content(
+        self, path: str, ref: str, repository_full_name: str | None = None
+    ) -> str:
+        try:
+            return self.contents[(ref, path)]
+        except KeyError as error:
+            raise GateError(f"GitHub returned no file at {ref}:{path}") from error
+
+    def check_runs(self, ref: str) -> list[dict[str, Any]]:
+        assert ref == self.head_sha
+        if self.run_pages is not None:
+            return (
+                self.run_pages.pop(0) if len(self.run_pages) > 1 else self.run_pages[0]
+            )
+        return self.runs
+
+    def workflow_run(self, run_id: int) -> dict[str, Any]:
+        return self.workflow_runs[run_id]
+
+    def workflow(self, workflow_id: int) -> dict[str, Any]:
+        return self.workflows[workflow_id]
+
+    def workflow_run_attempt_jobs(
+        self, run_id: int, attempt: int
+    ) -> list[dict[str, Any]]:
+        return self.workflow_jobs.get((run_id, attempt), [])
+
+
+def _event(api: FakeApi, *, action: str = "opened") -> dict[str, Any]:
+    return {
+        "action": action,
+        "pull_request": api.pull_request(PR_NUMBER),
+        "changes": {"title": {"from": "old", "to": "new"}}
+        if action == "edited"
+        else {},
+    }
+
+
+def _run(api: FakeApi, *, action: str = "opened") -> list[str]:
+    messages: list[str] = []
+    run_gate(_event(api, action=action), api, OWNER, REPO, log=messages.append)
+    return messages
+
+
+def _add_ci_attempt(
+    api: FakeApi,
+    *,
+    attempt: int,
+    status: str,
+    conclusion: str | None,
+    add_check_run: bool = True,
+) -> dict[str, Any]:
+    run_id = 1010
+    check_id = 510 + attempt
+    workflow_run = api.workflow_runs[run_id]
+    workflow_run["run_attempt"] = attempt
+    workflow_run["status"] = "completed" if status == "completed" else "in_progress"
+    candidate = {
+        **next(run for run in api.runs if run["name"] == REQUIRED_CHECKS[0]),
+        "id": check_id,
+        "status": status,
+        "conclusion": conclusion,
+        "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{run_id}/job/{attempt}",
+    }
+    if add_check_run:
+        api.runs.append(candidate)
+    api.workflow_jobs[(run_id, attempt)] = [
+        {
+            "id": 20000 + attempt,
+            "run_id": run_id,
+            "run_attempt": attempt,
+            "name": REQUIRED_CHECKS[0],
+            "status": status,
+            "conclusion": conclusion,
+            "check_run_url": (
+                f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{check_id}"
+            ),
+        }
+    ]
+    return candidate
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def now(self) -> float:
+        return self.value
+
+    def sleep(self, seconds: float) -> None:
+        self.value += seconds
+
+    def sleep_to_missing_grace(self, _seconds: float) -> None:
+        self.value = 601.0
+
+    def sleep_to_timeout(self, _seconds: float) -> None:
+        self.value = 1801.0
+
+
+@pytest.mark.parametrize("first_runs", [[], "pending"])
+def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    if first_runs == "pending":
+        api.run_pages = [[{**api.runs[0], "status": "in_progress"}], api.runs]
+    else:
+        api.run_pages = [first_runs, api.runs]
+    clock = FakeClock()
+    messages: list[str] = []
+
+    run_gate(
+        _event(api),
+        api,
+        OWNER,
+        REPO,
+        log=messages.append,
+        now=clock.now,
+        sleep=clock.sleep,
+    )
+
+    assert messages[-1] == "All required checks completed successfully."
+
+
+@pytest.mark.parametrize("conclusion", ["neutral", "skipped"])
+def test_accepted_terminal_conclusions_remain_allowed(conclusion: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    api.runs = [{**run, "conclusion": conclusion} for run in api.runs]
+    for jobs in api.workflow_jobs.values():
+        jobs[0]["conclusion"] = conclusion
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_green_checks_from_push_event_do_not_satisfy_gate() -> None:
+    api = FakeApi()
+    api.workflow_runs[1010]["event"] = "push"
+    ticks = iter([0.0, 0.0, 601.0])
+
+    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            log=lambda _message: None,
+            now=lambda: next(ticks),
+            sleep=lambda _seconds: None,
+        )
+
+
+def test_tested_merge_sha_is_independently_required() -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run_id = 1010
+    evidence = api.workflow_runs[run_id]["display_title"]
+    assert isinstance(evidence, str)
+    api.workflow_runs[run_id]["display_title"] = evidence.replace(
+        f"s={TESTED_SHA}", "s=other-merge"
+    )
+    clock = FakeClock()
+    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            log=lambda _message: None,
+            now=clock.now,
+            sleep=clock.sleep_to_missing_grace,
+        )
+
+    api.workflow_runs[run_id]["display_title"] = evidence
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_gate_entry_point_reads_event_file_and_reports_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(_event(api)), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GITHUB_REPOSITORY", f"{OWNER}/{REPO}")
+    monkeypatch.setenv("GITHUB_SHA", TESTED_SHA)
+    monkeypatch.setenv("GITHUB_TOKEN", "entrypoint-token-sentinel")
+    monkeypatch.setattr(merge_gate, "RestGitHubApi", lambda *_args: api)
+
+    assert merge_gate.main() == 0
+
+    def denied_check_runs(_ref: str) -> Any:
+        raise GateError("GitHub API check request denied")
+
+    api.check_runs = denied_check_runs  # type: ignore[assignment]
+    assert merge_gate.main() == 1
+    captured = capsys.readouterr()
+    assert "GitHub API check request denied" in captured.err
+    assert "entrypoint-token-sentinel" not in captured.out + captured.err
+
+
+def test_gate_rejects_boolean_pr_number() -> None:
+    api = FakeApi()
+    event = _event(api)
+    event["pull_request"]["number"] = True
+
+    with pytest.raises(GateError, match="missing its number"):
+        run_gate(event, api, OWNER, REPO, log=lambda _message: None)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        "title",
+        "base_ref",
+        "head_ref",
+        "base_sha",
+        "head_sha",
+        "base_repo",
+        "head_repo",
+    ],
+)
+def test_pr_metadata_changes_during_polling_prevent_success(changed: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    original = api.pull_request
+    calls = 0
+
+    def mutate_on_final_read(number: int) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        value = original(number)
+        if calls != 2:
+            return value
+        if changed == "title":
+            value["title"] = "docs: updated title"
+        elif changed == "base_ref":
+            value["base"]["ref"] = "main"
+        elif changed == "head_ref":
+            value["head"]["ref"] = "renamed-feature"
+        elif changed == "base_sha":
+            value["base"]["sha"] = "new-base-sha"
+        elif changed == "head_sha":
+            value["head"]["sha"] = "new-head-sha"
+        elif changed == "base_repo":
+            value["base"]["repo"]["full_name"] = "other/repo"
+        else:
+            value["head"]["repo"]["full_name"] = "fork/repo"
+        return value
+
+    api.pull_request = mutate_on_final_read  # type: ignore[method-assign]
+
+    with pytest.raises(GateError, match="repository identity|title, refs"):
+        _run(api)
+
+
+def test_draft_still_fails_policy_but_skips_check_polling_when_valid() -> None:
+    invalid = FakeApi(
+        base_ref="main",
+        head_ref="feature/unrelated",
+        files=[{"filename": "README.md"}],
+    )
+    event = _event(invalid)
+    event["pull_request"]["draft"] = True
+    with pytest.raises(GateError, match="must come from 'devel'"):
+        run_gate(event, invalid, OWNER, REPO, log=lambda _message: None)
+
+    valid = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    valid.runs = []
+    event = _event(valid)
+    event["pull_request"]["draft"] = True
+    messages: list[str] = []
+    run_gate(event, valid, OWNER, REPO, log=messages.append)
+    assert messages == [
+        "Draft PR detected. Skipping strict gate until ready for review."
+    ]
+
+
+def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
+    api = FakeApi(
+        base_ref="main",
+        head_ref="devel",
+        base_version="1.2.0",
+        head_version="1.2.0",
+        files=[{"filename": "README.md"}],
+    )
+    api.contents[(HEAD_SHA, "CHANGELOG.md")] = api.contents[(BASE_SHA, "CHANGELOG.md")]
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+    clock = FakeClock()
+    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            require_hil_stable=True,
+            log=lambda _message: None,
+            now=clock.now,
+            sleep=clock.sleep_to_missing_grace,
+        )
+
+    hil_id = 999
+    association = {
+        "number": PR_NUMBER,
+        "base": {"sha": BASE_SHA},
+        "head": {"sha": HEAD_SHA},
+    }
+    api.workflow_runs[hil_id] = {
+        "event": "pull_request",
+        "id": hil_id,
+        "workflow_id": hil_id,
+        "run_number": 999,
+        "run_attempt": 1,
+        "status": "completed",
+        "head_sha": api.head_sha,
+        "display_title": (
+            f"evidence w=hil j=qualification pr={PR_NUMBER} r={OWNER}/{REPO} "
+            f"b={api.base_sha} h={api.head_sha} s={TESTED_SHA}"
+        ),
+    }
+    api.workflows[hil_id] = {
+        "name": REQUIRED_WORKFLOWS["HIL qualification (opt-in)"],
+        "path": merge_gate.WORKFLOW_PATHS[
+            REQUIRED_WORKFLOWS["HIL qualification (opt-in)"]
+        ],
+    }
+    api.workflow_jobs[(hil_id, 1)] = [
+        {
+            "id": 10999,
+            "run_id": hil_id,
+            "run_attempt": 1,
+            "name": "HIL qualification (opt-in)",
+            "status": "completed",
+            "conclusion": "success",
+            "check_run_url": f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{hil_id}",
+        }
+    ]
+    api.runs.append(
+        {
+            "id": hil_id,
+            "name": "HIL qualification (opt-in)",
+            "head_sha": api.head_sha,
+            "status": "completed",
+            "conclusion": "success",
+            "pull_requests": [association],
+            "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{hil_id}",
+        }
+    )
+    run_gate(
+        _event(api),
+        api,
+        OWNER,
+        REPO,
+        require_hil_stable=True,
+        log=lambda _message: None,
+    )
+
+
+def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -> None:
+    path = Path(".github/workflows/merge-gate.yml")
+    source = path.read_text(encoding="utf-8")
+    workflow = yaml.load(source, Loader=yaml.BaseLoader)
+    assert isinstance(workflow, dict)
+    assert workflow["on"]["pull_request"]["types"] == [
+        "opened",
+        "reopened",
+        "synchronize",
+        "ready_for_review",
+        "edited",
+    ]
+    for name in (
+        "ci",
+        "hacs",
+        "hassfest",
+        "codeql",
+        "conventional-commits",
+        "dependency-review",
+        "hil-qualification",
+    ):
+        evidence_workflow = yaml.load(
+            Path(f".github/workflows/{name}.yml").read_text(encoding="utf-8"),
+            Loader=yaml.BaseLoader,
+        )
+        workflow_name = {
+            "ci": "CI",
+            "hacs": "HACS",
+            "hassfest": "Hassfest",
+            "codeql": "CodeQL",
+            "conventional-commits": "Conventional pull request title",
+            "dependency-review": "Dependency review",
+            "hil-qualification": "HIL qualification",
+        }[name]
+        evidence_id = REQUIRED_EVIDENCE_IDS[
+            next(
+                check
+                for check, value in REQUIRED_WORKFLOWS.items()
+                if value == workflow_name
+            )
+        ]
+        assert evidence_workflow["run-name"].startswith(
+            f"evidence w={evidence_id[0]} j={evidence_id[1]} "
+        )
+        assert "${{ github.sha }}" in evidence_workflow["run-name"]
+        assert "github.run_attempt" not in evidence_workflow["run-name"]
+        if name != "hil-qualification":
+            pr_config = evidence_workflow["on"]["pull_request"]
+            types = (
+                pr_config.get(
+                    "types", ["opened", "reopened", "synchronize", "ready_for_review"]
+                )
+                if isinstance(pr_config, dict)
+                else ["opened", "reopened", "synchronize", "ready_for_review"]
+            )
+            assert "reopened" in types
+    job = workflow["jobs"]["gate"]
+    assert job["name"] == "Gate all required checks"
+    assert job["timeout-minutes"] == "50"
+    assert job["permissions"] == {
+        "contents": "read",
+        "checks": "read",
+        "pull-requests": "read",
+        "actions": "read",
+    }
+    steps = job["steps"]
+    title_step = next(
+        step for step in steps if step.get("name") == "Validate edited PR title"
+    )
+    checkout_step = next(
+        step for step in steps if step.get("name") == "Check out pull request revision"
+    )
+    setup_python_step = next(
+        step for step in steps if step.get("name") == "Set up Python"
+    )
+    python_step = next(
+        step
+        for step in steps
+        if step.get("name") == "Wait for required checks on PR head"
+    )
+    assert title_step["uses"].startswith("amannn/action-semantic-pull-request@")
+    assert "github.event.changes.title != null" in title_step["if"]
+    assert checkout_step["with"]["ref"] == "${{ github.sha }}"
+    assert checkout_step["with"]["persist-credentials"] == "false"
+    assert setup_python_step["with"]["python-version"] == "3.14"
+    assert python_step["run"] == "python -m scripts.merge_gate"
+    assert python_step["env"]["GITHUB_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    assert (
+        steps.index(title_step)
+        < steps.index(checkout_step)
+        < steps.index(setup_python_step)
+        < steps.index(python_step)
+    )
+    assert "pull_request_target" not in source
+    assert "contents: write" not in source
+    assert "pull-requests: write" not in source
+    assert "actions/github-script" not in source
+
+    ci = yaml.load(
+        Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    ci_steps = ci["jobs"]["quality"]["steps"]
+    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
+    assert len(parallel) == 10
+    gate_branch = next(
+        step for step in parallel if step.get("name") == "Merge gate behavior tests"
+    )
+    assert "pytest tests/_merge_gate" in gate_branch["run"]
+    assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]
+    assert "cache_dir=.pytest_cache-merge-gate" in gate_branch["run"]
+    assert gate_branch["env"]["USE_REAL_HOMEASSISTANT"] == "0"
+    ruff_branch = next(
+        step for step in parallel if step.get("name") == "Ruff format and lint"
+    )
+    assert "ruff format --check" in ruff_branch["run"]
+    assert "ruff check" in ruff_branch["run"]
+    assert ci_steps.index(
+        next(step for step in ci_steps if step.get("name") == "Validate repository")
+    ) < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
+
+
+def test_title_edit_does_not_wait_for_old_title_check() -> None:
+    api = FakeApi()
+    api.runs = [run for run in api.runs if run["name"] != "Validate title"]
+
+    messages = _run(api, action="edited")
+
+    assert messages[-1] == "All required checks completed successfully."
+
+
+@pytest.mark.parametrize("change", ["base_sha", "head_sha", "base_ref", "head_repo"])
+def test_refs_moving_after_metadata_validation_fails_closed(change: str) -> None:
+    api = FakeApi(files=[{"filename": "CHANGELOG.md"}])
+    original = api.pull_request
+    calls = 0
+
+    def moved(number: int) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        value = original(number)
+        if calls == 2:
+            if change == "base_sha":
+                value["base"]["sha"] = "new-base"
+            elif change == "head_sha":
+                value["head"]["sha"] = "new-head"
+            elif change == "base_ref":
+                value["base"]["ref"] = "main"
+            else:
+                value["head"]["repo"]["full_name"] = "fork/repo"
+        return value
+
+    api.pull_request = moved  # type: ignore[method-assign]
+
+    with pytest.raises(
+        GateError, match="PR refs moved during release metadata validation"
+    ):
+        _run(api)

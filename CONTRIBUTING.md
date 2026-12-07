@@ -327,10 +327,10 @@ PYTHONDONTWRITEBYTECODE=1 python scripts/validate_repository.py
 
 ruff format --check custom_components scripts tests
 ruff check custom_components scripts tests
-mypy custom_components/allpowers_ble
+mypy
 pylint --errors-only custom_components/allpowers_ble
 
-USE_REAL_HOMEASSISTANT=0 pytest tests/test_merge_gate.py \
+USE_REAL_HOMEASSISTANT=0 pytest tests/_merge_gate \
   --basetemp=.pytest-tmp-merge-gate -o cache_dir=.pytest_cache-merge-gate
 COVERAGE_FILE=.coverage.unit USE_REAL_HOMEASSISTANT=0 pytest \
   --ignore=tests/homeassistant \
@@ -341,7 +341,7 @@ USE_REAL_HOMEASSISTANT=0 PYTHONDONTWRITEBYTECODE=1 \
   python -m scripts.hil run --suite transaction-safety --simulate \
   --output-root .pytest-tmp-transaction-safety --non-interactive
 COVERAGE_FILE=.coverage.config-flow USE_REAL_HOMEASSISTANT=0 pytest \
-  tests/test_config_flow.py \
+  tests/_config_flow \
   --basetemp=.pytest-tmp-config-flow -o cache_dir=.pytest_cache-config-flow \
   --cov=custom_components.allpowers_ble.config_flow --cov-branch \
   --cov-report=term-missing --cov-report=xml:coverage-config-flow.xml \

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+from typing import Any, cast
 import builtins
 import pytest
 from scripts.hil import api, cli
@@ -33,8 +34,13 @@ from scripts.hil import api, cli
     ],
 )
 def test_settings_scenarios_restore_original_option_with_fresh_evidence(
-    monkeypatch, tmp_path, scenario_id, control_key, initial, options
-):
+    monkeypatch: Any,
+    tmp_path: Any,
+    scenario_id: Any,
+    control_key: Any,
+    initial: Any,
+    options: Any,
+) -> None:
     from types import SimpleNamespace
 
     from scripts.hil.discovery import Device
@@ -42,12 +48,12 @@ def test_settings_scenarios_restore_original_option_with_fresh_evidence(
     class SettingsHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.state = initial
-            self.actions = []
+            self.actions: list[tuple[Any, ...]] = []
             self.capture = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -59,28 +65,28 @@ def test_settings_scenarios_restore_original_option_with_fresh_evidence(
                 "capabilities": {"write_settings_controls": True},
             }
 
-        def control_state(self, key, entity_id):
+        def control_state(self: Any, key: Any, entity_id: Any) -> Any:
             del key, entity_id
             return (
                 api.HAClient.control_state(
-                    self, control_key, f"switch.private_{control_key}"
+                    cast(Any, self), control_key, f"switch.private_{control_key}"
                 )
                 if control_key == "eco_mode"
                 else api.HAClient.control_state(
-                    self, control_key, f"select.private_{control_key}"
+                    cast(Any, self), control_key, f"select.private_{control_key}"
                 )
             )
 
-        def entity_state(self, entity_id):
+        def entity_state(self: Any, entity_id: Any) -> Any:
             del entity_id
             attributes = {"options": options} if control_key != "eco_mode" else {}
             return {"state": self.state, "attributes": attributes}
 
-        def call_control(self, key, entity_id, value):
+        def call_control(self: Any, key: Any, entity_id: Any, value: Any) -> Any:
             self.actions.append((key, value))
             self.state = value
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.capture += 1
@@ -118,13 +124,18 @@ def test_settings_scenarios_restore_original_option_with_fresh_evidence(
         lambda trace, **kwargs: {"transaction_id": trace["capture_id"]},
     )
 
-    def save_trace(trace_dir, trace):
+    def save_trace(trace_dir: Any, trace: Any) -> Any:
         (trace_dir / "trace.json").write_text(json.dumps(trace))
 
     monkeypatch.setattr(cli, "_save_private_trace", save_trace)
     result = cli._execute_settings_suite(
-        api_fake,
-        SimpleNamespace(non_interactive=False, route="auto", scenario_id=scenario_id),
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False, route="auto", scenario_id=scenario_id
+            ),
+        ),
         device,
         output_dir,
         "0123456789abcdef",
@@ -164,8 +175,14 @@ def test_settings_scenarios_restore_original_option_with_fresh_evidence(
     ],
 )
 def test_settings_preflight_skips_matching_select_without_inventing_alternative(
-    monkeypatch, tmp_path, capsys, scenario_id, control_key, value, options
-):
+    monkeypatch: Any,
+    tmp_path: Any,
+    capsys: Any,
+    scenario_id: Any,
+    control_key: Any,
+    value: Any,
+    options: Any,
+) -> None:
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -186,7 +203,7 @@ def test_settings_preflight_skips_matching_select_without_inventing_alternative(
     class MatchingSettingsHA:
         origin = "https://ha.example.test"
 
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self: Any, _entry_id: Any) -> Any:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -198,10 +215,10 @@ def test_settings_preflight_skips_matching_select_without_inventing_alternative(
                 "capabilities": {"write_settings_controls": True},
             }
 
-        def control_state(self, _key, _entity_id):
+        def control_state(self: Any, _key: Any, _entity_id: Any) -> Any:
             return {"available": True, "state": value, "options": options}
 
-        def call_control(self, *_args):
+        def call_control(self: Any, *_args: Any) -> Any:
             raise AssertionError("matching setting must not be written")
 
     output_dir = tmp_path / scenario_id
@@ -217,8 +234,13 @@ def test_settings_preflight_skips_matching_select_without_inventing_alternative(
         config_entry_id="entry-safe",
     )
     result = cli._execute_settings_suite(
-        MatchingSettingsHA(),
-        SimpleNamespace(non_interactive=False, route="auto", scenario_id=scenario_id),
+        cast(Any, MatchingSettingsHA()),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False, route="auto", scenario_id=scenario_id
+            ),
+        ),
         device,
         output_dir,
         "0123456789abcdef",
@@ -235,8 +257,8 @@ def test_settings_preflight_skips_matching_select_without_inventing_alternative(
 
 
 def test_settings_preflight_records_declined_authorization_without_write(
-    monkeypatch, tmp_path
-):
+    monkeypatch: Any, tmp_path: Any
+) -> None:
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -253,7 +275,7 @@ def test_settings_preflight_records_declined_authorization_without_write(
         origin = "https://ha.example.test"
         actions = []
 
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self: Any, _entry_id: Any) -> Any:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -265,10 +287,10 @@ def test_settings_preflight_records_declined_authorization_without_write(
                 "capabilities": {"write_settings_controls": True},
             }
 
-        def control_state(self, _key, _entity_id):
+        def control_state(self: Any, _key: Any, _entity_id: Any) -> Any:
             return {"available": True, "state": "off", "options": ["off", "on"]}
 
-        def call_control(self, *args):
+        def call_control(self: Any, *args: Any) -> Any:
             self.actions.append(args)
 
     output_dir = tmp_path / "declined"
@@ -285,9 +307,12 @@ def test_settings_preflight_records_declined_authorization_without_write(
     )
     api_fake = DeclinedSettingsHA()
     result = cli._execute_settings_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False, route="auto", scenario_id="settings_eco_mode"
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False, route="auto", scenario_id="settings_eco_mode"
+            ),
         ),
         device,
         output_dir,
@@ -315,8 +340,8 @@ def test_settings_preflight_records_declined_authorization_without_write(
     ],
 )
 def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
-    monkeypatch, tmp_path, cleanup_state, trace_unavailable
-):
+    monkeypatch: Any, tmp_path: Any, cleanup_state: Any, trace_unavailable: Any
+) -> None:
     from types import SimpleNamespace
 
     from scripts.hil.discovery import Device
@@ -324,15 +349,15 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
     class AmbiguousSettingsHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self: Any) -> None:
             self.state = "off"
-            self.actions = []
+            self.actions: list[tuple[Any, ...]] = []
             self.pending = False
             self.generation = 9
             self.captures = 0
             self.capability_calls = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self: Any, entry_id: Any) -> Any:
             self.capability_calls += 1
             result = {
                 "verified": True,
@@ -360,7 +385,7 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
                 )
             return result
 
-        def control_state(self, key, entity_id):
+        def control_state(self: Any, key: Any, entity_id: Any) -> Any:
             del key, entity_id
             return {
                 "available": self.state in {"off", "on"},
@@ -368,7 +393,7 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
                 "options": ["off", "on"],
             }
 
-        def call_control(self, key, entity_id, value):
+        def call_control(self: Any, key: Any, entity_id: Any, value: Any) -> Any:
             self.actions.append((key, value))
             if value == "on":
                 if cleanup_state == "unchanged":
@@ -383,7 +408,7 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
             if value == "off" and cleanup_state == "pending_after_restore":
                 self.pending = True
 
-        def websocket(self, commands):
+        def websocket(self: Any, commands: Any) -> Any:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.captures += 1
@@ -440,11 +465,14 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
     )
 
     result = cli._execute_settings_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            scenario_id="settings_eco_mode",
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                scenario_id="settings_eco_mode",
+            ),
         ),
         device,
         output_dir,
@@ -513,8 +541,12 @@ def test_ambiguous_settings_write_restores_only_with_fresh_idle_same_session(
     ],
 )
 def test_settings_schema_v2_distinguishes_runtime_staleness_from_unsupported(
-    monkeypatch, tmp_path, supported, settings_fresh, expected_outcome
-):
+    monkeypatch: Any,
+    tmp_path: Any,
+    supported: Any,
+    settings_fresh: Any,
+    expected_outcome: Any,
+) -> None:
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -535,10 +567,10 @@ def test_settings_schema_v2_distinguishes_runtime_staleness_from_unsupported(
     class SchemaV2SettingsHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
-            self.actions = []
+        def __init__(self: Any) -> None:
+            self.actions: list[tuple[Any, ...]] = []
 
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self: Any, _entry_id: Any) -> Any:
             return {
                 "schema_version": 2,
                 "verified": True,
@@ -558,10 +590,10 @@ def test_settings_schema_v2_distinguishes_runtime_staleness_from_unsupported(
                 },
             }
 
-        def control_state(self, _key, _entity_id):
+        def control_state(self: Any, _key: Any, _entity_id: Any) -> Any:
             return {"available": True, "state": "off", "options": ["off", "on"]}
 
-        def call_control(self, *args):
+        def call_control(self: Any, *args: Any) -> Any:
             self.actions.append(args)
 
     output_dir = tmp_path / f"schema-v2-{supported}-{settings_fresh}"
@@ -578,9 +610,12 @@ def test_settings_schema_v2_distinguishes_runtime_staleness_from_unsupported(
     )
     api_fake = SchemaV2SettingsHA()
     result = cli._execute_settings_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False, route="auto", scenario_id="settings_eco_mode"
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False, route="auto", scenario_id="settings_eco_mode"
+            ),
         ),
         device,
         output_dir,

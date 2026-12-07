@@ -123,7 +123,7 @@ def _public_archive(
 
 
 def _repack_archive(
-    source: Path, destination: Path, timestamp: tuple[int, ...]
+    source: Path, destination: Path, timestamp: tuple[int, int, int, int, int, int]
 ) -> Path:
     with (
         zipfile.ZipFile(source) as old_archive,

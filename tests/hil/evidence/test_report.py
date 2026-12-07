@@ -148,6 +148,7 @@ def test_inconclusive_guided_bronze_report_has_no_false_pass(
     )
     archive = export_archive(run, confirmed=True)
     _manifest, members, _digest = verify_public_archive(archive, include_contents=True)
+    assert isinstance(members, dict)
     assert members["report.md"].decode("utf-8") == report
     assert "qualification pending" in members["report.md"].decode("utf-8")
 

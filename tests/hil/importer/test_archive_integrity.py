@@ -239,7 +239,8 @@ def test_import_rejects_capture_metadata_conflicts_without_writing(
         tmp_path / "source", "local_adapter", "1.1", "abcdef0123456789"
     )
     tampered = tmp_path / f"capture-{tamper}-conflict.zip"
-    member_updates = None
+    member_updates: dict[str, bytes] | None = None
+    capture_updates: dict[str, dict[str, Any]]
     if tamper == "route":
         with zipfile.ZipFile(archive) as source:
             report = source.read("public/report.md")
@@ -491,6 +492,8 @@ def test_gold_shared_recovery_exports_after_intervening_setting_step(
     archive = export_archive(parent_root, confirmed=True)
     capsys.readouterr()
     verified, public, _digest = verify_public_archive(archive, include_contents=True)
+    assert isinstance(verified, dict)
+    assert isinstance(public, dict)
     assert verified["qualification_status"] == "inconclusive"
     tier = json.loads(public["tier-execution.json"])
     assert [step["outcome"] for step in tier["steps"]] == [

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from time import monotonic
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -36,10 +37,10 @@ from tests.test_client_runtime import ProbeClient, ProbeClientWithStopNotify, Se
 class FlowManager:
     """Public HA FlowManager contract, including user/reconfigure progress."""
 
-    def __init__(self):
+    def __init__(self: Any) -> None:
         self.flows = {"flow-a": "user", "flow-b": "reconfigure"}
 
-    def async_progress(self):
+    def async_progress(self: Any) -> Any:
         return [
             {
                 "flow_id": flow_id,
@@ -49,14 +50,14 @@ class FlowManager:
             for flow_id, source in self.flows.items()
         ]
 
-    def async_get(self, flow_id):
+    def async_get(self: Any, flow_id: Any) -> Any:
         if flow_id in self.flows:
             return {"flow_id": flow_id, "handler": "allpowers_ble", "type": "form"}
         return None
 
 
-def setup_case():
-    hass = FakeHass()
+def setup_case() -> tuple[Any, Any]:
+    hass: Any = FakeHass()
     hass.config_entries.flow = FlowManager()
     hass.config_entries.async_get_entry = lambda _: None
     connection = MagicMock()
@@ -65,9 +66,11 @@ def setup_case():
     return hass, connection
 
 
-async def arm(hass, connection, *, flow_id="flow-a", address=ADDRESS):
+async def arm(
+    hass: Any, connection: Any, *, flow_id: Any = "flow-a", address: Any = ADDRESS
+) -> Any:
     register_flow_candidates(hass, flow_id, "user", [address])
-    await ws_probe_list(hass, connection, {"id": 1})
+    await _call_ws(ws_probe_list, hass, connection, {"id": 1})
     listed = connection.send_result.call_args.args[1]["flows"]
     listed_flow = next(item for item in listed if item["flow_id"] == flow_id)
     token = listed_flow["candidates"][0]["token"]
@@ -79,14 +82,20 @@ async def arm(hass, connection, *, flow_id="flow-a", address=ADDRESS):
         "scenario_id": "probe-status",
         "requested_route": "auto",
     }
-    await ws_probe_arm(hass, connection, message)
+    await _call_ws(ws_probe_arm, hass, connection, message)
     store = hass.data[KEY]
     assert isinstance(store.active, ProbeCapture)
     return store.active, message
 
 
+async def _call_ws(handler: Any, *args: Any) -> Any:
+    return await cast(Any, handler)(*args)
+
+
 @pytest.mark.asyncio
-async def test_registered_candidates_are_ephemeral_opaque_and_rotate_on_change():
+async def test_registered_candidates_are_ephemeral_opaque_and_rotate_on_change() -> (
+    None
+):
     hass, connection = setup_case()
     register_flow_candidates(hass, None, "user", [ADDRESS])
     register_flow_candidates(hass, "", "user", [ADDRESS])
@@ -103,7 +112,7 @@ async def test_registered_candidates_are_ephemeral_opaque_and_rotate_on_change()
     assert ADDRESS not in token
     register_flow_candidates(hass, "flow-a", "user", [ADDRESS])
     assert hass.data[hil_probe.REGISTRY_KEY]["flow-a"] is initial
-    await ws_probe_list(hass, connection, {"id": 1})
+    await _call_ws(ws_probe_list, hass, connection, {"id": 1})
     offered = connection.send_result.call_args.args[1]
     assert len(offered["flows"]) == 1
     assert offered["flows"][0]["source"] == "user"
@@ -125,7 +134,7 @@ async def test_registered_candidates_are_ephemeral_opaque_and_rotate_on_change()
 
 
 @pytest.mark.asyncio
-async def test_flow_registry_expires_without_clearing_a_later_flow():
+async def test_flow_registry_expires_without_clearing_a_later_flow() -> None:
     hass, _ = setup_case()
     register_flow_candidates(hass, "flow-a", "user", [ADDRESS])
     record = hass.data[hil_probe.REGISTRY_KEY]["flow-a"]
@@ -139,7 +148,7 @@ async def test_flow_registry_expires_without_clearing_a_later_flow():
 
 
 @pytest.mark.asyncio
-async def test_clear_flow_erases_only_its_arm_and_candidates():
+async def test_clear_flow_erases_only_its_arm_and_candidates() -> None:
     hass, connection = setup_case()
     clear_flow(hass, None)
     clear_flow(hass, "missing-flow")
@@ -160,16 +169,16 @@ async def test_clear_flow_erases_only_its_arm_and_candidates():
 
 
 @pytest.mark.asyncio
-async def test_probe_list_filters_nonactive_and_nonadmin_without_private_data():
+async def test_probe_list_filters_nonactive_and_nonadmin_without_private_data() -> None:
     hass, connection = setup_case()
     register_flow_candidates(hass, "flow-a", "user", [ADDRESS])
     register_flow_candidates(hass, "flow-b", "reconfigure", [ADDRESS])
     register_flow_candidates(hass, "gone", "confirm", [ADDRESS])
     connection.user.is_admin = False
-    await ws_probe_list(hass, connection, {"id": 1})
+    await _call_ws(ws_probe_list, hass, connection, {"id": 1})
     connection.send_error.assert_called_once()
     connection.user.is_admin = True
-    await ws_probe_list(hass, connection, {"id": 2})
+    await _call_ws(ws_probe_list, hass, connection, {"id": 2})
     result = connection.send_result.call_args.args[1]
     assert {item["flow_id"] for item in result["flows"]} == {"flow-a", "flow-b"}
     assert {item["source"] for item in result["flows"]} == {
@@ -179,12 +188,12 @@ async def test_probe_list_filters_nonactive_and_nonadmin_without_private_data():
     assert ADDRESS not in str(result)
     assert "private" not in str(result)
     hass.config_entries.flow.flows["flow-a"] = "unknown-private-source"
-    await ws_probe_list(hass, connection, {"id": 3})
+    await _call_ws(ws_probe_list, hass, connection, {"id": 3})
     result = connection.send_result.call_args.args[1]
     assert result["flows"][0]["source"] == "other"
     record = hass.data[hil_probe.REGISTRY_KEY]["flow-b"]
     record.deadline = monotonic() - 1
-    await ws_probe_list(hass, connection, {"id": 4})
+    await _call_ws(ws_probe_list, hass, connection, {"id": 4})
     assert len(connection.send_result.call_args.args[1]["flows"]) == 1
 
 
@@ -192,7 +201,7 @@ async def test_probe_list_filters_nonactive_and_nonadmin_without_private_data():
 @pytest.mark.parametrize(
     "invalid", ["missing", "wrong_token", "run", "scenario", "route"]
 )
-async def test_arm_rejects_invalid_target_and_format(invalid):
+async def test_arm_rejects_invalid_target_and_format(invalid: Any) -> None:
     hass, connection = setup_case()
     register_flow_candidates(hass, "flow-a", "user", [ADDRESS])
     record = hass.data[hil_probe.REGISTRY_KEY]["flow-a"]
@@ -215,14 +224,14 @@ async def test_arm_rejects_invalid_target_and_format(invalid):
         request["scenario_id"] = "bad!"
     else:
         request["requested_route"] = "proxy-or-local"
-    await ws_probe_arm(hass, connection, request)
+    await _call_ws(ws_probe_arm, hass, connection, request)
     connection.send_error.assert_called_once()
     assert KEY not in hass.data or hass.data[KEY].active is None
     assert record.deadline > monotonic()
 
 
 @pytest.mark.asyncio
-async def test_probe_arming_and_single_use_cannot_be_stolen_or_replayed():
+async def test_probe_arming_and_single_use_cannot_be_stolen_or_replayed() -> None:
     hass, connection = setup_case()
     capture, request = await arm(hass, connection)
     assert capture.entry_id is None
@@ -230,7 +239,7 @@ async def test_probe_arming_and_single_use_cannot_be_stolen_or_replayed():
     assert capture.snapshot()["capture_scope"] == "config_probe"
     assert capture.snapshot()["complete"] is False
     assert capture.snapshot()["qualification_allowed"] is False
-    await ws_probe_arm(hass, connection, request)
+    await _call_ws(ws_probe_arm, hass, connection, request)
     connection.send_error.assert_called()
     assert consume_probe(hass, "flow-b", ADDRESS) is None
     assert consume_probe(hass, "flow-a", "11:22:33:44:55:66") is None
@@ -241,22 +250,22 @@ async def test_probe_arming_and_single_use_cannot_be_stolen_or_replayed():
     foreign.user.id = "admin-b"
     foreign.user.is_admin = True
     scope = {"id": 3, "flow_id": "flow-a", "capture_id": capture.capture_id}
-    await ws_probe_fetch(hass, foreign, scope)
+    await _call_ws(ws_probe_fetch, hass, foreign, scope)
     foreign.send_error.assert_called_once()
-    await ws_probe_fetch(hass, connection, {**scope, "flow_id": "flow-b"})
+    await _call_ws(ws_probe_fetch, hass, connection, {**scope, "flow_id": "flow-b"})
     connection.send_error.assert_called()
-    await ws_probe_fetch(hass, connection, scope)
+    await _call_ws(ws_probe_fetch, hass, connection, scope)
     seen = connection.send_result.call_args.args[1]
     assert seen["probe_state"] == "probing"
     assert seen["capture_complete"] is False
     capture.finish("failure", reason="cannot_connect")
-    await ws_probe_stop(hass, connection, scope)
+    await _call_ws(ws_probe_stop, hass, connection, scope)
     assert connection.send_result.call_args.args[1]["probe_outcome"] == "failure"
     assert connection.send_result.call_args.args[1]["capture_complete"] is True
     assert not capture.target_address and not capture.candidate_token
     assert consume_probe(hass, "flow-a", ADDRESS) is None
     clear_entry_capture(hass, "entry-id")
-    await ws_probe_fetch(hass, connection, scope)
+    await _call_ws(ws_probe_fetch, hass, connection, scope)
     assert connection.send_result.call_args.args[1]["capture_complete"] is True
     capture.erase()
 
@@ -272,7 +281,9 @@ async def test_probe_arming_and_single_use_cannot_be_stolen_or_replayed():
         ("interrupted", "probe_interrupted", False),
     ],
 )
-async def test_probe_outcome_separation_and_idempotent_fetch(outcome, reason, complete):
+async def test_probe_outcome_separation_and_idempotent_fetch(
+    outcome: Any, reason: Any, complete: Any
+) -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     capture.record("diagnostic", frame=b"private")
@@ -288,8 +299,8 @@ async def test_probe_outcome_separation_and_idempotent_fetch(outcome, reason, co
     capture.finish("success")
     assert len(capture.events) == count
     req = {"id": 4, "flow_id": "flow-a", "capture_id": capture.capture_id}
-    await ws_probe_fetch(hass, connection, req)
-    await ws_probe_stop(hass, connection, req)
+    await _call_ws(ws_probe_fetch, hass, connection, req)
+    await _call_ws(ws_probe_stop, hass, connection, req)
     assert connection.send_result.call_args.args[1] == snap
     assert len(capture.events) == count
     capture.erase()
@@ -298,11 +309,11 @@ async def test_probe_outcome_separation_and_idempotent_fetch(outcome, reason, co
 
 
 @pytest.mark.asyncio
-async def test_stop_while_armed_or_probing_never_disconnects_ha_probe():
+async def test_stop_while_armed_or_probing_never_disconnects_ha_probe() -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     msg = {"id": 4, "flow_id": "flow-a", "capture_id": capture.capture_id}
-    await ws_probe_stop(hass, connection, msg)
+    await _call_ws(ws_probe_stop, hass, connection, msg)
     assert capture.probe_outcome == "interrupted"
     assert capture.snapshot()["capture_complete"] is False
     assert consume_probe(hass, "flow-a", ADDRESS) is None
@@ -312,8 +323,11 @@ async def test_stop_while_armed_or_probing_never_disconnects_ha_probe():
     capture, _ = await arm(hass, connection)
     tracer = consume_probe(hass, "flow-a", ADDRESS)
     assert tracer is not None
-    await ws_probe_stop(
-        hass, connection, {"id": 5, **msg, "capture_id": capture.capture_id}
+    await _call_ws(
+        ws_probe_stop,
+        hass,
+        connection,
+        {"id": 5, **msg, "capture_id": capture.capture_id},
     )
     finish_probe(tracer, "success")
     assert capture.probe_outcome == "interrupted"
@@ -322,7 +336,7 @@ async def test_stop_while_armed_or_probing_never_disconnects_ha_probe():
 
 
 @pytest.mark.asyncio
-async def test_skip_active_reconfigure_only_consumes_exact_target():
+async def test_skip_active_reconfigure_only_consumes_exact_target() -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection, flow_id="flow-b")
     skip_probe(hass, "flow-b", "01:02:03:04:05:06")
@@ -338,7 +352,7 @@ async def test_skip_active_reconfigure_only_consumes_exact_target():
 
 
 @pytest.mark.asyncio
-async def test_expired_runtime_capture_can_be_replaced_but_active_is_busy():
+async def test_expired_runtime_capture_can_be_replaced_but_active_is_busy() -> None:
     hass, connection = setup_case()
     regular = Capture("entry", "owner", "run12345", "status", "auto")
     store = CaptureStore()
@@ -355,41 +369,41 @@ async def test_expired_runtime_capture_can_be_replaced_but_active_is_busy():
         "scenario_id": "test",
         "requested_route": "auto",
     }
-    await ws_probe_arm(hass, connection, request)
+    await _call_ws(ws_probe_arm, hass, connection, request)
     assert store.active is regular
     assert connection.send_error.call_count == 1
     regular.stop()
     hass.config_entries.async_get_entry = lambda _: None
-    await ws_probe_arm(hass, connection, request)
+    await _call_ws(ws_probe_arm, hass, connection, request)
     assert isinstance(store.active, ProbeCapture)
     assert regular.termination_reason == "erased"
     store.active.erase()
 
 
 @pytest.mark.asyncio
-async def test_private_capture_expiry_and_access_checks_are_flow_scoped():
+async def test_private_capture_expiry_and_access_checks_are_flow_scoped() -> None:
     hass, connection = setup_case()
     missing = {"id": 3, "flow_id": "flow-a", "capture_id": "absent"}
-    await ws_probe_fetch(hass, connection, missing)
+    await _call_ws(ws_probe_fetch, hass, connection, missing)
     connection.send_error.assert_called_once()
     capture, _ = await arm(hass, connection)
     msg = {"id": 4, "flow_id": "flow-a", "capture_id": capture.capture_id}
     connection.user.is_admin = False
-    await ws_probe_stop(hass, connection, msg)
+    await _call_ws(ws_probe_stop, hass, connection, msg)
     connection.user.is_admin = True
     assert capture.probe_state == "armed"
     with patch(
         "custom_components.allpowers_ble.hil_trace.monotonic",
         return_value=capture.started + 121,
     ):
-        await ws_probe_fetch(hass, connection, msg)
+        await _call_ws(ws_probe_fetch, hass, connection, msg)
     assert capture.termination_reason == "erased"
     assert hass.data.get(KEY) is None
     assert not capture.events
 
 
 @pytest.mark.asyncio
-async def test_expiry_timer_erases_only_old_capture_not_replacement():
+async def test_expiry_timer_erases_only_old_capture_not_replacement() -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     old_expire = capture._on_expire
@@ -404,15 +418,15 @@ async def test_expiry_timer_erases_only_old_capture_not_replacement():
 
 @pytest.mark.asyncio
 async def test_real_probe_records_status_tx_rx_decoder_route_and_cleanup(
-    monkeypatch, status_frame, settings_frame
-):
+    monkeypatch: Any, status_frame: Any, settings_frame: Any
+) -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     tracer = consume_probe(hass, "flow-a", ADDRESS)
     assert tracer is not None
     fake = ProbeClientWithStopNotify([settings_frame, status_frame])
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         return fake
 
@@ -471,8 +485,8 @@ async def test_real_probe_records_status_tx_rx_decoder_route_and_cleanup(
     ["not_found", "connect_timeout", "bad_services", "notify", "write", "status"],
 )
 async def test_probe_failures_keep_typed_private_evidence(
-    monkeypatch, status_frame, failure
-):
+    monkeypatch: Any, status_frame: Any, failure: Any
+) -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     tracer = consume_probe(hass, "flow-a", ADDRESS)
@@ -485,7 +499,7 @@ async def test_probe_failures_keep_typed_private_evidence(
     if failure == "status":
         fake.frames = []
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         if failure == "connect_timeout":
             raise TimeoutError()
@@ -499,11 +513,11 @@ async def test_probe_failures_keep_typed_private_evidence(
     )
     if failure == "notify":
 
-        async def broken_notify(*args, **kwargs):
+        async def broken_notify(*args: Any, **kwargs: Any) -> Any:
             del args, kwargs
             raise FakeBleakError("PRIVATE-NOTIFY")
 
-        fake.start_notify = broken_notify
+        cast(Any, fake).start_notify = broken_notify
     with pytest.raises(
         (
             client_module.DeviceNotFoundError,
@@ -539,7 +553,9 @@ async def test_probe_failures_keep_typed_private_evidence(
 
 
 @pytest.mark.asyncio
-async def test_flow_probe_consumes_matching_arm_and_seals_on_failure(monkeypatch):
+async def test_flow_probe_consumes_matching_arm_and_seals_on_failure(
+    monkeypatch: Any,
+) -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     flow = config_flow.AllpowersConfigFlow()
@@ -547,7 +563,7 @@ async def test_flow_probe_consumes_matching_arm_and_seals_on_failure(monkeypatch
     flow.context = {}
     flow.flow_id = "flow-a"
 
-    async def failed(*args, **kwargs):
+    async def failed(*args: Any, **kwargs: Any) -> Any:
         assert kwargs["observer"] is not None
         raise client_module.DeviceNotFoundError("PRIVATE-MAC")
 
@@ -564,7 +580,9 @@ async def test_flow_probe_consumes_matching_arm_and_seals_on_failure(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_probe_flow_rejects_mismatch_and_unarmed_stays_unobserved(monkeypatch):
+async def test_probe_flow_rejects_mismatch_and_unarmed_stays_unobserved(
+    monkeypatch: Any,
+) -> None:
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
     flow = config_flow.AllpowersConfigFlow()
@@ -572,7 +590,7 @@ async def test_probe_flow_rejects_mismatch_and_unarmed_stays_unobserved(monkeypa
     flow.context = {}
     flow.flow_id = "flow-b"
 
-    async def succeeded(*args, **kwargs):
+    async def succeeded(*args: Any, **kwargs: Any) -> Any:
         assert kwargs["observer"] is None
 
     monkeypatch.setattr(config_flow, "async_probe_device", succeeded)
@@ -585,7 +603,7 @@ async def test_probe_flow_rejects_mismatch_and_unarmed_stays_unobserved(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_hil_probe_commands_register_without_autoarming(monkeypatch):
+async def test_hil_probe_commands_register_without_autoarming(monkeypatch: Any) -> None:
     hass, _ = setup_case()
     registered = []
     monkeypatch.setattr(
@@ -604,7 +622,7 @@ async def test_hil_probe_commands_register_without_autoarming(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_registry_capacity_preserves_armed_target_and_evicts_inactive():
+async def test_registry_capacity_preserves_armed_target_and_evicts_inactive() -> None:
     """Do not evict a live arm; bounded stale form records may be replaced."""
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
@@ -641,7 +659,7 @@ async def test_registry_capacity_preserves_armed_target_and_evicts_inactive():
     other_store.active.erase()
 
 
-def test_probe_eligibility_handles_missing_or_moved_real_ha_flows():
+def test_probe_eligibility_handles_missing_or_moved_real_ha_flows() -> None:
     """No arm is authorized by a stale candidate set alone."""
     hass, _ = setup_case()
     assert consume_probe(hass, "flow-a", ADDRESS) is None
@@ -656,7 +674,7 @@ def test_probe_eligibility_handles_missing_or_moved_real_ha_flows():
 
 
 @pytest.mark.asyncio
-async def test_probe_arm_detaches_only_expired_runtime_observer():
+async def test_probe_arm_detaches_only_expired_runtime_observer() -> None:
     """Replacing an expired runtime trace cannot leave its observer attached."""
     from types import SimpleNamespace
 
@@ -675,7 +693,8 @@ async def test_probe_arm_detaches_only_expired_runtime_observer():
     store.active_observer = observer
     hass.data[KEY] = store
 
-    await ws_probe_arm(
+    await _call_ws(
+        ws_probe_arm,
         hass,
         connection,
         {
@@ -694,7 +713,7 @@ async def test_probe_arm_detaches_only_expired_runtime_observer():
 
 
 @pytest.mark.asyncio
-async def test_probe_admin_checks_and_absent_stop_are_fail_closed():
+async def test_probe_admin_checks_and_absent_stop_are_fail_closed() -> None:
     hass, connection = setup_case()
     request = {
         "id": 8,
@@ -705,16 +724,22 @@ async def test_probe_admin_checks_and_absent_stop_are_fail_closed():
         "requested_route": "auto",
     }
     connection.user.is_admin = False
-    await ws_probe_arm(hass, connection, request)
-    await ws_probe_fetch(
-        hass, connection, {"id": 9, "flow_id": "flow-a", "capture_id": "absent"}
+    await _call_ws(ws_probe_arm, hass, connection, request)
+    await _call_ws(
+        ws_probe_fetch,
+        hass,
+        connection,
+        {"id": 9, "flow_id": "flow-a", "capture_id": "absent"},
     )
     assert connection.send_error.call_count == 2
     assert KEY not in hass.data
 
     connection.user.is_admin = True
-    await ws_probe_stop(
-        hass, connection, {"id": 10, "flow_id": "flow-a", "capture_id": "absent"}
+    await _call_ws(
+        ws_probe_stop,
+        hass,
+        connection,
+        {"id": 10, "flow_id": "flow-a", "capture_id": "absent"},
     )
     assert connection.send_error.call_count == 3
     connection.send_result.assert_not_called()
@@ -725,8 +750,8 @@ async def test_probe_admin_checks_and_absent_stop_are_fail_closed():
     "failure", ["establish", "notify", "write", "stop_notify", "disconnect"]
 )
 async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
-    monkeypatch, status_frame, failure
-):
+    monkeypatch: Any, status_frame: Any, failure: Any
+) -> None:
     """Observe a genuine failed stage and cleanup without changing BLE policy."""
     hass, connection = setup_case()
     capture, _ = await arm(hass, connection)
@@ -734,10 +759,10 @@ async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
     assert tracer is not None
     fake = ProbeClientWithStopNotify([status_frame])
 
-    async def fail(*_args, **_kwargs):
+    async def fail(*_args: Any, **_kwargs: Any) -> Any:
         raise RuntimeError("PRIVATE-ADDRESS-OR-BACKEND")
 
-    async def establish(*_args, **_kwargs):
+    async def establish(*_args: Any, **_kwargs: Any) -> Any:
         if failure == "establish":
             await fail()
         return fake
@@ -794,7 +819,9 @@ async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
 
 
 @pytest.mark.asyncio
-async def test_probe_arm_replaces_closed_entryless_capture_without_runtime_detach():
+async def test_probe_arm_replaces_closed_entryless_capture_without_runtime_detach() -> (
+    None
+):
     """A stale entryless probe is erased without looking up a runtime entry."""
     hass, connection = setup_case()
     old, _ = await arm(hass, connection)
@@ -805,7 +832,8 @@ async def test_probe_arm_replaces_closed_entryless_capture_without_runtime_detac
     store.sealed.pop(old.capture_id)
     register_flow_candidates(hass, "flow-b", "reconfigure", [ADDRESS])
     token = next(iter(hass.data[hil_probe.REGISTRY_KEY]["flow-b"].tokens))
-    await ws_probe_arm(
+    await _call_ws(
+        ws_probe_arm,
         hass,
         connection,
         {

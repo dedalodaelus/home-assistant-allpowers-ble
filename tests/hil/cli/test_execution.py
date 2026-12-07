@@ -5,13 +5,18 @@ import json
 import re
 import builtins
 import zipfile
+from pathlib import Path
+
+import pytest
 from scripts.hil import cli
-from tests.hil.support.cli_fixtures import FakeHA, make_args
+from tests.hil.support.cli_fixtures import FakeHA, RegistryData, make_args
 
 
 def test_guided_read_only_run_saves_allowlisted_runtime_capabilities(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     """Explicit suite reads current metadata but never persists HA identifiers."""
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
@@ -72,12 +77,16 @@ def test_guided_read_only_run_saves_allowlisted_runtime_capabilities(
     assert b"secret-entry-1" not in combined
     assert b"10.0.0.100" not in combined
     assert b"PRIVATE_TOKEN" not in combined
-    assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+    verified = verify_public_archive(archive)
+    assert isinstance(verified, dict)
+    assert verified["qualification_status"] == "inconclusive"
 
 
 def test_tier_plan_is_persisted_and_privacy_safe_on_export(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setattr(cli, "read_only_sample", lambda *_args: {"sample": "fresh"})
@@ -142,12 +151,17 @@ def test_tier_plan_is_persisted_and_privacy_safe_on_export(
     assert b"secret-device-id-012345" not in combined
     assert b"secret-entry-1" not in combined
     assert b"PRIVATE_TOKEN" not in combined
-    assert verify_public_archive(archive)["qualification_status"] == "inconclusive"
+    verified = verify_public_archive(archive)
+    assert isinstance(verified, dict)
+    assert verified["qualification_status"] == "inconclusive"
 
 
 def test_run_writes_private_allowlisted_json_without_identifiers(
-    monkeypatch, tmp_path, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = FakeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "MY_PRIVATE_TOKEN")
@@ -198,8 +212,10 @@ def test_run_writes_private_allowlisted_json_without_identifiers(
 
 
 def test_run_no_device_and_noninteractive_missing_token_fail_safely(
-    monkeypatch, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = FakeHA(([], [], []))
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     monkeypatch.setenv("HA_HIL_TOKEN", "SECRET_VALUE")

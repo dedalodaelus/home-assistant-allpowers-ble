@@ -218,10 +218,13 @@ def test_verified_r600_inventory_preflight_unlocks_acquisition_without_qualifica
     from scripts.hil.cli import _collect_physical_inventory_preflight
 
     prompts: list[str] = []
+
+    def prompt(message: str, **_kwargs: Any) -> str:
+        prompts.append(message)
+        return "PRESENT"
+
     inventory = _collect_physical_inventory_preflight(
-        capabilities,
-        controls,
-        prompt=lambda message, **_kwargs: prompts.append(message) or "PRESENT",
+        capabilities, controls, prompt=prompt
     )
     assert len(prompts) == 7
     assert all("R600 0.3" in prompt for prompt in prompts)

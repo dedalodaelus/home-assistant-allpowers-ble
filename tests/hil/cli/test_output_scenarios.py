@@ -1,8 +1,12 @@
 """Output scenario selection and restoration contracts."""
 
 from __future__ import annotations
+
 import json
 import builtins
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import cli, discovery
 
@@ -19,8 +23,11 @@ from scripts.hil import cli, discovery
     ],
 )
 def test_scenario_selection_is_a_side_effect_free_dry_run(
-    suite, scenario_id, requested_action, capsys
-):
+    suite: str,
+    scenario_id: str,
+    requested_action: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     args = cli.make_parser().parse_args(
         ["run", "--suite", suite, "--scenario-id", scenario_id, "--dry-run"]
     )
@@ -54,8 +61,12 @@ def test_scenario_selection_is_a_side_effect_free_dry_run(
     ],
 )
 def test_output_scenario_restoration_requires_fresh_safe_state(
-    monkeypatch, tmp_path, failure_mode, scenario_id, control_key
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failure_mode: str,
+    scenario_id: str,
+    control_key: str,
+) -> None:
     from types import SimpleNamespace
 
     from scripts.hil.discovery import Device
@@ -63,15 +74,15 @@ def test_output_scenario_restoration_requires_fresh_safe_state(
     class RestoreHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.state = "off"
             self.starts = 0
             self.capability_calls = 0
-            self.actions = []
+            self.actions: list[Any] = []
             self.pending = False
             self.off_attempts = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             self.capability_calls += 1
             result = {
                 "verified": True,
@@ -110,10 +121,10 @@ def test_output_scenario_restoration_requires_fresh_safe_state(
                 )
             return result
 
-        def control_state(self, key, entity_id):
+        def control_state(self, key: str, entity_id: str) -> dict[str, Any]:
             return {"available": True, "state": self.state}
 
-        def call_control(self, key, entity_id, value):
+        def call_control(self, key: str, entity_id: str, value: str) -> None:
             self.actions.append(value)
             if value == "off":
                 self.off_attempts += 1
@@ -131,7 +142,7 @@ def test_output_scenario_restoration_requires_fresh_safe_state(
             if value == "off" and failure_mode == "pending_after_restore":
                 self.pending = True
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.starts += 1
@@ -193,13 +204,18 @@ def test_output_scenario_restoration_requires_fresh_safe_state(
         lambda trace, **kwargs: {"transaction_id": trace["capture_id"]},
     )
 
-    def save_trace(trace_dir, trace):
+    def save_trace(trace_dir: Path, trace: dict[str, Any]) -> None:
         (trace_dir / "trace.json").write_text(json.dumps(trace))
 
     monkeypatch.setattr(cli, "_save_private_trace", save_trace)
     result = cli._execute_output_suite(
-        api_fake,
-        SimpleNamespace(non_interactive=False, route="auto", scenario_id=scenario_id),
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False, route="auto", scenario_id=scenario_id
+            ),
+        ),
         device,
         {},
         output_dir,
@@ -257,7 +273,9 @@ def test_output_scenario_restoration_requires_fresh_safe_state(
         assert "after the restoration trace was armed" in cleanup["cleanup_reason"]
 
 
-def test_car_charger_output_scenario_requires_integration_opt_in(tmp_path):
+def test_car_charger_output_scenario_requires_integration_opt_in(
+    tmp_path: Path,
+) -> None:
     from types import SimpleNamespace
 
     from scripts.hil.discovery import Device
@@ -265,11 +283,11 @@ def test_car_charger_output_scenario_requires_integration_opt_in(tmp_path):
     class DisabledCarChargerHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
-            self.actions = []
+        def __init__(self) -> None:
+            self.actions: list[Any] = []
             self.trace_starts = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -285,13 +303,13 @@ def test_car_charger_output_scenario_requires_integration_opt_in(tmp_path):
                 },
             }
 
-        def control_state(self, key, entity_id):
+        def control_state(self, key: str, entity_id: str) -> dict[str, Any]:
             return {"available": True, "state": "off"}
 
-        def call_control(self, key, entity_id, value):
+        def call_control(self, key: str, entity_id: str, value: str) -> None:
             self.actions.append((key, value))
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> Any:
             if commands[0]["type"].endswith("/start"):
                 self.trace_starts += 1
             raise AssertionError("a disabled car charger must not start a trace")
@@ -311,11 +329,14 @@ def test_car_charger_output_scenario_requires_integration_opt_in(tmp_path):
     )
 
     result = cli._execute_output_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            scenario_id="output_car_charger_cycle",
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                scenario_id="output_car_charger_cycle",
+            ),
         ),
         device,
         {},
@@ -344,8 +365,8 @@ def test_car_charger_output_scenario_requires_integration_opt_in(tmp_path):
     ],
 )
 def test_output_suite_rechecks_pre_state_after_authorization(
-    monkeypatch, tmp_path, failure
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str
+) -> None:
     from types import SimpleNamespace
 
     device = discovery.Device(
@@ -362,12 +383,12 @@ def test_output_suite_rechecks_pre_state_after_authorization(
     class HA:
         origin = "https://ha.example.test"
         state = "off"
-        actions = []
-        commands = []
+        actions: list[Any] = []
+        commands: list[str] = []
         capability_calls = 0
         control_calls = 0
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             self.capability_calls += 1
             if failure == "capabilities" and self.capability_calls > 1:
                 raise cli.HAAPIError("capability snapshot unavailable")
@@ -407,16 +428,16 @@ def test_output_suite_rechecks_pre_state_after_authorization(
                 )
             return result
 
-        def control_state(self, _key, _entity):
+        def control_state(self, _key: str, _entity: str) -> dict[str, Any]:
             self.control_calls += 1
             if failure == "control_state" and self.control_calls > 1:
                 raise cli.HAAPIError("control state unavailable")
             return {"available": True, "state": self.state}
 
-        def call_control(self, *_args):
+        def call_control(self, *_args: Any) -> None:
             self.actions.append(_args)
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             self.commands.append(command["type"])
             if command["type"].endswith("/start"):
@@ -427,16 +448,19 @@ def test_output_suite_rechecks_pre_state_after_authorization(
     output_dir = tmp_path / "run"
     output_dir.mkdir(mode=0o700)
 
-    def authorize(_prompt):
+    def authorize(_prompt: str) -> str:
         if failure == "changed_state":
             api.state = "on"  # Simulate another HA actor changing it at the prompt.
         return "1"
 
     monkeypatch.setattr(builtins, "input", authorize)
     result = cli._execute_output_suite(
-        api,
-        SimpleNamespace(
-            non_interactive=False, route="auto", scenario_id="output_ac_cycle"
+        cast(Any, api),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False, route="auto", scenario_id="output_ac_cycle"
+            ),
         ),
         device,
         {},

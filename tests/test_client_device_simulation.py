@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Literal
 
 import pytest
 
@@ -14,6 +15,12 @@ from custom_components.allpowers_ble.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
 from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient
 from tests.helpers import FakeHass, settings, status
+from tests._support.bleak_types import (
+    require_bleak_characteristic,
+    require_bleak_client,
+)
+
+CommandGroup = Literal["output", "settings"]
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,20 @@ class CommandOutcome:
     fail_after_send: bool = False
     fail_bleak_after_send: bool = False
     disconnect_after_send: bool = False
+
+
+class StationClient(AllpowersBLEClient):
+    """Client with deterministic test seams for station transaction scenarios."""
+
+    test_clock: Callable[[], float] | None = None
+
+    def _schedule_status_refresh(self) -> None:
+        """Keep this transaction test independent of delayed runtime polling."""
+
+    def _loop_time(self) -> float:
+        if self.test_clock is not None:
+            return self.test_clock()
+        return super()._loop_time()
 
 
 def _xor(data: bytes) -> int:
@@ -59,7 +80,7 @@ class StatefulStation(FakeClient):
         self.outcomes: deque[CommandOutcome] = deque()
         self.command_vectors: list[bytes] = []
 
-    def _apply_command(self, data: bytes) -> str:
+    def _apply_command(self, data: bytes) -> CommandGroup:
         """Validate and independently interpret the supported command vectors."""
         assert _xor(data) == 0, "client emitted an invalid XOR command vector"
         if data[:7] == bytes((0xA5, 0x65, 0, 0xB1, 1, 1, 0)):
@@ -72,7 +93,7 @@ class StatefulStation(FakeClient):
             return "settings"
         raise AssertionError(f"unexpected GATT command: {data.hex(' ')}")
 
-    def _apply(self, data: bytes, kind: str) -> None:
+    def _apply(self, data: bytes, kind: CommandGroup) -> None:
         if kind == "output":
             # The golden bitmap uses DC=0x01, AC=0x02, light=0x20.
             self.state = StationState(
@@ -103,7 +124,12 @@ class StatefulStation(FakeClient):
             bytes((self.state.setting_bits, self.state.eco_timeout, 0, 0, 3, 0x34)),
         )
 
-    def publish(self, kind: str, *, callback: Any | None = None) -> None:
+    def publish(
+        self,
+        kind: CommandGroup,
+        *,
+        callback: Callable[..., None] | None = None,
+    ) -> None:
         """Deliver a current device-state notification through GATT callback."""
         receiver = callback or self.notification_callback
         assert receiver is not None
@@ -136,11 +162,50 @@ class StatefulStation(FakeClient):
             raise FakeBleakError("scripted BLE write failure")
 
 
+def _attach_station(
+    client: StationClient,
+    station: StatefulStation,
+    generation: int,
+) -> None:
+    transport = require_bleak_client(station)
+    client._client = transport
+    client._write_characteristic = require_bleak_characteristic(FakeCharacteristic())
+    client._connected = True
+    client._active_session_generation = generation
+    client._session_generation_counter = generation
+    client._disconnect_event.clear()
+    station.is_connected = True
+    station.notification_callback = client._make_notification_handler(
+        generation, transport
+    )
+
+
+async def _write_first_command(
+    client: AllpowersBLEClient,
+    group: CommandGroup,
+) -> None:
+    if group == "output":
+        await client.async_set_ac(True)
+    else:
+        await client.async_set_eco(True)
+
+
+async def _write_dependent_command(
+    client: AllpowersBLEClient,
+    group: CommandGroup,
+) -> None:
+    if group == "output":
+        await client.async_set_dc(True)
+    else:
+        await client.async_set_work_mode(WorkMode.FAST)
+
+
 def _connected_pair(
     *, settings_keepalive: bool = False
-) -> tuple[AllpowersBLEClient, StatefulStation]:
+) -> tuple[StationClient, StatefulStation]:
     station = StatefulStation()
-    client = AllpowersBLEClient(
+    # FakeHass supplies the small config-entry interface exercised in this setup.
+    client = StationClient(
         hass=FakeHass(),  # type: ignore[arg-type]
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS R600",
@@ -148,12 +213,7 @@ def _connected_pair(
         options=ConnectionOptions(settings_keepalive=settings_keepalive),
     )
     now = asyncio.get_running_loop().time()
-    client._client = station
-    client._write_characteristic = FakeCharacteristic()
-    client._connected = True
-    client._active_session_generation = 1
-    client._session_generation_counter = 1
-    client._disconnect_event.clear()
+    _attach_station(client, station, generation=1)
     client._status = status(
         dc_enabled=False,
         ac_enabled=False,
@@ -168,10 +228,6 @@ def _connected_pair(
         raw_flags=0xA0,
     )
     client._settings_monotonic = now
-    # Delayed status polling is covered by the runtime suite, not this
-    # synchronous device-state transaction boundary.
-    client._schedule_status_refresh = lambda: None
-    station.notification_callback = client._make_notification_handler(1, station)
     return client, station
 
 
@@ -182,34 +238,42 @@ async def test_station_applies_output_and_settings_sequences_from_wire_bytes() -
     await client.async_set_ac(True)
     assert station.command_vectors == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
     assert station.state.output_bits == 0x22
-    assert client.snapshot().status.ac_enabled is True
+    snapshot = client.snapshot()
+    assert snapshot.status is not None
+    assert snapshot.status.ac_enabled is True
 
     await client.async_set_dc(True)
     assert station.command_vectors[-1] == bytes.fromhex("a5 65 00 b1 01 01 00 23 52")
     assert station.state.output_bits == 0x23
-    assert client.snapshot().status.dc_enabled is True
-    assert client.snapshot().status.light_enabled is True
+    snapshot = client.snapshot()
+    assert snapshot.status is not None
+    assert snapshot.status.dc_enabled is True
+    assert snapshot.status.light_enabled is True
 
     await client.async_set_eco(True)
     assert station.command_vectors[-1] == bytes.fromhex("a5 65 00 b1 01 02 02 a1 02 d3")
     assert station.state.setting_bits == 0xA1
-    assert client.snapshot().settings.raw_flags == 0xA1
+    snapshot = client.snapshot()
+    assert snapshot.settings is not None
+    assert snapshot.settings.raw_flags == 0xA1
 
     await client.async_set_work_mode(WorkMode.FAST)
     assert station.command_vectors[-1] == bytes.fromhex("a5 65 00 b1 01 02 02 a5 02 d7")
     assert station.state.setting_bits == 0xA5
-    assert client.snapshot().settings.raw_flags == 0xA5
+    snapshot = client.snapshot()
+    assert snapshot.settings is not None
+    assert snapshot.settings.raw_flags == 0xA5
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
-async def test_ignored_command_cannot_authorize_dependent_write(group: str) -> None:
+async def test_ignored_command_cannot_authorize_dependent_write(
+    group: CommandGroup,
+) -> None:
     client, station = _connected_pair()
     station.outcomes.append(CommandOutcome(apply=False, confirm=True))
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
 
-    await first(True)
+    await _write_first_command(client, group)
     assert station.state.output_bits == 0x20
     assert station.state.setting_bits == 0xA0
     snapshot = client.snapshot()
@@ -218,21 +282,19 @@ async def test_ignored_command_cannot_authorize_dependent_write(group: str) -> N
     assert snapshot.settings is not None
     assert snapshot.settings.raw_flags == 0xA0
     with pytest.raises(StateUnavailableError, match="confirmation"):
-        await second(True if group == "output" else WorkMode.FAST)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 async def test_delayed_confirmation_allows_next_write_only_after_device_readback(
-    group: str,
+    group: CommandGroup,
 ) -> None:
     client, station = _connected_pair()
     station.outcomes.append(CommandOutcome(confirm=False))
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
 
-    await first(True)
+    await _write_first_command(client, group)
     assert station.state.output_bits == (0x22 if group == "output" else 0x20)
     assert station.state.setting_bits == (0xA0 if group == "output" else 0xA1)
     snapshot = client.snapshot()
@@ -241,7 +303,7 @@ async def test_delayed_confirmation_allows_next_write_only_after_device_readback
     assert snapshot.settings is not None
     assert snapshot.settings.raw_flags == 0xA0
     with pytest.raises(StateUnavailableError, match="confirmation"):
-        await second(True if group == "output" else WorkMode.FAST)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
     station.publish(group)
@@ -250,7 +312,7 @@ async def test_delayed_confirmation_allows_next_write_only_after_device_readback
     assert snapshot.settings is not None
     assert snapshot.status.ac_enabled is (station.state.output_bits & 0x02 != 0)
     assert snapshot.settings.raw_flags == station.state.setting_bits
-    await second(True if group == "output" else WorkMode.FAST)
+    await _write_dependent_command(client, group)
     assert len(station.writes) == 2
     if group == "output":
         assert station.state.output_bits == 0x23
@@ -263,18 +325,15 @@ async def test_delayed_confirmation_allows_next_write_only_after_device_readback
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 async def test_timed_out_confirmation_blocks_dependent_writes_until_fresh_readback(
-    group: str,
+    group: CommandGroup,
 ) -> None:
     client, station = _connected_pair(settings_keepalive=group == "settings")
     now = [client._loop_time()]
-    client._loop_time = lambda: now[0]
+    client.test_clock = lambda: now[0]
     station.publish("settings")
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    dependent = client.async_set_dc if group == "output" else client.async_set_work_mode
-    dependent_value = True if group == "output" else WorkMode.FAST
     station.outcomes.append(CommandOutcome(apply=False, confirm=False))
 
-    await first(True)
+    await _write_first_command(client, group)
     pending = (
         client._pending_output_transaction
         if group == "output"
@@ -308,11 +367,11 @@ async def test_timed_out_confirmation_blocks_dependent_writes_until_fresh_readba
 
     now[0] = pending.confirm_deadline_monotonic + 0.1
     with pytest.raises(StateUnavailableError, match="timed out"):
-        await dependent(dependent_value)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
     with pytest.raises(StateUnavailableError, match="ambiguous"):
-        await dependent(dependent_value)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
     # A fresh packet for the other group cannot clear this group's barrier.
@@ -322,7 +381,7 @@ async def test_timed_out_confirmation_blocks_dependent_writes_until_fresh_readba
         client._status_version if group == "output" else client._settings_version
     ) == version
     with pytest.raises(StateUnavailableError, match="ambiguous"):
-        await dependent(dependent_value)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
     if group == "settings":
         with pytest.raises(StateUnavailableError, match="ambiguous"):
@@ -348,7 +407,7 @@ async def test_timed_out_confirmation_blocks_dependent_writes_until_fresh_readba
         assert snapshot.settings.raw_flags == 0xA1
         expected = bytes.fromhex("a5 65 00 b1 01 02 02 a5 02 d7")
 
-    await dependent(dependent_value)
+    await _write_dependent_command(client, group)
     assert station.command_vectors == [
         bytes.fromhex(
             "a5 65 00 b1 01 01 00 22 53"
@@ -368,17 +427,14 @@ async def test_timed_out_confirmation_blocks_dependent_writes_until_fresh_readba
 @pytest.mark.parametrize("group", ["output", "settings"])
 @pytest.mark.parametrize("apply", [True, False])
 async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recovery(
-    group: str, apply: bool
+    group: CommandGroup, apply: bool
 ) -> None:
     client, station = _connected_pair()
     station.outcomes.append(
         CommandOutcome(apply=apply, fail_after_send=True, confirm=False)
     )
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
-
     with pytest.raises(RuntimeError, match="ambiguous"):
-        await first(True)
+        await _write_first_command(client, group)
     expected_output = (0x22 if apply else 0x20) if group == "output" else 0x20
     expected_settings = 0xA0 if group == "output" else (0xA1 if apply else 0xA0)
     assert station.state.output_bits == expected_output
@@ -386,7 +442,7 @@ async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recove
     assert station.writes[0][7] == (0x22 if group == "output" else 0xA1)
 
     with pytest.raises(StateUnavailableError):
-        await second(True if group == "output" else WorkMode.FAST)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
     station.publish(group)
@@ -395,7 +451,7 @@ async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recove
     assert snapshot.settings is not None
     assert snapshot.status.ac_enabled is (expected_output & 0x02 != 0)
     assert snapshot.settings.raw_flags == expected_settings
-    await second(True if group == "output" else WorkMode.FAST)
+    await _write_dependent_command(client, group)
     assert len(station.writes) == 2
     assert station.state.output_bits == (
         (0x23 if apply else 0x21) if group == "output" else 0x20
@@ -411,14 +467,11 @@ async def test_ambiguous_post_send_failure_requires_fresh_readback_before_recove
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 async def test_external_change_must_be_current_and_match_before_dependent_write(
-    group: str,
+    group: CommandGroup,
 ) -> None:
     client, station = _connected_pair()
     station.outcomes.append(CommandOutcome(apply=False, confirm=False))
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
-
-    await first(True)
+    await _write_first_command(client, group)
     # A contradictory external update is valid device telemetry but does not
     # confirm the pending target or authorize a dependent transaction.
     station.state = StationState(output_bits=0x21, setting_bits=0xA2)
@@ -432,7 +485,7 @@ async def test_external_change_must_be_current_and_match_before_dependent_write(
         assert snapshot.settings is not None
         assert snapshot.settings.raw_flags == 0xA2
     with pytest.raises(StateUnavailableError, match="confirmation"):
-        await second(True if group == "output" else WorkMode.FAST)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
     assert station.state.output_bits == 0x21
     assert station.state.setting_bits == 0xA2
@@ -449,7 +502,7 @@ async def test_external_change_must_be_current_and_match_before_dependent_write(
     else:
         assert snapshot.settings is not None
         assert snapshot.settings.raw_flags == 0xA1
-    await second(True if group == "output" else WorkMode.FAST)
+    await _write_dependent_command(client, group)
     assert len(station.writes) == 2
     assert station.state.output_bits == (0x23 if group == "output" else 0x22)
     assert station.state.setting_bits == (0xA1 if group == "output" else 0xA5)
@@ -467,7 +520,9 @@ async def test_station_and_pending_transactions_are_isolated_between_clients() -
     assert first_station.state.output_bits == 0x20
     assert first._pending_output_transaction is not None
     assert second_station.state.output_bits == 0x21
-    assert second.snapshot().status.dc_enabled is True
+    second_snapshot = second.snapshot()
+    assert second_snapshot.status is not None
+    assert second_snapshot.status.dc_enabled is True
     assert second._pending_output_transaction is None
     with pytest.raises(StateUnavailableError, match="confirmation"):
         await first.async_set_dc(True)
@@ -495,46 +550,35 @@ async def test_settings_keepalive_uses_station_readback_and_blocks_replay() -> N
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 async def test_disconnect_after_possible_application_does_not_authorize_another_write(
-    group: str,
+    group: CommandGroup,
 ) -> None:
     client, station = _connected_pair()
     station.outcomes.append(CommandOutcome(confirm=False, disconnect_after_send=True))
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
 
     with pytest.raises(NotConnectedError):
-        await first(True)
+        await _write_first_command(client, group)
     assert station.state.output_bits == (0x22 if group == "output" else 0x20)
     assert station.state.setting_bits == (0xA0 if group == "output" else 0xA1)
     with pytest.raises(StateUnavailableError):
-        await second(True if group == "output" else WorkMode.FAST)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 async def test_old_session_notification_cannot_confirm_pending_device_command(
-    group: str,
+    group: CommandGroup,
 ) -> None:
     client, station = _connected_pair()
     old_callback = station.notification_callback
     client._invalidate_runtime_session()
     generation = client._activate_session_generation()
-    client._client = station
-    client._write_characteristic = FakeCharacteristic()
-    client._connected = True
-    client._disconnect_event.clear()
-    station.is_connected = True
-    station.notification_callback = client._make_notification_handler(
-        generation, station
-    )
+    _attach_station(client, station, generation)
     station.publish("settings")
     station.publish(group)
 
     station.outcomes.append(CommandOutcome(confirm=False))
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
-    await first(True)
+    await _write_first_command(client, group)
     pending = (
         client._pending_output_transaction
         if group == "output"
@@ -550,7 +594,7 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
 
     try:
         with pytest.raises(StateUnavailableError, match="confirmation"):
-            await second(True if group == "output" else WorkMode.FAST)
+            await _write_dependent_command(client, group)
     finally:
         assert len(station.writes) == 1, (
             "old-generation telemetry authorized a dependent GATT write"
@@ -575,40 +619,30 @@ async def test_old_session_notification_cannot_confirm_pending_device_command(
     else:
         assert client._pending_settings_transaction is None
         assert current.settings.raw_flags == 0xA1
-    await second(True if group == "output" else WorkMode.FAST)
+    await _write_dependent_command(client, group)
     assert len(station.writes) == 2
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 async def test_recognized_ble_failure_recovers_from_new_session_readback(
-    group: str,
+    group: CommandGroup,
 ) -> None:
     client, station = _connected_pair()
     station.outcomes.append(CommandOutcome(fail_bleak_after_send=True, confirm=False))
-    first = client.async_set_ac if group == "output" else client.async_set_eco
-    second = client.async_set_dc if group == "output" else client.async_set_work_mode
-
     with pytest.raises(FakeBleakError, match="BLE write failure"):
-        await first(True)
+        await _write_first_command(client, group)
     assert client._disconnect_event.is_set()
     assert len(station.writes) == 1
     assert station.state.output_bits == (0x22 if group == "output" else 0x20)
     assert station.state.setting_bits == (0xA0 if group == "output" else 0xA1)
     with pytest.raises(StateUnavailableError):
-        await second(True if group == "output" else WorkMode.FAST)
+        await _write_dependent_command(client, group)
     assert len(station.writes) == 1
 
     client._invalidate_runtime_session()
     generation = client._activate_session_generation()
-    client._client = station
-    client._write_characteristic = FakeCharacteristic()
-    client._connected = True
-    client._disconnect_event.clear()
-    station.is_connected = True
-    station.notification_callback = client._make_notification_handler(
-        generation, station
-    )
+    _attach_station(client, station, generation)
     station.publish("settings")
     station.publish(group)
     observed = client.snapshot()
@@ -619,7 +653,7 @@ async def test_recognized_ble_failure_recovers_from_new_session_readback(
         assert observed.status.dc_enabled is False
     else:
         assert observed.settings.raw_flags == 0xA1
-    await second(True if group == "output" else WorkMode.FAST)
+    await _write_dependent_command(client, group)
 
     assert len(station.writes) == 2
     assert station.command_vectors[-1][7] == (0x23 if group == "output" else 0xA5)

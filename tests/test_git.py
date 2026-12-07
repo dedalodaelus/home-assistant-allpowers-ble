@@ -49,9 +49,9 @@ def test_helper_runs_in_requested_directory_and_preserves_binary_nul_paths(
         git.run_git_process(["status", "--porcelain"], cwd=repo, text=True).stdout == ""
     )
     (repo / odd_path).write_text("modified\n", encoding="utf-8")
-    assert git.run_git_process(
-        ["status", "--porcelain"], cwd=repo, text=True
-    ).stdout.startswith(" M ")
+    status = git.run_git_process(["status", "--porcelain"], cwd=repo, text=True).stdout
+    assert isinstance(status, str)
+    assert status.startswith(" M ")
 
 
 def test_merge_base_exit_codes_keep_non_ancestor_distinct_from_execution_error(

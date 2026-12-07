@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from time import monotonic
-from typing import Any
+from typing import Any, Callable
 
 import pytest
+from bleak.backends.device import BLEDevice
 from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import ConfigEntryState
@@ -24,11 +25,8 @@ from custom_components.allpowers_ble.hil_probe import (
 from scripts.hil import cli
 from scripts.hil.api import HAAPIError
 from tests.ha_stubs import FakeClient, FakeDevice
-from tests.test_client_runtime import (
-    AutoStatusClient,
-    ProbeClientWithStopNotify,
-    Services,
-)
+from tests._client_runtime.support import AutoStatusClient, Services
+from tests.client_runtime_probe_support import ProbeClientWithStopNotify
 
 pytestmark = pytest.mark.homeassistant
 
@@ -44,7 +42,7 @@ def _discovery(address: str = ADDRESS) -> BluetoothServiceInfoBleak:
         service_data={},
         service_uuids=[SERVICE_UUID],
         source="test",
-        device=None,
+        device=BLEDevice(address, "ALLPOWERS R600", {}),
         advertisement=None,
         connectable=True,
         time=monotonic(),
@@ -56,9 +54,9 @@ def _discovery(address: str = ADDRESS) -> BluetoothServiceInfoBleak:
 async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
     hass: HomeAssistant,
     enable_custom_integrations: None,
-    hass_ws_client,
-    hass_admin_user,
-    notification_builder,
+    hass_ws_client: Any,
+    hass_admin_user: Any,
+    notification_builder: Callable[[int, bytes], bytes],
     settings_frame: bytes,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -323,7 +321,9 @@ async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
     registration_history: list[Any] = []
     unsubscription_history: list[Any] = []
 
-    def register_callback(hass, callback, matcher, mode):
+    def register_callback(
+        hass: HomeAssistant, callback: Any, matcher: Any, mode: Any
+    ) -> Callable[[], None]:
         del hass, matcher, mode
         registered_callbacks.append(callback)
         registration_history.append(callback)
@@ -341,7 +341,9 @@ async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
     observed_timeouts: list[float] = []
     original_wait_ready = client_module.AllpowersBLEClient.async_wait_ready
 
-    async def observe_wait_ready(client, timeout: float) -> None:
+    async def observe_wait_ready(
+        client: client_module.AllpowersBLEClient, timeout: float
+    ) -> None:
         try:
             await original_wait_ready(client, timeout)
         except TimeoutError:
@@ -378,7 +380,7 @@ async def test_real_ha_successful_probe_then_silent_runtime_readiness_timeout(
 async def test_real_ha_duplicate_flows_require_explicit_selection_and_isolate_capture(
     hass: HomeAssistant,
     enable_custom_integrations: None,
-    hass_ws_client,
+    hass_ws_client: Any,
     status_frame: bytes,
     settings_frame: bytes,
     monkeypatch: pytest.MonkeyPatch,
@@ -523,7 +525,7 @@ async def test_real_ha_duplicate_flows_require_explicit_selection_and_isolate_ca
 async def test_real_ha_flow_cancellation_makes_candidate_ineligible(
     hass: HomeAssistant,
     enable_custom_integrations: None,
-    hass_ws_client,
+    hass_ws_client: Any,
 ) -> None:
     """A cancelled real flow cannot be listed or armed through the WS API."""
     del enable_custom_integrations
@@ -564,7 +566,7 @@ async def test_real_ha_flow_cancellation_makes_candidate_ineligible(
 async def test_real_ha_failed_probe_and_expired_capture_cleanup(
     hass: HomeAssistant,
     enable_custom_integrations: None,
-    hass_ws_client,
+    hass_ws_client: Any,
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
     settings_frame: bytes,

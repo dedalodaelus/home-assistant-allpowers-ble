@@ -3,7 +3,10 @@
 import asyncio
 import os
 from pathlib import Path
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any, cast
+
 import pytest
 from custom_components.allpowers_ble.hil_trace import _integration_fingerprint, ws_build
 from custom_components.allpowers_ble import hil_trace
@@ -11,8 +14,8 @@ from tests.hil.support.capture_fixtures import _temporary_integration
 
 
 def test_installed_fingerprint_matches_checkout_algorithm_and_tracks_file_set(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from scripts.hil import environment
 
     package = _temporary_integration(tmp_path)
@@ -40,8 +43,8 @@ def test_installed_fingerprint_matches_checkout_algorithm_and_tracks_file_set(
 
 
 def test_installed_fingerprint_rejects_symlinks_and_bounded_scan_failures(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     package = _temporary_integration(tmp_path)
     target = package / "__init__.py"
 
@@ -64,7 +67,7 @@ def test_installed_fingerprint_rejects_symlinks_and_bounded_scan_failures(
     (package / "linked.py").unlink()
     real_open = os.open
 
-    def unreadable(path, flags, *args, **kwargs):
+    def unreadable(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
         if Path(path) == target:
             raise PermissionError("private path should not escape")
         return real_open(path, flags, *args, **kwargs)
@@ -76,7 +79,7 @@ def test_installed_fingerprint_rejects_symlinks_and_bounded_scan_failures(
 
     package = _temporary_integration(tmp_path / "scan-error")
 
-    def failed_scandir(_root):
+    def failed_scandir(_root: Path) -> Any:
         raise PermissionError("scan unavailable")
 
     monkeypatch.setattr(hil_trace.os, "scandir", failed_scandir)
@@ -86,8 +89,8 @@ def test_installed_fingerprint_rejects_symlinks_and_bounded_scan_failures(
 
 
 def test_installed_fingerprint_rejects_invalid_and_oversized_trees(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     root_file = tmp_path / "not-a-directory"
     root_file.write_text("file")
     with pytest.raises(OSError, match="invalid integration directory"):
@@ -131,8 +134,8 @@ def test_installed_fingerprint_rejects_invalid_and_oversized_trees(
 
 
 def test_installed_fingerprint_rejects_escaped_and_invalid_scan_entries(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     package = _temporary_integration(tmp_path / "inside")
     outside = _temporary_integration(tmp_path / "outside")
     child = package / "nested"
@@ -140,7 +143,7 @@ def test_installed_fingerprint_rejects_escaped_and_invalid_scan_entries(
     (child / "module.py").write_text("VALUE = True")
     original_resolve = Path.resolve
 
-    def escaped_resolve(path, *, strict=False):
+    def escaped_resolve(path: Path, *, strict: bool = False) -> Path:
         if path == child:
             return outside.resolve()
         return original_resolve(path, strict=strict)
@@ -150,7 +153,7 @@ def test_installed_fingerprint_rejects_escaped_and_invalid_scan_entries(
         _integration_fingerprint(package)
     monkeypatch.undo()
 
-    def failed_scandir(_path):
+    def failed_scandir(_path: Path) -> Any:
         raise PermissionError("scan unavailable")
 
     monkeypatch.setattr(hil_trace.os, "scandir", failed_scandir)
@@ -173,13 +176,13 @@ def test_installed_fingerprint_rejects_escaped_and_invalid_scan_entries(
 
 
 def test_installed_fingerprint_rejects_a_file_changed_during_read(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     package = _temporary_integration(tmp_path)
     target = package / "__init__.py"
     real_open = os.open
 
-    def mutate_after_open(path, flags, *args, **kwargs):
+    def mutate_after_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
         descriptor = real_open(path, flags, *args, **kwargs)
         if Path(path) == target:
             target.write_text("DOMAIN = 'changed while reading'\n")
@@ -195,20 +198,20 @@ def test_installed_fingerprint_rejects_a_file_changed_during_read(
     original_fdopen = os.fdopen
 
     class MutatingReader:
-        def __init__(self, wrapped):
+        def __init__(self, wrapped: Any) -> None:
             self.wrapped = wrapped
 
-        def __enter__(self):
+        def __enter__(self) -> Any:
             self.wrapped.__enter__()
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *args: Any) -> Any:
             return self.wrapped.__exit__(*args)
 
-        def fileno(self):
+        def fileno(self) -> int:
             return self.wrapped.fileno()
 
-        def read(self, limit):
+        def read(self, limit: int) -> bytes:
             contents = self.wrapped.read(limit)
             target.write_text("X" * len(contents))
             return contents
@@ -223,26 +226,26 @@ def test_installed_fingerprint_rejects_a_file_changed_during_read(
 
 
 def test_installed_fingerprint_rejects_short_read_and_tree_changes(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     package = _temporary_integration(tmp_path / "short-read")
     original_fdopen = os.fdopen
 
     class ShortReader:
-        def __init__(self, wrapped):
+        def __init__(self, wrapped: Any) -> None:
             self.wrapped = wrapped
 
-        def __enter__(self):
+        def __enter__(self) -> Any:
             self.wrapped.__enter__()
             return self
 
-        def __exit__(self, *args):
+        def __exit__(self, *args: Any) -> Any:
             return self.wrapped.__exit__(*args)
 
-        def fileno(self):
+        def fileno(self) -> int:
             return self.wrapped.fileno()
 
-        def read(self, _limit):
+        def read(self, _limit: int) -> bytes:
             return b"x"
 
     monkeypatch.setattr(
@@ -258,7 +261,7 @@ def test_installed_fingerprint_rejects_short_read_and_tree_changes(
     file_identity = hil_trace._file_identity
     identity_calls = 0
 
-    def changed_after_read(metadata):
+    def changed_after_read(metadata: os.stat_result) -> tuple[int, ...]:
         nonlocal identity_calls
         identity_calls += 1
         identity = file_identity(metadata)
@@ -275,7 +278,7 @@ def test_installed_fingerprint_rejects_short_read_and_tree_changes(
     scan = hil_trace._scan_build_tree
     calls = 0
 
-    def change_tree(root):
+    def change_tree(root: Path) -> Any:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -288,46 +291,48 @@ def test_installed_fingerprint_rejects_short_read_and_tree_changes(
 
 
 def test_ws_build_uses_executor_and_fails_closed_for_denial_and_scan_error(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
 
     class Connection:
-        def __init__(self, is_admin):
+        def __init__(self, is_admin: bool) -> None:
             self.user = SimpleNamespace(is_admin=is_admin)
-            self.results = []
-            self.errors = []
+            self.results: list[tuple[Any, ...]] = []
+            self.errors: list[tuple[Any, ...]] = []
 
-        def send_result(self, request_id, result):
+        def send_result(self, request_id: int, result: Any) -> None:
             self.results.append((request_id, result))
 
-        def send_error(self, request_id, code, message):
+        def send_error(self, request_id: int, code: str, message: str) -> None:
             self.errors.append((request_id, code, message))
 
     class Hass:
-        def __init__(self):
+        def __init__(self) -> None:
             self.executor_calls = 0
 
-        async def async_add_executor_job(self, function, *args):
+        async def async_add_executor_job(
+            self, function: Callable[..., Any], *args: Any
+        ) -> Any:
             self.executor_calls += 1
             return function(*args)
 
     hass = Hass()
     admin = Connection(True)
     monkeypatch.setattr(hil_trace, "_integration_fingerprint", lambda: "a" * 64)
-    asyncio.run(ws_build(hass, admin, {"id": 7}))
+    asyncio.run(cast(Any, ws_build)(hass, admin, {"id": 7}))
     assert hass.executor_calls == 1
     assert admin.results == [(7, {"schema_version": 1, "fingerprint": "a" * 64})]
 
     denied = Connection(False)
-    asyncio.run(ws_build(hass, denied, {"id": 8}))
+    asyncio.run(cast(Any, ws_build)(hass, denied, {"id": 8}))
     assert denied.errors[0][1] == "unauthorized"
     assert hass.executor_calls == 1
 
-    def fail_scan():
+    def fail_scan() -> Any:
         raise OSError("sensitive filesystem path")
 
     monkeypatch.setattr(hil_trace, "_integration_fingerprint", fail_scan)
     failed = Connection(True)
-    asyncio.run(ws_build(hass, failed, {"id": 9}))
+    asyncio.run(cast(Any, ws_build)(hass, failed, {"id": 9}))
     assert failed.errors == [(9, "scan_failed", "Integration fingerprint unavailable")]
     assert "sensitive" not in repr(failed.errors)

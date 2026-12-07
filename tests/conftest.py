@@ -6,6 +6,10 @@ from collections.abc import Callable
 import os
 
 import pytest
+import probatio
+
+from homeassistant.components.websocket_api import const as websocket_const
+from homeassistant.helpers.typing import VolDictType
 
 if os.environ.get("USE_REAL_HOMEASSISTANT") != "1":
     from tests.ha_stubs import install
@@ -36,13 +40,25 @@ def pytest_configure() -> None:
 
     original_websocket_command = websocket_api.websocket_command
 
-    def compatible_websocket_command(schema):
-        def decorate(func):
+    def compatible_websocket_command(
+        schema: VolDictType | probatio.All,
+    ) -> Callable[
+        [websocket_const.WebSocketCommandHandler],
+        websocket_const.WebSocketCommandHandler,
+    ]:
+        def decorate(
+            func: websocket_const.WebSocketCommandHandler,
+        ) -> websocket_const.WebSocketCommandHandler:
             try:
                 return original_websocket_command(schema)(func)
             except SchemaError:
-                func._ws_schema = False
-                func._ws_command = schema["type"]
+                vars(func)["_ws_schema"] = False
+                command = (
+                    schema["type"]
+                    if isinstance(schema, dict)
+                    else schema.validators[0].schema["type"]
+                )
+                vars(func)["_ws_command"] = command
                 return func
 
         return decorate
