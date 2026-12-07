@@ -39,10 +39,11 @@ For real hardware qualification workflow, see
 
 ## Requirements
 
-- Project support minimum: Home Assistant **2026.10.4**. This matches the
-  pinned release used by the real-Core compatibility tests. Earlier releases
-  are outside the declared support policy; this does not assert that they are
-  technically incompatible.
+- Project support minimum: Home Assistant **2026.10.4**. The current real-Core
+  test baseline is **2026.11.3**; this newer test baseline does not itself
+  change the declared runtime support floor. Earlier releases are outside the
+  declared support policy; this does not assert that they are technically
+  incompatible.
 - Marketplace (built into Home Assistant 2026.11 and later) or HACS on
   Home Assistant 2026.10.x for the recommended installation methods.
 - A connectable Bluetooth route:

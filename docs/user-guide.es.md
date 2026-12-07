@@ -38,9 +38,10 @@ Para cualificar hardware real, sigue la [guía de cualificación HIL](hil-qualif
 
 ## Requisitos
 
-- Mínimo de soporte del proyecto: Home Assistant **2026.10.4**. Coincide con
-  la versión fijada para las pruebas con Core real. Las versiones anteriores
-  quedan fuera de la política de soporte declarada; esto no afirma que sean
+- Mínimo de soporte del proyecto: Home Assistant **2026.10.4**. El baseline
+  actual de pruebas con Core real es **2026.11.3**; esta versión de prueba más
+  reciente no cambia por sí sola el mínimo de soporte declarado. Las versiones
+  anteriores quedan fuera de la política de soporte; esto no afirma que sean
   técnicamente incompatibles.
 - Marketplace (integrado en Home Assistant 2026.11 y posteriores) o HACS en
   Home Assistant 2026.10.x para los métodos de instalación recomendados.

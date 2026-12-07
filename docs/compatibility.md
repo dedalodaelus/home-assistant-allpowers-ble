@@ -3,10 +3,11 @@
 ## Home Assistant version
 
 The project's declared support minimum is Home Assistant Core **2026.10.4**.
-The owner set this Marketplace/HACS installation floor to align supported releases with the
-repository's current real-Core test baseline (`requirements_test.txt`). This is
-a project support policy: earlier Core releases are outside declared support,
-but are not asserted to be technically incompatible.
+The current real-Core test baseline is **2026.11.3** in
+[`requirements_test.txt`](../requirements_test.txt). Updating that test baseline
+does not itself change the declared runtime support floor. Earlier Core releases
+are outside declared support, but are not asserted to be technically
+incompatible.
 
 The read-only HIL preflight CLI has a separate **2026.8+** requirement for its
 remote registry contract; see the [HIL CLI guide](hil-cli.md). That tool-specific
