@@ -35,7 +35,6 @@ tests = 1000
 # Exact-path exceptions remain only for reviewed legacy debt; do not raise a
 # ceiling as a substitute for splitting a cohesive module.
 "custom_components/allpowers_ble/config_flow.py" = 885
-"scripts/merge_gate.py" = 651
 
 [tool.ruff]
 line-length = 88
