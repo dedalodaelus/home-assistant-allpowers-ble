@@ -6,11 +6,141 @@ import builtins
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import sys
+from types import ModuleType
+from typing import Literal, Protocol, TypedDict, Unpack, runtime_checkable
 
 import pytest
 
 
-def load_transactions_module(monkeypatch: pytest.MonkeyPatch) -> object:
+@runtime_checkable
+class _EnumValue(Protocol):
+    name: str
+
+
+class _TransactionPhases(Protocol):
+    SENDING: _EnumValue
+    AWAITING_CONFIRMATION: _EnumValue
+    CONFIRMED: _EnumValue
+
+
+class _SnapshotReadinessValues(Protocol):
+    READY: _EnumValue
+    DISCONNECTED: _EnumValue
+    CONFIRMATION_PENDING: _EnumValue
+    CONFIRMATION_TIMED_OUT: _EnumValue
+    AMBIGUOUS_STATE: _EnumValue
+    STALE_TELEMETRY: _EnumValue
+
+
+class _PendingOutput(Protocol):
+    session_generation: int
+    source_version: int
+    target_dc: bool
+    target_ac: bool
+    target_light: bool
+    sent_monotonic: float
+    confirm_deadline_monotonic: float
+    phase: _EnumValue
+    observation_id: str | None
+
+    def with_phase(self, phase: _EnumValue) -> _PendingOutput: ...
+
+
+class _PendingOutputConstructor(Protocol):
+    def __call__(
+        self,
+        *,
+        session_generation: int,
+        source_version: int,
+        target_dc: bool,
+        target_ac: bool,
+        target_light: bool,
+        sent_monotonic: float,
+        confirm_deadline_monotonic: float,
+        phase: _EnumValue,
+        observation_id: str | None = None,
+    ) -> _PendingOutput: ...
+
+
+class _ConfirmationDecision(Protocol):
+    event: str | None
+    reason: str | None
+    transaction: _PendingOutput | None
+    timed_out: bool
+
+
+class _SnapshotReadinessDecision(Protocol):
+    readiness: _EnumValue
+    pending_transaction: _PendingOutput | None
+    blocked_until_version: int | None
+
+
+class _SnapshotReadinessInputs(TypedDict):
+    connected: bool
+    disconnecting: bool
+    now: float | None
+    pending_transaction: _PendingOutput | None
+    blocked_until_version: int | None
+    current_version: int
+    snapshot_available: bool
+    snapshot_monotonic: float | None
+    stale_timeout: float
+
+
+class _SnapshotReadinessOverrides(TypedDict, total=False):
+    connected: bool
+    disconnecting: bool
+    now: float | None
+    pending_transaction: _PendingOutput | None
+    blocked_until_version: int | None
+    current_version: int
+    snapshot_available: bool
+    snapshot_monotonic: float | None
+    stale_timeout: float
+
+
+@runtime_checkable
+class _TransactionsModule(Protocol):
+    TransactionPhase: _TransactionPhases
+    SnapshotReadiness: _SnapshotReadinessValues
+    PendingOutputTransaction: _PendingOutputConstructor
+
+    def decide_confirmation(
+        self,
+        transaction: _PendingOutput,
+        *,
+        active_generation: int | None,
+        now: float,
+        packet_version: int,
+        packet_valid: bool,
+        target_matches: bool,
+    ) -> _ConfirmationDecision: ...
+
+    def decide_snapshot_readiness(
+        self,
+        *,
+        connected: bool,
+        disconnecting: bool,
+        now: float | None,
+        pending_transaction: _PendingOutput | None,
+        blocked_until_version: int | None,
+        current_version: int,
+        snapshot_available: bool,
+        snapshot_monotonic: float | None,
+        stale_timeout: float,
+    ) -> _SnapshotReadinessDecision: ...
+
+    def snapshot_readiness_message(
+        self,
+        readiness: _EnumValue,
+        *,
+        snapshot_kind: Literal["output", "settings"],
+    ) -> str: ...
+
+
+def load_transactions_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> _TransactionsModule:
     source = (
         Path(__file__).parents[1]
         / "custom_components"
@@ -25,10 +155,19 @@ def load_transactions_module(monkeypatch: pytest.MonkeyPatch) -> object:
     module = module_from_spec(spec)
     original_import = builtins.__import__
 
-    def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
+    def reject_home_assistant(
+        name: str,
+        globals: dict[str, object] | None = None,
+        locals: dict[str, object] | None = None,
+        fromlist: tuple[str, ...] = (),
+        level: int = 0,
+    ) -> ModuleType:
         if name == "homeassistant" or name.startswith("homeassistant."):
             raise AssertionError(f"unexpected Home Assistant import: {name}")
-        return original_import(name, *args, **kwargs)
+        imported = original_import(name, globals, locals, fromlist, level)
+        if not isinstance(imported, ModuleType):
+            raise TypeError("test import hook expected a module result")
+        return imported
 
     monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
     sys.modules[module_name] = module
@@ -36,11 +175,27 @@ def load_transactions_module(monkeypatch: pytest.MonkeyPatch) -> object:
         spec.loader.exec_module(module)
     finally:
         sys.modules.pop(module_name, None)
+    assert isinstance(module, _TransactionsModule)
     return module
 
 
-def make_pending(module: object, phase_name: str = "AWAITING_CONFIRMATION") -> object:
-    phase = getattr(module.TransactionPhase, phase_name)
+def _phase(module: _TransactionsModule, name: str) -> _EnumValue:
+    value = getattr(module.TransactionPhase, name)
+    assert isinstance(value, _EnumValue)
+    return value
+
+
+def _readiness(module: _TransactionsModule, name: str) -> _EnumValue:
+    value = getattr(module.SnapshotReadiness, name)
+    assert isinstance(value, _EnumValue)
+    return value
+
+
+def make_pending(
+    module: _TransactionsModule,
+    phase_name: str = "AWAITING_CONFIRMATION",
+) -> _PendingOutput:
+    phase = _phase(module, phase_name)
     return module.PendingOutputTransaction(
         session_generation=7,
         source_version=10,
@@ -53,8 +208,11 @@ def make_pending(module: object, phase_name: str = "AWAITING_CONFIRMATION") -> o
     )
 
 
-def decide_snapshot(module: object, **overrides: object) -> object:
-    inputs = {
+def decide_snapshot(
+    module: _TransactionsModule,
+    **overrides: Unpack[_SnapshotReadinessOverrides],
+) -> _SnapshotReadinessDecision:
+    inputs: _SnapshotReadinessInputs = {
         "connected": True,
         "disconnecting": False,
         "now": 30.0,
@@ -284,7 +442,7 @@ def test_snapshot_readiness_requires_time_for_a_connected_client(
 )
 def test_snapshot_readiness_message_preserves_client_error_text(
     readiness_name: str,
-    snapshot_kind: str,
+    snapshot_kind: Literal["output", "settings"],
     expected: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -324,7 +482,7 @@ def test_snapshot_readiness_message_rejects_ready_state(
     ],
 )
 def test_snapshot_readiness_checks_ambiguity_and_freshness(
-    overrides: dict[str, object],
+    overrides: _SnapshotReadinessOverrides,
     expected: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

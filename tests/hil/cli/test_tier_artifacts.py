@@ -3,6 +3,8 @@
 from __future__ import annotations
 import hashlib
 import json
+from pathlib import Path
+from typing import Any
 import pytest
 from scripts.hil import cli
 
@@ -17,12 +19,12 @@ from scripts.hil import cli
     ],
 )
 def test_standard_tier_step_artifact_binds_output_actions(
-    tmp_path, feature, final_restore
-):
+    tmp_path: Path, feature: str, final_restore: str
+) -> None:
     parent = tmp_path / "parent" / "private"
     child = tmp_path / "tier_0123456789abcdef" / "private"
     parent.mkdir(parents=True)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for step_id, target, pre, post in (
         ("ac_on", "on", "off", "on"),
         ("ac_off", "off", "on", "off"),
@@ -257,12 +259,12 @@ def test_standard_tier_step_artifact_binds_output_actions(
 
 @pytest.mark.parametrize("feature", ["ac_output", "light_output"])
 def test_standard_tier_step_artifact_rejects_missing_restoration_trace(
-    tmp_path, feature
-):
+    tmp_path: Path, feature: str
+) -> None:
     parent = tmp_path / "parent" / "private"
     child = tmp_path / "tier_0123456789abcdef" / "private"
     parent.mkdir(parents=True)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for step_id, expected, pre, post in (
         ("ac_on", "on", "off", "on"),
         ("ac_off", "off", "on", "off"),

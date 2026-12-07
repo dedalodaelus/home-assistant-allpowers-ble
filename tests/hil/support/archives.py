@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from scripts.hil.qualification import migrate_v1_to_v3
 from scripts.hil.evidence import export_archive
@@ -59,7 +59,7 @@ def _captured_archive(
     guided_bronze_execution: bool = False,
     started_at: str | None = None,
 ) -> Path:
-    environment = {
+    environment: dict[str, Any] = {
         "schema_version": 1,
         "home_assistant": {},
         "runner_host": {},
@@ -289,7 +289,7 @@ def _captured_archive(
                     "hex": "aa55",
                 },
             ]
-            trace["event_count"] = len(trace["events"])
+            trace["event_count"] = len(cast(Any, trace["events"]))
             trace["frame_count"] = 2
         trace_dir = private / "traces" / f"read_only_snapshot_{index}"
         trace_dir.mkdir(parents=True)
@@ -332,7 +332,7 @@ def _captured_archive(
                         if key == "battery" and stale_rest_fallback
                         else record
                     )
-                    for key, record in sample["telemetry"].items()
+                    for key, record in cast(Any, sample)["telemetry"].items()
                 },
             }
             status_freshness = (

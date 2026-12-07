@@ -74,12 +74,12 @@ jobs:
             env:
               USE_REAL_HOMEASSISTANT: "0"
             run: >-
-              pytest tests/test_merge_gate.py
+              pytest tests/_merge_gate
               --basetemp=.pytest-tmp-merge-gate
               -o cache_dir=.pytest_cache-merge-gate
 
           - name: Mypy
-            run: mypy custom_components/allpowers_ble scripts
+            run: mypy
 
           - name: Pylint errors
             run: pylint --errors-only custom_components/allpowers_ble
@@ -110,7 +110,7 @@ jobs:
               COVERAGE_FILE: .coverage.config-flow
               USE_REAL_HOMEASSISTANT: "0"
             run: >-
-              pytest tests/test_config_flow.py
+              pytest tests/_config_flow
               --basetemp=.pytest-tmp-config-flow
               -o cache_dir=.pytest_cache-config-flow
               --cov=custom_components.allpowers_ble.config_flow

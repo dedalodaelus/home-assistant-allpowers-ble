@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any, cast
 from scripts.hil.evidence import verify_public_archive
 from tests.hil.support.archives import _captured_archive
 from tests.hil.support.import_archive_fixtures import _rewrite_capture_archive
@@ -26,7 +27,7 @@ def _guided_setting_review_archive(
         source_run_id,
         bronze_reviewable=True,
     )
-    artifacts = []
+    artifacts: list[dict[str, Any]] = []
     refs = []
     all_hashes = []
     action_refs = []
@@ -218,7 +219,7 @@ def _guided_setting_review_archive(
         ).encode(),
     }
     if safe_disabled_car_charger:
-        execution["steps"].append(
+        cast(Any, execution["steps"]).append(
             {
                 "step_id": "car_charger_reversal",
                 "outcome": "pending_review",
@@ -238,7 +239,7 @@ def _guided_setting_review_archive(
         _manifest, public_members, _archive_digest = verify_public_archive(
             archive, include_contents=True
         )
-        session = json.loads(public_members["session.json"])
+        session = json.loads(cast(Any, public_members)["session.json"])
         session_data = session["data"]
         session_data["runtime_capabilities"]["capabilities"]["car_charger_enabled"] = (
             False
@@ -305,7 +306,7 @@ def _guided_setting_review_archive(
         session_data["test_plan"] = _public_tier_plan(session_data["test_plan"])
         public_execution = json.loads(member_updates["tier-execution.json"])
         public_artifacts = json.loads(member_updates["tier-artifacts.json"])
-        captures = _manifest["captures"]
+        captures = cast(Any, _manifest)["captures"]
         route = (
             captures["by_capture"][0]["route"]
             if len({item["route"] for item in captures["by_capture"]}) == 1
@@ -320,15 +321,15 @@ def _guided_setting_review_archive(
         ).encode()
         member_updates["report.md"] = _render_report(
             session_data["run_id"],
-            json.loads(public_members["environment.json"]),
+            json.loads(cast(Any, public_members)["environment.json"]),
             session,
-            json.loads(public_members["scenarios.json"]),
+            json.loads(cast(Any, public_members)["scenarios.json"]),
             captures["events"],
             captures["count"],
             route,
             public_execution,
             public_artifacts,
-            json.loads(public_members["tier-bronze-read-only.json"]),
+            json.loads(cast(Any, public_members)["tier-bronze-read-only.json"]),
             captures["by_capture"],
         )
     return _rewrite_capture_archive(

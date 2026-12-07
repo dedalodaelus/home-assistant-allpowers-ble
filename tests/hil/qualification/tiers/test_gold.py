@@ -17,7 +17,7 @@ from tests.hil.support.qualification_fixtures import (
 
 def test_gold_requires_reviewed_feature_restoration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     errors, result = _validate_and_evaluate(tmp_path, matrix)
     assert errors == []
@@ -41,7 +41,7 @@ def test_gold_requires_reviewed_feature_restoration(
 
 def test_gold_rejects_malformed_restoration_row_even_with_other_valid_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     run = matrix["revisions"][0]["runs"][0]
     capture = run["evidence"][0]
@@ -72,7 +72,7 @@ def test_gold_rejects_malformed_restoration_row_even_with_other_valid_write(
 
 def test_gold_rejects_restoration_without_bound_physical_capture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     run = matrix["revisions"][0]["runs"][0]
     run["write_capabilities"]["eco_mode"]["physical_review"]["restoration_capture"] = (
@@ -85,7 +85,7 @@ def test_gold_rejects_restoration_without_bound_physical_capture(
 
 def test_gold_accepts_only_reviewed_revision_contract_exclusions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     _exclude_feature_contract(matrix, tmp_path, "car_charger")
     errors, result = _validate_and_evaluate(
@@ -98,7 +98,7 @@ def test_gold_accepts_only_reviewed_revision_contract_exclusions(
 
 def test_gold_assurance_includes_operator_attested_feature_contract_exclusion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     _exclude_feature_contract(
         matrix, tmp_path, "car_charger", assurance="operator_attested"
@@ -115,7 +115,7 @@ def test_gold_assurance_includes_operator_attested_feature_contract_exclusion(
 
 def test_gold_rejects_feature_contract_when_safe_disable_source_digest_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     _exclude_feature_contract(matrix, tmp_path, "car_charger")
     artifact_path = (
@@ -137,7 +137,7 @@ def test_gold_rejects_feature_contract_when_safe_disable_source_digest_changes(
 
 def test_legacy_reviewed_absence_is_loadable_only_for_explicit_tier_rereview(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     run = matrix["revisions"][0]["runs"][0]
     absence = run["feature_presence"]["light_output"]
@@ -173,7 +173,7 @@ def test_legacy_reviewed_absence_is_loadable_only_for_explicit_tier_rereview(
 
 def test_free_form_exclusion_boolean_cannot_omit_unknown_feature(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "gold")
     run = matrix["revisions"][0]["runs"][0]
     run["feature_presence"]["car_charger"] = {"status": "unknown"}

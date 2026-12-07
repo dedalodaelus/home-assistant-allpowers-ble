@@ -15,7 +15,7 @@ from tests.hil.support.qualification_fixtures import (
 @pytest.mark.parametrize("mode", ["short", "resumed", "interrupted"])
 def test_short_resumed_and_interrupted_soaks_cannot_earn_platinum(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "platinum", soak_mode=mode)
     errors, result = _validate_and_evaluate(tmp_path, matrix)
     assert any("24-hour soak artifact" in error for error in errors)
@@ -24,7 +24,7 @@ def test_short_resumed_and_interrupted_soaks_cannot_earn_platinum(
 
 def test_actual_complete_soak_artifact_can_earn_platinum(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     matrix = _matrix_fixture(tmp_path, "platinum")
     revision = matrix["revisions"][0]
     run = revision["runs"][0]

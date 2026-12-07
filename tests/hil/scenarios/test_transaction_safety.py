@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from collections.abc import Sequence
+from typing import Any
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
@@ -49,9 +51,14 @@ def _junit_report(
     ],
 )
 def test_simulation_result_status_requires_complete_passing_junit(
-    monkeypatch, tmp_path, capsys, case, expected_status, expected_exit
-):
-    def fake_run(command, **kwargs):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: str,
+    expected_status: str,
+    expected_exit: int,
+) -> None:
+    def fake_run(command: Sequence[str], **kwargs: Any) -> SimpleNamespace:
         junit_path = Path(command[command.index("--junitxml") + 1])
         if case == "pytest_unavailable":
             raise FileNotFoundError("pytest")

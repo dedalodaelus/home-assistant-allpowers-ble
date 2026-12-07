@@ -1,13 +1,19 @@
 """Environment fingerprint, checkpoint, and identity contracts."""
 
 from __future__ import annotations
+
 import json
 import subprocess
+from pathlib import Path
+from typing import Any, NoReturn
+
 import pytest
+
 from scripts.hil import api, cli, discovery, environment, storage
+from tests.hil.support.cli_fixtures import RegistryData
 
 
-def test_compatibility_version_is_explicit():
+def test_compatibility_version_is_explicit() -> None:
     environment.check_ha_version("2026.10.4")
     with pytest.raises(api.HAAPIError, match="Unsupported"):
         environment.check_ha_version("2026.7.4")
@@ -17,7 +23,7 @@ def test_compatibility_version_is_explicit():
         environment.check_ha_version("untrusted")
 
 
-def test_public_environment_allowlists_ha_config_and_labels():
+def test_public_environment_allowlists_ha_config_and_labels() -> None:
     payload = environment.build_environment(
         {
             "version": "2026.10.4",
@@ -42,7 +48,9 @@ def test_public_environment_allowlists_ha_config_and_labels():
     assert "runner_host" in payload
 
 
-def test_manifest_version_mismatch_does_not_claim_fingerprint_proof(monkeypatch):
+def test_manifest_version_mismatch_does_not_claim_fingerprint_proof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(environment, "local_manifest_version", lambda: "0.3.0")
     monkeypatch.setattr(
         environment, "local_commit", lambda: environment.unknown("test")
@@ -57,8 +65,9 @@ def test_manifest_version_mismatch_does_not_claim_fingerprint_proof(monkeypatch)
 
 
 def test_integration_fingerprint_is_deterministic_and_ignores_generated_files(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setattr(environment, "ROOT", tmp_path)
     package = tmp_path / "custom_components" / "allpowers_ble"
     package.mkdir(parents=True)
@@ -72,7 +81,9 @@ def test_integration_fingerprint_is_deterministic_and_ignores_generated_files(
     assert environment.local_integration_fingerprint() != first
 
 
-def test_fingerprint_match_requires_clean_checkout_and_commit(monkeypatch):
+def test_fingerprint_match_requires_clean_checkout_and_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     fingerprint = "a" * 64
     monkeypatch.setattr(
         environment, "_local_integration_snapshot", lambda: (fingerprint, [])
@@ -109,7 +120,9 @@ def test_fingerprint_match_requires_clean_checkout_and_commit(monkeypatch):
     )
 
 
-def test_fingerprint_api_fails_closed_for_unsupported_or_invalid_response(monkeypatch):
+def test_fingerprint_api_fails_closed_for_unsupported_or_invalid_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     client = api.HAClient("https://example.test", "token")
     monkeypatch.setattr(
         client,
@@ -132,7 +145,7 @@ def test_fingerprint_api_fails_closed_for_unsupported_or_invalid_response(monkey
     )
     assert client.integration_build_fingerprint() is None
 
-    def unsupported(commands):
+    def unsupported(commands: list[dict[str, Any]]) -> NoReturn:
         raise api.HAAPIError("unsupported")
 
     monkeypatch.setattr(client, "websocket", unsupported)
@@ -140,8 +153,9 @@ def test_fingerprint_api_fails_closed_for_unsupported_or_invalid_response(monkey
 
 
 def test_checkout_clean_requires_exact_tracked_integration_subtree(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "repo"
     package = root / "custom_components" / "allpowers_ble"
     package.mkdir(parents=True)
@@ -174,6 +188,8 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
             "user.name=Tester",
             "-c",
             "user.email=test@example.test",
+            "-c",
+            "commit.gpgsign=false",
             "commit",
             "-qm",
             "fixture",
@@ -201,7 +217,7 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
     assert environment._checkout_clean([module]) is False
 
 
-def test_output_symlink_rejected(tmp_path):
+def test_output_symlink_rejected(tmp_path: Path) -> None:
     destination = tmp_path / "real"
     destination.mkdir()
     link = tmp_path / "link"
@@ -210,7 +226,9 @@ def test_output_symlink_rejected(tmp_path):
         storage.write_run(link, "2026_test", {}, {})
 
 
-def test_hex_firmware_in_registry_and_telemetry_is_preserved(allpowers_registry):
+def test_hex_firmware_in_registry_and_telemetry_is_preserved(
+    allpowers_registry: RegistryData,
+) -> None:
     entities, devices, entries = allpowers_registry
     devices[0]["sw_version"] = "0xF1"
     devices[0]["hw_version"] = "0x03"
@@ -221,10 +239,12 @@ def test_hex_firmware_in_registry_and_telemetry_is_preserved(allpowers_registry)
     assert environment.safe_state_value("hardware_version", "0x03") == "0x03"
 
 
-def test_ws_unauthorized_manifest_keeps_device_registry(monkeypatch):
+def test_ws_unauthorized_manifest_keeps_device_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     ha = api.HAClient("https://example.test", "SECRET")
 
-    def mock_websocket(commands):
+    def mock_websocket(commands: list[dict[str, Any]]) -> list[Any]:
         if commands[0]["type"] == "config/entity_registry/list":
             return [[], []]
         raise api.HAAPIError("Home Assistant WebSocket command rejected (unauthorized)")
@@ -234,8 +254,9 @@ def test_ws_unauthorized_manifest_keeps_device_registry(monkeypatch):
 
 
 def test_json_storage_excludes_internal_ids_when_public_types_are_used(
-    tmp_path, allpowers_registry
-):
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     device = discovery.find_devices(*allpowers_registry)[0]
     env = environment.build_environment({"version": "2026.10.4"}, {"version": "0.3.0"})
     session = environment.build_session(
@@ -252,7 +273,9 @@ def test_json_storage_excludes_internal_ids_when_public_types_are_used(
     assert session["route"]["qualification_allowed"] is False
 
 
-def test_checkpoint_round_trip_is_versioned_private_and_run_bound(tmp_path):
+def test_checkpoint_round_trip_is_versioned_private_and_run_bound(
+    tmp_path: Path,
+) -> None:
     run_id = "0123456789abcdef"
     folder = storage.write_run(
         tmp_path, "resume-safe", {"ok": True}, {"run_id": run_id}
@@ -273,7 +296,7 @@ def test_checkpoint_round_trip_is_versioned_private_and_run_bound(tmp_path):
     assert (folder / "checkpoint.json").stat().st_mode & 0o077 == 0
 
 
-def test_checkpoint_loader_rejects_symlinked_checkpoint(tmp_path):
+def test_checkpoint_loader_rejects_symlinked_checkpoint(tmp_path: Path) -> None:
     run_id = "0123456789abcdef"
     folder = storage.write_run(tmp_path, "resume-link", {}, {"run_id": run_id})
     storage.write_scenario_progress(folder, run_id, "recovery_reconnect", "b" * 64, [])
@@ -285,7 +308,7 @@ def test_checkpoint_loader_rejects_symlinked_checkpoint(tmp_path):
         storage.load_scenario_checkpoint(folder)
 
 
-def test_checkpoint_loader_rejects_legacy_schema(tmp_path):
+def test_checkpoint_loader_rejects_legacy_schema(tmp_path: Path) -> None:
     run_id = "0123456789abcdef"
     folder = storage.write_run(tmp_path, "resume-old", {}, {"run_id": run_id})
     storage.write_scenario_progress(folder, run_id, "recovery_reconnect", "c" * 64, [])
@@ -299,7 +322,7 @@ def test_checkpoint_loader_rejects_legacy_schema(tmp_path):
         storage.load_scenario_checkpoint(folder)
 
 
-def test_output_suite_checkpoint_cannot_be_resumed():
+def test_output_suite_checkpoint_cannot_be_resumed() -> None:
     args = cli.make_parser().parse_args(
         ["run", "--suite", "outputs", "--resume", "/tmp/not-read"]
     )
@@ -308,7 +331,7 @@ def test_output_suite_checkpoint_cannot_be_resumed():
         cli.execute(args)
 
 
-def test_device_fingerprint_is_run_and_server_scoped():
+def test_device_fingerprint_is_run_and_server_scoped() -> None:
     device = discovery.Device(
         device_id="private-device",
         model="R600",

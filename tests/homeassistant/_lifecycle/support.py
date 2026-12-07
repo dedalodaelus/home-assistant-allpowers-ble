@@ -1,34 +1,27 @@
-"""Shared fake clients and fixtures for real Home Assistant lifecycle tests."""
+"""Shared fake clients and helpers for split HA lifecycle tests."""
 
 from __future__ import annotations
-
 from collections.abc import Callable
 from dataclasses import replace
-from functools import partial
 from types import SimpleNamespace
 from typing import Any
 import re
-
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
-
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.const import CONF_ADDRESS
-from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.frame import ReportBehavior
-
 from custom_components.allpowers_ble.const import (
-    CONF_DEVICE_NAME,
-    CONF_DEVICE_CHANGE,
     NOTIFY_UUID,
     DOMAIN,
     SERVICE_UUID,
     WRITE_UUID,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
-
 from tests.helpers import snapshot
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 from tests.ha_stubs import FakeCharacteristic
 
 
@@ -75,15 +68,15 @@ class StatefulFakeClient:
     def set_update_callback(self, callback: Callable[[], None] | None) -> None:
         self.callback = callback
 
-    def snapshot(self):
+    def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot
 
-    def set_snapshot(self, value) -> None:
+    def set_snapshot(self, value: AllpowersSnapshot) -> None:
         self._snapshot = value
         if self.callback is not None:
             self.callback()
 
-    def update_advertisement(self, service_info: Any) -> None:
+    def update_advertisement(self, service_info: BluetoothServiceInfoBleak) -> None:
         self.advertisements.append(service_info)
         advertised_name = service_info.name or self._snapshot.advertised_name
         model_identity = self._snapshot.model_identity
@@ -200,52 +193,6 @@ class LifecycleFakeGattClient:
         self.is_connected = False
 
 
-@pytest.fixture(autouse=True)
-def reset_stateful_client() -> None:
-    StatefulFakeClient.instances.clear()
-    StatefulFakeClient.default_state = snapshot()
-
-
-@pytest.fixture(autouse=True)
-def strict_reload_listener_contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Enforce Core's announced reload/listener error before 2026.12 is released."""
-    monkeypatch.setattr(
-        config_entries,
-        "report_usage",
-        partial(
-            config_entries.report_usage,
-            custom_integration_behavior=ReportBehavior.ERROR,
-        ),
-    )
-
-
-@pytest.fixture(name="bluetooth_callbacks")
-def bluetooth_callbacks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, Any]]:
-    """Patch Bluetooth APIs used by setup_entry and capture passive callbacks."""
-
-    from homeassistant.components import bluetooth
-
-    callbacks: list[tuple[Any, Any]] = []
-
-    monkeypatch.setattr(
-        bluetooth,
-        "async_ble_device_from_address",
-        lambda hass, address, connectable: object(),
-    )
-
-    def register_callback(hass: Any, callback: Any, matcher: Any, mode: Any):
-        del hass, mode
-        callbacks.append((callback, matcher))
-
-        def unsubscribe() -> None:
-            callbacks.remove((callback, matcher))
-
-        return unsubscribe
-
-    monkeypatch.setattr(bluetooth, "async_register_callback", register_callback)
-    return callbacks
-
-
 def _make_entry(address: str, *, title: str) -> MockConfigEntry:
     device_name = re.sub(r"\s+[0-9A-Fa-f]{4}$", "", title)
     return MockConfigEntry(
@@ -259,7 +206,7 @@ def _make_entry(address: str, *, title: str) -> MockConfigEntry:
     )
 
 
-def _keys_for_address(hass, address: str) -> set[str]:
+def _keys_for_address(hass: HomeAssistant, address: str) -> set[str]:
     registry = er.async_get(hass)
     prefix = f"{address}_"
     return {
@@ -269,7 +216,7 @@ def _keys_for_address(hass, address: str) -> set[str]:
     }
 
 
-def _count_unique_id(hass, unique_id: str, *, domain: str) -> int:
+def _count_unique_id(hass: HomeAssistant, unique_id: str, *, domain: str) -> int:
     registry = er.async_get(hass)
     prefix = f"{domain}."
     return sum(
@@ -280,7 +227,7 @@ def _count_unique_id(hass, unique_id: str, *, domain: str) -> int:
 
 
 async def _setup_cross_entry_device(
-    hass,
+    hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
     *,
     other_address: str | None = None,
@@ -311,7 +258,7 @@ async def _setup_cross_entry_device(
     )
     assert other_device.id != original_device.id
     owner_device = devices.async_get(other_device.id)
-    assert owner_device is not None
+    assert isinstance(owner_device, dr.DeviceEntry)
     other_entity = entities.async_get_or_create(
         "sensor",
         other_entry.domain,
@@ -324,7 +271,7 @@ async def _setup_cross_entry_device(
         owner_device.id, name_by_user="Shared battery", area_id=area.id
     )
     owner_device = devices.async_get(owner_device.id)
-    assert owner_device is not None
+    assert isinstance(owner_device, dr.DeviceEntry)
     original_entity_ids = {
         record.entity_id
         for record in er.async_entries_for_config_entry(entities, entry.entry_id)
@@ -346,45 +293,3 @@ async def _setup_cross_entry_device(
         "original_identifiers": original_identifiers,
         "original_connections": original_connections,
     }
-
-
-@pytest.fixture(name="reconfigure_address")
-def reconfigure_address(hass, monkeypatch: pytest.MonkeyPatch, bluetooth_callbacks):
-    import custom_components.allpowers_ble.config_flow as flow_module
-
-    async def request_scan(_hass) -> None:
-        pass
-
-    async def probe(_hass, **kwargs) -> None:
-        del kwargs
-
-    monkeypatch.setattr(
-        flow_module.bluetooth, "async_request_active_scan", request_scan
-    )
-    monkeypatch.setattr(flow_module, "async_probe_device", probe)
-
-    async def reconfigure(entry, address, choice):
-        monkeypatch.setattr(
-            flow_module.bluetooth,
-            "async_discovered_service_info",
-            lambda hass, connectable: [
-                SimpleNamespace(
-                    address=address, name="ALLPOWERS R600", service_uuids=[SERVICE_UUID]
-                )
-            ],
-        )
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
-        )
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"],
-            {
-                CONF_ADDRESS: address,
-                CONF_DEVICE_NAME: "ALLPOWERS R600",
-                CONF_DEVICE_CHANGE: choice,
-            },
-        )
-        await hass.async_block_till_done()
-        return result
-
-    return reconfigure

@@ -6,12 +6,43 @@ import builtins
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from typing import Protocol, runtime_checkable
 
 import pytest
 
 
-def load_session_module(monkeypatch: pytest.MonkeyPatch) -> object:
+class _SessionIdentitySource(Protocol):
+    active_session_generation: int | None
+    _client: object | None
+
+
+@runtime_checkable
+class _SessionModule(Protocol):
+    def session_matches(
+        self,
+        client: _SessionIdentitySource,
+        generation: int,
+        expected_client: object,
+    ) -> bool: ...
+
+    def telemetry_is_fresh(
+        self, received_monotonic: float | None, *, now: float, stale_timeout: float
+    ) -> bool: ...
+
+    def freshness_state(
+        self,
+        *,
+        connected: bool,
+        status_monotonic: float | None,
+        settings_monotonic: float | None,
+        now: float,
+        stale_timeout: float,
+        settings_stale_timeout: float,
+    ) -> tuple[bool, bool]: ...
+
+
+def load_session_module(monkeypatch: pytest.MonkeyPatch) -> _SessionModule:
     """Load the pure module without executing the integration package initializer."""
     source = (
         Path(__file__).parents[1]
@@ -27,10 +58,19 @@ def load_session_module(monkeypatch: pytest.MonkeyPatch) -> object:
     module = module_from_spec(spec)
     original_import = builtins.__import__
 
-    def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
+    def reject_home_assistant(
+        name: str,
+        globals: dict[str, object] | None = None,
+        locals: dict[str, object] | None = None,
+        fromlist: tuple[str, ...] = (),
+        level: int = 0,
+    ) -> ModuleType:
         if name == "homeassistant" or name.startswith("homeassistant."):
             raise AssertionError(f"unexpected Home Assistant import: {name}")
-        return original_import(name, *args, **kwargs)
+        imported = original_import(name, globals, locals, fromlist, level)
+        if not isinstance(imported, ModuleType):
+            raise TypeError("test import hook expected a module result")
+        return imported
 
     monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
     sys.modules[module_name] = module
@@ -38,6 +78,7 @@ def load_session_module(monkeypatch: pytest.MonkeyPatch) -> object:
         spec.loader.exec_module(module)
     finally:
         sys.modules.pop(module_name, None)
+    assert isinstance(module, _SessionModule)
     return module
 
 

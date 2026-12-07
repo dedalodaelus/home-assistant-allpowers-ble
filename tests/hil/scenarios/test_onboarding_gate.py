@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -12,12 +15,14 @@ from scripts.hil.onboard import assess_run_gate
 
 
 @pytest.fixture(autouse=True)
-def configure_event_loop():
+def configure_event_loop() -> Iterator[None]:
     """Pure gate tests do not need the HA plugin's event-loop fixture."""
     yield
 
 
-def _run(tmp_path):
+def _run(
+    tmp_path: Path,
+) -> tuple[Path, dict[str, Any], dict[str, Any], Path, Any]:
     private = tmp_path / "run" / "private"
     private.mkdir(parents=True)
     artifact = private / "tier-bronze-read-only.json"
@@ -225,14 +230,20 @@ def _run(tmp_path):
     return private, session, execution, artifact, _bronze_status_exchange
 
 
-def _save(private, session, execution):
+def _save(private: Path, session: dict[str, Any], execution: dict[str, Any]) -> None:
     (private / "session.json").write_text(json.dumps(session), encoding="utf-8")
     (private / "tier-execution.json").write_text(
         json.dumps(execution), encoding="utf-8"
     )
 
 
-def _save_bronze_artifact(private, session, execution, artifact, bronze):
+def _save_bronze_artifact(
+    private: Path,
+    session: dict[str, Any],
+    execution: dict[str, Any],
+    artifact: Path,
+    bronze: dict[str, Any],
+) -> None:
     artifact.write_text(json.dumps(bronze), encoding="utf-8")
     execution["steps"][0]["machine_evidence"][0]["sha256"] = hashlib.sha256(
         artifact.read_bytes()
@@ -240,7 +251,7 @@ def _save_bronze_artifact(private, session, execution, artifact, bronze):
     _save(private, session, execution)
 
 
-def test_complete_bronze_run_is_eligible_for_review(tmp_path):
+def test_complete_bronze_run_is_eligible_for_review(tmp_path: Path) -> None:
     private, _, _, _, status_exchange = _run(tmp_path)
 
     assert (
@@ -254,7 +265,9 @@ def test_complete_bronze_run_is_eligible_for_review(tmp_path):
     )
 
 
-def test_gold_disabled_optional_control_is_pending_review_not_na(tmp_path):
+def test_gold_disabled_optional_control_is_pending_review_not_na(
+    tmp_path: Path,
+) -> None:
     private, session, execution, _artifact, status_exchange = _run(tmp_path)
     session["test_plan"]["requested_tier"] = "gold"
     session["runtime_capabilities"]["capabilities"] = {"car_charger_enabled": False}
@@ -334,7 +347,12 @@ def test_gold_disabled_optional_control_is_pending_review_not_na(tmp_path):
     )
 
 
-def _silver_gate_run(tmp_path, *, absent_feature=None, claimed_presence="absent"):
+def _silver_gate_run(
+    tmp_path: Path,
+    *,
+    absent_feature: str | None = None,
+    claimed_presence: str = "absent",
+) -> tuple[Path, dict[str, Any], dict[str, Any], Path, Any]:
     private, session, execution, artifact, status_exchange = _run(tmp_path)
     tier_steps = [
         ("ac_output_cycle", "ac_output", "write"),
@@ -442,8 +460,8 @@ def _silver_gate_run(tmp_path, *, absent_feature=None, claimed_presence="absent"
 
 
 def test_silver_pending_minimum_output_is_reviewable_not_an_acquisition_failure(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     private, session, execution, artifact, status_exchange = _silver_gate_run(tmp_path)
 
     assert (
@@ -480,7 +498,9 @@ def test_silver_pending_minimum_output_is_reviewable_not_an_acquisition_failure(
     )
 
 
-def test_verified_absence_can_exclude_a_required_silver_control(tmp_path):
+def test_verified_absence_can_exclude_a_required_silver_control(
+    tmp_path: Path,
+) -> None:
     private, _, _, _, status_exchange = _silver_gate_run(
         tmp_path, absent_feature="ac_output"
     )
@@ -501,8 +521,8 @@ def test_verified_absence_can_exclude_a_required_silver_control(tmp_path):
 
 @pytest.mark.parametrize("claimed_presence", ["present", "unknown"])
 def test_required_silver_control_cannot_be_excluded_without_verified_absence(
-    tmp_path, claimed_presence
-):
+    tmp_path: Path, claimed_presence: str
+) -> None:
     private, _, _, _, status_exchange = _silver_gate_run(
         tmp_path,
         absent_feature="ac_output",
@@ -524,8 +544,8 @@ def test_required_silver_control_cannot_be_excluded_without_verified_absence(
 
 @pytest.mark.parametrize("bad_measurement", ["missing", "non_numeric", "wrong_source"])
 def test_bronze_gate_rejects_recent_samples_without_numeric_rest_measurement(
-    tmp_path, bad_measurement
-):
+    tmp_path: Path, bad_measurement: str
+) -> None:
     private, session, execution, artifact, status_exchange = _run(tmp_path)
     bronze = json.loads(artifact.read_text(encoding="utf-8"))
     for sample in bronze["samples"]:
@@ -552,7 +572,9 @@ def test_bronze_gate_rejects_recent_samples_without_numeric_rest_measurement(
     )
 
 
-def test_bronze_gate_reports_overlong_sample_window_separately(tmp_path):
+def test_bronze_gate_reports_overlong_sample_window_separately(
+    tmp_path: Path,
+) -> None:
     private, session, execution, artifact, status_exchange = _run(tmp_path)
     bronze = json.loads(artifact.read_text(encoding="utf-8"))
     first_sample_time = datetime.now(UTC)
@@ -612,7 +634,9 @@ def test_bronze_gate_reports_overlong_sample_window_separately(tmp_path):
         ("unreviewed_exclusion", "physical_plausibility_observation"),
     ],
 )
-def test_inconsistent_run_fails_closed(tmp_path, failure, expected_step):
+def test_inconsistent_run_fails_closed(
+    tmp_path: Path, failure: str, expected_step: str
+) -> None:
     private, session, execution, artifact, status_exchange = _run(tmp_path)
     read_only = execution["steps"][0]
     if failure == "bad_build":
@@ -647,7 +671,9 @@ def test_inconsistent_run_fails_closed(tmp_path, failure, expected_step):
     assert expected_step in {item["step_id"] for item in blockers}
 
 
-def test_runner_failure_is_reported_even_when_files_exist(tmp_path):
+def test_runner_failure_is_reported_even_when_files_exist(
+    tmp_path: Path,
+) -> None:
     private, _, _, _, status_exchange = _run(tmp_path)
 
     blockers = assess_run_gate(
@@ -661,7 +687,7 @@ def test_runner_failure_is_reported_even_when_files_exist(tmp_path):
     assert blockers[0]["outcome"] == "2"
 
 
-def test_missing_and_malformed_run_files_stop_gate(tmp_path):
+def test_missing_and_malformed_run_files_stop_gate(tmp_path: Path) -> None:
     private = tmp_path / "run" / "private"
     private.mkdir(parents=True)
     (private / "session.json").write_text("[]", encoding="utf-8")
@@ -672,7 +698,9 @@ def test_missing_and_malformed_run_files_stop_gate(tmp_path):
     assert {item["step_id"] for item in blockers} == {"session", "tier_execution"}
 
 
-def test_confirmed_not_applicable_plan_step_is_not_a_blocker(tmp_path):
+def test_confirmed_not_applicable_plan_step_is_not_a_blocker(
+    tmp_path: Path,
+) -> None:
     private, session, execution, _, status_exchange = _run(tmp_path)
     session["test_plan"]["steps"].append(
         {
@@ -712,8 +740,8 @@ def test_confirmed_not_applicable_plan_step_is_not_a_blocker(tmp_path):
     ],
 )
 def test_mandatory_bronze_steps_cannot_be_removed_or_excluded(
-    tmp_path, plan_change, expected_step
-):
+    tmp_path: Path, plan_change: str, expected_step: str
+) -> None:
     private, session, execution, _, status_exchange = _run(tmp_path)
     steps = session["test_plan"]["steps"]
     if plan_change == "absent":
@@ -739,7 +767,9 @@ def test_mandatory_bronze_steps_cannot_be_removed_or_excluded(
     assert expected_step in {item["step_id"] for item in blockers}
 
 
-def test_optional_exclusion_without_absence_evidence_fails_closed(tmp_path):
+def test_optional_exclusion_without_absence_evidence_fails_closed(
+    tmp_path: Path,
+) -> None:
     private, session, execution, _, status_exchange = _run(tmp_path)
     session["test_plan"]["steps"].append(
         {
@@ -771,7 +801,9 @@ def test_optional_exclusion_without_absence_evidence_fails_closed(tmp_path):
     )
 
 
-def test_silver_onboarding_requires_its_tier_specific_plan(tmp_path):
+def test_silver_onboarding_requires_its_tier_specific_plan(
+    tmp_path: Path,
+) -> None:
     private, session, execution, _, status_exchange = _run(tmp_path)
     session["test_plan"]["requested_tier"] = "silver"
     execution["requested_tier"] = "silver"
@@ -792,7 +824,7 @@ def test_silver_onboarding_requires_its_tier_specific_plan(tmp_path):
     )
 
 
-def test_artifact_path_cannot_escape_run_tree(tmp_path):
+def test_artifact_path_cannot_escape_run_tree(tmp_path: Path) -> None:
     private, _, execution, _, status_exchange = _run(tmp_path)
     outside = tmp_path.parent / "outside.json"
     outside.write_text("outside", encoding="utf-8")

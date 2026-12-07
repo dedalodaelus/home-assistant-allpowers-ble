@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from bleak import BleakClient
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import (
@@ -86,7 +87,7 @@ def test_misplaced_characteristics_are_rejected(members: tuple[str, ...]) -> Non
         fake.services.write if "write" in members else fake.services.other_write
     )
     with pytest.raises(UnsupportedDeviceError, match="characteristics"):
-        client_module._required_characteristics(fake)
+        client_module._required_characteristics(cast(BleakClient, fake))
 
 
 def test_duplicate_uuids_bind_only_to_fff0() -> None:
@@ -97,7 +98,7 @@ def test_duplicate_uuids_bind_only_to_fff0() -> None:
             fake.services.get_characteristic(uuid)
 
     # Scoped lookups must succeed without invoking the ambiguous global one.
-    assert client_module._required_characteristics(fake) == (
+    assert client_module._required_characteristics(cast(BleakClient, fake)) == (
         fake.services.notify,
         fake.services.write,
     )
@@ -120,7 +121,7 @@ def test_old_global_lookup_would_accept_misplaced_characteristics() -> None:
 
     # The corrected implementation must reject this same GATT hierarchy.
     with pytest.raises(UnsupportedDeviceError, match="characteristics"):
-        client_module._required_characteristics(fake)
+        client_module._required_characteristics(cast(BleakClient, fake))
 
 
 class RecordingRuntimeClient(FakeClient):

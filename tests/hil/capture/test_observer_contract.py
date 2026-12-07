@@ -1,5 +1,7 @@
 """Observer isolation and real-client capture contracts."""
 
+from collections.abc import Callable
+from typing import Any, cast
 from unittest.mock import MagicMock
 import pytest
 from custom_components.allpowers_ble.hil_trace import (
@@ -17,8 +19,10 @@ from tests.hil.support.capture_fixtures import (
 
 @pytest.mark.asyncio
 async def test_mutating_generic_observer_cannot_change_notification_decoder(
-    monkeypatch, status_frame, settings_frame
-):
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
     """Only an immutable copy reaches observers; the decoder keeps live input."""
 
     from custom_components.allpowers_ble.device_client import (
@@ -33,9 +37,9 @@ async def test_mutating_generic_observer_cannot_change_notification_decoder(
     observed_gatt = connect_fake(with_observer)
     plain_gatt = connect_fake(without_observer)
     mutator = MagicMock(spec=ClientObserver)
-    received = []
+    received: list[bytes] = []
 
-    def try_mutate(_generation, data):
+    def try_mutate(_generation: int, data: bytes) -> None:
         received.append(data)
         assert type(data) is bytes
         with pytest.raises(TypeError):
@@ -45,19 +49,23 @@ async def test_mutating_generic_observer_cannot_change_notification_decoder(
     with_observer.attach_observer(mutator)
 
     for frame in (status_frame, settings_frame):
-        with_observer._notification_handler(FakeCharacteristic(), bytearray(frame))
+        with_observer._notification_handler(
+            cast(Any, FakeCharacteristic()), bytearray(frame)
+        )
     assert received == [status_frame, settings_frame]
 
-    copied = []
+    copied: list[int] = []
     builtin_bytes = bytes
 
-    def copy_spy(data):
+    def copy_spy(data: Any) -> bytes:
         copied.append(len(data))
         return builtin_bytes(data)
 
     monkeypatch.setattr(notifications_module, "bytes", copy_spy, raising=False)
     for frame in (status_frame, settings_frame):
-        without_observer._notification_handler(FakeCharacteristic(), bytearray(frame))
+        without_observer._notification_handler(
+            cast(Any, FakeCharacteristic()), bytearray(frame)
+        )
     assert copied == [], "Disabled observers must not copy notification chunks"
     assert with_observer._status == without_observer._status
     assert with_observer._settings == without_observer._settings
@@ -68,8 +76,10 @@ async def test_mutating_generic_observer_cannot_change_notification_decoder(
 
 @pytest.mark.asyncio
 async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
-    monkeypatch, notification_builder, status_frame
-):
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    status_frame: bytes,
+) -> None:
     """Fixed v1 witness: connect, GATT TX, mismatch, match, disconnect and stop."""
     from custom_components.allpowers_ble import client as client_module
     from custom_components.allpowers_ble.device_client import (
@@ -85,14 +95,14 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
     fake = FakeClient()
     fake.services = Services()
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
         del args, kwargs
         return current_gatt[0]
 
     current_gatt = [fake]
     monkeypatch.setattr(client_module, "establish_connection", establish)
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
-    await ws_start(
+    await cast(Any, ws_start)(
         hass,
         connection,
         {
@@ -114,13 +124,15 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
 
     # Fixed v1 inputs rather than expectations computed from the new tracer.
     mismatch = notification_builder(0x01, bytes((0x11, 73, 1, 44, 0, 150, 0, 120)))
-    client._notification_handler(FakeCharacteristic(), bytearray(mismatch))
-    client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+    client._notification_handler(cast(Any, FakeCharacteristic()), bytearray(mismatch))
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(status_frame)
+    )
     assert client._pending_output_transaction is None
 
     client._disconnect_reason_category = "manual"
     await client._disconnect_client()
-    await ws_stop(
+    await cast(Any, ws_stop)(
         hass,
         connection,
         {"id": 2, "entry_id": "entry", "capture_id": capture.capture_id},
@@ -215,16 +227,18 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
     monkeypatch.setattr(plain, "_schedule_status_refresh", lambda: None)
     await plain.async_set_ac(True)
 
-    copied = []
+    copied: list[int] = []
     real_bytes = bytes
 
-    def count_copies(data):
+    def count_copies(data: Any) -> bytes:
         copied.append(len(data))
         return real_bytes(data)
 
     monkeypatch.setattr(notifications_module, "bytes", count_copies, raising=False)
-    plain._notification_handler(FakeCharacteristic(), bytearray(mismatch))
-    plain._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+    plain._notification_handler(cast(Any, FakeCharacteristic()), bytearray(mismatch))
+    plain._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(status_frame)
+    )
     assert copied == []
     assert fresh.writes == fake.writes
     assert plain.snapshot().status == client.snapshot().status
@@ -249,8 +263,10 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
     ],
 )
 async def test_observer_loss_is_nonfatal_but_capture_is_incomplete(
-    monkeypatch, status_frame, failed_method
-):
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    failed_method: str,
+) -> None:
     """Every lost callback or correlation ID invalidates evidence integrity."""
     from scripts.hil.cli import _validate_trace_result
     from tests.ha_stubs import FakeCharacteristic
@@ -270,20 +286,22 @@ async def test_observer_loss_is_nonfatal_but_capture_is_incomplete(
     await client.async_request_status()
     assert len(fake.writes) == 1 and capture.frames
 
-    def broken(*args, **kwargs):
+    def broken(*args: Any, **kwargs: Any) -> None:
         del args, kwargs
         raise RuntimeError("PRIVATE:AA:BB:CC")
 
     original = getattr(observer, failed_method)
 
-    def once_broken(*args, **kwargs):
+    def once_broken(*args: Any, **kwargs: Any) -> Any:
         if failed_method == "transaction_runtime" and args[0] != "transaction_accepted":
             return original(*args, **kwargs)
         return broken(*args, **kwargs)
 
     monkeypatch.setattr(observer, failed_method, once_broken)
     if failed_method == "notification_received":
-        client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+        client._notification_handler(
+            cast(Any, FakeCharacteristic()), bytearray(status_frame)
+        )
         assert client.snapshot().status == status(ac_enabled=True, raw_flags=0x13)
         assert client.snapshot().statistics.valid_packets == 1
     elif failed_method == "finalize_runtime":

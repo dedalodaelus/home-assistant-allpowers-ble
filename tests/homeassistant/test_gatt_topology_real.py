@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from importlib.metadata import version
 from types import SimpleNamespace
+from typing import cast
 
+from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
+from bleak.backends.characteristic import CharacteristicPropertyName
 from bleak.backends.service import BleakGATTService, BleakGATTServiceCollection
 from bleak.exc import BleakError
 import pytest
@@ -25,10 +28,10 @@ OTHER_SERVICE_UUID = "0000180f-0000-1000-8000-00805f9b34fb"
 def _real_gatt_collection(
     *,
     fff0_present: bool = True,
-    fff0_notify: tuple[str, ...] | None = ("notify",),
-    fff0_write: tuple[str, ...] | None = ("write",),
-    other_notify: tuple[str, ...] | None = None,
-    other_write: tuple[str, ...] | None = None,
+    fff0_notify: tuple[CharacteristicPropertyName, ...] | None = ("notify",),
+    fff0_write: tuple[CharacteristicPropertyName, ...] | None = ("write",),
+    other_notify: tuple[CharacteristicPropertyName, ...] | None = None,
+    other_write: tuple[CharacteristicPropertyName, ...] | None = None,
 ) -> tuple[BleakGATTServiceCollection, dict[str, BleakGATTCharacteristic]]:
     """Construct actual Bleak GATT metadata without connecting to any adapter."""
     collection = BleakGATTServiceCollection()
@@ -44,7 +47,7 @@ def _real_gatt_collection(
         name: str,
         service: BleakGATTService,
         uuid: str,
-        properties: tuple[str, ...] | None,
+        properties: tuple[CharacteristicPropertyName, ...] | None,
         handle: int,
     ) -> None:
         if properties is None:
@@ -73,7 +76,10 @@ def _resolve(
     collection: BleakGATTServiceCollection,
 ) -> tuple[BleakGATTCharacteristic, BleakGATTCharacteristic]:
     """Exercise the production validator with a client exposing real services."""
-    return client_module._required_characteristics(SimpleNamespace(services=collection))
+    # This focused unit exercises the validator with only the Bleak property it
+    # reads; no transport is connected or constructed.
+    client = cast(BleakClient, SimpleNamespace(services=collection))
+    return client_module._required_characteristics(client)
 
 
 def test_real_bleak_classes_are_installed_not_test_stubs() -> None:
@@ -92,8 +98,8 @@ def test_real_bleak_classes_are_installed_not_test_stubs() -> None:
     ],
 )
 def test_real_bleak_valid_fff0_and_write_mode(
-    notify_properties: tuple[str, ...],
-    write_properties: tuple[str, ...],
+    notify_properties: tuple[CharacteristicPropertyName, ...],
+    write_properties: tuple[CharacteristicPropertyName, ...],
     expected_response: bool,
 ) -> None:
     collection, chars = _real_gatt_collection(
@@ -115,11 +121,23 @@ def test_real_bleak_valid_fff0_and_write_mode(
 def test_real_bleak_rejects_misplaced_and_partial_layouts(
     notify_misplaced: bool, write_misplaced: bool
 ) -> None:
+    fff0_notify: tuple[CharacteristicPropertyName, ...] | None = (
+        None if notify_misplaced else ("notify",)
+    )
+    fff0_write: tuple[CharacteristicPropertyName, ...] | None = (
+        None if write_misplaced else ("write",)
+    )
+    other_notify: tuple[CharacteristicPropertyName, ...] | None = (
+        ("notify",) if notify_misplaced else None
+    )
+    other_write: tuple[CharacteristicPropertyName, ...] | None = (
+        ("write",) if write_misplaced else None
+    )
     collection, chars = _real_gatt_collection(
-        fff0_notify=None if notify_misplaced else ("notify",),
-        fff0_write=None if write_misplaced else ("write",),
-        other_notify=("notify",) if notify_misplaced else None,
-        other_write=("write",) if write_misplaced else None,
+        fff0_notify=fff0_notify,
+        fff0_write=fff0_write,
+        other_notify=other_notify,
+        other_write=other_write,
     )
     # The old global lookups would have found a valid FFF1 and FFF2 here.
     global_notify = collection.get_characteristic(NOTIFY_UUID)
@@ -164,8 +182,8 @@ def test_real_bleak_duplicate_uuids_are_resolved_within_fff0(
     ],
 )
 def test_real_bleak_rejects_invalid_fff0_properties(
-    notify_properties: tuple[str, ...],
-    write_properties: tuple[str, ...],
+    notify_properties: tuple[CharacteristicPropertyName, ...],
+    write_properties: tuple[CharacteristicPropertyName, ...],
     error: str,
 ) -> None:
     collection, _ = _real_gatt_collection(

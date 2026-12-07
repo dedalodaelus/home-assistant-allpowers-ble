@@ -2,14 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble.hil_capabilities import ws_capabilities
+
+
+def _invoke_capability_handler(
+    hass: Any, connection: Any, message: dict[str, Any]
+) -> Awaitable[None]:
+    handler = cast(
+        Callable[[HomeAssistant, Any, dict[str, Any]], Awaitable[None]],
+        ws_capabilities,
+    )
+    return handler(cast(HomeAssistant, hass), connection, message)
 
 
 class _Connection:
@@ -65,7 +77,7 @@ async def test_capability_endpoint_denies_non_admin_unknown_and_unready_entries(
     )
     hass.config_entries.entries["other-entry"] = wrong_domain
     for connection, request, expected_code in cases:
-        await ws_capabilities(hass, connection, request)
+        await _invoke_capability_handler(hass, connection, request)
         assert connection.errors[0][1:] == (
             expected_code,
             "HIL capability request rejected",
@@ -112,7 +124,9 @@ async def test_capability_endpoint_returns_only_bounded_fresh_runtime_facts() ->
     hass = SimpleNamespace(config_entries=_Entries(entry))
     connection = _Connection()
 
-    await ws_capabilities(hass, connection, {"id": 12, "entry_id": "private-entry"})
+    await _invoke_capability_handler(
+        hass, connection, {"id": 12, "entry_id": "private-entry"}
+    )
 
     assert connection.errors == []
     assert connection.results[0][0] == 12
@@ -145,7 +159,9 @@ async def test_capability_endpoint_returns_only_bounded_fresh_runtime_facts() ->
     assert result["capabilities"]["car_charger_enabled"] is True
     assert entry.entry_id not in str(result)
 
-    await ws_capabilities(hass, connection, {"id": 14, "entry_id": "private-entry"})
+    await _invoke_capability_handler(
+        hass, connection, {"id": 14, "entry_id": "private-entry"}
+    )
     assert connection.results[-1][1]["status_notification_count"] == 12
 
 
@@ -180,7 +196,7 @@ async def test_capability_endpoint_does_not_expose_notification_count_without_se
     )
     entry = _entry(runtime_data=SimpleNamespace(coordinator=coordinator, client=client))
     connection = _Connection()
-    await ws_capabilities(
+    await _invoke_capability_handler(
         SimpleNamespace(config_entries=_Entries(entry)),
         connection,
         {"id": 15, "entry_id": "private-entry"},
@@ -223,7 +239,9 @@ async def test_capability_endpoint_filters_invalid_or_stale_revisions() -> None:
     hass = SimpleNamespace(config_entries=_Entries(entry))
     connection = _Connection()
 
-    await ws_capabilities(hass, connection, {"id": 13, "entry_id": "private-entry"})
+    await _invoke_capability_handler(
+        hass, connection, {"id": 13, "entry_id": "private-entry"}
+    )
 
     result = connection.results[0][1]
     assert result["hardware_revision"] is None

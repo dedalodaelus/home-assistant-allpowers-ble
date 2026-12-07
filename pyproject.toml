@@ -36,11 +36,6 @@ tests = 1000
 "custom_components/allpowers_ble/config_flow.py" = 885
 "custom_components/allpowers_ble/hil_trace.py" = 660
 "scripts/merge_gate.py" = 651
-"tests/test_client_logic.py" = 2667
-"tests/test_client_runtime.py" = 4393
-"tests/test_config_flow.py" = 1342
-"tests/test_coordinator_entities.py" = 1010
-"tests/test_merge_gate.py" = 2090
 
 [tool.ruff]
 line-length = 88
@@ -82,8 +77,11 @@ warn_redundant_casts = true
 warn_unreachable = true
 warn_unused_configs = true
 warn_unused_ignores = true
-files = ["custom_components/allpowers_ble", "scripts"]
-exclude = ["tests"]
+files = [
+  "custom_components/allpowers_ble",
+  "scripts",
+  "tests",
+]
 
 [[tool.mypy.overrides]]
 module = ["bleak", "bleak.*", "bleak_retry_connector", "bleak_retry_connector.*"]
@@ -97,6 +95,20 @@ module = [
   "voluptuous.*",
 ]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+  "tests.homeassistant.test_device_registry_metadata",
+  "tests.homeassistant.test_route_attribution_real",
+  "tests.homeassistant.test_reconfigure_translation",
+  "tests.homeassistant.test_repairs",
+  "tests.homeassistant.test_hil_websocket",
+  "tests.homeassistant.test_hil_write",
+  "tests.homeassistant._lifecycle.test_lifecycle_setup",
+  "tests.homeassistant._lifecycle.test_lifecycle_client_recovery",
+  "tests.homeassistant._lifecycle.support",
+]
+disable_error_code = ["import-untyped"]
 
 [tool.pylint.main]
 py-version = "3.14"

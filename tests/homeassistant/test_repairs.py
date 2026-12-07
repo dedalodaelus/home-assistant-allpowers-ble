@@ -11,11 +11,14 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from custom_components.allpowers_ble.const import DOMAIN
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 
 from tests.helpers import snapshot
 
@@ -32,7 +35,7 @@ class RepairFakeClient:
     def __init__(
         self,
         *,
-        hass: Any,
+        hass: HomeAssistant,
         address: str,
         advertised_name: str,
         device_identity: str,
@@ -58,10 +61,10 @@ class RepairFakeClient:
     def set_update_callback(self, callback: Callable[[], None] | None) -> None:
         self.callback = callback
 
-    def snapshot(self):
+    def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot
 
-    def set_snapshot(self, value) -> None:
+    def set_snapshot(self, value: AllpowersSnapshot) -> None:
         self._snapshot = value
         if self.callback is not None:
             self.callback()
@@ -77,7 +80,7 @@ class RepairFakeClient:
         if self.callback is not None:
             self.callback()
 
-    def update_advertisement(self, service_info: Any) -> None:
+    def update_advertisement(self, service_info: BluetoothServiceInfoBleak) -> None:
         del service_info
 
     async def async_start(self) -> None:
@@ -142,8 +145,8 @@ def _make_entry(address: str, *, title: str) -> MockConfigEntry:
     ),
 )
 async def test_config_entry_only_yaml_setup_creates_home_assistant_repair(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     configuration: dict[str, Any],
     expect_repair: bool,
 ) -> None:
@@ -161,10 +164,10 @@ async def test_config_entry_only_yaml_setup_creates_home_assistant_repair(
 
 @pytest.mark.asyncio
 async def test_persistent_no_route_repair_deduplicates_and_dismisses(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
-    bluetooth_callbacks,
+    bluetooth_callbacks: None,
 ) -> None:
     """No-route Repair appears only after persistence and dismisses on recovery."""
     del enable_custom_integrations
@@ -212,10 +215,10 @@ async def test_persistent_no_route_repair_deduplicates_and_dismisses(
 
 @pytest.mark.asyncio
 async def test_watchdog_repair_persists_then_dismisses_when_fresh(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
-    bluetooth_callbacks,
+    bluetooth_callbacks: None,
 ) -> None:
     """Repeated watchdog resets raise a Repair that clears once status is fresh."""
     del enable_custom_integrations
@@ -250,10 +253,10 @@ async def test_watchdog_repair_persists_then_dismisses_when_fresh(
 
 @pytest.mark.asyncio
 async def test_repairs_cleanup_on_reload_unload_and_multiple_entries(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
-    bluetooth_callbacks,
+    bluetooth_callbacks: None,
 ) -> None:
     """Repairs are entry-scoped, survive dedupe, and are cleaned on reload/unload."""
     del enable_custom_integrations
@@ -309,10 +312,10 @@ async def test_repairs_cleanup_on_reload_unload_and_multiple_entries(
 
 @pytest.mark.asyncio
 async def test_runtime_failure_repair_survives_failed_reload_and_setup_retry(
-    hass,
-    enable_custom_integrations,
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
-    bluetooth_callbacks,
+    bluetooth_callbacks: None,
 ) -> None:
     """Only functional recovery or entry removal clears the terminal Repair."""
     del enable_custom_integrations, bluetooth_callbacks

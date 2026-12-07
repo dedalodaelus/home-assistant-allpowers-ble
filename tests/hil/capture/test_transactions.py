@@ -1,6 +1,7 @@
 """Capture transaction evidence and write safety contracts."""
 
 import asyncio
+from typing import Any, cast
 import pytest
 from custom_components.allpowers_ble.hil_trace import (
     clear_entry_capture,
@@ -16,10 +17,14 @@ from tests.hil.support.capture_fixtures import (
 )
 
 
+async def _call_ws(handler: Any, *args: Any) -> Any:
+    return await cast(Any, handler)(*args)
+
+
 @pytest.mark.asyncio
 async def test_transaction_evidence_distinguishes_submit_and_confirm(
-    monkeypatch, notification_builder, status_frame
-):
+    monkeypatch: Any, notification_builder: Any, status_frame: Any
+) -> None:
     from custom_components.allpowers_ble.protocol import StateUnavailableError
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
@@ -59,10 +64,12 @@ async def test_transaction_evidence_distinguishes_submit_and_confirm(
     assert capture.events[-1]["control_kind"] == "output"
 
     mismatch = notification_builder(0x01, bytes((0x11, 73, 1, 44, 0, 150, 0, 120)))
-    client._notification_handler(FakeCharacteristic(), bytearray(mismatch))
+    client._notification_handler(cast(Any, FakeCharacteristic()), bytearray(mismatch))
     assert any(r["event"] == "telemetry_mismatch" for r in capture.events)
     assert not any(r["event"] == "transaction_confirmed" for r in capture.events)
-    client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(status_frame)
+    )
     confirmed = [r for r in capture.events if r["event"] == "transaction_confirmed"]
     assert len(confirmed) == 1
     assert confirmed[0]["transaction_id"] == tx_id
@@ -73,8 +80,8 @@ async def test_transaction_evidence_distinguishes_submit_and_confirm(
 
 @pytest.mark.asyncio
 async def test_late_matching_status_cannot_resurrect_timed_out_transaction(
-    monkeypatch, status_frame
-):
+    monkeypatch: Any, status_frame: Any
+) -> None:
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
     from tests.test_client_runtime import connect_fake, make_client
@@ -90,9 +97,13 @@ async def test_late_matching_status_cannot_resurrect_timed_out_transaction(
     client._settings_monotonic = now
     monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
     await client.async_set_ac(True)
-    tx_id = client._pending_output_transaction.observation_id
-    now = client._pending_output_transaction.confirm_deadline_monotonic + 1
-    client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+    pending_output = client._pending_output_transaction
+    assert pending_output is not None
+    tx_id = pending_output.observation_id
+    now = pending_output.confirm_deadline_monotonic + 1
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(status_frame)
+    )
     assert any(
         r["event"] == "transaction_timed_out" and r["transaction_id"] == tx_id
         for r in capture.events
@@ -101,17 +112,17 @@ async def test_late_matching_status_cannot_resurrect_timed_out_transaction(
     assert len(fake.writes) == 1
 
 
-def test_pending_trace_finalizer_is_read_only_and_skips_confirmed():
+def test_pending_trace_finalizer_is_read_only_and_skips_confirmed() -> None:
     from custom_components.allpowers_ble.client import TransactionPhase
     from tests.test_client_runtime import make_client
 
     client = make_client()
-    _finalize_capture(client, _capture_of(client))
+    _finalize_capture(client, cast(Any, _capture_of(client)))
     capture = new_capture()
     _attach_capture(client, capture)
     client._pending_output_transaction = None
     client._pending_settings_transaction = None
-    _finalize_capture(client, _capture_of(client))
+    _finalize_capture(client, cast(Any, _capture_of(client)))
     from custom_components.allpowers_ble.client import PendingOutputTransaction
 
     client._pending_output_transaction = PendingOutputTransaction(
@@ -125,13 +136,15 @@ def test_pending_trace_finalizer_is_read_only_and_skips_confirmed():
         phase=TransactionPhase.CONFIRMED,
         observation_id="tx-confirmed",
     )
-    _finalize_capture(client, _capture_of(client))
+    _finalize_capture(client, cast(Any, _capture_of(client)))
     assert not capture.events
     assert client._pending_output_transaction.phase is TransactionPhase.CONFIRMED
 
 
 @pytest.mark.asyncio
-async def test_interleaved_status_and_controls_join_exact_frame_id(monkeypatch):
+async def test_interleaved_status_and_controls_join_exact_frame_id(
+    monkeypatch: Any,
+) -> None:
     from custom_components.allpowers_ble.protocol import encode_status_request
     from tests.helpers import status
     from tests.test_client_runtime import connect_fake, make_client
@@ -182,8 +195,8 @@ async def test_interleaved_status_and_controls_join_exact_frame_id(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["output", "settings"])
 async def test_new_run_inherits_pending_transaction_without_replaying_tx(
-    monkeypatch, kind, status_frame, notification_builder
-):
+    monkeypatch: Any, kind: Any, status_frame: Any, notification_builder: Any
+) -> None:
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
     from tests.test_client_runtime import connect_fake, make_client
@@ -203,8 +216,10 @@ async def test_new_run_inherits_pending_transaction_without_replaying_tx(
         "scenario_id": "capture-A",
         "requested_route": "auto",
     }
-    await ws_start(hass, connection, request)
+    await _call_ws(ws_start, hass, connection, request)
     first = _capture_of(client)
+    assert first is not None
+    pending: Any
     if kind == "output":
         await client.async_set_ac(True)
         pending = client._pending_output_transaction
@@ -216,7 +231,8 @@ async def test_new_run_inherits_pending_transaction_without_replaying_tx(
     assert previous_id.startswith("tx-")
     assert first.capture_id not in previous_id
     assert len(fake.writes) == 1
-    await ws_stop(
+    await _call_ws(
+        ws_stop,
         hass,
         connection,
         {"id": 2, "entry_id": "entry", "capture_id": first.capture_id},
@@ -225,8 +241,11 @@ async def test_new_run_inherits_pending_transaction_without_replaying_tx(
         e["event"] == "transaction_unresolved" and e["transaction_id"] == previous_id
         for e in first.events
     )
-    await ws_start(hass, connection, {**request, "id": 3, "scenario_id": "capture-B"})
+    await _call_ws(
+        ws_start, hass, connection, {**request, "id": 3, "scenario_id": "capture-B"}
+    )
     second = _capture_of(client)
+    assert second is not None
     inherited = [r for r in second.events if r["event"] == "transaction_inherited"]
     assert len(inherited) == 1
     assert inherited[0]["transaction_id"] == previous_id
@@ -252,7 +271,9 @@ async def test_new_run_inherits_pending_transaction_without_replaying_tx(
                 )
             ),
         )
-    client._notification_handler(FakeCharacteristic(), bytearray(notification))
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(notification)
+    )
     confirmed = [r for r in second.events if r["event"] == "transaction_confirmed"]
     assert len(confirmed) == 1 and confirmed[0]["transaction_id"] == previous_id
     assert len(fake.writes) == 1
@@ -278,8 +299,8 @@ async def test_new_run_inherits_pending_transaction_without_replaying_tx(
 
 @pytest.mark.asyncio
 async def test_new_capture_marks_untraced_pending_write_as_unattributed(
-    monkeypatch, status_frame
-):
+    monkeypatch: Any, status_frame: Any
+) -> None:
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
     from tests.test_client_runtime import connect_fake, make_client
@@ -295,7 +316,8 @@ async def test_new_capture_marks_untraced_pending_write_as_unattributed(
     await client.async_set_ac(True)
     original = client._pending_output_transaction
     assert original is not None and original.observation_id is None
-    await ws_start(
+    await _call_ws(
+        ws_start,
         hass,
         connection,
         {
@@ -307,12 +329,15 @@ async def test_new_capture_marks_untraced_pending_write_as_unattributed(
         },
     )
     capture = _capture_of(client)
+    assert capture is not None
     inherited = [r for r in capture.events if r["event"] == "transaction_inherited"]
     assert len(inherited) == 1
     assert inherited[0]["transaction_id"] is None
     assert inherited[0]["attribution"] == "unattributed"
     assert len(fake.writes) == 1 and not capture.frames
-    client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(status_frame)
+    )
     assert any(
         r["event"] == "transaction_confirmed" and r["transaction_id"] is None
         for r in capture.events
@@ -330,7 +355,7 @@ async def test_new_capture_marks_untraced_pending_write_as_unattributed(
 
 
 @pytest.mark.asyncio
-async def test_attaching_trace_skips_already_confirmed_transaction():
+async def test_attaching_trace_skips_already_confirmed_transaction() -> None:
     from custom_components.allpowers_ble.client import (
         PendingOutputTransaction,
         TransactionPhase,
@@ -357,8 +382,8 @@ async def test_attaching_trace_skips_already_confirmed_transaction():
 
 @pytest.mark.asyncio
 async def test_gatt_setup_first_write_failure_preserves_original_generation(
-    monkeypatch,
-):
+    monkeypatch: Any,
+) -> None:
     from custom_components.allpowers_ble import client as client_module
     from tests.ha_stubs import FakeBleakError, FakeClient, FakeDevice
     from tests.test_client_runtime import Services, make_client
@@ -370,11 +395,11 @@ async def test_gatt_setup_first_write_failure_preserves_original_generation(
     fake.services = Services()
     write_count = []
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         return fake
 
-    async def fail_write(*args, **kwargs):
+    async def fail_write(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         write_count.append(True)
         raise FakeBleakError("PRIVATE address or adapter")
@@ -427,8 +452,8 @@ async def test_gatt_setup_first_write_failure_preserves_original_generation(
     ],
 )
 async def test_pre_gatt_guards_record_safe_rejection_without_writes(
-    monkeypatch, kind, case, reason
-):
+    monkeypatch: Any, kind: Any, case: Any, reason: Any
+) -> None:
     from custom_components.allpowers_ble.client import (
         PendingOutputTransaction,
         PendingSettingsTransaction,
@@ -480,7 +505,7 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
             client._pending_settings_transaction = PendingSettingsTransaction(
                 session_generation=1,
                 source_version=0,
-                target=client._settings,
+                target=cast(Any, client._settings),
                 sent_monotonic=now - 20,
                 confirm_deadline_monotonic=deadline,
                 phase=TransactionPhase.AWAITING_CONFIRMATION,
@@ -517,7 +542,7 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
 
 
 @pytest.mark.asyncio
-async def test_optional_control_and_invalid_timeout_reject_before_gatt():
+async def test_optional_control_and_invalid_timeout_reject_before_gatt() -> None:
     from custom_components.allpowers_ble.protocol import StateUnavailableError
     from tests.test_client_runtime import connect_fake, make_client
 
@@ -540,7 +565,7 @@ async def test_optional_control_and_invalid_timeout_reject_before_gatt():
 
 
 @pytest.mark.asyncio
-async def test_disabled_trace_does_not_add_pre_write_guard_observations():
+async def test_disabled_trace_does_not_add_pre_write_guard_observations() -> None:
     from custom_components.allpowers_ble.protocol import StateUnavailableError
     from tests.test_client_runtime import connect_fake, make_client
 
@@ -553,7 +578,7 @@ async def test_disabled_trace_does_not_add_pre_write_guard_observations():
     assert _capture_of(client) is None
 
 
-def test_transaction_namespace_is_distinct_from_private_capture_capability():
+def test_transaction_namespace_is_distinct_from_private_capture_capability() -> None:
     first = new_capture()
     second = new_capture()
     first_tx = first.new_transaction_id()
@@ -568,8 +593,8 @@ def test_transaction_namespace_is_distinct_from_private_capture_capability():
 @pytest.mark.parametrize("kind", ["output", "settings"])
 @pytest.mark.parametrize("outcome", ["success", "error", "repeated", "contradiction"])
 async def test_trace_inflight_matching_rx_cannot_confirm_failed_gatt_write(
-    monkeypatch, notification_builder, kind, outcome
-):
+    monkeypatch: Any, notification_builder: Any, kind: Any, outcome: Any
+) -> None:
     """Only a successfully returned GATT call may make an early match terminal."""
     from tests.ha_stubs import FakeCharacteristic
     from tests.test_client_logic import _settings, _status
@@ -599,13 +624,19 @@ async def test_trace_inflight_matching_rx_cannot_confirm_failed_gatt_write(
     )
     original_write = fake.write_gatt_char
 
-    async def inject_during_write(*args, **kwargs):
+    async def inject_during_write(*args: Any, **kwargs: Any) -> Any:
         await original_write(*args, **kwargs)
-        client._notification_handler(FakeCharacteristic(), bytearray(matching))
+        client._notification_handler(
+            cast(Any, FakeCharacteristic()), bytearray(matching)
+        )
         if outcome in ("repeated", "contradiction"):
-            client._notification_handler(FakeCharacteristic(), bytearray(matching))
+            client._notification_handler(
+                cast(Any, FakeCharacteristic()), bytearray(matching)
+            )
         if outcome == "contradiction":
-            client._notification_handler(FakeCharacteristic(), bytearray(contradictory))
+            client._notification_handler(
+                cast(Any, FakeCharacteristic()), bytearray(contradictory)
+            )
         # Any provisional match is observed before write submission completes.
         assert not any(r["event"] == "transaction_confirmed" for r in capture.events)
         if outcome == "error":
@@ -686,8 +717,8 @@ async def test_trace_inflight_matching_rx_cannot_confirm_failed_gatt_write(
     ],
 )
 async def test_all_attempted_gatt_failures_have_one_safe_terminal_error(
-    monkeypatch, kind, failure, exception_type, reason
-):
+    monkeypatch: Any, kind: Any, failure: Any, exception_type: Any, reason: Any
+) -> None:
     """A failed/cancelled session must never emit write_ok or change retry policy."""
     from custom_components.allpowers_ble.client import NotConnectedError
     from tests.helpers import status
@@ -702,9 +733,10 @@ async def test_all_attempted_gatt_failures_have_one_safe_terminal_error(
     capture = new_capture()
     _attach_capture(client, capture)
     old_generation = client._active_session_generation
+    assert old_generation is not None
     original_write = fake.write_gatt_char
 
-    async def faulty_write(*args, **kwargs):
+    async def faulty_write(*args: Any, **kwargs: Any) -> Any:
         await original_write(*args, **kwargs)
         if failure == "generation":
             client._active_session_generation = old_generation + 1

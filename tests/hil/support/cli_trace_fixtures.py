@@ -1,26 +1,27 @@
 """Authenticated trace fake shared by CLI trace and recovery tests."""
 
 from __future__ import annotations
+
 from scripts.hil import api
-from tests.hil.support.cli_fixtures import FakeHA
+from tests.hil.support.cli_fixtures import APIObject, FakeHA, RegistryData
 
 
 class TraceHA(FakeHA):
     """Simulated authenticated WS response, including lost-stop retry."""
 
-    def __init__(self, registry):
+    def __init__(self, registry: RegistryData) -> None:
         super().__init__(registry)
-        self.run_id = None
-        self.scenario_id = None
+        self.run_id: str | None = None
+        self.scenario_id: str | None = None
         self.closed = False
         self.lose_stop_reply = False
         self.tamper = False
         self.no_frames = False
         self.runtime_stopped = False
-        self.bad_result = None
-        self.requested_route = None
+        self.bad_result: str | None = None
+        self.requested_route: str | None = None
 
-    def websocket(self, commands):
+    def websocket(self, commands: list[APIObject]) -> list[APIObject]:
         command = commands[0]
         typ = command["type"]
         self.calls.append(("ws", typ))
@@ -42,6 +43,9 @@ class TraceHA(FakeHA):
                 raise api.HAAPIError("Lost stop acknowledgement")
         if typ not in ("allpowers_ble/hil/stop", "allpowers_ble/hil/fetch"):
             raise AssertionError("Unexpected command")
+        assert self.run_id is not None
+        assert self.scenario_id is not None
+        assert self.requested_route is not None
         common = {
             "schema_version": 1,
             "seq": 1,

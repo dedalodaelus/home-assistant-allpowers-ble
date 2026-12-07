@@ -1,25 +1,29 @@
 """Vendor app observation and route stability contracts."""
 
 from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import cli, discovery
 
 
 @pytest.mark.parametrize("app_answer", ("1", "2", "3"))
 def test_vendor_app_result_is_separate_from_machine_observed_ha_stability(
-    monkeypatch, tmp_path, app_answer
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_answer: str
+) -> None:
     from types import SimpleNamespace
 
     class StableHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
-            self.commands = []
+        def __init__(self) -> None:
+            self.commands: list[dict[str, Any]] = []
             self.calls = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             self.calls += 1
             return {
                 "verified": True,
@@ -29,7 +33,7 @@ def test_vendor_app_result_is_separate_from_machine_observed_ha_stability(
                 "session_generation": 4,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             self.commands.extend(commands)
             if commands[0]["type"].endswith("/start"):
                 return [
@@ -77,8 +81,8 @@ def test_vendor_app_result_is_separate_from_machine_observed_ha_stability(
     monkeypatch.setattr(cli, "_save_private_trace", lambda *args, **kwargs: None)
 
     result = cli._execute_recovery_suite(
-        api_fake,
-        SimpleNamespace(non_interactive=False, route="auto"),
+        cast(Any, api_fake),
+        cast(Any, SimpleNamespace(non_interactive=False, route="auto")),
         device,
         output_dir,
         "stable-run",
@@ -109,8 +113,11 @@ def test_vendor_app_result_is_separate_from_machine_observed_ha_stability(
     ("status_delay", "trace_disconnect"), ((20, False), (None, False), (20, True))
 )
 def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
-    monkeypatch, tmp_path, status_delay, trace_disconnect
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status_delay: int | None,
+    trace_disconnect: bool,
+) -> None:
     from types import SimpleNamespace
 
     from custom_components.allpowers_ble.hil_trace import Capture
@@ -119,13 +126,13 @@ def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
     class DelayedStatusHA:
         origin = "https://ha.example.test"
 
-        def __init__(self, clock):
+        def __init__(self, clock: list[float]) -> None:
             self.clock = clock
-            self.capture = None
-            self.capture_started_at = None
+            self.capture: Any = None
+            self.capture_started_at: float | None = None
             self.status_recorded = False
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -134,7 +141,7 @@ def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
                 "session_generation": 4,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.capture = Capture(
@@ -169,6 +176,7 @@ def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
                 if (
                     status_delay is not None
                     and not self.status_recorded
+                    and self.capture_started_at is not None
                     and self.clock[0] - self.capture_started_at >= status_delay
                 ):
                     self.capture.record(
@@ -210,8 +218,8 @@ def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
     )
 
     result = cli._execute_recovery_suite(
-        api_fake,
-        SimpleNamespace(non_interactive=False, route="auto"),
+        cast(Any, api_fake),
+        cast(Any, SimpleNamespace(non_interactive=False, route="auto")),
         device,
         output_dir,
         "0123456789abcdef",
@@ -242,14 +250,18 @@ def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
     ),
 )
 def test_vendor_app_stability_is_inconclusive_without_complete_fresh_route_evidence(
-    monkeypatch, tmp_path, observed_route, complete, packet_types
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    observed_route: str,
+    complete: bool,
+    packet_types: list[str],
+) -> None:
     from types import SimpleNamespace
 
     class StableWithoutTelemetry:
         origin = "https://ha.example.test"
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -258,7 +270,7 @@ def test_vendor_app_stability_is_inconclusive_without_complete_fresh_route_evide
                 "session_generation": 4,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if commands[0]["type"].endswith("/start"):
                 return [
                     {"schema_version": 2, "capture_id": "no-status", "ttl_seconds": 120}
@@ -300,8 +312,8 @@ def test_vendor_app_stability_is_inconclusive_without_complete_fresh_route_evide
     monkeypatch.setattr(cli, "_save_private_trace", lambda *args, **kwargs: None)
 
     result = cli._execute_recovery_suite(
-        StableWithoutTelemetry(),
-        SimpleNamespace(non_interactive=False, route="auto"),
+        cast(Any, StableWithoutTelemetry()),
+        cast(Any, SimpleNamespace(non_interactive=False, route="auto")),
         device,
         output_dir,
         "stale-run",
@@ -321,14 +333,14 @@ def test_vendor_app_stability_is_inconclusive_without_complete_fresh_route_evide
 
 
 def test_vendor_app_observed_disconnect_requires_and_records_new_session(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from types import SimpleNamespace
 
     class RecoveredHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.snapshots = iter(
                 (
                     (True, 3),  # baseline
@@ -337,7 +349,7 @@ def test_vendor_app_observed_disconnect_requires_and_records_new_session(
                 )
             )
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             connected, generation = next(self.snapshots)
             return {
                 "verified": True,
@@ -347,7 +359,7 @@ def test_vendor_app_observed_disconnect_requires_and_records_new_session(
                 "session_generation": generation,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if commands[0]["type"].endswith("/start"):
                 return [
                     {
@@ -389,8 +401,8 @@ def test_vendor_app_observed_disconnect_requires_and_records_new_session(
     monkeypatch.setattr(cli, "_save_private_trace", lambda *args, **kwargs: None)
 
     result = cli._execute_recovery_suite(
-        RecoveredHA(),
-        SimpleNamespace(non_interactive=False, route="auto"),
+        cast(Any, RecoveredHA()),
+        cast(Any, SimpleNamespace(non_interactive=False, route="auto")),
         device,
         output_dir,
         "recovered-run",
@@ -405,13 +417,15 @@ def test_vendor_app_observed_disconnect_requires_and_records_new_session(
     assert observation["outcome"] == "pass"
 
 
-def test_vendor_app_resume_gap_cannot_be_classified_as_ha_stable(monkeypatch, tmp_path):
+def test_vendor_app_resume_gap_cannot_be_classified_as_ha_stable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from types import SimpleNamespace
 
     class ResumedHA:
         origin = "https://ha.example.test"
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -420,7 +434,7 @@ def test_vendor_app_resume_gap_cannot_be_classified_as_ha_stable(monkeypatch, tm
                 "session_generation": 4,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if commands[0]["type"].endswith("/start"):
                 return [
                     {
@@ -482,8 +496,8 @@ def test_vendor_app_resume_gap_cannot_be_classified_as_ha_stable(monkeypatch, tm
     monkeypatch.setattr(cli, "_save_private_trace", lambda *args, **kwargs: None)
 
     result = cli._execute_recovery_suite(
-        ResumedHA(),
-        SimpleNamespace(non_interactive=False, route="auto"),
+        cast(Any, ResumedHA()),
+        cast(Any, SimpleNamespace(non_interactive=False, route="auto")),
         device,
         output_dir,
         "resume-run",

@@ -15,6 +15,10 @@ def _commit_checkout(repo_root: Path) -> None:
         ["git", "-C", str(repo_root), "config", "user.email", "test@example.invalid"],
         check=True,
     )
+    subprocess.run(
+        ["git", "-C", str(repo_root), "config", "commit.gpgsign", "false"],
+        check=True,
+    )
     subprocess.run(["git", "-C", str(repo_root), "add", "--all"], check=True)
     subprocess.run(
         ["git", "-C", str(repo_root), "commit", "-m", "test: initialize checkout"],

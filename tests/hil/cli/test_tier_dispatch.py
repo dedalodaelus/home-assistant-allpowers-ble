@@ -1,17 +1,32 @@
 """Tier execution dispatch and failure recovery contracts."""
 
 from __future__ import annotations
+
 import hashlib
 import json
 import re
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import cli, discovery, storage
 
 
+def _save_trace(path: Path, trace: dict[str, Any]) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "trace.json").write_text(json.dumps(trace))
+    (path / "events.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in trace["events"])
+    )
+    (path / "frames.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in trace["frames"])
+    )
+
+
 @pytest.mark.parametrize("include_trace", [True, False])
 def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
-    monkeypatch, tmp_path, include_trace
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, include_trace: bool
+) -> None:
     from argparse import Namespace
 
     from scripts.hil import outputs, recovery, settings
@@ -21,13 +36,13 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
     class FakeHA:
         origin = "https://example.test"
 
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self, _entry_id: str) -> dict[str, Any]:
             return capabilities
 
-        def request_read_only_refresh(self, _button):
+        def request_read_only_refresh(self, _button: Any) -> None:
             return None
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             kind = command["type"]
             if kind.endswith("/start"):
@@ -153,9 +168,17 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
     plan = build_tier_plan(
         "gold", capabilities, controls, observed_route="local_adapter"
     )
-    calls = []
+    calls: list[tuple[Any, Any]] = []
 
-    def fake_output(_api, args, _device, _environment, out, _run_id, _services):
+    def fake_output(
+        _api: Any,
+        args: Any,
+        _device: Any,
+        _environment: Any,
+        out: Path,
+        _run_id: str,
+        _services: Any,
+    ) -> int:
         calls.append((args.suite, args.scenario_id))
         (out / "checkpoint.json").write_text(
             json.dumps({"steps": [{"outcome": "pass"}]}), encoding="utf-8"
@@ -164,7 +187,9 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
             (out / "trace.json").write_text("{}", encoding="utf-8")
         return 0
 
-    def fake_settings(_api, args, _device, out, _run_id, _services):
+    def fake_settings(
+        _api: Any, args: Any, _device: Any, out: Path, _run_id: str, _services: Any
+    ) -> int:
         calls.append((args.suite, args.scenario_id))
         (out / "checkpoint.json").write_text(
             json.dumps({"steps": [{"outcome": "pass"}]}), encoding="utf-8"
@@ -173,7 +198,15 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
             (out / "trace.json").write_text("{}", encoding="utf-8")
         return 0
 
-    def fake_recovery(_api, args, _device, out, _run_id, _services, _resume):
+    def fake_recovery(
+        _api: Any,
+        args: Any,
+        _device: Any,
+        out: Path,
+        _run_id: str,
+        _services: Any,
+        _resume: Any,
+    ) -> int:
         calls.append((args.suite, args.scenario_id))
         (out / "checkpoint.json").write_text(
             json.dumps(
@@ -242,16 +275,7 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
                 },
             },
             validate_trace_result=lambda *_args, **_kwargs: None,
-            save_private_trace=lambda path, trace: (
-                path.mkdir(parents=True, exist_ok=True),
-                (path / "trace.json").write_text(json.dumps(trace)),
-                (path / "events.jsonl").write_text(
-                    "".join(json.dumps(row) + "\n" for row in trace["events"])
-                ),
-                (path / "frames.jsonl").write_text(
-                    "".join(json.dumps(row) + "\n" for row in trace["frames"])
-                ),
-            ),
+            save_private_trace=lambda path, trace: _save_trace(path, trace),
             prompt=lambda question, **_kwargs: "RUN" if "Type RUN" in question else "1",
         ),
     )
@@ -259,7 +283,7 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
     root = storage.write_run(tmp_path, "tier-parent", {}, {})
 
     assert cli._execute_tier_suite(
-        api, args, device, {}, root, "parent-run", plan, capabilities
+        cast(Any, api), args, device, {}, root, "parent-run", plan, capabilities
     ) == (0 if include_trace else 2)
     assert calls.count(("recovery", None)) == (1 if include_trace else 0)
     assert ("outputs", "output_ac_cycle") in calls
@@ -290,15 +314,17 @@ def test_gold_executor_dispatches_existing_suites_and_reuses_recovery_evidence(
             assert hashlib.sha256(path.read_bytes()).hexdigest() == artifact["sha256"]
 
 
-def test_tier_executor_stops_after_unrestored_candidate_mutation(monkeypatch, tmp_path):
+def test_tier_executor_stops_after_unrestored_candidate_mutation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from argparse import Namespace
 
     from scripts.hil.discovery import Device
     from scripts.hil.storage import write_run
 
-    calls = []
+    calls: list[str] = []
 
-    def uncertain(*args, **kwargs):
+    def uncertain(*args: Any, **kwargs: Any) -> dict[str, Any]:
         calls.append(args[5])
         return {
             "step_id": args[5],
@@ -336,7 +362,7 @@ def test_tier_executor_stops_after_unrestored_candidate_mutation(monkeypatch, tm
 
     assert (
         cli._execute_tier_suite(
-            object(),
+            cast(Any, object()),
             Namespace(route="auto", output_root=tmp_path, non_interactive=False),
             device,
             {},
@@ -358,18 +384,18 @@ def test_tier_executor_stops_after_unrestored_candidate_mutation(monkeypatch, tm
 
 
 def test_tier_executor_skips_absent_and_blocks_unknown_without_ble_write(
-    tmp_path,
-):
+    tmp_path: Path,
+) -> None:
     from argparse import Namespace
 
     from scripts.hil.discovery import Device
     from scripts.hil.storage import write_run
 
     class FakeHA:
-        def __init__(self):
-            self.commands = []
+        def __init__(self) -> None:
+            self.commands: list[dict[str, Any]] = []
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> Any:
             self.commands.extend(commands)
             raise AssertionError("ineligible controls must not start a GATT trace")
 
@@ -393,7 +419,7 @@ def test_tier_executor_skips_absent_and_blocks_unknown_without_ble_write(
     }
 
     result = cli._execute_tier_suite(
-        api,
+        cast(Any, api),
         Namespace(route="auto", output_root=tmp_path, non_interactive=False),
         device,
         {},
@@ -421,7 +447,7 @@ def test_tier_executor_skips_absent_and_blocks_unknown_without_ble_write(
 
 
 def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from argparse import Namespace
 
@@ -484,8 +510,14 @@ def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
     runner_calls: list[str] = []
 
     def production_runner(
-        _api, _args, _device, _environment, output_dir, run_id, _services
-    ):
+        _api: Any,
+        _args: Any,
+        _device: Any,
+        _environment: Any,
+        output_dir: Path,
+        run_id: str,
+        _services: Any,
+    ) -> int:
         runner_calls.append(run_id)
         trace = output_dir / "action" / "trace.json"
         trace.parent.mkdir(parents=True)
@@ -517,7 +549,7 @@ def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
 
     monkeypatch.setattr("scripts.hil.outputs._execute_output_suite", production_runner)
     result = cli._execute_tier_suite(
-        object(),
+        cast(Any, object()),
         Namespace(route="auto", output_root=tmp_path, non_interactive=False),
         device,
         {},
@@ -547,8 +579,11 @@ def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
     ],
 )
 def test_parent_basic_reconnect_requires_complete_interruption_evidence(
-    monkeypatch, tmp_path, field, value
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    field: str,
+    value: bool | None,
+) -> None:
     from argparse import Namespace
 
     from scripts.hil import recovery
@@ -559,8 +594,14 @@ def test_parent_basic_reconnect_requires_complete_interruption_evidence(
         origin = "https://example.test"
 
     def recovery_observation(
-        _api, args, _device, output_dir, _run_id, _services, _resume
-    ):
+        _api: Any,
+        args: Any,
+        _device: Any,
+        output_dir: Path,
+        _run_id: str,
+        _services: Any,
+        _resume: Any,
+    ) -> int:
         assert args.guided_reconnect_required is True
         action = {
             "step_id": "operator_action",
@@ -631,7 +672,7 @@ def test_parent_basic_reconnect_requires_complete_interruption_evidence(
     )
     parent = write_run(tmp_path, "guided-reconnect-parent", {}, {})
     result = cli._execute_tier_suite(
-        FakeHA(),
+        cast(Any, FakeHA()),
         Namespace(route="local_adapter", output_root=tmp_path, non_interactive=False),
         device,
         {},
@@ -654,8 +695,8 @@ def test_parent_basic_reconnect_requires_complete_interruption_evidence(
 
 
 def test_noninteractive_tier_read_only_failure_records_inconclusive_without_writes(
-    monkeypatch, tmp_path
-):
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from argparse import Namespace
     from types import SimpleNamespace
 
@@ -663,7 +704,15 @@ def test_noninteractive_tier_read_only_failure_records_inconclusive_without_writ
     from scripts.hil.discovery import Device
     from scripts.hil.storage import write_run
 
-    def fake_output(_api, _args, _device, _environment, out, _run_id, _services):
+    def fake_output(
+        _api: Any,
+        _args: Any,
+        _device: Any,
+        _environment: Any,
+        out: Path,
+        _run_id: str,
+        _services: Any,
+    ) -> int:
         (out / "checkpoint.json").write_text(
             json.dumps(
                 {
@@ -708,7 +757,7 @@ def test_noninteractive_tier_read_only_failure_records_inconclusive_without_writ
     }
 
     result = cli._execute_tier_suite(
-        SimpleNamespace(origin="https://example.test"),
+        cast(Any, SimpleNamespace(origin="https://example.test")),
         Namespace(route="local_adapter", output_root=tmp_path, non_interactive=True),
         device,
         {},

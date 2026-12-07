@@ -1,12 +1,18 @@
 """Runtime capability and safe control eligibility contracts."""
 
 from __future__ import annotations
+
 import json
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import api, cli, discovery, storage
 
 
-def test_scenario_control_eligibility_requires_fresh_authoritative_capabilities():
+def test_scenario_control_eligibility_requires_fresh_authoritative_capabilities() -> (
+    None
+):
     device = discovery.Device(
         device_id="private-device",
         model="R600",
@@ -22,7 +28,7 @@ def test_scenario_control_eligibility_requires_fresh_authoritative_capabilities(
 
     class Controls:
         @staticmethod
-        def control_state(key, entity_id):
+        def control_state(key: str, entity_id: str) -> dict[str, Any]:
             return {"available": True, "state": "off", "options": []}
 
     capabilities = {
@@ -37,7 +43,7 @@ def test_scenario_control_eligibility_requires_fresh_authoritative_capabilities(
         },
     }
 
-    result = cli._scenario_controls(Controls(), device, capabilities)
+    result = cli._scenario_controls(cast(Any, Controls()), device, capabilities)
 
     assert result["ac_output"]["eligible"] is True
     assert result["eco_mode"]["eligible"] is False
@@ -46,7 +52,7 @@ def test_scenario_control_eligibility_requires_fresh_authoritative_capabilities(
     assert result["dc_output"]["available"] is False
 
 
-def test_scenario_control_read_failure_is_not_verified_unavailability():
+def test_scenario_control_read_failure_is_not_verified_unavailability() -> None:
     from scripts.hil.guided import build_tier_plan
 
     device = discovery.Device(
@@ -60,7 +66,7 @@ def test_scenario_control_read_failure_is_not_verified_unavailability():
 
     class FailedControlRead:
         @staticmethod
-        def control_state(_key, _entity_id):
+        def control_state(_key: str, _entity_id: str) -> dict[str, Any]:
             raise api.HAAPIError("Home Assistant read failed")
 
     capabilities = {
@@ -76,7 +82,9 @@ def test_scenario_control_read_failure_is_not_verified_unavailability():
         "features": {"car_charger": {"physical_presence": "unknown"}},
     }
 
-    result = cli._scenario_controls(FailedControlRead(), device, capabilities)
+    result = cli._scenario_controls(
+        cast(Any, FailedControlRead()), device, capabilities
+    )
 
     assert result["car_charger"]["available"] is False
     assert result["car_charger"]["availability_verified"] is False
@@ -89,8 +97,8 @@ def test_scenario_control_read_failure_is_not_verified_unavailability():
 
 
 def test_ambiguous_car_charger_registry_does_not_qualify_as_unavailable(
-    allpowers_registry,
-):
+    allpowers_registry: Any,
+) -> None:
     from scripts.hil.guided import build_tier_plan
 
     entities, devices, entries = allpowers_registry
@@ -111,7 +119,7 @@ def test_ambiguous_car_charger_registry_does_not_qualify_as_unavailable(
 
     class NoArbitraryRead:
         @staticmethod
-        def control_state(*_args):
+        def control_state(*_args: Any) -> Any:
             pytest.fail("ambiguous entities must not be selected for a state read")
 
     capabilities = {
@@ -131,7 +139,9 @@ def test_ambiguous_car_charger_registry_does_not_qualify_as_unavailable(
             }
         },
     }
-    controls = cli._scenario_controls(NoArbitraryRead(), device, capabilities)
+    controls = cli._scenario_controls(
+        cast(Any, NoArbitraryRead()), device, capabilities
+    )
     assert controls["car_charger"]["available"] is False
     assert controls["car_charger"]["availability_verified"] is False
     plan = build_tier_plan(
@@ -145,14 +155,14 @@ def test_ambiguous_car_charger_registry_does_not_qualify_as_unavailable(
 
     (unambiguous_device,) = discovery.find_devices(entities, devices, entries)
     unambiguous_controls = cli._scenario_controls(
-        NoArbitraryRead(), unambiguous_device, capabilities
+        cast(Any, NoArbitraryRead()), unambiguous_device, capabilities
     )
     assert unambiguous_controls["car_charger"]["availability_verified"] is True
 
 
 def test_car_charger_exclusion_rechecks_and_persists_live_state(
-    tmp_path, allpowers_registry
-):
+    tmp_path: Path, allpowers_registry: Any
+) -> None:
     from argparse import Namespace
 
     from scripts.hil.guided import build_tier_plan
@@ -169,7 +179,7 @@ def test_car_charger_exclusion_rechecks_and_persists_live_state(
         config_entry_id="private-entry",
     )
 
-    def snapshot(*, enabled, firmware="1.1"):
+    def snapshot(*, enabled: bool, firmware: str = "1.1") -> dict[str, Any]:
         return {
             "schema_version": 2,
             "model": "R600",
@@ -193,7 +203,7 @@ def test_car_charger_exclusion_rechecks_and_persists_live_state(
         }
 
     initial_capabilities = snapshot(enabled=False)
-    initial_controls = {
+    initial_controls: dict[str, dict[str, Any]] = {
         "car_charger": {
             "available": False,
             "state": None,
@@ -241,12 +251,12 @@ def test_car_charger_exclusion_rechecks_and_persists_live_state(
     )
 
     class StateChangesAfterBronze:
-        def __init__(self):
+        def __init__(self) -> None:
             self.control_reads = 0
-            self.writes = []
+            self.writes: list[Any] = []
 
         @staticmethod
-        def discovery():
+        def discovery() -> Any:
             return (
                 [
                     {
@@ -277,23 +287,23 @@ def test_car_charger_exclusion_rechecks_and_persists_live_state(
             )
 
         @staticmethod
-        def hil_capabilities(entry_id):
+        def hil_capabilities(entry_id: str) -> dict[str, Any]:
             assert entry_id == "private-entry"
             return snapshot(enabled=True)
 
-        def control_state(self, _key, _entity_id):
+        def control_state(self, _key: str, _entity_id: str) -> dict[str, Any]:
             self.control_reads += 1
             if self.control_reads == 1:
                 return {"available": False, "state": None, "options": []}
             return {"available": True, "state": "off", "options": []}
 
-        def call_control(self, *args, **kwargs):
+        def call_control(self, *args: Any, **kwargs: Any) -> None:
             self.writes.append((args, kwargs))
             pytest.fail("exclusion preflight must never write to car_charger")
 
     api_fake = StateChangesAfterBronze()
     result = cli._execute_tier_suite(
-        api_fake,
+        cast(Any, api_fake),
         Namespace(route="active_proxy", output_root=tmp_path, non_interactive=True),
         device,
         {},
@@ -328,8 +338,8 @@ def test_car_charger_exclusion_rechecks_and_persists_live_state(
 
 
 def test_car_charger_exclusion_blocks_changed_runtime_identity(
-    tmp_path, allpowers_registry
-):
+    tmp_path: Path, allpowers_registry: Any
+) -> None:
     from argparse import Namespace
 
     from scripts.hil.guided import build_tier_plan
@@ -362,7 +372,7 @@ def test_car_charger_exclusion_blocks_changed_runtime_identity(
             "car_charger": {"physical_presence": "unknown", "runtime_ready": True}
         },
     }
-    controls = {
+    controls: dict[str, dict[str, Any]] = {
         "car_charger": {
             "available": False,
             "state": None,
@@ -408,10 +418,10 @@ def test_car_charger_exclusion_blocks_changed_runtime_identity(
     )
 
     class ChangedFirmware:
-        writes = []
+        writes: list[Any] = []
 
         @staticmethod
-        def discovery():
+        def discovery() -> Any:
             return (
                 [
                     {
@@ -442,20 +452,20 @@ def test_car_charger_exclusion_blocks_changed_runtime_identity(
             )
 
         @staticmethod
-        def hil_capabilities(_entry_id):
+        def hil_capabilities(_entry_id: str) -> dict[str, Any]:
             return {**capabilities, "firmware_revision": "9.9"}
 
         @staticmethod
-        def control_state(_key, _entity_id):
+        def control_state(_key: str, _entity_id: str) -> dict[str, Any]:
             return {"available": False, "state": None, "options": []}
 
-        def call_control(self, *args, **kwargs):
+        def call_control(self, *args: Any, **kwargs: Any) -> None:
             self.writes.append((args, kwargs))
             pytest.fail("exclusion identity mismatch must never write")
 
     fake = ChangedFirmware()
     result = cli._execute_tier_suite(
-        fake,
+        cast(Any, fake),
         Namespace(route="active_proxy", output_root=tmp_path, non_interactive=True),
         device,
         {},
@@ -483,10 +493,12 @@ def test_car_charger_exclusion_blocks_changed_runtime_identity(
     assert fake.writes == []
 
 
-def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(monkeypatch):
+def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Normalize the admin-only reply without retaining IDs or unknown fields."""
     client = api.HAClient("http://127.0.0.1:8123", "token")
-    response = {
+    response: dict[str, Any] = {
         "schema_version": 1,
         "model": "R600",
         "profile": "r600-hw-0.3",
@@ -514,10 +526,13 @@ def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(monkeypa
         "entry_id": "private-entry",
         "raw_address": "AA:BB:CC:DD:EE:FF",
     }
-    calls = []
-    monkeypatch.setattr(
-        client, "websocket", lambda commands: calls.append(commands) or [response]
-    )
+    calls: list[Any] = []
+
+    def websocket(commands: list[dict[str, str]]) -> list[dict[str, Any]]:
+        calls.append(commands)
+        return [response]
+
+    monkeypatch.setattr(client, "websocket", websocket)
 
     normalized = client.hil_capabilities("entry-123")
 
@@ -532,7 +547,9 @@ def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(monkeypa
     assert "raw_address" not in normalized
 
 
-def test_capability_snapshot_rejects_unsafe_model_and_flags(monkeypatch):
+def test_capability_snapshot_rejects_unsafe_model_and_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
     monkeypatch.setattr(
         client,
@@ -560,7 +577,9 @@ def test_capability_snapshot_rejects_unsafe_model_and_flags(monkeypatch):
 @pytest.mark.parametrize(
     "observed_route", ["active_proxy", "local_adapter", "unverified"]
 )
-def test_reconnect_instructions_follow_only_observed_route(capsys, observed_route):
+def test_reconnect_instructions_follow_only_observed_route(
+    capsys: pytest.CaptureFixture[str], observed_route: str
+) -> None:
     from scripts.hil.recovery import _print_reconnect_instructions
 
     _print_reconnect_instructions(observed_route)
@@ -588,8 +607,8 @@ def test_reconnect_instructions_follow_only_observed_route(capsys, observed_rout
     ],
 )
 def test_manual_reconnect_requires_same_observed_route(
-    expected_route, actual_route, matches
-):
+    expected_route: str, actual_route: str, matches: bool
+) -> None:
     from scripts.hil.recovery import _route_recovered_on_same_lane
 
     assert _route_recovered_on_same_lane(expected_route, actual_route) is matches
@@ -597,8 +616,8 @@ def test_manual_reconnect_requires_same_observed_route(
 
 @pytest.mark.parametrize("observed_route", [None, [], {}, "mixed", True])
 def test_capability_snapshot_rejects_malformed_observed_route(
-    monkeypatch, observed_route
-):
+    monkeypatch: pytest.MonkeyPatch, observed_route: Any
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
     monkeypatch.setattr(
         client,
@@ -634,8 +653,8 @@ def test_capability_snapshot_rejects_malformed_observed_route(
 
 @pytest.mark.parametrize("count", [True, -1, 1_000_000_001])
 def test_capability_snapshot_rejects_malformed_status_notification_count(
-    monkeypatch, count
-):
+    monkeypatch: pytest.MonkeyPatch, count: int | bool
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
     response = {
         "schema_version": 1,
@@ -663,7 +682,9 @@ def test_capability_snapshot_rejects_malformed_status_notification_count(
         client.hil_capabilities("entry-123")
 
 
-def test_capability_snapshot_accepts_strict_v2_feature_facts(monkeypatch):
+def test_capability_snapshot_accepts_strict_v2_feature_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
     response = {
         "schema_version": 2,
@@ -730,8 +751,8 @@ def test_capability_snapshot_accepts_strict_v2_feature_facts(monkeypatch):
     ],
 )
 def test_capability_snapshot_accepts_read_only_models_and_redacts_identity(
-    monkeypatch, model, profile
-):
+    monkeypatch: pytest.MonkeyPatch, model: str, profile: str
+) -> None:
     client = api.HAClient("http://127.0.0.1:8123", "token")
     names = (
         "ac_output",

@@ -1,14 +1,21 @@
 """Registry fixtures and Home Assistant fakes shared by HIL CLI tests."""
 
 from __future__ import annotations
-import pytest
+import argparse
+from typing import Any, TypeAlias
+
 from scripts.hil import cli
 
 
-@pytest.fixture
-def allpowers_registry():
-    """Realistic 2026.10 registry data; IDs stay in memory."""
-    devices = [
+# Registry rows stay heterogeneous so tests exercise runtime validation of API data.
+# Home Assistant responses are deliberately validated at runtime by the CLI.
+APIObject: TypeAlias = dict[str, Any]
+RegistryData: TypeAlias = tuple[list[APIObject], list[APIObject], list[APIObject]]
+
+
+def build_allpowers_registry() -> RegistryData:
+    """Return fresh realistic registry data; IDs stay in memory."""
+    devices: list[dict[str, Any]] = [
         {
             "id": "secret-device-id-012345",
             "config_entry_id": "secret-entry-1",
@@ -26,7 +33,7 @@ def allpowers_registry():
             "model": "R600",
         },
     ]
-    entities = [
+    entities: list[dict[str, Any]] = [
         {
             "device_id": "secret-device-id-012345",
             "platform": "allpowers_ble",
@@ -69,24 +76,24 @@ def allpowers_registry():
             "unique_id": "abc_battery",
         },
     ]
-    entries = [
+    entries: list[dict[str, Any]] = [
         {"entry_id": "secret-entry-1", "domain": "allpowers_ble", "state": "loaded"}
     ]
     return entities, devices, entries
 
 
 class FakeHA:
-    def __init__(self, data):
+    def __init__(self, data: RegistryData) -> None:
         self.entities, self.devices, self.entries = data
-        self.calls = []
-        self.state_overrides = {}
-        self.scanners = None
+        self.calls: list[tuple[str, ...]] = []
+        self.state_overrides: dict[str, str] = {}
+        self.scanners: dict[str, int] | None = None
 
-    def scanner_candidates(self):
+    def scanner_candidates(self) -> dict[str, int] | None:
         self.calls.append(("ws", "bluetooth_scanner_candidates"))
         return self.scanners
 
-    def config(self):
+    def config(self) -> dict[str, str | float]:
         self.calls.append(("get", "/api/config"))
         return {
             "version": "2026.10.4",
@@ -96,11 +103,18 @@ class FakeHA:
             "time_zone": "Europe/Madrid",
         }
 
-    def discovery(self):
+    def discovery(
+        self,
+    ) -> tuple[
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        dict[str, str],
+        list[dict[str, Any]],
+    ]:
         self.calls.append(("ws", "registry"))
         return self.entities, self.devices, {"version": "0.3.0"}, self.entries
 
-    def hil_capabilities(self, entry_id):
+    def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
         self.calls.append(("ws", "hil_capabilities", entry_id))
         return {
             "schema_version": 1,
@@ -127,11 +141,11 @@ class FakeHA:
             "pending_transaction": False,
         }
 
-    def control_state(self, key, entity_id):
+    def control_state(self, key: str, entity_id: str) -> dict[str, Any]:
         self.calls.append(("control", key, entity_id))
         return {"available": True, "state": "off", "options": []}
 
-    def entity_state(self, entity_id):
+    def entity_state(self, entity_id: str) -> dict[str, Any] | None:
         self.calls.append(("get", entity_id))
         if entity_id in self.state_overrides:
             return {"state": self.state_overrides[entity_id]}
@@ -148,5 +162,5 @@ class FakeHA:
         return None
 
 
-def make_args(*argv):
+def make_args(*argv: str) -> argparse.Namespace:
     return cli.make_parser().parse_args(list(argv))

@@ -1,18 +1,33 @@
 """ECO scenario trace and protocol validation contracts."""
 
 from __future__ import annotations
+
 import json
 import builtins
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
 from scripts.hil import api, cli
+from scripts.hil.evidence import verify_public_archive
+
+
+def _archive_contents(path: Path) -> tuple[dict[str, Any], dict[str, bytes], str]:
+    result = verify_public_archive(path, include_contents=True)
+    assert isinstance(result, tuple)
+    return result
 
 
 @pytest.mark.parametrize("include_control_frame", [True, False])
 @pytest.mark.parametrize("requested_route", ["auto", "active_proxy"])
 @pytest.mark.parametrize("initial_state", ["off", "on"])
 def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
-    monkeypatch, tmp_path, include_control_frame, requested_route, initial_state
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    include_control_frame: bool,
+    requested_route: str,
+    initial_state: str,
+) -> None:
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
@@ -20,21 +35,21 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
     from custom_components.allpowers_ble.protocol import encode_settings_control
     from scripts.hil.discovery import Device
     from scripts.hil.environment import build_environment, build_session
-    from scripts.hil.evidence import export_archive, verify_public_archive
+    from scripts.hil.evidence import export_archive
     from scripts.hil.storage import write_run
 
     class TracedSettingsHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.state = initial_state
             self.capture = 0
-            self.actions = []
+            self.actions: list[tuple[str, str]] = []
             self.requested_route = requested_route
             self.run_id = "0123456789abcdef"
             self.scenario_id = "settings_eco_mode"
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -46,18 +61,18 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
                 "capabilities": {"write_settings_controls": True},
             }
 
-        def entity_state(self, entity_id):
+        def entity_state(self, entity_id: str) -> dict[str, str]:
             assert entity_id == "switch.private_eco_mode"
             return {"state": self.state}
 
-        def control_state(self, key, entity_id):
-            return api.HAClient.control_state(self, key, entity_id)
+        def control_state(self, key: str, entity_id: str) -> dict[str, Any]:
+            return api.HAClient.control_state(cast(Any, self), key, entity_id)
 
-        def call_control(self, key, entity_id, value):
+        def call_control(self, key: str, entity_id: str, value: str) -> None:
             self.actions.append((key, value))
             self.state = value
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.capture += 1
@@ -66,7 +81,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
                 return [{"schema_version": 2, "capture_id": f"eco-{self.capture}"}]
             return [self.trace(command["capture_id"])]
 
-        def trace(self, capture_id):
+        def trace(self, capture_id: str) -> dict[str, Any]:
             utc = datetime.now(UTC).isoformat()
             transaction_id = f"tx-eco-{self.capture}"
             common = {
@@ -204,11 +219,14 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
     monkeypatch.setattr(builtins, "input", lambda _prompt: next(answers))
 
     result = cli._execute_settings_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route=requested_route,
-            scenario_id="settings_eco_mode",
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route=requested_route,
+                scenario_id="settings_eco_mode",
+            ),
         ),
         device,
         output_dir,
@@ -231,9 +249,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
         assert checkpoint["steps"][0]["outcome"] == "pass"
         if initial_state == "on":
             archive = export_archive(output_dir.parent, confirmed=True)
-            manifest, public, _digest = verify_public_archive(
-                archive, include_contents=True
-            )
+            manifest, public, _digest = _archive_contents(archive)
             scenario = json.loads(public["scenarios.json"])
             change = next(
                 step for step in scenario["steps"] if step["step_id"] == "eco_mode_on"
@@ -265,9 +281,12 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
             gold_answers = iter(("1", "1", "1", "1"))
             monkeypatch.setattr(builtins, "input", lambda _prompt: next(gold_answers))
             tier_result = cli._execute_tier_suite(
-                api_fake,
-                SimpleNamespace(
-                    route="auto", output_root=tier_root, non_interactive=False
+                cast(Any, api_fake),
+                cast(
+                    Any,
+                    SimpleNamespace(
+                        route="auto", output_root=tier_root, non_interactive=False
+                    ),
                 ),
                 device,
                 environment,
@@ -305,9 +324,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
         assert restoration["outcome"] == "inconclusive"
         if initial_state == "on":
             archive = export_archive(output_dir.parent, confirmed=True)
-            _manifest, public, _digest = verify_public_archive(
-                archive, include_contents=True
-            )
+            _manifest, public, _digest = _archive_contents(archive)
             scenario = json.loads(public["scenarios.json"])
             public_change = next(
                 step for step in scenario["steps"] if step["step_id"] == "eco_mode_on"
@@ -317,7 +334,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
             assert "expected `off`" in public["report.md"].decode()
 
 
-def test_public_eco_reversal_expected_value_requires_validated_reverse_edge():
+def test_public_eco_reversal_expected_value_requires_validated_reverse_edge() -> None:
     from scripts.hil.evidence import _public_observation
 
     legitimate = _public_observation(
@@ -370,8 +387,11 @@ def test_public_eco_reversal_expected_value_requires_validated_reverse_edge():
     ],
 )
 def test_settings_scenario_blocks_before_write_without_fresh_safe_preflight(
-    monkeypatch, tmp_path, failed_check, failed_value
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failed_check: str,
+    failed_value: bool,
+) -> None:
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -387,13 +407,13 @@ def test_settings_scenario_blocks_before_write_without_fresh_safe_preflight(
     class BlockedSettingsHA:
         origin = "https://ha.example.test"
 
-        def __init__(self):
-            self.actions = []
+        def __init__(self) -> None:
+            self.actions: list[tuple[str, str]] = []
             self.capability_calls = 0
 
-        def hil_capabilities(self, entry_id):
+        def hil_capabilities(self, entry_id: str) -> dict[str, Any]:
             self.capability_calls += 1
-            result = {
+            result: dict[str, Any] = {
                 "verified": True,
                 "identity_conflicted": False,
                 "connected": True,
@@ -427,10 +447,10 @@ def test_settings_scenario_blocks_before_write_without_fresh_safe_preflight(
                 result[failed_check] = failed_value
             return result
 
-        def control_state(self, key, entity_id):
+        def control_state(self, key: str, entity_id: str) -> dict[str, Any]:
             return {"available": True, "state": "mute", "options": ["mute", "standard"]}
 
-        def call_control(self, key, entity_id, value):
+        def call_control(self, key: str, entity_id: str, value: str) -> None:
             self.actions.append((key, value))
 
     output_dir = tmp_path / failed_check
@@ -447,11 +467,14 @@ def test_settings_scenario_blocks_before_write_without_fresh_safe_preflight(
     )
     api_fake = BlockedSettingsHA()
     result = cli._execute_settings_suite(
-        api_fake,
-        SimpleNamespace(
-            non_interactive=False,
-            route="auto",
-            scenario_id="settings_work_mode",
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                scenario_id="settings_work_mode",
+            ),
         ),
         device,
         output_dir,

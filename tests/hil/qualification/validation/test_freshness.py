@@ -21,7 +21,7 @@ def test_capture_bound_fresh_telemetry_requires_matching_public_status_event(
         (815, "2026-11-20T10:00:00+00:00"),
         (816, "2026-11-20T10:00:01+00:00"),
     ):
-        telemetry = {
+        telemetry: dict[str, object] = {
             key: {"value": value, "verified": True, "sample_age_seconds": age}
             for key, value in measurements.items()
         }

@@ -6,9 +6,8 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from time import monotonic
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 
 from custom_components.allpowers_ble.coordinator import (
@@ -21,14 +20,61 @@ from custom_components.allpowers_ble.device_client.models import (
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
+from tests.ha_stubs import ConfigEntry
 
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 
 
-def status(**changes: Any) -> StatusData:
+class _StatusOverrides(TypedDict, total=False):
+    dc_enabled: bool
+    ac_enabled: bool
+    light_enabled: bool
+    battery_percent: int
+    input_power_w: int
+    output_power_w: int
+    remaining_minutes: int
+    raw_flags: int
+
+
+class _StatusValues(TypedDict):
+    dc_enabled: bool
+    ac_enabled: bool
+    light_enabled: bool
+    battery_percent: int
+    input_power_w: int
+    output_power_w: int
+    remaining_minutes: int
+    raw_flags: int
+
+
+class _SettingsOverrides(TypedDict, total=False):
+    eco_enabled: bool
+    work_mode: WorkMode | None
+    car_charger_enabled: bool
+    eco_timeout_hours: int
+    hardware_version: str
+    firmware_version: str
+    raw_flags: int
+    raw_hardware_version: int
+    raw_firmware_version: int
+
+
+class _SettingsValues(TypedDict):
+    eco_enabled: bool
+    work_mode: WorkMode | None
+    car_charger_enabled: bool
+    eco_timeout_hours: int
+    hardware_version: str
+    firmware_version: str
+    raw_flags: int
+    raw_hardware_version: int
+    raw_firmware_version: int
+
+
+def status(**changes: Unpack[_StatusOverrides]) -> StatusData:
     """Build representative live telemetry."""
-    values: dict[str, Any] = {
+    values: _StatusValues = {
         "dc_enabled": True,
         "ac_enabled": False,
         "light_enabled": True,
@@ -42,9 +88,9 @@ def status(**changes: Any) -> StatusData:
     return StatusData(**values)
 
 
-def settings(**changes: Any) -> SettingsData:
+def settings(**changes: Unpack[_SettingsOverrides]) -> SettingsData:
     """Build representative settings with undocumented bits present."""
-    values: dict[str, Any] = {
+    values: _SettingsValues = {
         "eco_enabled": True,
         "work_mode": WorkMode.STANDARD,
         "car_charger_enabled": False,

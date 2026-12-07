@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from os import PathLike
 from pathlib import Path
 from types import ModuleType
 import sys
+from typing import Literal, NotRequired, TypedDict
 
 import pytest
 
@@ -15,23 +17,27 @@ from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli
 from scripts.hil.api import HAAPIError, HAClient
 from scripts.hil.environment import build_environment
-from tests.hil.support.cli_fixtures import (
-    FakeHA,
-    allpowers_registry as _registry_fixture,
-)
+from tests.hil.support.cli_fixtures import APIObject, FakeHA, RegistryData
 
 
-@pytest.fixture
-def allpowers_registry():
-    return _registry_fixture.__wrapped__()
+class ProbeCandidate(TypedDict):
+    token: str
+    label: str
+
+
+class ProbeFlow(TypedDict):
+    flow_id: str
+    candidates: list[ProbeCandidate]
+    source: NotRequired[str]
+    step: NotRequired[str]
 
 
 class ProbeHA(FakeHA):
     """Authenticated WS fake exposing one form, without making a BLE connection."""
 
-    def __init__(self, registry):
+    def __init__(self, registry: RegistryData) -> None:
         super().__init__(registry)
-        self.flows = [
+        self.flows: list[ProbeFlow | None] = [
             {
                 "flow_id": "flow-a",
                 "source": "user",
@@ -39,15 +45,15 @@ class ProbeHA(FakeHA):
                 "candidates": [{"token": "opaque-A", "label": "Candidate 1"}],
             }
         ]
-        self.capture = None
+        self.capture: ProbeCapture | None = None
         self.outcome = "success"
-        self.tamper = None
+        self.tamper: str | None = None
         self.pending = 0
-        self.selected = None
-        self.fetch_error_code = None
-        self.stop_error_code = None
+        self.selected: tuple[str, str] | None = None
+        self.fetch_error_code: str | None = None
+        self.stop_error_code: str | None = None
 
-    def websocket(self, commands):
+    def websocket(self, commands: list[APIObject]) -> list[APIObject]:
         typ = commands[0]["type"]
         self.calls.append(("ws", typ))
         if typ == "allpowers_ble/hil/probe/list":
@@ -78,6 +84,7 @@ class ProbeHA(FakeHA):
                     f"({self.stop_error_code})",
                     code=self.stop_error_code,
                 )
+            assert self.capture is not None
             self.capture.finish("interrupted", reason="requested_stop")
             return [self.capture.snapshot()]
         if typ != "allpowers_ble/hil/probe/fetch":
@@ -89,6 +96,7 @@ class ProbeHA(FakeHA):
             )
         if self.pending:
             self.pending -= 1
+            assert self.capture is not None
             return [self.capture.snapshot()]
         capture = self.capture
         assert capture is not None
@@ -134,7 +142,7 @@ class ProbeHA(FakeHA):
 
 
 def run_probe(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fake: ProbeHA,
     *args: str,
@@ -157,8 +165,11 @@ def run_probe(
 
 
 def test_probe_cli_succeeds_with_real_v2_private_route_and_no_fake_gatt(
-    monkeypatch, tmp_path, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     code = run_probe(monkeypatch, tmp_path, fake, "--route", "local_adapter")
     assert code == 0
@@ -197,8 +208,11 @@ def test_probe_cli_succeeds_with_real_v2_private_route_and_no_fake_gatt(
 
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped", "interrupted"])
 def test_probe_cli_failed_or_skipped_outcome_is_saved_but_never_passes(
-    monkeypatch, tmp_path, allpowers_registry, outcome
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    outcome: str,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.outcome = outcome
     assert run_probe(monkeypatch, tmp_path, fake) == 2
@@ -212,8 +226,11 @@ def test_probe_cli_failed_or_skipped_outcome_is_saved_but_never_passes(
 
 @pytest.mark.parametrize("tamper", ["summary", "scope", "flow", "complete"])
 def test_probe_cli_rejects_tampered_private_evidence_before_raw_disk(
-    monkeypatch, tmp_path, allpowers_registry, tamper
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    tamper: str,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.tamper = tamper
     assert run_probe(monkeypatch, tmp_path, fake) == 2
@@ -225,8 +242,10 @@ def test_probe_cli_rejects_tampered_private_evidence_before_raw_disk(
 
 
 def test_probe_cli_polls_only_bounded_private_fetch_without_configuring(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.pending = 2
     assert run_probe(monkeypatch, tmp_path, fake) == 0
@@ -244,27 +263,36 @@ def test_probe_cli_polls_only_bounded_private_fetch_without_configuring(
     ],
 )
 def test_probe_cli_refuses_unknown_and_ambiguous_selection(
-    monkeypatch, tmp_path, allpowers_registry, changed, expected
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+    changed: str,
+    expected: int,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     if changed == "empty":
         fake.flows = []
     elif changed == "bad_response":
         fake.flows = [None]
     elif changed == "ambiguous":
+        assert fake.flows[0] is not None
         fake.flows[0]["candidates"].append(
             {"token": "opaque-B", "label": "Candidate 2"}
         )
     elif changed == "missing":
+        assert fake.flows[0] is not None
         fake.flows[0]["candidates"] = []
     assert run_probe(monkeypatch, tmp_path, fake) == expected
     assert not any(call[1] == "allpowers_ble/hil/probe/arm" for call in fake.calls)
 
 
 def test_probe_cli_explicit_opaque_or_ordinal_selection(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
+    assert fake.flows[0] is not None
     fake.flows[0]["candidates"].append({"token": "opaque-B", "label": "Candidate 2"})
     assert (
         run_probe(
@@ -276,8 +304,10 @@ def test_probe_cli_explicit_opaque_or_ordinal_selection(
 
 
 def test_probe_cli_rejects_flow_ordinal_selector_before_arm(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     monkeypatch.setattr(cli, "HAClient", lambda *args, **kwargs: fake)
     with pytest.raises(SystemExit):
@@ -299,8 +329,11 @@ def test_probe_cli_rejects_flow_ordinal_selector_before_arm(
 
 
 def test_probe_cli_rejects_unscoped_numeric_candidate_across_flows(
-    monkeypatch, tmp_path, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.flows.append(
         {
@@ -319,8 +352,11 @@ def test_probe_cli_rejects_unscoped_numeric_candidate_across_flows(
 
 
 def test_probe_cli_interactive_choice_does_not_show_internal_identifiers(
-    monkeypatch, tmp_path, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.flows.append(
         {
@@ -358,8 +394,8 @@ def test_probe_cli_interactive_choice_does_not_show_internal_identifiers(
 
 
 def test_probe_cli_sanitizes_untrusted_flow_metadata_before_display(
-    monkeypatch, capsys
-):
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     args = cli.make_parser().parse_args(
         ["probe-trace", "--ha-url", "https://example.test"]
     )
@@ -394,8 +430,12 @@ def test_probe_cli_sanitizes_untrusted_flow_metadata_before_display(
 
 @pytest.mark.parametrize("error_code", ["not_found", "expired"])
 def test_probe_cli_missing_or_expired_fetch_is_actionable_without_trace_artifacts(
-    monkeypatch, tmp_path, capsys, allpowers_registry, error_code
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+    error_code: str,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.fetch_error_code = error_code
     assert run_probe(monkeypatch, tmp_path, fake) == 2
@@ -417,8 +457,12 @@ def test_probe_cli_missing_or_expired_fetch_is_actionable_without_trace_artifact
 
 @pytest.mark.parametrize("error_code", ["not_found", "expired"])
 def test_probe_cli_missing_or_expired_final_stop_is_actionable(
-    monkeypatch, tmp_path, capsys, allpowers_registry, error_code
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+    error_code: str,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.pending = 200
     fake.stop_error_code = error_code
@@ -429,8 +473,11 @@ def test_probe_cli_missing_or_expired_final_stop_is_actionable(
 
 
 def test_probe_cli_keeps_unrelated_websocket_errors_distinct(
-    monkeypatch, tmp_path, capsys, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.fetch_error_code = "unauthorized"
     assert run_probe(monkeypatch, tmp_path, fake) == 2
@@ -449,26 +496,26 @@ def test_probe_cli_keeps_unrelated_websocket_errors_distinct(
     ],
 )
 def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
-    monkeypatch,
-    tmp_path,
-    capsys,
-    failure_stage,
-    error_code,
-):
-    sent_commands = []
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    failure_stage: str,
+    error_code: str,
+) -> None:
+    sent_commands: list[APIObject] = []
 
     class FakeWebSocket:
-        def __init__(self):
+        def __init__(self) -> None:
             self.authenticated = False
-            self.reply = None
+            self.reply: APIObject | None = None
 
-        def __enter__(self):
+        def __enter__(self) -> FakeWebSocket:
             return self
 
-        def __exit__(self, *_args):
+        def __exit__(self, *_args: object) -> Literal[False]:
             return False
 
-        def send(self, message):
+        def send(self, message: str) -> None:
             command = json.loads(message)
             if command.get("type") == "auth":
                 self.authenticated = True
@@ -539,7 +586,7 @@ def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
             else:
                 raise AssertionError(typ)
 
-        def recv(self, *, timeout):
+        def recv(self, *, timeout: float) -> str:
             del timeout
             if not self.authenticated:
                 return json.dumps({"type": "auth_required"})
@@ -550,13 +597,15 @@ def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
             return json.dumps(result)
 
     websocket_package = ModuleType("websockets")
-    websocket_package.__path__ = []
+    websocket_package.__dict__["__path__"] = []
     exceptions_module = ModuleType("websockets.exceptions")
-    exceptions_module.WebSocketException = type("WebSocketException", (Exception,), {})
+    exceptions_module.__dict__["WebSocketException"] = type(
+        "WebSocketException", (Exception,), {}
+    )
     sync_package = ModuleType("websockets.sync")
-    sync_package.__path__ = []
+    sync_package.__dict__["__path__"] = []
     client_module = ModuleType("websockets.sync.client")
-    client_module.connect = lambda *_args, **_kwargs: FakeWebSocket()
+    client_module.__dict__["connect"] = lambda *_args, **_kwargs: FakeWebSocket()
     for name, module in (
         ("websockets", websocket_package),
         ("websockets.exceptions", exceptions_module),
@@ -618,12 +667,15 @@ def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
 
 
 def test_probe_cli_noninteractive_ttl_timeout_stops_without_ble_requests(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     fake.pending = 200
     assert run_probe(monkeypatch, tmp_path, fake) == 2
     assert ("ws", "allpowers_ble/hil/probe/stop") in fake.calls
+    assert fake.capture is not None
     assert fake.capture.probe_outcome == "interrupted"
 
 
@@ -638,7 +690,9 @@ def test_probe_cli_noninteractive_ttl_timeout_stops_without_ble_requests(
         ("schema_version", 1),
     ],
 )
-def test_probe_cli_schema_validation_denies_false_qualification(field, value):
+def test_probe_cli_schema_validation_denies_false_qualification(
+    field: str, value: object
+) -> None:
     capture = ProbeCapture(
         "flow-a",
         "AA:BB:CC:DD:EE:FF",
@@ -664,7 +718,7 @@ def test_probe_cli_schema_validation_denies_false_qualification(field, value):
         )
 
 
-def test_probe_cli_rejects_candidate_address_used_as_opaque_token():
+def test_probe_cli_rejects_candidate_address_used_as_opaque_token() -> None:
     params = cli.make_parser().parse_args(
         [
             "probe-trace",
@@ -690,13 +744,19 @@ def test_probe_cli_rejects_candidate_address_used_as_opaque_token():
 
 
 def test_probe_cli_private_save_failure_scrubs_only_trace_files(
-    monkeypatch, tmp_path, allpowers_registry
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    allpowers_registry: RegistryData,
+) -> None:
     fake = ProbeHA(allpowers_registry)
     original_open = cli.os.open
     calls = 0
 
-    def fail_second_jsonl(path, flags, mode=0o777):
+    def fail_second_jsonl(
+        path: str | bytes | PathLike[str] | PathLike[bytes],
+        flags: int,
+        mode: int = 0o777,
+    ) -> int:
         nonlocal calls
         if str(path).endswith(".jsonl"):
             calls += 1

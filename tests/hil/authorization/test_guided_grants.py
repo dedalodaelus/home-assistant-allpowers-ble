@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -14,6 +18,13 @@ from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
     PhysicalPresence,
+)
+from tests._client_logic.support import (
+    _connected_client,
+    _set_schedule_status_refresh,
+    _set_runtime_model_support,
+    _settings,
+    _status,
 )
 
 from tests.hil.support.write_grants import _Connection, _FakeHass
@@ -32,13 +43,13 @@ from tests.hil.support.write_grants import _Connection, _FakeHass
     ],
 )
 def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
-    notification_builder,
+    notification_builder: Any,
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-    answers,
-    failure,
-    expected_outcome,
-    expected_write_count,
+    tmp_path: Path,
+    answers: list[str],
+    failure: str | None,
+    expected_outcome: str,
+    expected_write_count: int,
 ) -> None:
     """Drive the CLI executor through real grant handlers and the Fake BLE client."""
     import hashlib
@@ -51,8 +62,6 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
     from scripts.hil.discovery import Device
     from custom_components.allpowers_ble.protocol import encode_output_control
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
-    from tests.test_client_logic import _connected_client, _settings, _status
-    from tests.ha_stubs import FakeCharacteristic
 
     client, fake_ble = _connected_client()
     client._status = _status()
@@ -64,9 +73,9 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
         1,
         ConnectedRoute("local_adapter", "bluez", "bluez_device_path", "hci0"),
     )
-    client._schedule_status_refresh = lambda: None
+    _set_schedule_status_refresh(client, lambda: None)
     support = SimpleNamespace(model="SYNTHETIC TEST MODEL", profile="synthetic-v1")
-    client._runtime_model_support = lambda: support
+    _set_runtime_model_support(client, support)
     coordinator = SimpleNamespace(
         data=SimpleNamespace(
             session_hardware_version="test-hw",
@@ -90,7 +99,7 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
         client_module, "model_feature_capability", lambda _support, _feature: candidate
     )
 
-    def validator(profile, status):
+    def validator(profile: Any, status: Any) -> bool:
         return profile == "synthetic-v1" and isinstance(status, type(_status()))
 
     policy = hil_write.CandidatePolicy(
@@ -111,7 +120,9 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
     original_write = fake_ble.write_gatt_char
     loop = asyncio.new_event_loop()
 
-    async def write_and_confirm(characteristic, data, *, response):
+    async def write_and_confirm(
+        characteristic: Any, data: bytes, *, response: bool
+    ) -> None:
         await original_write(characteristic, data, response=response)
         write_number = len(fake_ble.writes)
         if failure == "disconnect" and write_number == 1:
@@ -131,18 +142,22 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
         status_packet = notification_builder(
             0x01, bytes((status_flags, 50, 0, 100, 0, 25, 0, 90))
         )
-        client._notification_handler(FakeCharacteristic(), bytearray(status_packet))
+        from tests._client_logic.support import fake_notification_characteristic
+
+        client._notification_handler(
+            fake_notification_characteristic(), bytearray(status_packet)
+        )
 
     monkeypatch.setattr(fake_ble, "write_gatt_char", write_and_confirm)
 
     class FakeHA:
         origin = "https://example.test"
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.state = "off"
             self.trace_stops = 0
 
-        def hil_capabilities(self, _entry_id):
+        def hil_capabilities(self, _entry_id: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -166,7 +181,7 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
                 },
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             from custom_components.allpowers_ble import hil_trace
 
             connection = _Connection()
@@ -178,7 +193,9 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
                 if command["type"].endswith("/start")
                 else hil_trace.ws_stop
             )
-            loop.run_until_complete(handler(hass, connection, {"id": 40, **command}))
+            loop.run_until_complete(
+                cast(Any, handler)(hass, connection, {"id": 40, **command})
+            )
             if connection.errors:
                 raise hil_api.HAAPIError("synthetic trace command rejected")
             result = connection.results[-1][1]
@@ -189,22 +206,22 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
             return [result]
 
         @contextmanager
-        def websocket_session(self):
+        def websocket_session(self) -> Iterator[FakeHA]:
             yield self
 
         def experimental_output(
             self,
-            entry_id,
-            feature,
-            target,
+            entry_id: str,
+            feature: str,
+            target: bool,
             *,
-            authorization_confirmed,
-            execution_confirmed,
-        ):
+            authorization_confirmed: bool,
+            execution_confirmed: bool,
+        ) -> dict[str, Any]:
             connection = _Connection()
 
-            async def execute_backend():
-                await hil_write.ws_write_authorize(
+            async def execute_backend() -> dict[str, Any]:
+                await cast(Any, hil_write.ws_write_authorize)(
                     hass,
                     connection,
                     {
@@ -218,8 +235,8 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
                     raise hil_api.HAAPIError("synthetic authorization denied")
                 token = connection.results[-1][1]["token"]
                 if failure == "grant_denied":
-                    hil_write.store(hass).grants.pop(token)
-                await hil_write.ws_write_execute(
+                    hil_write.store(cast(Any, hass)).grants.pop(token)
+                await cast(Any, hil_write.ws_write_execute)(
                     hass,
                     connection,
                     {"id": 31, "entry_id": entry_id, "token": token},
@@ -227,7 +244,7 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
                 if connection.errors:
                     raise hil_api.HAAPIError("synthetic grant execution denied")
                 result = connection.results[-1][1]
-                await hil_write.ws_write_revoke(
+                await cast(Any, hil_write.ws_write_revoke)(
                     hass, connection, {"id": 32, "token": token}
                 )
                 return result
@@ -263,8 +280,10 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
         plan_steps.append({"id": "dc_output_cycle"})
     try:
         tier_status = hil_cli._execute_tier_suite(
-            api,
-            SimpleNamespace(route="auto", output_root=tmp_path, non_interactive=False),
+            cast(Any, api),
+            argparse.Namespace(
+                route="auto", output_root=tmp_path, non_interactive=False
+            ),
             device,
             {},
             parent,

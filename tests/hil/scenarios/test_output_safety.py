@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 import hashlib
 import json
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from scripts.hil import api, cli, discovery, storage
+from scripts.hil.api import HAClient
 from tests.hil.support.interactions import CallbackInteractionAdapter
 
 
@@ -28,8 +32,13 @@ from tests.hil.support.interactions import CallbackInteractionAdapter
     ],
 )
 def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
-    monkeypatch, tmp_path, answers, expected, writes, failure_mode
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    answers: list[str],
+    expected: str,
+    writes: list[bool],
+    failure_mode: str | None,
+) -> None:
     from argparse import Namespace
     from dataclasses import replace
     from scripts.hil.interaction import InteractionResult
@@ -48,11 +57,11 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
     class FakeHA:
         origin = "https://example.test"
         state = "off"
-        writes = []
+        writes: list[bool] = []
         connected = True
         generation = 9
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             return {
                 "verified": True,
                 "identity_conflicted": False,
@@ -76,7 +85,7 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
                 },
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             if command["type"].endswith("/start"):
                 return [{"schema_version": 2, "capture_id": "capture-change"}]
@@ -95,18 +104,18 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
             ]
 
         @contextmanager
-        def websocket_session(self):
+        def websocket_session(self) -> Iterator[FakeHA]:
             yield self
 
         def experimental_output(
             self,
-            _entry,
-            _feature,
-            target,
+            _entry: str,
+            _feature: str,
+            target: bool,
             *,
-            authorization_confirmed,
-            execution_confirmed,
-        ):
+            authorization_confirmed: bool,
+            execution_confirmed: bool,
+        ) -> dict[str, Any]:
             if failure_mode == "grant_denied":
                 raise api.HAAPIError("synthetic expired grant")
             assert authorization_confirmed is True
@@ -134,7 +143,7 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
     prompt_answers = iter(answers)
     prompt_index = 0
 
-    def answer(_event):
+    def answer(_event: Any) -> Any:
         nonlocal prompt_index
         prompt_index += 1
         if failure_mode == "cancel_action" or (
@@ -156,7 +165,7 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
     )
     with cli.use_interaction(interaction):
         result = cli._execute_experimental_output_step(
-            fake,
+            cast(HAClient, fake),
             Namespace(route="auto", non_interactive=False),
             device,
             tmp_path,
@@ -203,8 +212,13 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
     ],
 )
 def test_onboard_dispatches_candidate_through_separate_grant_consents(
-    monkeypatch, tmp_path, answers, expected_writes, expected_outcome, include_followup
-):
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    answers: list[str],
+    expected_writes: list[bool],
+    expected_outcome: str,
+    include_followup: bool,
+) -> None:
     """Exercise tier dispatch through the candidate HIL executor with Fake HA."""
     from argparse import Namespace
     from contextlib import contextmanager
@@ -224,11 +238,11 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
     class FakeHA:
         origin = "https://example.test"
 
-        def __init__(self):
+        def __init__(self) -> None:
             self.state = "off"
-            self.writes = []
+            self.writes: list[bool] = []
 
-        def hil_capabilities(self, _entry):
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
             features = {
                 name: {
                     "physical_presence": "unknown",
@@ -270,7 +284,7 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
                 "features": features,
             }
 
-        def websocket(self, commands):
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
             command = commands[0]
             if command["type"].endswith("/start"):
                 self.capture_id = "capture-guided"
@@ -290,18 +304,18 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
             ]
 
         @contextmanager
-        def websocket_session(self):
+        def websocket_session(self) -> Iterator[FakeHA]:
             yield self
 
         def experimental_output(
             self,
-            _entry,
-            _feature,
-            target,
+            _entry: str,
+            _feature: str,
+            target: bool,
             *,
-            authorization_confirmed,
-            execution_confirmed,
-        ):
+            authorization_confirmed: bool,
+            execution_confirmed: bool,
+        ) -> dict[str, Any]:
             assert authorization_confirmed is True
             assert execution_confirmed is True
             self.writes.append(target)
@@ -333,7 +347,7 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
     capabilities = fake.hil_capabilities("synthetic-entry")
     if include_followup:
         assert capabilities["features"]["ac_output"]["candidate_hil_eligible"] is True
-    plan_steps = [
+    plan_steps: list[dict[str, Any]] = [
         {
             "id": "dc_output_cycle",
             "action": "write",
@@ -352,7 +366,7 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
         )
     with cli.use_interaction(interaction):
         result = cli._execute_tier_suite(
-            fake,
+            cast(HAClient, fake),
             Namespace(
                 route="auto",
                 output_root=tmp_path,

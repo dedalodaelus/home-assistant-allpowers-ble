@@ -9,7 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from scripts.hil.api import ReadOnlyRefreshButton
 from scripts.hil.evidence import export_archive
 from scripts.hil.storage import write_run, write_scenario_progress
@@ -228,7 +228,7 @@ def _standard_tier_suite_archive(
         transaction = correlate_transaction(
             trace,
             expected_generation=generation,
-            kind=write_event["transaction_kind"],
+            kind=cast(str, write_event["transaction_kind"]),
         )
         assert transaction is not None
         return {
@@ -512,7 +512,7 @@ def _standard_tier_suite_archive(
         patch("scripts.hil.cli.sleep", return_value=None),
     ):
         recovery_result = hil_cli._execute_recovery_suite(
-            api_fake,
+            cast(Any, api_fake),
             argparse.Namespace(
                 non_interactive=False,
                 route=route,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
@@ -9,6 +11,14 @@ from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests.ha_stubs import FakeCharacteristic, FakeClient
 from tests.helpers import FakeHass, settings, status
+from tests._support.bleak_types import (
+    require_bleak_characteristic,
+    require_bleak_client,
+)
+from tests._support.client_state import (
+    assert_no_active_session_generation,
+    assert_no_pending_settings_transaction,
+)
 
 
 def make_client(options: ConnectionOptions) -> AllpowersBLEClient:
@@ -80,7 +90,7 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
     confirmation_pending: bool,
     expected_action: str,
     monkeypatch: pytest.MonkeyPatch,
-    notification_builder,
+    notification_builder: Callable[[int, bytes], bytes],
     status_frame: bytes,
 ) -> None:
     options = ConnectionOptions(
@@ -95,8 +105,8 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
     client = make_client(options)
     client._device_identity = "R600"
     fake = FakeClient()
-    client._client = fake  # type: ignore[assignment]
-    client._write_characteristic = FakeCharacteristic()
+    client._client = require_bleak_client(fake)
+    client._write_characteristic = require_bleak_characteristic(FakeCharacteristic())
     client._connected = True
     client._active_session_generation = 1
     client._disconnect_event.clear()
@@ -130,7 +140,9 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
 
     generation = client._active_session_generation
     conflicting_name = notification_builder(0x35, b"AP R1500 LITE")
-    client._notification_handler(FakeCharacteristic(), bytearray(conflicting_name))
+    client._notification_handler(
+        require_bleak_characteristic(FakeCharacteristic()), bytearray(conflicting_name)
+    )
     support = client._runtime_model_support()
     assert client._identity_conflicted
     assert support.supported
@@ -140,7 +152,9 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
     assert client._active_session_generation == generation
 
     clock[0] = 160.0
-    client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
+    client._notification_handler(
+        require_bleak_characteristic(FakeCharacteristic()), bytearray(status_frame)
+    )
     assert client._settings_monotonic == 100.0
     assert client._status_monotonic == 160.0
 
@@ -151,8 +165,8 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
         assert fake.writes == [original_settings_write]
         assert fake.disconnect_calls == 1
         assert not client._connected
-        assert client._active_session_generation is None
-        assert client._pending_settings_transaction is None
+        assert_no_active_session_generation(client)
+        assert_no_pending_settings_transaction(client)
         assert client._settings_blocked_until_version is None
         assert client._settings_version == original_settings_version
         assert waits == [None]
@@ -163,6 +177,7 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
         assert client._active_session_generation == generation
         assert client._pending_settings_transaction is None
         retry_deadline = client._settings_keepalive_retry_not_before_monotonic
+        assert retry_deadline is not None
         assert retry_deadline == pytest.approx(180.0)
         assert clock[0] < retry_deadline <= clock[0] + options.status_interval
         assert waits == [pytest.approx(20.0)]

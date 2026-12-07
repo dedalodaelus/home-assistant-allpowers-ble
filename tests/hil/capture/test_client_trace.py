@@ -2,6 +2,8 @@
 
 import asyncio
 from time import monotonic
+from typing import Any, cast
+
 import pytest
 from custom_components.allpowers_ble.hil_trace import (
     CaptureStore,
@@ -21,8 +23,8 @@ from tests.hil.support.capture_fixtures import (
 
 @pytest.mark.asyncio
 async def test_client_runtime_records_success_and_private_bytes(
-    status_frame, settings_frame
-):
+    status_frame: bytes, settings_frame: bytes
+) -> None:
     from tests.helpers import status
     from tests.ha_stubs import FakeCharacteristic
     from tests.test_client_runtime import connect_fake, make_client
@@ -34,11 +36,15 @@ async def test_client_runtime_records_success_and_private_bytes(
     client._status = status()
     client._status_monotonic = monotonic()
     client._settings_monotonic = monotonic()
-    client._schedule_status_refresh = lambda: None
+    cast(Any, client)._schedule_status_refresh = lambda: None
     await client.async_set_ac(True)
     assert fake.writes
-    client._notification_handler(FakeCharacteristic(), bytearray(status_frame))
-    client._notification_handler(FakeCharacteristic(), bytearray(settings_frame))
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(status_frame)
+    )
+    client._notification_handler(
+        cast(Any, FakeCharacteristic()), bytearray(settings_frame)
+    )
     assert any(
         row["event"] == "notification_decoded"
         and row["inferred_model_profile"] == "r600-hw-0.3"
@@ -56,7 +62,9 @@ async def test_client_runtime_records_success_and_private_bytes(
 
 
 @pytest.mark.asyncio
-async def test_client_trace_disconnected_guard_and_write_error(monkeypatch):
+async def test_client_trace_disconnected_guard_and_write_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from custom_components.allpowers_ble.client import NotConnectedError
     from tests.ha_stubs import FakeBleakError
     from tests.helpers import status
@@ -72,11 +80,11 @@ async def test_client_trace_disconnected_guard_and_write_error(monkeypatch):
     client._status_monotonic = monotonic()
     client._settings_monotonic = monotonic()
 
-    async def reject(*args, **kwargs):
+    async def reject(*args: Any, **kwargs: Any) -> None:
         del args, kwargs
         raise FakeBleakError("test write failure")
 
-    monkeypatch.setattr(fake, "write_gatt_char", reject)
+    cast(Any, fake).write_gatt_char = reject
     with pytest.raises(FakeBleakError):
         await client.async_set_ac(True)
     assert any(row["event"] == "write_error" for row in capture.events)
@@ -85,7 +93,9 @@ async def test_client_trace_disconnected_guard_and_write_error(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_connect_and_failed_setup_trace(monkeypatch):
+async def test_connect_and_failed_setup_trace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from custom_components.allpowers_ble import client as client_module
     from custom_components.allpowers_ble.client import UnsupportedDeviceError
     from tests.ha_stubs import FakeClient, FakeDevice
@@ -96,20 +106,22 @@ async def test_connect_and_failed_setup_trace(monkeypatch):
     fake = FakeClient()
     fake.services = Services()
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         return fake
 
     monkeypatch.setattr(client_module, "establish_connection", establish)
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
     await client._connect_once()
-    assert any(row["event"] == "connect_attempt" for row in _capture_of(client).events)
+    captured = _capture_of(client)
+    assert captured is not None
+    assert any(row["event"] == "connect_attempt" for row in captured.events)
     assert any(
         row["event"] == "model_profile_selected"
         and row["inferred_model_profile"] == "r600-unverified-revision"
-        for row in _capture_of(client).events
+        for row in captured.events
     )
-    assert any(row["event"] == "connected" for row in _capture_of(client).events)
+    assert any(row["event"] == "connected" for row in captured.events)
     await client.async_stop()
 
     failing = make_client()
@@ -117,7 +129,7 @@ async def test_connect_and_failed_setup_trace(monkeypatch):
     invalid = FakeClient()
     invalid.services = Services(service=False)
 
-    async def establish_invalid(*args, **kwargs):
+    async def establish_invalid(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         return invalid
 
@@ -125,11 +137,13 @@ async def test_connect_and_failed_setup_trace(monkeypatch):
     monkeypatch.setattr(failing, "_fresh_ble_device", lambda: FakeDevice())
     with pytest.raises(UnsupportedDeviceError):
         await failing._connect_once()
-    assert any(row["event"] == "connect_failed" for row in _capture_of(failing).events)
+    failed_capture = _capture_of(failing)
+    assert failed_capture is not None
+    assert any(row["event"] == "connect_failed" for row in failed_capture.events)
 
 
 @pytest.mark.asyncio
-async def test_expired_capture_preserves_unrelated_runtime_attachment():
+async def test_expired_capture_preserves_unrelated_runtime_attachment() -> None:
     hass, connection, client = _api_case()
     capture = new_capture()
     capture.started -= 121
@@ -138,7 +152,7 @@ async def test_expired_capture_preserves_unrelated_runtime_attachment():
     hass.data["allpowers_ble_hil_capture"] = store
     unrelated = new_capture()
     _attach_capture(client, unrelated)
-    await ws_fetch(
+    await cast(Any, ws_fetch)(
         hass,
         connection,
         {"id": 2, "entry_id": "entry", "capture_id": capture.capture_id},
@@ -155,7 +169,7 @@ async def test_expired_capture_preserves_unrelated_runtime_attachment():
         ("settings", "settings_control"),
     ],
 )
-def test_protocol_golden_tx_vectors_are_classified(factory, expected):
+def test_protocol_golden_tx_vectors_are_classified(factory: str, expected: str) -> None:
     from custom_components.allpowers_ble.protocol import (
         encode_output_control,
         encode_settings_control,
@@ -178,7 +192,9 @@ def test_protocol_golden_tx_vectors_are_classified(factory, expected):
     assert capture.frames[0]["frame_validation"] == "validated_tx"
 
 
-def test_invalid_or_fragmentary_tx_and_raw_rx_never_claim_opcode(status_frame):
+def test_invalid_or_fragmentary_tx_and_raw_rx_never_claim_opcode(
+    status_frame: bytes,
+) -> None:
     from custom_components.allpowers_ble.protocol import encode_output_control
     from custom_components.allpowers_ble.protocol.codec import append_xor_checksum
 
@@ -220,8 +236,11 @@ def test_invalid_or_fragmentary_tx_and_raw_rx_never_claim_opcode(status_frame):
     ],
 )
 async def test_failed_connect_has_terminal_typed_event(
-    monkeypatch, fault, reason, exception_type
-):
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+    reason: str,
+    exception_type: str,
+) -> None:
     from custom_components.allpowers_ble import client as client_module
     from custom_components.allpowers_ble.client import (
         DeviceNotFoundError,
@@ -241,7 +260,7 @@ async def test_failed_connect_has_terminal_typed_event(
     fake = FakeClient()
     fake.services = Services(service=fault != "bad_services")
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         if fault == "bleak":
             raise FakeBleakError("PRIVATE:AA:BB:CC")
@@ -280,7 +299,9 @@ async def test_failed_connect_has_terminal_typed_event(
 
 
 @pytest.mark.asyncio
-async def test_connection_recovers_with_new_generation_after_missing_route(monkeypatch):
+async def test_connection_recovers_with_new_generation_after_missing_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from custom_components.allpowers_ble import client as client_module
     from custom_components.allpowers_ble.client import DeviceNotFoundError
     from tests.ha_stubs import FakeClient, FakeDevice
@@ -296,7 +317,7 @@ async def test_connection_recovers_with_new_generation_after_missing_route(monke
     fake = FakeClient()
     fake.services = Services()
 
-    async def establish(*args, **kwargs):
+    async def establish(*args: Any, **kwargs: Any) -> Any:
         del args, kwargs
         return fake
 
@@ -324,8 +345,12 @@ async def test_connection_recovers_with_new_generation_after_missing_route(monke
 @pytest.mark.parametrize("deadline_passed", [False, True])
 @pytest.mark.parametrize("action", ["reconnect", "stop"])
 async def test_real_disconnect_records_one_terminal_pending_transaction(
-    monkeypatch, kind, deadline_passed, action, status_frame
-):
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    deadline_passed: bool,
+    action: str,
+    status_frame: bytes,
+) -> None:
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
     from tests.test_client_runtime import connect_fake, make_client
@@ -342,7 +367,7 @@ async def test_real_disconnect_records_one_terminal_pending_transaction(
     _attach_capture(client, capture)
     if kind == "output":
         await client.async_set_ac(True)
-        transaction = client._pending_output_transaction
+        transaction: Any = client._pending_output_transaction
     else:
         await client.async_set_eco(False)
         transaction = client._pending_settings_transaction
@@ -351,7 +376,7 @@ async def test_real_disconnect_records_one_terminal_pending_transaction(
     generation = transaction.session_generation
     assert identifier is not None
     assert len(fake.writes) == 1
-    old_callback = client._make_notification_handler(generation, fake)
+    old_callback = client._make_notification_handler(generation, cast(Any, fake))
     clock[0] = (
         transaction.confirm_deadline_monotonic + 1
         if deadline_passed
@@ -382,7 +407,7 @@ async def test_real_disconnect_records_one_terminal_pending_transaction(
     assert disconnected[0]["seq"] > rows[-1]["seq"]
     assert disconnected[0]["session_generation"] == generation
     assert disconnected[0]["reason_category"] == "manual"
-    old_callback(FakeCharacteristic(), bytearray(status_frame))
+    old_callback(cast(Any, FakeCharacteristic()), bytearray(status_frame))
     assert len(fake.writes) == 1
     assert not any(row["event"] == "transaction_confirmed" for row in capture.events)
 
@@ -391,8 +416,8 @@ async def test_real_disconnect_records_one_terminal_pending_transaction(
 @pytest.mark.parametrize("kind", ["output", "settings"])
 @pytest.mark.parametrize("deadline_passed", [False, True])
 async def test_user_stop_records_silent_pending_state_without_mutating_it(
-    monkeypatch, kind, deadline_passed
-):
+    monkeypatch: pytest.MonkeyPatch, kind: str, deadline_passed: bool
+) -> None:
     from tests.helpers import status
     from tests.test_client_runtime import connect_fake, make_client
 
@@ -406,7 +431,7 @@ async def test_user_stop_records_silent_pending_state_without_mutating_it(
     client._status = status()
     client._status_monotonic = clock[0]
     client._settings_monotonic = clock[0]
-    await ws_start(
+    await cast(Any, ws_start)(
         hass,
         connection,
         {
@@ -418,6 +443,8 @@ async def test_user_stop_records_silent_pending_state_without_mutating_it(
         },
     )
     capture = _capture_of(client)
+    assert capture is not None
+    original: Any
     if kind == "output":
         await client.async_set_ac(True)
         original = client._pending_output_transaction
@@ -431,7 +458,7 @@ async def test_user_stop_records_silent_pending_state_without_mutating_it(
         else original.confirm_deadline_monotonic - 1
     )
     stop = {"id": 2, "entry_id": "entry", "capture_id": capture.capture_id}
-    await ws_stop(hass, connection, stop)
+    await cast(Any, ws_stop)(hass, connection, stop)
     first = connection.send_result.call_args.args[1]
     assert first["complete"] is True
     assert first["termination_reason"] == "requested_stop"
@@ -460,7 +487,7 @@ async def test_user_stop_records_silent_pending_state_without_mutating_it(
         else client._pending_settings_transaction
     ) is original
     assert len(fake.writes) == 1
-    await ws_stop(hass, connection, stop)
+    await cast(Any, ws_stop)(hass, connection, stop)
     assert connection.send_result.call_args.args[1] == first
     clear_entry_capture(hass, "entry")
 
@@ -474,8 +501,12 @@ async def test_user_stop_records_silent_pending_state_without_mutating_it(
     ],
 )
 async def test_watchdog_disconnect_records_reachable_cause(
-    monkeypatch, status_frame, settings_frame, traffic, expected
-):
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+    traffic: str,
+    expected: str,
+) -> None:
     from tests.ha_stubs import FakeCharacteristic, FakeClient
     from tests.test_client_runtime import (
         connect_client_with_fake_transport,
@@ -493,22 +524,22 @@ async def test_watchdog_disconnect_records_reachable_cause(
     watchdog = client._options.watchdog_timeout
 
     if traffic == "status":
-        callback(FakeCharacteristic(), bytearray(status_frame))
+        callback(cast(Any, FakeCharacteristic()), bytearray(status_frame))
         assert client._last_packet_monotonic == clock[0]
         clock[0] += watchdog + 1
     else:
-        callback(FakeCharacteristic(), bytearray(status_frame))
+        callback(cast(Any, FakeCharacteristic()), bytearray(status_frame))
         status_time = client._status_monotonic
         assert status_time == clock[0]
         clock[0] += watchdog + 1
-        callback(FakeCharacteristic(), bytearray(settings_frame))
+        callback(cast(Any, FakeCharacteristic()), bytearray(settings_frame))
         assert client._last_packet_monotonic == clock[0]
         assert client._status_monotonic == status_time
 
     decoded = [row for row in capture.events if row["event"] == "notification_decoded"]
     assert len(decoded) == (1 if traffic == "status" else 2)
 
-    async def one_iteration(timeout):
+    async def one_iteration(timeout: float) -> None:
         del timeout
         client._stop_event.set()
 
@@ -523,7 +554,7 @@ async def test_watchdog_disconnect_records_reachable_cause(
 
 
 @pytest.mark.asyncio
-async def test_external_disconnect_has_safe_cause_even_with_private_data():
+async def test_external_disconnect_has_safe_cause_even_with_private_data() -> None:
     from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
@@ -533,7 +564,7 @@ async def test_external_disconnect_has_safe_cause_even_with_private_data():
     _attach_capture(client, capture)
     callback = client._make_disconnected_callback(1)
     fake.is_connected = False
-    callback(fake)
+    callback(cast(Any, fake))
     await asyncio.sleep(0)
     await client._disconnect_client()
     rows = [row for row in capture.events if row["event"] == "disconnected"]
@@ -544,7 +575,9 @@ async def test_external_disconnect_has_safe_cause_even_with_private_data():
 
 
 @pytest.mark.asyncio
-async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categories():
+async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categories() -> (
+    None
+):
     from tests.test_client_runtime import connect_fake, make_client
 
     for reason, expected in (
@@ -567,7 +600,7 @@ async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categorie
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["stop", "reconnect"])
-async def test_existing_disconnect_cause_is_not_overwritten(operation):
+async def test_existing_disconnect_cause_is_not_overwritten(operation: str) -> None:
     from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
@@ -586,7 +619,9 @@ async def test_existing_disconnect_cause_is_not_overwritten(operation):
 
 
 @pytest.mark.asyncio
-async def test_write_error_cannot_replace_an_existing_disconnect_cause(monkeypatch):
+async def test_write_error_cannot_replace_an_existing_disconnect_cause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from tests.ha_stubs import FakeBleakError
     from tests.test_client_runtime import connect_fake, make_client
 
@@ -596,11 +631,11 @@ async def test_write_error_cannot_replace_an_existing_disconnect_cause(monkeypat
     _attach_capture(client, capture)
     client._disconnect_reason_category = "manual"
 
-    async def reject(*args, **kwargs):
+    async def reject(*args: Any, **kwargs: Any) -> None:
         del args, kwargs
         raise FakeBleakError("private BLE message")
 
-    monkeypatch.setattr(fake, "write_gatt_char", reject)
+    cast(Any, fake).write_gatt_char = reject
     with pytest.raises(FakeBleakError):
         await client.async_request_status()
     assert client._disconnect_reason_category == "manual"

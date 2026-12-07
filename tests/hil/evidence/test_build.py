@@ -3,13 +3,20 @@
 import json
 from pathlib import Path
 import pytest
+from typing import Any
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import export_archive, verify_public_archive
 from scripts.hil.storage import write_run
 
 
+def _archive_contents(path: Path) -> tuple[dict[str, Any], dict[str, bytes], str]:
+    result = verify_public_archive(path, include_contents=True)
+    assert isinstance(result, tuple)
+    return result
+
+
 def test_real_environment_checkout_and_mismatch_facts_verify(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from scripts.hil import environment
 
@@ -40,6 +47,7 @@ def test_real_environment_checkout_and_mismatch_facts_verify(
     )
     archive = export_archive(tmp_path / "environment", confirmed=True)
     manifest = verify_public_archive(archive)
+    assert isinstance(manifest, dict)
     assert manifest["build_provenance"]["runner_checkout_commit"] == "a" * 40
     assert manifest["build_provenance"]["verification"] == "mismatch"
     assert manifest["build_provenance"]["checkout_fingerprint"] == "a" * 64
@@ -47,7 +55,7 @@ def test_real_environment_checkout_and_mismatch_facts_verify(
 
 
 def test_verified_build_provenance_survives_report_and_public_zip(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from scripts.hil import environment
 
@@ -84,7 +92,7 @@ def test_verified_build_provenance_survives_report_and_public_zip(
         },
     )
     archive = export_archive(run, confirmed=True)
-    manifest, members, _ = verify_public_archive(archive, include_contents=True)
+    manifest, members, _ = _archive_contents(archive)
     assert manifest["build_provenance"]["verification"] == "verified"
     assert manifest["build_provenance"]["installed_commit"] == commit
     public_integration = json.loads(members["environment.json"])["data"]["integration"]
@@ -98,7 +106,7 @@ def test_verified_build_provenance_survives_report_and_public_zip(
 def test_export_projects_only_verified_runtime_capabilities(
     tmp_path: Path, verified: bool
 ) -> None:
-    session = {
+    session: dict[str, Any] = {
         "schema_version": 1,
         "run_id": "0123456789abcdef",
         "qualification_status": "inconclusive",
@@ -117,7 +125,7 @@ def test_export_projects_only_verified_runtime_capabilities(
     run = write_run(tmp_path, f"runtime-{verified}", {"schema_version": 1}, session)
 
     archive = export_archive(run, confirmed=True)
-    _manifest, members, _digest = verify_public_archive(archive, include_contents=True)
+    _manifest, members, _digest = _archive_contents(archive)
     public = json.loads(members["session.json"])["data"]["runtime_capabilities"]
 
     assert public["available"] is verified
@@ -202,7 +210,7 @@ def test_candidate_pending_authorization_survives_real_public_preview_and_export
         export_archive(run, confirmed=False)
     archive = export_archive(run, confirmed=True)
 
-    manifest, members, _ = verify_public_archive(archive, include_contents=True)
+    manifest, members, _ = _archive_contents(archive)
     public_session = json.loads(members["session.json"])
     plan = public_session["data"]["test_plan"]
     assert plan["steps"][0]["eligibility"] == "pending_authorization"

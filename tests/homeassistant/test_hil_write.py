@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from time import monotonic
 from types import SimpleNamespace
+from typing import Any, cast
 
+from bleak import BleakClient
+from bleak.backends.characteristic import BleakGATTCharacteristic
+from bleak.backends.service import BleakGATTService
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
+from homeassistant.auth.models import User
+from homeassistant.config_entries import ConfigEntry
 
 import custom_components.allpowers_ble as integration
 from custom_components.allpowers_ble import hil_write
@@ -22,14 +29,21 @@ from custom_components.allpowers_ble.device_client.model_support import (
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StatusData, encode_output_control
+from custom_components.allpowers_ble.route_attribution import ConnectedRoute
+
+from tests.helpers import settings
 
 pytestmark = pytest.mark.homeassistant
 
 
-async def _load_entry(hass, monkeypatch, runtime):
+async def _load_entry(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime: Any,
+) -> MockConfigEntry:
     """Load a controlled runtime through HA's config-entry lifecycle."""
 
-    async def setup_entry(_hass, entry):
+    async def setup_entry(_hass: HomeAssistant, entry: ConfigEntry[Any]) -> bool:
         entry.runtime_data = runtime
         return True
 
@@ -63,20 +77,26 @@ class _FakeGatt:
         self.writes: list[bytes] = []
 
     async def write_gatt_char(
-        self, _characteristic, data: bytes, *, response: bool
+        self,
+        _characteristic: BleakGATTCharacteristic,
+        data: bytes,
+        *,
+        response: bool,
     ) -> None:
         del response
         self.writes.append(bytes(data))
-        self.client._notification_handler(SimpleNamespace(), bytearray(self.frame))
+        characteristic = self.client._write_characteristic
+        assert characteristic is not None
+        self.client._notification_handler(characteristic, bytearray(self.frame))
 
 
 @pytest.mark.asyncio
 async def test_admin_websocket_grant_execute_confirm_revoke_fake_ble(
     hass: HomeAssistant,
-    enable_custom_integrations,
-    hass_ws_client,
-    hass_admin_user,
-    notification_builder,
+    enable_custom_integrations: None,
+    hass_ws_client: Any,
+    hass_admin_user: User,
+    notification_builder: Callable[[int, bytes], bytes],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A synthetic exact-profile candidate completes one confirmed action."""
@@ -127,24 +147,33 @@ async def test_admin_websocket_grant_execute_confirm_revoke_fake_ble(
         options=ConnectionOptions(),
     )
     client._connected = True
-    client._runtime_model_support = lambda: support
+    monkeypatch.setattr(client, "_runtime_model_support", lambda: support)
     client._active_session_generation = 17
     client._session_hardware_revision = ("9.1", 0x91)
-    client._settings = SimpleNamespace(firmware_version="test-fw")
+    client._settings = settings(firmware_version="test-fw")
     client._settings_monotonic = monotonic()
     client._status = _candidate_status(False)
     client._status_monotonic = monotonic()
     client._connected_route = (
         17,
-        SimpleNamespace(observed_route="local_adapter"),
+        ConnectedRoute(observed_route="local_adapter"),
     )
-    client._write_characteristic = SimpleNamespace(
-        properties=["write-without-response"]
+    service = BleakGATTService(obj=None, handle=1, uuid=SERVICE_UUID)
+    write_characteristic = BleakGATTCharacteristic(
+        obj=None,
+        handle=2,
+        uuid=WRITE_UUID,
+        properties=["write-without-response"],
+        max_write_without_response_size=lambda: 20,
+        service=service,
     )
-    client._schedule_status_refresh = lambda: None
+    client._write_characteristic = write_characteristic
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
     notification = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
     fake_gatt = _FakeGatt(client, notification)
-    client._client = fake_gatt
+    # This fake is the controlled GATT transport; it only implements the write
+    # operation exercised by this transaction test.
+    client._client = cast(BleakClient, fake_gatt)
 
     coordinator = SimpleNamespace(
         data=SimpleNamespace(
@@ -298,9 +327,9 @@ async def test_admin_websocket_grant_execute_confirm_revoke_fake_ble(
 @pytest.mark.asyncio
 async def test_unauthorized_candidate_denial_has_zero_ble_tx(
     hass: HomeAssistant,
-    enable_custom_integrations,
-    hass_ws_client,
-    hass_admin_user,
+    enable_custom_integrations: None,
+    hass_ws_client: Any,
+    hass_admin_user: User,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Production candidate policy stays empty and denial never touches BLE."""

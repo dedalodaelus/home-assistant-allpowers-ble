@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -128,7 +128,7 @@ async def test_manual_flow_shows_probe_error_and_skips_duplicates(
     assert result["errors"] == {"base": "cannot_connect"}
 
     duplicate_flow = new_flow()
-    duplicate_flow._async_current_ids = lambda include_ignore: {ADDRESS}  # type: ignore[method-assign]
+    duplicate_flow.__dict__["_async_current_ids"] = lambda include_ignore: {ADDRESS}
     monkeypatch.setattr(
         config_flow.bluetooth,
         "async_discovered_service_info",
@@ -141,10 +141,11 @@ async def test_manual_flow_shows_probe_error_and_skips_duplicates(
 @pytest.mark.asyncio
 async def test_base_entity_availability_and_eco_error_wrapping() -> None:
     entry, client, _, _ = configured_entry()
-    assert entity.AllpowersStatusEntity(entry, "status").available
-    assert entity.AllpowersSettingsEntity(entry, "settings").available
-    assert entity.AllpowersOutputControlEntity(entry, "ac_output").available
-    assert entity.AllpowersSettingsControlEntity(entry, "eco_mode").available
+    dynamic_entry = cast(Any, entry)
+    assert entity.AllpowersStatusEntity(dynamic_entry, "status").available
+    assert entity.AllpowersSettingsEntity(dynamic_entry, "settings").available
+    assert entity.AllpowersOutputControlEntity(dynamic_entry, "ac_output").available
+    assert entity.AllpowersSettingsControlEntity(dynamic_entry, "eco_mode").available
     assert entity.feature_is_production_authorized(
         entry.runtime_data.coordinator, "settings_keepalive"
     )
@@ -152,7 +153,7 @@ async def test_base_entity_availability_and_eco_error_wrapping() -> None:
         entry.runtime_data.coordinator, "unrecognized_feature"
     )
 
-    eco = select.AllpowersEcoTimeoutSelect(entry)
+    eco = select.AllpowersEcoTimeoutSelect(cast(Any, entry))
     client.errors["set_eco_timeout"] = StateUnavailableError("stale settings")
     with pytest.raises(HomeAssistantError) as error_info:
         await eco.async_select_option("one_hour")
@@ -163,8 +164,8 @@ async def test_base_entity_availability_and_eco_error_wrapping() -> None:
 @pytest.mark.asyncio
 async def test_entity_command_error_boundary_preserves_cancellation() -> None:
     entry, client, _, _ = configured_entry()
-    work_mode = select.AllpowersWorkModeSelect(entry)
-    client.errors["set_work_mode"] = asyncio.CancelledError()
+    work_mode = select.AllpowersWorkModeSelect(cast(Any, entry))
+    cast(Any, client.errors)["set_work_mode"] = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await work_mode.async_select_option("fast")
 
@@ -182,7 +183,7 @@ def test_option_boolean_and_keepalive_relationship_validation() -> None:
         ConnectionOptions.from_mapping(values)
 
     values = ConnectionOptions().as_dict()
-    values["settings_keepalive"] = "false"
+    cast(Any, values)["settings_keepalive"] = "false"
     with pytest.raises(ValueError, match="must be a boolean"):
         ConnectionOptions.from_mapping(values)
 
@@ -211,7 +212,7 @@ def test_translated_command_error_legacy_runtime_fallback(
 
 def test_raise_command_error_branches_for_cancelled_and_transport_base() -> None:
     with pytest.raises(asyncio.CancelledError):
-        entity.raise_command_error(asyncio.CancelledError())
+        entity.raise_command_error(cast(Any, asyncio.CancelledError()))
 
     with pytest.raises(HomeAssistantError) as error_info:
         entity.raise_command_error(client_module.AllpowersClientError("ble failure"))
