@@ -15,6 +15,7 @@ MANIFESTS = {
     "requirements_test.txt",
     "requirements/ha-candidate/requirements.txt",
 }
+UpgradeRepo = tuple[Path, Path, dict[str, str]]
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -25,7 +26,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def upgrade_repo(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+def upgrade_repo(tmp_path: Path) -> UpgradeRepo:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-b", "devel")
@@ -115,7 +116,7 @@ def test_version_input_accepts_valid_and_rejects_malformed() -> None:
 
 
 def test_malformed_publish_input_fails_before_git_or_remote_operations(
-    upgrade_repo,
+    upgrade_repo: UpgradeRepo,
 ) -> None:
     repo, tmp_path, env = upgrade_repo
 
@@ -126,7 +127,7 @@ def test_malformed_publish_input_fails_before_git_or_remote_operations(
     assert not _calls(tmp_path / "gh.jsonl")
 
 
-def test_unchanged_stack_does_not_make_remote_calls(upgrade_repo) -> None:
+def test_unchanged_stack_does_not_make_remote_calls(upgrade_repo: UpgradeRepo) -> None:
     repo, tmp_path, env = upgrade_repo
 
     result = _run(repo, env, "publish", "2026.11.3")
@@ -139,7 +140,7 @@ def test_unchanged_stack_does_not_make_remote_calls(upgrade_repo) -> None:
 
 
 def test_changed_stack_publishes_only_manifests_and_creates_devel_pr(
-    upgrade_repo,
+    upgrade_repo: UpgradeRepo,
 ) -> None:
     repo, tmp_path, env = upgrade_repo
     (repo / "requirements_test.txt").write_text("homeassistant==2026.11.4\n")
@@ -164,7 +165,7 @@ def test_changed_stack_publishes_only_manifests_and_creates_devel_pr(
     ] in _calls(tmp_path / "git.jsonl")
 
 
-def test_existing_devel_pr_is_updated(upgrade_repo) -> None:
+def test_existing_devel_pr_is_updated(upgrade_repo: UpgradeRepo) -> None:
     repo, tmp_path, env = upgrade_repo
     (repo / "requirements_test.txt").write_text("homeassistant==2026.11.4\n")
     env["TEST_PR_LIST"] = '[{"number":17,"baseRefName":"devel"}]'
@@ -177,7 +178,7 @@ def test_existing_devel_pr_is_updated(upgrade_repo) -> None:
     assert not any(call[:2] == ["pr", "create"] for call in calls)
 
 
-def test_wrong_base_pr_fails_before_force_push(upgrade_repo) -> None:
+def test_wrong_base_pr_fails_before_force_push(upgrade_repo: UpgradeRepo) -> None:
     repo, tmp_path, env = upgrade_repo
     (repo / "requirements_test.txt").write_text("homeassistant==2026.11.4\n")
     env["TEST_PR_LIST"] = '[{"number":17,"baseRefName":"main"}]'
