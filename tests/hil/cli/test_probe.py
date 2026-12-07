@@ -7,7 +7,7 @@ from os import PathLike
 from pathlib import Path
 from types import ModuleType
 import sys
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, NotRequired, Self, TypedDict
 
 import pytest
 
@@ -509,7 +509,7 @@ def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
             self.authenticated = False
             self.reply: APIObject | None = None
 
-        def __enter__(self) -> FakeWebSocket:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: object) -> Literal[False]:

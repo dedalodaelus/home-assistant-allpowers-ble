@@ -82,7 +82,9 @@ jobs:
             run: mypy
 
           - name: Pylint errors
-            run: pylint --errors-only custom_components/allpowers_ble
+            env:
+              PYTHONPATH: .
+            run: pylint --errors-only --recursive=y custom_components scripts tests
 
           - name: Unit and simulated transport tests
             env:

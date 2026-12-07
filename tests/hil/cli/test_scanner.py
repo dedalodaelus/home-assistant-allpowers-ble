@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import pytest
 
@@ -77,7 +77,7 @@ def test_bluetooth_scanner_subscription_collects_only_aggregate_counts(
         def __init__(self) -> None:
             self.answers = iter(replies)
 
-        def __enter__(self) -> FakeWS:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> Literal[False]:
@@ -189,7 +189,7 @@ def test_scanner_subscription_no_event_is_bounded_and_unknown(
     )
 
     class FakeWS:
-        def __enter__(self) -> FakeWS:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *args: object) -> Literal[False]:

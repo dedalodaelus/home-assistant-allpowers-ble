@@ -189,7 +189,7 @@ For step-by-step real hardware execution and evidence capture, follow
 ruff format --check custom_components scripts tests
 ruff check custom_components scripts tests
 mypy
-pylint --errors-only custom_components/allpowers_ble
+PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests
 ```
 
 Static-analysis policy:

@@ -111,7 +111,6 @@ disable_error_code = ["import-untyped"]
 
 [tool.pylint.main]
 py-version = "3.14"
-ignore-paths = ["tests", "scripts"]
 jobs = 0
 load-plugins = []
 

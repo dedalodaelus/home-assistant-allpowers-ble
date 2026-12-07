@@ -328,7 +328,7 @@ PYTHONDONTWRITEBYTECODE=1 python scripts/validate_repository.py
 ruff format --check custom_components scripts tests
 ruff check custom_components scripts tests
 mypy
-pylint --errors-only custom_components/allpowers_ble
+PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests
 
 USE_REAL_HOMEASSISTANT=0 pytest tests/_merge_gate \
   --basetemp=.pytest-tmp-merge-gate -o cache_dir=.pytest_cache-merge-gate
