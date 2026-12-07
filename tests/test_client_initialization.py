@@ -12,10 +12,10 @@ from unittest.mock import Mock
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble import runtime_setup
+from custom_components.allpowers_ble.device_client import setup as runtime_setup
 from custom_components.allpowers_ble.client import AllpowersBLEClient
-from custom_components.allpowers_ble.client_observer import ClientObserver
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.observer import ClientObserver
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient, FakeDevice
 from tests.helpers import FakeHass, settings

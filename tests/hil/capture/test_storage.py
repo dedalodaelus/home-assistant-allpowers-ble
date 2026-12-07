@@ -3,10 +3,12 @@
 from types import SimpleNamespace
 from typing import Any, cast
 import pytest
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil.core import (
     Capture,
     CaptureStore,
     MAX_SEALED_CAPTURES,
+)
+from custom_components.allpowers_ble.hil.trace import (
     clear_entry_capture,
     ws_fetch,
     ws_start,

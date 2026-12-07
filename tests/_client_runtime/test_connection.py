@@ -15,7 +15,7 @@ from custom_components.allpowers_ble.client import (
     DeviceNotFoundError,
     UnsupportedDeviceError,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 
 from tests.ha_stubs import (

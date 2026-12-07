@@ -21,7 +21,7 @@ from custom_components.allpowers_ble.const import (
     CONF_REGISTRY_ID,
     CONF_REPLACE_DEVICE,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests.ha_stubs import ConfigEntry as StubConfigEntry
 from tests.helpers import ADDRESS, FakeHass

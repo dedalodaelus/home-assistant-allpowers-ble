@@ -48,7 +48,9 @@ def load_session_module(monkeypatch: pytest.MonkeyPatch) -> _SessionModule:
         Path(__file__).parents[1]
         / "custom_components"
         / "allpowers_ble"
-        / "client_session.py"
+        / "device_client"
+        / "decisions"
+        / "session.py"
     )
     module_name = "isolated_client_session"
     spec = spec_from_file_location(module_name, source)

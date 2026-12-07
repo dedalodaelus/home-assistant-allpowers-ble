@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble.hil_client import HilClientTracer
-from custom_components.allpowers_ble.hil_trace import Capture
+from custom_components.allpowers_ble.hil.client import HilClientTracer
+from custom_components.allpowers_ble.hil.core import Capture
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from tests.ha_stubs import FakeBleakError, FakeClient, FakeDevice
 from tests.helpers import FakeHass
@@ -230,7 +230,7 @@ def test_route_capture_sealed_and_summary_cannot_be_promoted_by_failed_attempt()
 
 def test_route_observation_full_buffer_cannot_fabricate_complete_capture() -> None:
     """Truncated route evidence fails closed; private proxy identifier is erased."""
-    from custom_components.allpowers_ble.hil_trace import MAX_EVENTS
+    from custom_components.allpowers_ble.hil.core import MAX_EVENTS
 
     capture, tracer = _trace()
     for _ in range(MAX_EVENTS):
@@ -248,7 +248,7 @@ def test_connected_route_history_is_bounded_and_detects_private_source_changes()
     None
 ):
     """Do not grow metadata unbounded or silently replace a connected source."""
-    from custom_components.allpowers_ble.hil_trace import MAX_EVENTS
+    from custom_components.allpowers_ble.hil.core import MAX_EVENTS
 
     capture, tracer = _trace()
     tracer.route_connected(1, LOCAL)

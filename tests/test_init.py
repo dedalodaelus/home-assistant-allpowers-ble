@@ -15,8 +15,8 @@ import custom_components.allpowers_ble as integration
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import coordinator as coordinator_module
 from custom_components.allpowers_ble.const import INITIAL_DATA_TIMEOUT
-from custom_components.allpowers_ble.options import ConnectionOptions
-from custom_components.allpowers_ble.models import AllpowersSnapshot
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 
 from tests.helpers import ADDRESS, FakeHass
 from tests.ha_stubs import ConfigEntry, ConfigEntryState

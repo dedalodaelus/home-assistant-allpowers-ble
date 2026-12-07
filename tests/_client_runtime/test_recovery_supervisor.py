@@ -14,7 +14,7 @@ from custom_components.allpowers_ble.client import (
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests.ha_stubs import (
     FakeClient,

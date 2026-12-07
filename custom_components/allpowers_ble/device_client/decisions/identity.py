@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from .model_support import has_specific_model_identity, identify_model
+from ..model_support import has_specific_model_identity, identify_model
 
 
 class ModelIdentityPersistenceAction(Enum):

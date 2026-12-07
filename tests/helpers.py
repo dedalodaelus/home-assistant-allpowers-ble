@@ -14,11 +14,11 @@ from custom_components.allpowers_ble.coordinator import (
     AllpowersCoordinator,
     AllpowersRuntimeData,
 )
-from custom_components.allpowers_ble.models import (
+from custom_components.allpowers_ble.device_client.models import (
     AllpowersSnapshot,
     ConnectionStatistics,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
 from tests.ha_stubs import ConfigEntry
 

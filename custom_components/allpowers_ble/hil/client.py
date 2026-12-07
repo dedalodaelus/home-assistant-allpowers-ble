@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from .client_observer import TransactionObservation
-from .const import NOTIFY_UUID, WRITE_UUID
-from .route_attribution import ConnectedRoute
+from ..device_client.constants import NOTIFY_UUID, WRITE_UUID
+from ..device_client.models import ConnectedRoute
+from ..device_client.observer import TransactionObservation
 
 if TYPE_CHECKING:
-    from .hil_trace import Capture
+    from .core import Capture
 
 
 def _correlation_fields(transaction_id: str | None) -> dict[str, Any]:

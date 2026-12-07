@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import logging
 from typing import Any, Literal, Protocol
 
-from .route_attribution import ConnectedRoute
+from .models import ConnectedRoute
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -17,8 +17,8 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
 
 from custom_components.allpowers_ble.const import DOMAIN
-from custom_components.allpowers_ble.options import ConnectionOptions
-from custom_components.allpowers_ble.models import AllpowersSnapshot
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 
 from tests.helpers import snapshot
 

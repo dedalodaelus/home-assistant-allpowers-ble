@@ -13,8 +13,8 @@ from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
-from custom_components.allpowers_ble.client_observer import ClientObserver
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.observer import ClientObserver
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 
@@ -405,7 +405,7 @@ async def test_runtime_failure_invalidates_pending_authority_before_cleanup(
     notification_builder: Any,
     status_frame: bytes,
 ) -> None:
-    from custom_components.allpowers_ble.hil_write import KEY, GrantStore
+    from custom_components.allpowers_ble.hil.write import KEY, GrantStore
 
     client = make_client(
         ConnectionOptions(

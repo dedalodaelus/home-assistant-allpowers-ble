@@ -19,9 +19,9 @@ from custom_components.allpowers_ble.const import (
     SERVICE_UUID,
     WRITE_UUID,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests.helpers import snapshot
-from custom_components.allpowers_ble.models import AllpowersSnapshot
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 from tests.ha_stubs import FakeCharacteristic
 
 

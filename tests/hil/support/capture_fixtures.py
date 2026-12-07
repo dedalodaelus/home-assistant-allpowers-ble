@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import Any
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-from custom_components.allpowers_ble.hil_client import HilClientTracer
-from custom_components.allpowers_ble.hil_trace import Capture
+from custom_components.allpowers_ble.hil.client import HilClientTracer
+from custom_components.allpowers_ble.hil.trace import Capture
 
 
 class _CaptureClient:

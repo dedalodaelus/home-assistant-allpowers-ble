@@ -10,7 +10,7 @@ from bleak import BleakClient
 import pytest
 from bleak.backends.characteristic import BleakGATTCharacteristic
 
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests.ha_stubs import FakeCharacteristic, FakeClient
 from tests._client_logic.support import (
     UnsupportedDeviceError,

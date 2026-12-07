@@ -8,8 +8,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from custom_components.allpowers_ble.hil_trace import _integration_fingerprint, ws_build
-from custom_components.allpowers_ble import hil_trace
+from custom_components.allpowers_ble.hil.trace import _integration_fingerprint, ws_build
+from custom_components.allpowers_ble.hil import trace as hil_trace
 from tests.hil.support.capture_fixtures import _temporary_integration
 
 

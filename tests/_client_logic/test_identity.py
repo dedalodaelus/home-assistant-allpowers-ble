@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from typing import cast
 
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests._client_logic.support import (
     AllpowersBLEClient,
     _identity_conflicted,

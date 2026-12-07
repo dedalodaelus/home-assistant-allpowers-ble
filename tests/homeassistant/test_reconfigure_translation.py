@@ -24,7 +24,7 @@ from custom_components.allpowers_ble.const import (
     DOMAIN,
     SERVICE_UUID,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 pytestmark = pytest.mark.homeassistant
 

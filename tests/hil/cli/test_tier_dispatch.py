@@ -451,7 +451,7 @@ def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
 ) -> None:
     from argparse import Namespace
 
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         identify_model,
         model_feature_capability,

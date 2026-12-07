@@ -1,0 +1,389 @@
+"""HA-independent device client connection for the device state owner."""
+
+from __future__ import annotations
+import asyncio
+from collections.abc import Callable
+from dataclasses import replace
+from bleak import BleakClient
+from bleak.backends.characteristic import BleakGATTCharacteristic
+from bleak.backends.device import BLEDevice
+from .constants import WRITE_TIMEOUT
+from .setup import RuntimeSetupDeadline
+from .setup import make_notify_handler, session_matches
+from .model_support import identify_model
+from ..protocol import NotificationStreamDecoder, encode_status_request
+from .constants import _LOGGER
+from .gatt import _required_characteristics
+from .models import DeviceNotFoundError, UnsupportedDeviceError
+from .utils import _utcnow
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .core import AllpowersDeviceClient
+
+
+async def _connect_once(owner: AllpowersDeviceClient) -> None:
+    session_generation = owner._activate_session_generation()
+    if owner._observer is not None:
+        owner._observer.emit("connection", "connect_attempt", session_generation)
+    owner._statistics = replace(
+        owner._statistics,
+        connection_attempts=owner._statistics.connection_attempts + 1,
+    )
+    owner._emit_update()
+
+    stage = "device_selection"
+    try:
+        device = owner._fresh_ble_device()
+        if device is None:
+            raise DeviceNotFoundError(
+                "No connectable Bluetooth adapter or proxy can currently reach "
+                f"{owner.address}"
+            )
+
+        def fresh_device_for_retry() -> BLEDevice:
+            return owner._fresh_ble_device() or device
+
+        stage = "model_support"
+        support = identify_model(owner._device_identity)
+        if owner._observer is not None:
+            owner._observer.emit(
+                "connection",
+                "model_profile_selected",
+                session_generation,
+                profile=support.profile,
+                classification=support.classification,
+            )
+        if not support.supported and not owner._identity_conflicted:
+            raise UnsupportedDeviceError(support.reason or "Unsupported model")
+
+        stage = "gatt_connection"
+        client = await owner._establish_connection(
+            owner._bleak_client_factory(),
+            device,
+            owner._advertised_name,
+            disconnected_callback=owner._make_disconnected_callback(session_generation),
+            max_attempts=owner._connection_attempts,
+            ble_device_callback=fresh_device_for_retry,
+            use_services_cache=True,
+        )
+        # Capture the effective backend before HA can untrack on disconnect.
+        route = owner._route_provider(client)
+        owner._connected_route = (session_generation, route)
+        if owner._observer is not None:
+            owner._observer.emit("route_connected", session_generation, route)
+    except BaseException as ex:
+        owner._record_connection_failure(stage, session_generation, ex)
+        owner._active_session_generation = None
+        owner._ready_event.clear()
+        raise
+
+    client_published = False
+    setup_deadline: RuntimeSetupDeadline | None = None
+    try:
+        stage = "gatt_validation"
+        notify_characteristic, write_characteristic = _required_characteristics(client)
+        stage = "operation_lock"
+        setup_deadline = owner._runtime_setup_deadline_factory(
+            owner._invalidate_runtime_session,
+            lambda: owner._record_connection_failure(
+                stage, session_generation, TimeoutError()
+            ),
+            owner._emit_update,
+        )
+        async with setup_deadline, owner._operation_lock:
+            setup_deadline.check()
+            owner._client = client
+            client_published = True
+            owner._write_characteristic = write_characteristic
+
+            # Cached values cannot authorize writes until this session refreshes them.
+            owner._status_monotonic = None
+            owner._settings_monotonic = None
+            owner._last_packet_monotonic = None
+            owner._last_status_request_monotonic = None
+            owner._last_settings_keepalive_monotonic = None
+            owner._last_settings_keepalive_attempt_monotonic = None
+            owner._settings_keepalive_retry_not_before_monotonic = None
+            owner._status_version = 0
+            owner._settings_version = 0
+            owner._pending_output_transaction = None
+            owner._pending_settings_transaction = None
+            owner._output_blocked_until_version = None
+            owner._settings_blocked_until_version = None
+            owner._initial_settings_keepalive_pending = (
+                owner._options.settings_keepalive
+            )
+            owner._reported_freshness = (False, False)
+
+            stage = "notification_subscription"
+            notification_handler = owner._make_notification_handler(
+                session_generation, client, setup_deadline
+            )
+            await setup_deadline.wait(
+                client.start_notify(notify_characteristic, notification_handler)
+            )
+
+            now = owner._loop_time()
+            owner._connected = True
+            owner._connected_monotonic = now
+            owner._last_connected_at = _utcnow()
+            if owner._observer is not None:
+                owner._observer.emit("connection", "connected", session_generation)
+            owner._last_error = None
+            owner._persist_model_identity_if_validated()
+            owner._statistics = replace(
+                owner._statistics,
+                successful_connections=owner._statistics.successful_connections + 1,
+            )
+
+            stage = "initial_status_request"
+            owner._runtime_setup_deadline = setup_deadline
+            await setup_deadline.wait(
+                owner._write_frame_unlocked(encode_status_request())
+            )
+            owner._last_status_request_monotonic = owner._loop_time()
+            owner._wake_maintenance_loop()
+    except BaseException as ex:
+        if setup_deadline is None or not setup_deadline.expired:
+            owner._record_connection_failure(stage, session_generation, ex)
+        # Invalidate before yielding so queued writers cannot use this session.
+        owner._active_session_generation = None
+        owner._ready_event.clear()
+
+        # Independent cleanup prevents cancellation from abandoning the client.
+        cleanup_task = asyncio.create_task(
+            owner._cleanup_failed_connection(
+                client,
+                published=client_published,
+                session_generation=session_generation,
+            ),
+            name=f"allpowers-connect-cleanup-{owner.address}",
+        )
+        while not cleanup_task.done():
+            try:
+                await asyncio.shield(cleanup_task)
+            except asyncio.CancelledError:
+                # Preserve the *original* exception after cleanup completes.
+                continue
+            except Exception:
+                break
+        try:
+            cleanup_task.result()
+        except (Exception, asyncio.CancelledError) as ex:
+            _LOGGER.error(
+                "Failed to disconnect after GATT setup failure (%s)",
+                type(ex).__name__,
+            )
+            if owner._client is None:
+                owner._client = client
+            owner._active_session_generation = None
+            owner._ready_event.clear()
+            owner._connected = False
+            owner._write_characteristic = None
+            owner._last_error = (
+                "GATT cleanup failed after connection setup failure "
+                f"({type(ex).__name__})"
+            )
+            owner._set_terminal_runtime_failure(
+                "GATT cleanup failed after connection setup failure "
+                f"({type(ex).__name__})"
+            )
+        raise
+    owner._emit_update()
+
+
+async def _cleanup_failed_connection(
+    owner: AllpowersDeviceClient,
+    client: BleakClient,
+    *,
+    published: bool,
+    session_generation: int | None = None,
+) -> None:
+    """Release a failed setup using its ownership at publication time."""
+    async with asyncio.timeout(WRITE_TIMEOUT):
+        if published:
+            # Wait for teardown even if it cleared self._client but is disconnecting.
+            await owner._disconnect_client(
+                failed_client=client, failed_generation=session_generation
+            )
+        elif client.is_connected:
+            # Unpublished setup may be cancelled while acquiring _operation_lock.
+            await client.disconnect()
+            if client.is_connected:
+                raise RuntimeError(
+                    "Unpublished BLE client remained connected after cleanup"
+                )
+
+
+async def _disconnect_client(
+    owner: AllpowersDeviceClient,
+    *,
+    failed_client: BleakClient | None = None,
+    failed_generation: int | None = None,
+    expected_session_generation: int | None = None,
+    reconnect_reason: str | None = None,
+) -> None:
+    cancelled = False
+    async with owner._operation_lock:
+        if expected_session_generation is not None and (
+            not owner._connected
+            or owner._active_session_generation != expected_session_generation
+        ):
+            return
+        if reconnect_reason is not None:
+            owner._last_error = reconnect_reason
+            if owner._disconnect_reason_category is None:
+                owner._disconnect_reason_category = {
+                    "Settings confirmation unavailable; renewing BLE session": (
+                        "settings_recovery"
+                    ),
+                }.get(reconnect_reason, "manual")
+            owner._request_disconnect(owner._advertisement_generation)
+        client = owner._client
+        was_connected = owner._connected
+        owner._revoke_hil_grants()
+        old_generation = owner._active_session_generation
+        if old_generation is None and was_connected and client is failed_client:
+            old_generation = failed_generation
+        cause = owner._disconnect_reason_category or "unsolicited_disconnect"
+        owner._report_pending_observations(disconnected=True)
+        owner._disconnect_reason_category = None
+        owner._active_session_generation = None
+        owner._connected_route = None
+        owner._ready_event.clear()
+        owner._hil_status_event.set()
+        owner._write_characteristic = None
+        owner._connected = False
+        owner._connected_monotonic = None
+        owner._session_hardware_revision = None
+        owner._pending_output_transaction = None
+        owner._pending_settings_transaction = None
+        owner._output_blocked_until_version = None
+        owner._settings_blocked_until_version = None
+        owner._initial_settings_keepalive_pending = False
+        owner._last_settings_keepalive_attempt_monotonic = None
+        owner._settings_keepalive_retry_not_before_monotonic = None
+        owner._reported_freshness = (False, False)
+
+        refresh_task = owner._refresh_task
+        owner._refresh_task = None
+        if refresh_task is not None and refresh_task is not asyncio.current_task():
+            refresh_task.cancel()
+
+        if was_connected:
+            owner._record_disconnected_session(old_generation, cause)
+        disconnect_error: BaseException | None = None
+        if client is not None and client.is_connected:
+
+            async def disconnect_bounded() -> None:
+                async with asyncio.timeout(owner._write_timeout()):
+                    await client.disconnect()
+
+            # Keep the lock through the physical disconnect even if another
+            # stop cancels the connection task during teardown.
+            disconnect_task = asyncio.create_task(disconnect_bounded())
+            while not disconnect_task.done():
+                try:
+                    await asyncio.shield(disconnect_task)
+                except asyncio.CancelledError:
+                    cancelled = True
+                except Exception as ex:
+                    disconnect_error = ex
+                    break
+            try:
+                disconnect_task.result()
+            except (Exception, asyncio.CancelledError) as ex:
+                disconnect_error = ex
+            if disconnect_error is None and client.is_connected:
+                disconnect_error = RuntimeError(
+                    "BLE client remained connected after disconnect returned"
+                )
+        if disconnect_error is not None:
+            _LOGGER.error(
+                "BLE disconnect failed; retaining transport ownership (%s)",
+                type(disconnect_error).__name__,
+            )
+            if was_connected:
+                owner._emit_update()
+            raise disconnect_error
+        if owner._client is client:
+            owner._client = None
+        if was_connected:
+            owner._emit_update()
+    owner._wake_maintenance_loop()
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+def _disconnected_callback(owner: AllpowersDeviceClient, client: BleakClient) -> None:
+    del client
+    loop = owner._loop
+    if loop is None or loop.is_closed():
+        return
+    advertisement_generation = owner._advertisement_generation
+    loop.call_soon_threadsafe(
+        owner._request_disconnect,
+        advertisement_generation,
+    )
+
+
+def _request_disconnect(owner: AllpowersDeviceClient, after_generation: int) -> None:
+    """Wake the connection loop and require a newer advertisement for retry."""
+    if owner._disconnect_reason_category is None:
+        owner._disconnect_reason_category = "unsolicited_disconnect"
+    owner._retry_after_advertisement_generation = after_generation
+    owner._disconnect_event.set()
+
+
+def _activate_session_generation(owner: AllpowersDeviceClient) -> int:
+    """Bind pre-connect candidates forward and discard prior-session candidates."""
+    owner._revoke_hil_grants()
+    if owner._pending_model_identity is not None:
+        if owner._pending_model_identity_generation is None:
+            owner._pending_model_identity_generation = (
+                owner._session_generation_counter + 1
+            )
+        else:
+            owner._pending_model_identity = None
+            owner._pending_model_identity_generation = None
+    owner._session_generation_counter += 1
+    owner._session_status_notification_count = 0
+    owner._active_session_generation = owner._session_generation_counter
+    owner._connected_route = None
+    owner._disconnect_reason_category = None
+    owner._session_hardware_revision = None
+    owner._clear_runtime_status_poll()
+    owner._functional_health_generation = None
+    owner._functional_health_event.clear()
+    owner._decoder = NotificationStreamDecoder()
+    owner._ready_event.clear()
+    return owner._session_generation_counter
+
+
+def _make_disconnected_callback(
+    owner: AllpowersDeviceClient,
+    generation: int,
+) -> Callable[[BleakClient], None]:
+    def _callback(client: BleakClient) -> None:
+        loop = owner._loop
+        if loop is None or loop.is_closed():
+            return
+        if not session_matches(owner, generation, client):
+            return
+        advertisement_generation = owner._advertisement_generation
+        loop.call_soon_threadsafe(
+            owner._request_disconnect,
+            advertisement_generation,
+        )
+
+    return _callback
+
+
+def _make_notification_handler(
+    owner: AllpowersDeviceClient,
+    generation: int,
+    expected_client: BleakClient,
+    setup_deadline: RuntimeSetupDeadline | None = None,
+) -> Callable[[BleakGATTCharacteristic, bytearray], None]:
+    return make_notify_handler(setup_deadline, owner, generation, expected_client)

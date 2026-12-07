@@ -15,8 +15,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import CONF_REGISTRY_ID, DOMAIN
 from .client import AllpowersBLEClient
-from .models import AllpowersSnapshot
-from .options import ConnectionOptions
+from .device_client.models import AllpowersSnapshot
+from .device_client.options import ConnectionOptions
 
 if TYPE_CHECKING:
     from .repairs import AllpowersRepairsManager

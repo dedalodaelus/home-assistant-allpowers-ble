@@ -11,7 +11,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from custom_components.allpowers_ble.hil_capabilities import ws_capabilities
+from custom_components.allpowers_ble.hil.capabilities import ws_capabilities
 
 
 def _invoke_capability_handler(

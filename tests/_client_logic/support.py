@@ -17,8 +17,8 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError as NotConnectedError,
     UnsupportedDeviceError as UnsupportedDeviceError,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
-from custom_components.allpowers_ble.model_support import ModelSupport
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.model_support import ModelSupport
 
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
 
@@ -26,7 +26,7 @@ from bleak.backends.characteristic import BleakGATTCharacteristic
 from tests.ha_stubs import FakeCharacteristic, FakeClient
 from tests.helpers import FakeHass
 from homeassistant.core import HomeAssistant
-from custom_components.allpowers_ble.client_transactions import (
+from custom_components.allpowers_ble.device_client.decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
 )

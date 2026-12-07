@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any, cast
 import pytest
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil.trace import (
     clear_entry_capture,
     ws_start,
     ws_stop,

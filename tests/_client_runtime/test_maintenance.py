@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 
 from tests.ha_stubs import (
