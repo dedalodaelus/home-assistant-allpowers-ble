@@ -9,7 +9,7 @@ import voluptuous as vol
 from homeassistant import data_entry_flow
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 
-from .const import (
+from ..const import (
     CONF_ENABLE_CAR_CHARGER,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
@@ -31,7 +31,7 @@ from .const import (
     MIN_STATUS_INTERVAL,
     MIN_WATCHDOG_TIMEOUT,
 )
-from .device_client.options import ConnectionOptions
+from ..device_client.options import ConnectionOptions
 
 _LOGGER = logging.getLogger(__name__)
 

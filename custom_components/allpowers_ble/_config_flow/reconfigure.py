@@ -9,7 +9,7 @@ from uuid import uuid4
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS
 
-from .const import (
+from ..const import (
     CONF_DEVICE_CHANGE,
     CONF_DEVICE_IDENTITY,
     CONF_DEVICE_IDENTITY_CONFLICT,
@@ -18,8 +18,8 @@ from .const import (
     CONF_REGISTRY_ID,
     CONF_REPLACE_DEVICE,
 )
-from .device_client.model_support import has_specific_model_identity
-from .registry import (
+from ..device_client.model_support import has_specific_model_identity
+from ..registry import (
     async_registry_source_address,
     async_registry_transition_conflicts,
 )

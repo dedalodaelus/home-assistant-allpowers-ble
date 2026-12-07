@@ -10,7 +10,7 @@ from homeassistant.const import CONF_ADDRESS
 
 
 from custom_components.allpowers_ble import config_flow
-from custom_components.allpowers_ble import config_flow_options
+from custom_components.allpowers_ble._config_flow import options as config_flow_options
 from custom_components.allpowers_ble.client import (
     DeviceNotFoundError,
     ProbeConnectionTimeoutError,

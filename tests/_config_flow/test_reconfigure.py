@@ -11,7 +11,9 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import config_flow
-from custom_components.allpowers_ble import config_flow_reconfigure
+from custom_components.allpowers_ble._config_flow import (
+    reconfigure as config_flow_reconfigure,
+)
 from custom_components.allpowers_ble.client import (
     DeviceNotFoundError,
     UnsupportedDeviceError,

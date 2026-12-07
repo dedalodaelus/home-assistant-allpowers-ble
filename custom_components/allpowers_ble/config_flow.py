@@ -49,13 +49,13 @@ from .hil.probe import (
 )
 from .device_client.model_support import has_specific_model_identity, identify_model
 from .device_client.options import ConnectionOptions
-from .config_flow_reconfigure import build_reconfigure_entry_updates
-from .config_flow_options import (
+from ._config_flow.options import (
     AllpowersOptionsFlow,
     SECTION_ADVANCED_TIMING as SECTION_ADVANCED_TIMING,
     SECTION_CONNECTION_HEALTH as SECTION_CONNECTION_HEALTH,
     SECTION_EXPERIMENTAL_CONTROLS as SECTION_EXPERIMENTAL_CONTROLS,
 )
+from ._config_flow.reconfigure import build_reconfigure_entry_updates
 from .repairs import async_unload_block_reason
 
 _LOGGER = logging.getLogger(__name__)
