@@ -241,11 +241,19 @@ async def test_probe_rejects_misplaced_characteristics_before_io(
 ) -> None:
     fake = RecordingProbeClient([])
     fake.services = GattServices(members)
-    with pytest.raises(ProbeGattValidationError, match="characteristics"):
-        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
-    assert fake.notify_target is None
-    assert fake.write_target is None
-    assert fake.notification_callback is None
-    assert fake.writes == []
+    try:
+        with pytest.raises(ProbeGattValidationError, match="characteristics"):
+            await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
+    finally:
+        assert (
+            fake.notify_target is None
+            and fake.write_target is None
+            and fake.writes == []
+        ), (
+            "misplaced characteristic reached I/O: "
+            f"notify_target={fake.notify_target!r}, "
+            f"write_target={fake.write_target!r}, writes={fake.writes!r}"
+        )
+        assert fake.notification_callback is None
     assert fake.stop_notify_calls == 0
     assert fake.disconnect_calls == 1
