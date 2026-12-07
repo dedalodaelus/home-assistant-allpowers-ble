@@ -11,9 +11,9 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
-from .entity import runtime_model_support
-from .device_client.model_support import ModelFeature, model_feature_capability
+from ..const import DOMAIN
+from ..entity import runtime_model_support
+from ..device_client.model_support import ModelFeature, model_feature_capability
 
 _SCHEMA: dict[Any, Any] = {
     vol.Required("type"): DOMAIN + "/hil/capabilities",

@@ -26,7 +26,7 @@ from tests._client_logic.support import (
 
 
 def test_hil_client_revokes_entry_grants() -> None:
-    from custom_components.allpowers_ble.hil_write import KEY, GrantStore
+    from custom_components.allpowers_ble.hil.write import KEY, GrantStore
 
     client, _fake = _connected_client()
     client._config_entry_id = "entry-a"

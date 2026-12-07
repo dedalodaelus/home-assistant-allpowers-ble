@@ -19,7 +19,7 @@ from homeassistant.auth.models import User
 from homeassistant.config_entries import ConfigEntry
 
 import custom_components.allpowers_ble as integration
-from custom_components.allpowers_ble import hil_write
+from custom_components.allpowers_ble.hil import write as hil_write
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.const import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID

@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from custom_components.allpowers_ble import hil_write
+from custom_components.allpowers_ble.hil import write as hil_write
 from custom_components.allpowers_ble.const import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.device_client.model_support import (
@@ -182,7 +182,7 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
             }
 
         def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            from custom_components.allpowers_ble import hil_trace
+            from custom_components.allpowers_ble.hil import trace as hil_trace
 
             connection = _Connection()
             command = commands[0]

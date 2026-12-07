@@ -9,14 +9,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble import config_flow, hil_probe
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble import config_flow
+from custom_components.allpowers_ble.hil import probe as hil_probe
+from custom_components.allpowers_ble.hil.trace import (
     KEY,
     Capture,
     CaptureStore,
     clear_entry_capture,
 )
-from custom_components.allpowers_ble.hil_probe import (
+from custom_components.allpowers_ble.hil.probe import (
     FlowCandidates,
     ProbeCapture,
     clear_flow,
@@ -393,7 +394,7 @@ async def test_private_capture_expiry_and_access_checks_are_flow_scoped() -> Non
     connection.user.is_admin = True
     assert capture.probe_state == "armed"
     with patch(
-        "custom_components.allpowers_ble.hil_trace.monotonic",
+        "custom_components.allpowers_ble.hil.core.monotonic",
         return_value=capture.started + 121,
     ):
         await _call_ws(ws_probe_fetch, hass, connection, msg)

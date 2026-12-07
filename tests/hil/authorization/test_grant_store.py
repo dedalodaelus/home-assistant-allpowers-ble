@@ -7,13 +7,13 @@ from typing import Any, cast
 
 import pytest
 
-from custom_components.allpowers_ble.hil_write import (
+from custom_components.allpowers_ble.hil.write import (
     MAX_OUTSTANDING_GRANTS,
     TTL,
     GrantCapacityError,
     GrantStore,
 )
-from custom_components.allpowers_ble.hil_write import store as grant_store
+from custom_components.allpowers_ble.hil.write import store as grant_store
 
 from tests.hil.support.write_grants import _issue, _scope
 

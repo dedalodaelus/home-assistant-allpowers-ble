@@ -8,13 +8,13 @@ from typing import Any, TypedDict
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 
-from custom_components.allpowers_ble import hil_write
+from custom_components.allpowers_ble.hil import write as hil_write
 from custom_components.allpowers_ble.const import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
 from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
     PhysicalPresence,
 )
-from custom_components.allpowers_ble.hil_write import GrantStore
+from custom_components.allpowers_ble.hil.write import GrantStore
 
 
 class GrantScope(TypedDict):

@@ -401,7 +401,7 @@ def _standard_tier_suite_archive(
     )
     from unittest.mock import patch
 
-    from custom_components.allpowers_ble.hil_trace import Capture
+    from custom_components.allpowers_ble.hil.trace import Capture
     from custom_components.allpowers_ble.protocol.codec import encode_status_request
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
     from scripts.hil import cli as hil_cli

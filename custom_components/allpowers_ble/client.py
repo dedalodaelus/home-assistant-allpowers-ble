@@ -154,7 +154,7 @@ class AllpowersBLEClient(AllpowersDeviceClient):
         def revoke_hil_grants() -> None:
             if self._config_entry_id is None:
                 return
-            from .hil_write import KEY, GrantStore
+            from .hil.write import KEY, GrantStore
 
             grants = self._hass.data.get(KEY)
             if isinstance(grants, GrantStore):
@@ -163,7 +163,7 @@ class AllpowersBLEClient(AllpowersDeviceClient):
         def hil_candidate_policy_provider() -> Mapping[
             tuple[str, str, str | None, ModelFeature], CandidatePolicy
         ]:
-            from .hil_write import CANDIDATE_POLICIES
+            from .hil.write import CANDIDATE_POLICIES
 
             return CANDIDATE_POLICIES
 

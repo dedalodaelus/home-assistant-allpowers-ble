@@ -405,7 +405,7 @@ async def test_runtime_failure_invalidates_pending_authority_before_cleanup(
     notification_builder: Any,
     status_frame: bytes,
 ) -> None:
-    from custom_components.allpowers_ble.hil_write import KEY, GrantStore
+    from custom_components.allpowers_ble.hil.write import KEY, GrantStore
 
     client = make_client(
         ConnectionOptions(

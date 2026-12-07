@@ -17,7 +17,7 @@ from custom_components.allpowers_ble.client import (
     ProbeStatusTimeoutError,
     UnsupportedDeviceError,
 )
-from custom_components.allpowers_ble.hil_probe import (
+from custom_components.allpowers_ble.hil.probe import (
     REGISTRY_KEY,
     register_flow_candidates,
 )

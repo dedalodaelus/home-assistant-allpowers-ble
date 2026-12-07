@@ -23,16 +23,16 @@ import voluptuous as vol
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 from bleak.exc import BleakError
 
-from .const import DOMAIN, NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
-from .client import AllpowersClientError
-from .device_client.models import CandidatePolicy
-from .entity import runtime_model_support
-from .device_client.model_support import (
+from ..const import DOMAIN, NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
+from ..client import AllpowersClientError
+from ..device_client.models import CandidatePolicy
+from ..entity import runtime_model_support
+from ..device_client.model_support import (
     ModelFeature,
     PhysicalPresence,
     model_feature_capability,
 )
-from .protocol import StateUnavailableError
+from ..protocol import StateUnavailableError
 
 KEY = DOMAIN + "_hil_write_grants"
 TTL = 30.0

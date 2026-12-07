@@ -13,11 +13,11 @@ from homeassistant.auth.models import User
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from custom_components.allpowers_ble.hil_capabilities import (
+from custom_components.allpowers_ble.hil.capabilities import (
     async_register as async_register_capabilities,
 )
-from custom_components.allpowers_ble import hil_trace
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil import trace as hil_trace
+from custom_components.allpowers_ble.hil.trace import (
     Capture,
     KEY,
     async_register,

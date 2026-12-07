@@ -3,11 +3,13 @@
 from unittest.mock import MagicMock, patch
 from typing import Any, cast
 import pytest
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil.core import (
     Capture,
     CaptureStore,
     MAX_EVENTS,
     MAX_FRAMES,
+)
+from custom_components.allpowers_ble.hil.trace import (
     _authorized,
     _lookup,
     clear_entry_capture,
@@ -55,7 +57,7 @@ def test_ttl_and_erase_private_buffers() -> None:
     capture = new_capture()
     capture.record("rx", frame=b"secret")
     with patch(
-        "custom_components.allpowers_ble.hil_trace.monotonic",
+        "custom_components.allpowers_ble.hil.core.monotonic",
         return_value=capture.started + 121,
     ):
         assert not capture.active()
@@ -429,7 +431,7 @@ def test_sealed_capture_remains_idempotently_retrievable_then_expires() -> None:
     capture.stop()
     assert capture.snapshot() == first
     with patch(
-        "custom_components.allpowers_ble.hil_trace.monotonic",
+        "custom_components.allpowers_ble.hil.core.monotonic",
         return_value=cast(Any, capture.sealed_at) + 31,
     ):
         assert not capture.retrievable()
@@ -546,7 +548,7 @@ def test_stop_near_active_ttl_still_allows_bounded_sealed_recovery() -> None:
     capture.started = cast(Any, capture.started) - 119
     capture.stop()
     with patch(
-        "custom_components.allpowers_ble.hil_trace.monotonic",
+        "custom_components.allpowers_ble.hil.core.monotonic",
         return_value=cast(Any, capture.sealed_at) + 2,
     ):
         assert capture.retrievable()

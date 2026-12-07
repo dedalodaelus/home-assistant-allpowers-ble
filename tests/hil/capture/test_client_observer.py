@@ -14,11 +14,11 @@ from custom_components.allpowers_ble.device_client.observer import (
     ObserverSlot,
     TransactionObservation,
 )
-from custom_components.allpowers_ble.hil_client import (
+from custom_components.allpowers_ble.hil.client import (
     HilClientTracer,
     PendingTraceState,
 )
-from custom_components.allpowers_ble.hil_trace import Capture
+from custom_components.allpowers_ble.hil.trace import Capture
 from custom_components.allpowers_ble.protocol import encode_status_request
 from tests.test_client_runtime import make_client
 

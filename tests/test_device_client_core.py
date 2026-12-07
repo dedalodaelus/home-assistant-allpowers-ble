@@ -23,7 +23,7 @@ async def test_device_client_core_imports_and_constructs_without_home_assistant(
     package_dir = Path(__file__).parents[1] / "custom_components" / "allpowers_ble"
     package_name = "isolated_device_client_package"
     package = ModuleType(package_name)
-    package.__path__ = [str(package_dir)]  # type: ignore[attr-defined]
+    package.__path__ = [str(package_dir)]
     sys.modules[package_name] = package
     home_assistant_modules_before = {
         name
@@ -32,10 +32,16 @@ async def test_device_client_core_imports_and_constructs_without_home_assistant(
     }
     original_import = builtins.__import__
 
-    def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
+    def reject_home_assistant(
+        name: str,
+        globals: dict[str, Any] | None = None,
+        locals: dict[str, Any] | None = None,
+        fromlist: tuple[str, ...] = (),
+        level: int = 0,
+    ) -> ModuleType:
         if name == "homeassistant" or name.startswith("homeassistant."):
             raise AssertionError(f"unexpected Home Assistant import: {name}")
-        return original_import(name, *args, **kwargs)
+        return original_import(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
     try:
@@ -74,6 +80,39 @@ async def test_device_client_core_imports_and_constructs_without_home_assistant(
                 sys.modules.pop(name, None)
 
 
+def test_hil_core_imports_without_home_assistant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    package_dir = Path(__file__).parents[1] / "custom_components" / "allpowers_ble"
+    package_name = "isolated_hil_core_package"
+    package = ModuleType(package_name)
+    package.__path__ = [str(package_dir)]
+    sys.modules[package_name] = package
+    original_import = builtins.__import__
+
+    def reject_home_assistant(
+        name: str,
+        globals: dict[str, Any] | None = None,
+        locals: dict[str, Any] | None = None,
+        fromlist: tuple[str, ...] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        if name == "homeassistant" or name.startswith("homeassistant."):
+            raise AssertionError(f"unexpected Home Assistant import: {name}")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
+    try:
+        core = import_module(f"{package_name}.hil.core")
+        observer = import_module(f"{package_name}.hil.client")
+        assert core.Capture is not None
+        assert observer.HilClientTracer is not None
+    finally:
+        for name in tuple(sys.modules):
+            if name == package_name or name.startswith(f"{package_name}."):
+                sys.modules.pop(name, None)
+
+
 @pytest.mark.asyncio
 async def test_device_client_core_connects_reads_and_writes_without_home_assistant(
     monkeypatch: pytest.MonkeyPatch,
@@ -83,7 +122,7 @@ async def test_device_client_core_connects_reads_and_writes_without_home_assista
     package_dir = Path(__file__).parents[1] / "custom_components" / "allpowers_ble"
     package_name = "isolated_device_client_runtime_package"
     package = ModuleType(package_name)
-    package.__path__ = [str(package_dir)]  # type: ignore[attr-defined]
+    package.__path__ = [str(package_dir)]
     sys.modules[package_name] = package
     home_assistant_modules_before = {
         name
@@ -92,10 +131,16 @@ async def test_device_client_core_connects_reads_and_writes_without_home_assista
     }
     original_import = builtins.__import__
 
-    def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
+    def reject_home_assistant(
+        name: str,
+        globals: dict[str, Any] | None = None,
+        locals: dict[str, Any] | None = None,
+        fromlist: tuple[str, ...] = (),
+        level: int = 0,
+    ) -> ModuleType:
         if name == "homeassistant" or name.startswith("homeassistant."):
             raise AssertionError(f"unexpected Home Assistant import: {name}")
-        return original_import(name, *args, **kwargs)
+        return original_import(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
     try:

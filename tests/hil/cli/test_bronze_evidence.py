@@ -278,8 +278,8 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     from argparse import Namespace
     from datetime import UTC, datetime
 
-    from custom_components.allpowers_ble.hil_trace import Capture
-    from custom_components.allpowers_ble.hil_client import HilClientTracer
+    from custom_components.allpowers_ble.hil.trace import Capture
+    from custom_components.allpowers_ble.hil.client import HilClientTracer
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
     from scripts.hil.evidence import export_archive, verify_public_archive
     from tests.test_client_logic import _connected_client

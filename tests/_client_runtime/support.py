@@ -17,7 +17,7 @@ from custom_components.allpowers_ble.client import (
     AllpowersBLEClient,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
-from custom_components.allpowers_ble.hil_write import GrantStore
+from custom_components.allpowers_ble.hil.write import GrantStore
 
 from tests.ha_stubs import (
     FakeCharacteristic,

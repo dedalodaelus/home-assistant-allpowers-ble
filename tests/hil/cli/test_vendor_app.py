@@ -120,7 +120,7 @@ def test_vendor_app_waits_for_fresh_status_with_real_v2_trace_validation(
 ) -> None:
     from types import SimpleNamespace
 
-    from custom_components.allpowers_ble.hil_trace import Capture
+    from custom_components.allpowers_ble.hil.trace import Capture
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 
     class DelayedStatusHA:

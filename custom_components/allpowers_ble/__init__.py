@@ -52,10 +52,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """Register authenticated, opt-in HIL capture commands."""
     del config
-    from .hil_probe import async_register as async_register_probe
-    from .hil_capabilities import async_register as async_register_capabilities
-    from .hil_write import async_register as async_register_write
-    from .hil_trace import async_register
+    from .hil.probe import async_register as async_register_probe
+    from .hil.capabilities import async_register as async_register_capabilities
+    from .hil.write import async_register as async_register_write
+    from .hil.trace import async_register
 
     await async_register(hass)
     await async_register_probe(hass)
@@ -424,8 +424,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -
         async_create_unload_failed_issue(hass, entry)
         raise
     finally:
-        from .hil_trace import clear_entry_capture
-        from .hil_write import store as hil_write_store
+        from .hil.trace import clear_entry_capture
+        from .hil.write import store as hil_write_store
 
         clear_entry_capture(hass, entry.entry_id)
         hil_write_store(hass).revoke_entry(entry.entry_id)

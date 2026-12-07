@@ -16,7 +16,7 @@ from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import const as const_module
 from custom_components.allpowers_ble.client import ProbeConnectionTimeoutError
 from custom_components.allpowers_ble.const import DOMAIN, SERVICE_UUID
-from custom_components.allpowers_ble.hil_probe import (
+from custom_components.allpowers_ble.hil.probe import (
     KEY,
     REGISTRY_KEY,
     TTL,

@@ -73,6 +73,11 @@ custom_components/allpowers_ble/
 │   └── decisions/
 │       ├── __init__.py              # intentionally minimal
 │       ├── identity.py, maintenance.py, session.py, transactions.py
+├── hil/
+│   ├── __init__.py                 # intentionally minimal HA HIL package
+│   ├── core.py, client.py            # HA-independent HIL capture and observer
+│   ├── capabilities.py, probe.py
+│   └── trace.py, write.py            # Home Assistant adapters
 ├── protocol/
 └── Home Assistant integration modules, including route_attribution.py
 ```
@@ -82,8 +87,9 @@ on its sibling modules and `protocol/`, plus Bleak and the Python standard
 library. No `device_client` module imports an integration-root module. The
 package can therefore move with `protocol/` into a standalone distribution
 without changing its runtime dependency direction. `route_attribution.py`,
-config entries, lifecycle, entities, and HIL authorization stay in the
-integration adapter.
+config entries, lifecycle, and entities stay in the integration adapter;
+Home Assistant HIL authorization and observation live in the separate `hil/`
+subpackage.
 
 ## Module responsibilities
 
@@ -99,7 +105,8 @@ integration adapter.
 | `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model capabilities, and runtime constants. |
 | `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
 | `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
-| `hil_*.py` | HA-facing HIL grant, WebSocket, probe, and capture integration. These files remain a separate package-organization follow-up; the package destination is `hil/`. |
+| `hil/core.py`, `hil/client.py` | Home Assistant-independent bounded capture state, TX classification, and value-only observer formatting. These modules depend only on the standard library and the protocol/device-client value APIs. |
+| `hil/capabilities.py`, `hil/probe.py`, `hil/trace.py`, `hil/write.py` | Home Assistant HIL capability endpoint, config-flow probe capture, WebSocket trace lifecycle, and experimental-write grants. The single BLE session owner remains in `device_client/core.py`. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
 | `config_flow.py` | Discovery, candidate filtering, active protocol probe, duplicate prevention, reconfigure flow for mutable entry data, and options flow. |
 | `entity.py` | Device metadata and freshness-based availability classes. |
@@ -107,10 +114,14 @@ integration adapter.
 | `diagnostics.py` | Redacted entry/device diagnostics. |
 | `repairs.py` | Entry-scoped Repairs with persistence thresholds, deduplication, and automatic dismissal. |
 
-The flat `hil_*.py` cluster belongs in a future `hil/` package. Its WebSocket
-registration, grant authorization, and capture tracing form a Home Assistant
-subsystem with separate ownership and test patch targets. Keeping that move as
-a scoped follow-up limits this change to extracting the device-client boundary.
+The HIL package separates reusable Python logic from Home Assistant adapters.
+`hil/core.py` and `hil/client.py` contain no Home Assistant imports and use only
+standard-library code plus protocol and device-client value APIs. They can move
+with `protocol/` and `device_client/` into a standalone distribution. The
+WebSocket, config-flow, capability, and write-grant endpoints stay in the HA
+adapter modules. The device-client package does not import `hil/`; HIL observers
+receive value-only snapshots through its observer protocol and never own a
+connection, lock, session generation, or pending transaction state.
 
 ### Transaction boundary and future device-library seam
 

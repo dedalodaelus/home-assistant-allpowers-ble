@@ -66,7 +66,7 @@ from .const import (
     MIN_WATCHDOG_TIMEOUT,
     SERVICE_UUID,
 )
-from .hil_probe import (
+from .hil.probe import (
     clear_flow,
     consume_probe,
     finish_probe,

@@ -70,7 +70,7 @@ def test_recovery_suite_only_observes_operator_action_and_new_route(
         def websocket(self: Any, commands: Any) -> Any:
             self.commands.extend(commands)
             if commands[0]["type"].endswith("/start"):
-                from custom_components.allpowers_ble.hil_trace import Capture
+                from custom_components.allpowers_ble.hil.trace import Capture
                 from custom_components.allpowers_ble.route_attribution import (
                     ConnectedRoute,
                 )
@@ -169,7 +169,7 @@ def test_guided_reconnect_waits_for_delayed_status_with_real_v2_trace_validation
 ) -> None:
     from types import SimpleNamespace
 
-    from custom_components.allpowers_ble.hil_trace import Capture
+    from custom_components.allpowers_ble.hil.trace import Capture
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 
     class DelayedReconnectHA:

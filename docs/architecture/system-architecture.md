@@ -175,7 +175,8 @@ flowchart TB
 | `device_client/model_support.py` | Device classification and immutable per-profile capability flags. |
 | `device_client/options.py` | Home Assistant-independent defaults, types, range checks, and cross-field validation. |
 | `device_client/models.py` | Immutable snapshots, connection statistics, route/policy values, and client errors. |
-| `hil_*.py` | Home Assistant HIL grants, WebSocket endpoints, probes, and captures; a future scoped move groups them under `hil/`. |
+| `hil/core.py`, `hil/client.py` | HA-independent bounded capture state, TX classification, and value-only observer formatting; movable with `protocol/` and `device_client/`. |
+| `hil/` adapters | Home Assistant capability and grant endpoints, config-flow probe capture, WebSocket trace lifecycle, and observer registration. They consume snapshots from the single device-client owner and own no BLE connection state. |
 | `repairs.py` | Entry-scoped persistent/debounced Repairs for actionable no-route, repeated watchdog, and invalid-migration states. |
 | `protocol/codec.py` | Frame validation, incremental stream recovery, packet decoding, command encoding, and bit-preserving mutation. |
 | `protocol/models.py` | Immutable protocol values and enums. |
