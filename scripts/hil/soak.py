@@ -14,7 +14,7 @@ from .discovery import Device
 from .interaction import present
 from .suite_runtime import SuiteServices
 from .storage import run_root
-from ._soak.recording import SoakRecorder, private_run_size as _private_run_size  # noqa: F401
+from ._soak.recording import SoakRecorder, private_run_size as _private_run_size
 from ._soak.completion import complete_soak_segment_if_ready
 
 

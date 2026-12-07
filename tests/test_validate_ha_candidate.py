@@ -1,5 +1,7 @@
 """Tests for the advisory-only Home Assistant version proposal guard."""
 
+from pathlib import Path
+
 import pytest
 
 from scripts.validate_ha_candidate import (
@@ -64,14 +66,18 @@ def test_proposal_dependabot_entry_rejects_other_packages() -> None:
 
 
 def test_upgrade_workflow_uses_trusted_code_and_waits_for_pr_ci() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert validate_upgrade_workflow(workflow, ci) == []
 
 
 def test_upgrade_workflow_keeps_pytest_temporary_files_outside_checkout() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     workflow = workflow.replace(
         '--basetemp="$RUNNER_TEMP/pytest-tmp-upgrade-unit"',
         "--basetemp=.pytest-tmp-upgrade-unit",
@@ -83,8 +89,10 @@ def test_upgrade_workflow_keeps_pytest_temporary_files_outside_checkout() -> Non
 
 
 def test_upgrade_workflow_has_one_ha_version_input_and_matching_fixture() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     workflow = workflow.replace(
         "        type: string\n",
         "        type: string\n      fixture-version:\n        type: string\n",
@@ -97,9 +105,11 @@ def test_upgrade_workflow_has_one_ha_version_input_and_matching_fixture() -> Non
 
 
 def test_upgrade_workflow_rejects_a_malformed_version_guard() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
-    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    publisher = Path("scripts/prepare_ha_upgrade.py").read_text(encoding="utf-8")
     publisher = publisher.replace(
         'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"', 'r".+"'
     )
@@ -110,8 +120,10 @@ def test_upgrade_workflow_rejects_a_malformed_version_guard() -> None:
 
 
 def test_upgrade_workflow_validates_before_publication() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     workflow = workflow.replace(
         "      - name: Confirm only coordinated manifests changed\n",
         "      - name: Create or update coordinated upgrade PR\n        run: publish\n"
@@ -124,9 +136,11 @@ def test_upgrade_workflow_validates_before_publication() -> None:
 
 
 def test_upgrade_workflow_no_change_exits_without_publishing() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
-    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    publisher = Path("scripts/prepare_ha_upgrade.py").read_text(encoding="utf-8")
     publisher = publisher.replace("if not changed:", "if changed:", 1)
 
     errors = validate_upgrade_workflow(workflow, ci, publisher)
@@ -135,9 +149,11 @@ def test_upgrade_workflow_no_change_exits_without_publishing() -> None:
 
 
 def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
-    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    publisher = Path("scripts/prepare_ha_upgrade.py").read_text(encoding="utf-8")
     publisher = publisher.replace(
         '"git", "add", *sorted(UPGRADE_MANIFESTS)', '"git", "add", "."'
     )
@@ -158,8 +174,10 @@ def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
 def test_upgrade_workflow_critical_steps_cannot_bypass_success_gating(
     step_name: str, gate: str
 ) -> None:
-    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
-    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     workflow = workflow.replace(
         f"      - name: {step_name}\n",
         f"      - name: {step_name}\n        {gate}\n",

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from time import monotonic
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 import pytest
 from bleak.backends.device import BLEDevice

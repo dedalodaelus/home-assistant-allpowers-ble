@@ -8,10 +8,12 @@ from pathlib import Path
 import re
 from typing import Any
 from .api import HAAPIError
+
+# Keep shared helpers available to the tier-review modules.
 from .guided import (
     capability_identity_matches_session as capability_identity_matches_session,
-)  # noqa: F401 - shared wizard namespace
-from .importer import _canonical_model as _canonical_model, _reject_symlink_components  # noqa: F401 - shared wizard namespace
+)
+from .importer import _canonical_model as _canonical_model, _reject_symlink_components
 from .interaction import interaction_available, present, prompt_text
 from ._review.core import CLAIMS, _verified_members
 from ._review.claim_support import _claim_support

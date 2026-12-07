@@ -9,7 +9,8 @@ import json
 import os
 from pathlib import Path
 import stat
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from ..api import HAAPIError, HILCapabilities
 from ..discovery import Device

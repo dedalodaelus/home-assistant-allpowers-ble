@@ -6,7 +6,8 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
-from typing import Any, Callable, cast
+from typing import Any, cast
+from collections.abc import Callable
 
 import pytest
 

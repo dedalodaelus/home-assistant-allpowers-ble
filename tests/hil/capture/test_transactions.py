@@ -557,7 +557,7 @@ async def test_optional_control_and_invalid_timeout_reject_before_gatt() -> None
     assert capture.events[-1]["control_kind"] == "settings"
     assert capture.events[-1]["reason"] == "unsupported_capability"
     client._settings_monotonic = client._loop_time()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Unsupported ECO timeout 42"):
         await client.async_set_eco_timeout(42)
     assert not fake.writes
     assert capture.events[-1]["event"] == "control_rejected"

@@ -213,9 +213,7 @@ def test_interactive_higher_tier_review_does_not_infer_off_from_on_restoration(
                 "transaction": {
                     "kind": "output",
                     "session_generation": 3,
-                    "transaction_sha256": hashlib.sha256(
-                        "output-on".encode()
-                    ).hexdigest(),
+                    "transaction_sha256": hashlib.sha256(b"output-on").hexdigest(),
                     "write_seq": 1,
                     "submitted_seq": 2,
                     "confirmed_seq": 3,
@@ -232,9 +230,7 @@ def test_interactive_higher_tier_review_does_not_infer_off_from_on_restoration(
                 "transaction": {
                     "kind": "output",
                     "session_generation": 3,
-                    "transaction_sha256": hashlib.sha256(
-                        "output-off".encode()
-                    ).hexdigest(),
+                    "transaction_sha256": hashlib.sha256(b"output-off").hexdigest(),
                     "write_seq": 1,
                     "submitted_seq": 2,
                     "confirmed_seq": 3,

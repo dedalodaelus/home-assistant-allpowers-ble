@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import math
 import re
-import socket
 from typing import TYPE_CHECKING, Any, cast
 from urllib import error, parse, request
 
@@ -91,7 +90,7 @@ class HAClient:
             raise HAAPIError(
                 f"Home Assistant REST request failed (HTTP {ex.code})"
             ) from ex
-        except (error.URLError, TimeoutError, socket.timeout, OSError) as ex:
+        except (error.URLError, TimeoutError, OSError) as ex:
             raise HAAPIError(
                 "Home Assistant REST connection failed or timed out"
             ) from ex
@@ -499,7 +498,7 @@ class HAClient:
                 "Home Assistant WebSocket connection failed or timed out"
             ) from ex
 
-    def websocket_session(self) -> "AuthenticatedWebSocketSession":
+    def websocket_session(self) -> AuthenticatedWebSocketSession:
         """Open one authenticated socket for related HIL grant operations."""
         from ._api.websocket import AuthenticatedWebSocketSession
 

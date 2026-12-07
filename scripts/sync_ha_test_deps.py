@@ -8,7 +8,7 @@ from importlib import metadata
 import json
 from pathlib import Path
 import sys
-from typing import Sequence
+from collections.abc import Sequence
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name

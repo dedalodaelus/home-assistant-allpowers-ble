@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 from datetime import UTC
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from .api import HAAPIError, HAClient
 from .discovery import Device

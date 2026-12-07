@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from time import monotonic
 from types import SimpleNamespace
 from typing import Any, TypedDict, Unpack
@@ -118,7 +118,7 @@ def snapshot(
     now = monotonic()
     status_value = status() if status_data is None else status_data
     settings_value = settings() if settings_data is None else settings_data
-    timestamp = datetime.now(timezone.utc)
+    timestamp = datetime.now(UTC)
     return AllpowersSnapshot(
         connected=connected,
         status=status_value,

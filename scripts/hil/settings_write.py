@@ -6,7 +6,8 @@ import argparse
 from collections.abc import Mapping
 from datetime import UTC
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized

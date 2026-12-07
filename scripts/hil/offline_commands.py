@@ -5,7 +5,8 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from .api import HAAPIError
 from .interaction import interaction_available, present
