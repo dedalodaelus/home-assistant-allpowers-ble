@@ -8,36 +8,10 @@ backend/scanner attributes are version-dependent and strictly optional.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 import re
-from typing import Any, Literal
+from typing import Any
 
-Route = Literal["local_adapter", "active_proxy", "unverified"]
-BackendKind = Literal["bluez", "esphome", "unknown"]
-Evidence = Literal[
-    "bluez_device_path",
-    "esphome_scanner_binding",
-    "no_ha_wrapper",
-    "not_connected",
-    "missing_tracking",
-    "local_backend_mismatch",
-    "bluez_path_mismatch",
-    "esphome_backend_mismatch",
-    "esphome_scanner_mismatch",
-    "unsupported_backend",
-    "inspection_failed",
-]
-
-
-@dataclass(frozen=True, slots=True)
-class ConnectedRoute:
-    """Snapshot of verifiable connected backend facts, without object references."""
-
-    observed_route: Route = "unverified"
-    backend_kind: BackendKind = "unknown"
-    evidence: Evidence = "missing_tracking"
-    adapter_id: str | None = None
-    proxy_id: str | None = None
+from .device_client_models import ConnectedRoute
 
 
 def _backend_types() -> tuple[

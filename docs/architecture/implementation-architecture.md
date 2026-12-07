@@ -26,7 +26,8 @@ flowchart TB
     end
 
     subgraph INT[ALLPOWERS BLE integration]
-        CL[AllpowersBLEClient]
+        HAADAPTER[Home Assistant adapter: client.py]
+        CL[AllpowersDeviceClient: device_client.py]
         DEC[NotificationStreamDecoder]
         ENC[Command encoders]
         MOD[Immutable state models]
@@ -39,12 +40,14 @@ flowchart TB
     end
 
     CF --> BT
+    CF --> HAADAPTER
     CF --> DEC
     ENT --> CO
     DIA --> CO
     REP --> CO
-    CO <--> CL
-    CL --> BT
+    CO <--> HAADAPTER
+    HAADAPTER -->|device, route, and lifecycle callbacks| CL
+    HAADAPTER --> BT
     BT --> LOCAL
     BT --> PROXY
     CL --> DEC
@@ -60,7 +63,13 @@ flowchart TB
 |---|---|
 | `protocol/models.py` | Immutable decoded protocol values and enums. |
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
-| `client.py` | Sole owner of the active BLE session, HA route resolution, notification callback, command serialization, transaction state application, retries, watchdog reconnection effects, and statistics. |
+| `client.py` | Home Assistant adapter. Resolves fresh `BLEDevice` instances and connected routes, supplies connector and lifecycle callbacks, and revokes entry-scoped HIL grants. It owns no BLE session state. |
+| `device_client.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. It receives discovery, route, connector, and HA cleanup behavior through injected callbacks and imports no Home Assistant modules. |
+| `device_client_api.py` | HA-independent public operations, snapshots, and option access exposed by the core. |
+| `device_client_commands.py` | Serialized output, settings, and keepalive commands operating on the single core owner. |
+| `device_client_connection.py`, `device_client_notifications.py`, `device_client_maintenance.py`, `device_client_supervision.py` | Cohesive connection, notification, maintenance, and task-supervision operations. Each receives the core owner explicitly; none creates a second transport or lock. |
+| `device_client_probe.py` | Read-only config-flow probe using injected device, route, connector, GATT, and encoder functions. |
+| `device_client_models.py`, `device_client_gatt.py` | HA-independent route value, domain errors, probe result, and GATT topology validation. |
 | `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
 | `client_identity.py` | Home Assistant-independent eligibility decision for persisting an observed model identity. The client retains identity state, conflict callbacks, and persistence effects. |
 | `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation and snapshot-readiness decisions. The live client remains their only runtime state owner. |
@@ -76,9 +85,14 @@ flowchart TB
 
 ### Transaction boundary and future device-library seam
 
-`AllpowersBLEClient` remains the only owner of the live connection, operation
+`AllpowersDeviceClient` is the only owner of the live connection, operation
 lock, active session generation, pending transaction instances, callbacks, and
-serialized GATT writes. The extraction in `client_transactions.py` owns only
+serialized GATT writes. `AllpowersBLEClient` in `client.py` adapts Home
+Assistant discovery and route attribution to that owner. It injects the fresh
+device provider, connected-route provider, connector, timeout policy, and
+entry-scoped HIL grant revoker. The core and its operation modules contain no
+Home Assistant imports; they depend on Bleak, the protocol package, and plain
+Python types. The extraction in `client_transactions.py` owns only
 immutable transaction data and pure decision functions. Confirmation accepts
 a typed pending transaction plus the current generation, monotonic time,
 packet version, semantic-validity result, and target-match result. Snapshot
@@ -90,16 +104,16 @@ not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
 
-Session identity and freshness decisions follow the same boundary. The client
+Session identity and freshness decisions follow the same boundary. The core
 continues to own the current generation, transport reference, connection state,
 notification registration, and timestamps. `client_session.py` compares the
 callback generation and transport identity and evaluates supplied monotonic
 timestamps against the existing configured freshness bounds. It does not
 activate or invalidate a session, start or cancel a callback, or select a
 timeout policy. This keeps the runtime initialization deadline and cleanup
-ownership in `runtime_setup.py` and `client.py` unchanged.
+ownership in `runtime_setup.py` and the core unchanged.
 
-Model identity persistence eligibility follows the same boundary. The client
+Model identity persistence eligibility follows the same boundary. The core
 passes its stored identity, pending candidate and generation, active generation,
 current-session settings freshness, and hardware revision to
 `client_identity.py`. It evaluates candidate support and selects whether to
@@ -111,7 +125,8 @@ importable without the Home Assistant package.
 
 ```mermaid
 flowchart LR
-    HA[HA config flow and Bluetooth routing] -->|connectable BLEDevice and route| CLIENT[AllpowersBLEClient: sole live transport owner]
+    HA[HA config flow and Bluetooth routing] -->|connectable BLEDevice, route, and callbacks| ADAPTER[client.py: AllpowersBLEClient]
+    ADAPTER -->|injected providers and lifecycle seams| CLIENT[device_client.py: AllpowersDeviceClient]
     CLIENT -->|generation, version, freshness result, target match| TX[client_transactions: pure typed decision]
     TX -->|transaction transition and event| CLIENT
     CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[client_session: pure identity and freshness decisions]
@@ -120,20 +135,21 @@ flowchart LR
     ID -->|keep, persist current, or adopt pending| CLIENT
     CLIENT -->|session eligibility, capabilities, freshness, pending confirmation and timestamps| MAINT[client_maintenance: pure watchdog and keepalive recovery decisions]
     MAINT -->|watchdog kind, recovery action and deadlines| CLIENT
-    CLIENT -->|serialized GATT and HA snapshots| HA
+    CLIENT -->|serialized GATT and immutable snapshots| ADAPTER
+    ADAPTER -->|coordinator updates| HA
 ```
 
-Runtime import direction is one-way: `client.py` imports the identity, session,
-transaction, and maintenance decision modules; `runtime_setup.py` imports the
-session identity predicate; `client_identity.py` imports `model_support.py`,
-which depends only on the Python standard library. No extracted decision module
-imports `client.py` or HA.
+Runtime import direction is one-way: `client.py` imports the HA-independent
+`device_client.py` core; the core imports focused operation modules, protocol
+types, and pure decisions. Operation modules refer to the owner only for type
+checking and receive its single live instance explicitly. `route_attribution.py`
+stays in the HA adapter because it inspects HA Bluetooth wrappers after connect.
+The core and its transitive operation modules do not import Home Assistant.
 
-The decision module has no runtime Home Assistant import. Its focused tests
-load the file directly while rejecting `homeassistant` imports. This direct
-load is intentional: importing through `custom_components.allpowers_ble`
-executes the integration package initializer and is not evidence that a module
-can be imported independently.
+The isolated core test loads the module graph under a synthetic package name,
+rejects any new `homeassistant` import, and constructs `AllpowersDeviceClient`
+with a plain device provider. It does this because importing through
+`custom_components.allpowers_ble` executes the integration package initializer.
 
 Maintenance helpers use the same explicit-input pattern. Watchdog
 classification receives the packet, status, and connection timestamps plus the
@@ -148,18 +164,19 @@ intervals, capability eligibility, and retry bounds. The client retains the
 maintenance task, wait/cancel behavior, current model evidence, and all writes.
 Isolated tests exercise these helpers without loading the integration package.
 
-For a future library decision tracked in issue #56, the device library boundary
-can own protocol models/codecs, capability and transaction decisions, and,
-after an explicit design decision, the single Bleak/GATT device client and its
-locks, generations, and command serialization. Home Assistant must continue to
+For a future library decision tracked in issue #56, the current
+`device_client.py` core and its HA-independent operation modules provide a
+starting boundary for extracting protocol models/codecs, capability and
+transaction decisions, and the single Bleak/GATT device client with its locks,
+generations, and command serialization. Home Assistant must continue to
 own discovery, scanner and adapter/proxy route selection, config entries,
 entity/coordinator mapping, lifecycle, UI permissions, and translation of
-library errors into HA-facing errors. HA may pass a connectable device or an
-injected transport factory and route attribution; the library must not launch
-a competing scanner. The seam needs plain typed inputs/results and domain
-errors, with no HA-only exceptions crossing into pure decision modules. This
-document records the intended boundary, not a package extraction or an
-authorization to change current BLE behavior.
+library errors into HA-facing errors. The adapter passes the selected
+connectable device and verified route through injected providers; the core
+does not launch a competing scanner. The seam uses typed callbacks, plain
+results, and domain errors, with no HA-only exceptions crossing into the core.
+This document records the current module boundary, not a separate published
+package or an authorization to change BLE behavior.
 
 ## Setup sequence
 
