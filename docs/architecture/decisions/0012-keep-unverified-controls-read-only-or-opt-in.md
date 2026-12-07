@@ -67,8 +67,8 @@ harder.
 
 ## Evidence
 
-- [`model_support.py`](../../../custom_components/allpowers_ble/model_support.py)
-- [`options.py`](../../../custom_components/allpowers_ble/options.py)
+- [`device_client/model_support.py`](../../../custom_components/allpowers_ble/device_client/model_support.py)
+- [`device_client/options.py`](../../../custom_components/allpowers_ble/device_client/options.py)
 - [`entity.py`](../../../custom_components/allpowers_ble/entity.py)
 - [Compatibility](../../compatibility.md)
 - [User guide: compatibility](../../user-guide.md#compatibility)

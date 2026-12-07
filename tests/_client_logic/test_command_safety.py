@@ -8,7 +8,7 @@ from time import monotonic
 
 import pytest
 
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import WorkMode
 from tests.ha_stubs import FakeBleakError
 from tests._client_logic.support import (

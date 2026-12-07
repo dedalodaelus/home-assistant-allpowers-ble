@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
-from .models import AllpowersSnapshot
+from .device_client.models import AllpowersSnapshot
 
 if TYPE_CHECKING:
     from .coordinator import AllpowersConfigEntry

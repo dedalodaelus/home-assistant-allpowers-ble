@@ -14,9 +14,9 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
-from .hil_client import HilClientTracer
-from .hil_trace import (
+from ..const import DOMAIN
+from .client import HilClientTracer
+from .trace import (
     KEY,
     SCHEMA_VERSION,
     TTL,

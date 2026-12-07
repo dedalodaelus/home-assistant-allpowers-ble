@@ -18,7 +18,7 @@ from .const import (
 )
 from .coordinator import AllpowersConfigEntry
 from .entity import AllpowersEntity
-from .options import ConnectionOptions
+from .device_client.options import ConnectionOptions
 
 
 async def async_setup_entry(

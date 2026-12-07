@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from .const import (
+from .constants import (
     CONF_ENABLE_CAR_CHARGER,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
@@ -52,7 +52,7 @@ class ConnectionOptions:
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> ConnectionOptions:
-        """Build and validate options from a config-entry options mapping."""
+        """Build and validate options from a configuration mapping."""
         options = cls(
             status_interval=float(
                 values.get(CONF_STATUS_INTERVAL, DEFAULT_STATUS_INTERVAL)

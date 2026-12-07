@@ -17,11 +17,11 @@ from custom_components.allpowers_ble.client import (
     ProbeStatusTimeoutError,
     UnsupportedDeviceError,
 )
-from custom_components.allpowers_ble.hil_probe import (
+from custom_components.allpowers_ble.hil.probe import (
     REGISTRY_KEY,
     register_flow_candidates,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests.ha_stubs import FakeBleakError
 from tests.helpers import ADDRESS

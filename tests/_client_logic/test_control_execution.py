@@ -14,7 +14,7 @@ from typing import Any
 from collections.abc import Awaitable
 from typing import cast
 
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StatusData, WorkMode
 from tests._client_logic.support import (
     NotConnectedError,
@@ -84,13 +84,13 @@ async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readb
     notification_builder: Callable[[int, bytes], bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Synthetic test policy exercises HIL TX without enabling production writes."""
-    from custom_components.allpowers_ble import hil_write
+    from custom_components.allpowers_ble.hil import write as hil_write
     from custom_components.allpowers_ble.const import (
         NOTIFY_UUID,
         SERVICE_UUID,
         WRITE_UUID,
     )
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         PhysicalPresence,
     )
@@ -186,13 +186,13 @@ async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readb
 async def test_hil_candidate_semantic_denial_has_zero_gatt_tx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.allpowers_ble import hil_write
+    from custom_components.allpowers_ble.hil import write as hil_write
     from custom_components.allpowers_ble.const import (
         NOTIFY_UUID,
         SERVICE_UUID,
         WRITE_UUID,
     )
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         PhysicalPresence,
     )
@@ -283,13 +283,13 @@ async def test_hil_executor_fails_closed_without_retry(
     notification_builder: Callable[[int, bytes], bytes],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from custom_components.allpowers_ble import hil_write
+    from custom_components.allpowers_ble.hil import write as hil_write
     from custom_components.allpowers_ble.const import (
         NOTIFY_UUID,
         SERVICE_UUID,
         WRITE_UUID,
     )
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         PhysicalPresence,
     )

@@ -23,7 +23,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil.trace import (
     async_register,
     clear_entry_capture,
 )

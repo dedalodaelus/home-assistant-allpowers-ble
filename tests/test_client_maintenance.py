@@ -170,7 +170,9 @@ def load_maintenance_module(
         Path(__file__).parents[1]
         / "custom_components"
         / "allpowers_ble"
-        / "client_maintenance.py"
+        / "device_client"
+        / "decisions"
+        / "maintenance.py"
     )
     module_name = "isolated_client_maintenance"
     spec = spec_from_file_location(module_name, source)

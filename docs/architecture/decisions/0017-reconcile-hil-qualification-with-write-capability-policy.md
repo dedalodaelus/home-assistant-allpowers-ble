@@ -161,7 +161,7 @@ controls.
 
 - [ADR 0008](0008-authorize-writes-with-verified-capabilities-and-semantic-state.md)
 - [ADR 0012](0012-keep-unverified-controls-read-only-or-opt-in.md)
-- [Model support implementation](../../../custom_components/allpowers_ble/model_support.py)
+- [Model support implementation](../../../custom_components/allpowers_ble/device_client/model_support.py)
 - [HIL qualification matrix](../../../tests/hil/qualification_matrix.json)
 - [R600 and VOLIX evidence notes](../../../tests/hil/fixtures/volix-p1800-hw03/README.md)
 - [Compatibility policy](../../compatibility.md)

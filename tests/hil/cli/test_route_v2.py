@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from custom_components.allpowers_ble.hil_trace import Capture
+from custom_components.allpowers_ble.hil.trace import Capture
 from custom_components.allpowers_ble.protocol import encode_status_request
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli

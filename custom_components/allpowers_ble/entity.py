@@ -15,7 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .client import AllpowersClientError, NotConnectedError
 from .const import CONF_ENTITY_ID_PREFIX, CONF_REGISTRY_ID, DOMAIN, MANUFACTURER
 from .coordinator import AllpowersConfigEntry, AllpowersCoordinator
-from .model_support import (
+from .device_client.model_support import (
     ModelFeature,
     ModelSupport,
     PhysicalPresence,

@@ -79,7 +79,8 @@ control.
 
 ## 6. Extend model policy
 
-Update `model_support.py` only after protocol evidence exists and the individual
+Update `custom_components/allpowers_ble/device_client/model_support.py` only
+after protocol evidence exists and the individual
 control's production evidence has been reviewed. Keep explicit rejections ahead
 of broad family matches. Add tests for capitalization, missing names, exact
 rejected revisions, and generic service-UUID candidates. Candidate HIL eligibility

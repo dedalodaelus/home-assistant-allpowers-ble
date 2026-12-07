@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import AllpowersConfigEntry, AllpowersCoordinator
 from .entity import AllpowersEntity
-from .models import AllpowersSnapshot
+from .device_client.models import AllpowersSnapshot
 
 
 @dataclass(frozen=True, kw_only=True)

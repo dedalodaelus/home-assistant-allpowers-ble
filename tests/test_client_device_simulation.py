@@ -11,7 +11,7 @@ from typing import Literal
 import pytest
 
 from custom_components.allpowers_ble.client import AllpowersBLEClient, NotConnectedError
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
 from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient
 from tests.helpers import FakeHass, settings, status

@@ -21,7 +21,7 @@ from custom_components.allpowers_ble import (
     switch,
 )
 from custom_components.allpowers_ble.client import NotConnectedError
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
 
 from tests.helpers import (

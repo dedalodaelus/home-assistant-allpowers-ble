@@ -33,9 +33,7 @@ tests = 1000
 # Keep each ceiling synchronized with its file; remove entries at the default.
 # Exact-path exceptions remain only for reviewed legacy debt; do not raise a
 # ceiling as a substitute for splitting a cohesive module.
-"custom_components/allpowers_ble/client.py" = 3052
 "custom_components/allpowers_ble/config_flow.py" = 885
-"custom_components/allpowers_ble/hil_trace.py" = 660
 "scripts/merge_gate.py" = 651
 
 [tool.ruff]

@@ -18,7 +18,7 @@ from custom_components.allpowers_ble.entity import (
     runtime_model_support,
 )
 from custom_components.allpowers_ble.const import CONF_ENTITY_ID_PREFIX
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests._coordinator_entities.support import _RegistryDevice, _RegistryStub
 

@@ -5,9 +5,8 @@ from time import monotonic
 from typing import Any, cast
 
 import pytest
-from custom_components.allpowers_ble.hil_trace import (
-    CaptureStore,
-    classify_tx,
+from custom_components.allpowers_ble.hil.core import CaptureStore, classify_tx
+from custom_components.allpowers_ble.hil.trace import (
     clear_entry_capture,
     ws_fetch,
     ws_start,

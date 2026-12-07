@@ -11,7 +11,7 @@ from typing import Literal, NotRequired, TypedDict
 
 import pytest
 
-from custom_components.allpowers_ble.hil_probe import ProbeCapture
+from custom_components.allpowers_ble.hil.probe import ProbeCapture
 from custom_components.allpowers_ble.protocol import encode_status_request
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from scripts.hil import cli
