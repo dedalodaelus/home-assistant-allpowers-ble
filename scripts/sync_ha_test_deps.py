@@ -21,11 +21,13 @@ COMPONENTS = ("bluetooth", "esphome", "usb")
 START_MARKER = "# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)"
 END_MARKER = "# END HA TEST STACK"
 STACK_HEADER = (
-    "# These pins come from the selected HA component manifests, plus the explicitly "
-    "reviewed pytest fixture."
+    "# These pins come from selected HA component manifests and its matching "
+    "official pytest fixture."
 )
 HA_DISTRIBUTION = "homeassistant"
-FIXTURE_DISTRIBUTION = "pytest-homeassistant-custom-component"
+FIXTURE_DISTRIBUTION = "pytest-homeassistant"
+FIXTURE_EXTRA = "bluetooth"
+LEGACY_FIXTURE_DISTRIBUTION = "pytest-homeassistant-custom-component"
 
 
 class SyncError(ValueError):
@@ -93,23 +95,23 @@ def read_manifest_requirements(components_root: Path) -> dict[str, str]:
     return requirements
 
 
-def expected_stack(
-    components_root: Path, *, ha_version: str, fixture_version: str
-) -> dict[str, str]:
+def expected_stack(components_root: Path, *, ha_version: str) -> dict[str, str]:
     """Return the complete generated requirement set for one HA test stack."""
     ha_version = _validated_version(ha_version, label="Home Assistant")
-    fixture_version = _validated_version(fixture_version, label="pytest fixture")
     result = read_manifest_requirements(components_root)
     for distribution, version in (
         (HA_DISTRIBUTION, ha_version),
-        (FIXTURE_DISTRIBUTION, fixture_version),
+        (FIXTURE_DISTRIBUTION, ha_version),
     ):
         name = canonicalize_name(distribution)
         if name in result:
             raise SyncError(
                 f"HA component manifests unexpectedly manage {distribution}"
             )
-        result[name] = f"{distribution}=={version}"
+        if distribution == FIXTURE_DISTRIBUTION:
+            result[name] = f"{distribution}[{FIXTURE_EXTRA}]=={version}"
+        else:
+            result[name] = f"{distribution}=={version}"
     return dict(sorted(result.items()))
 
 
@@ -274,8 +276,8 @@ def installed_version(distribution: str) -> str:
         ) from err
 
 
-def selected_versions_from_requirements(text: str) -> tuple[str, str]:
-    """Read the exact HA and fixture pins selected in the managed block."""
+def selected_ha_version_from_requirements(text: str) -> str:
+    """Read and validate the matching exact HA and official fixture pins."""
     lines = text.splitlines()
     start, end = _block_bounds(lines)
     requirements = _requirement_map(
@@ -286,7 +288,7 @@ def selected_versions_from_requirements(text: str) -> tuple[str, str]:
         ],
         source="managed requirements block",
     )
-    versions: list[str] = []
+    versions: dict[str, str] = {}
     for distribution, label in (
         (HA_DISTRIBUTION, "Home Assistant"),
         (FIXTURE_DISTRIBUTION, "pytest fixture"),
@@ -302,8 +304,35 @@ def selected_versions_from_requirements(text: str) -> tuple[str, str]:
             or "*" in specifiers[0].version
         ):
             raise SyncError(f"managed {label} requirement must use one exact == pin")
-        versions.append(_validated_version(specifiers[0].version, label=label))
-    return versions[0], versions[1]
+        if distribution == FIXTURE_DISTRIBUTION and set(requirement.extras) != {
+            FIXTURE_EXTRA
+        }:
+            raise SyncError(
+                f"managed pytest-homeassistant requirement must include the "
+                f"{FIXTURE_EXTRA!r} extra"
+            )
+        versions[distribution] = _validated_version(specifiers[0].version, label=label)
+    if versions[HA_DISTRIBUTION] != versions[FIXTURE_DISTRIBUTION]:
+        raise SyncError(
+            "pytest-homeassistant must match the selected Home Assistant version "
+            f"(HA {versions[HA_DISTRIBUTION]}, fixture {versions[FIXTURE_DISTRIBUTION]})"
+        )
+    if canonicalize_name(LEGACY_FIXTURE_DISTRIBUTION) in requirements:
+        raise SyncError(
+            f"legacy {LEGACY_FIXTURE_DISTRIBUTION} must be removed from the managed stack"
+        )
+    return versions[HA_DISTRIBUTION]
+
+
+def ensure_legacy_fixture_absent() -> None:
+    """Reject reused environments that still contain the overlapping legacy plugin."""
+    try:
+        metadata.version(LEGACY_FIXTURE_DISTRIBUTION)
+    except metadata.PackageNotFoundError:
+        return
+    raise SyncError(
+        f"legacy {LEGACY_FIXTURE_DISTRIBUTION} is installed; use a clean environment"
+    )
 
 
 def components_root_for_ha() -> Path:
@@ -333,20 +362,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="explicit HA release selected for --sync",
     )
     parser.add_argument(
-        "--fixture-version",
-        help="explicit compatible pytest fixture selection for --sync",
-    )
-    parser.add_argument(
         "--requirements",
         type=Path,
         default=DEFAULT_REQUIREMENTS,
         help="requirements file to update or check (default: requirements_test.txt)",
     )
     args = parser.parse_args(argv)
-    if args.sync and (args.ha_version is None or args.fixture_version is None):
-        parser.error("--sync requires both --ha-version and --fixture-version")
-    if args.check and (args.ha_version is not None or args.fixture_version is not None):
-        parser.error("--check reads HA and fixture versions from the requirements file")
+    if args.sync and args.ha_version is None:
+        parser.error("--sync requires --ha-version")
+    if args.check and args.ha_version is not None:
+        parser.error("--check reads the HA version from the requirements file")
     return args
 
 
@@ -354,37 +379,35 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
         if args.sync:
+            ensure_legacy_fixture_absent()
             installed_ha = installed_version(HA_DISTRIBUTION)
             installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
             selected_ha = _validated_version(args.ha_version, label="Home Assistant")
-            selected_fixture = _validated_version(
-                args.fixture_version, label="pytest fixture"
-            )
             if installed_ha != selected_ha:
                 raise SyncError(
                     f"selected HA {selected_ha} is not installed (found {installed_ha}); "
                     "install the selected release before synchronizing"
                 )
-            if installed_fixture != selected_fixture:
+            if installed_fixture != selected_ha:
                 raise SyncError(
-                    f"selected pytest fixture {selected_fixture} is not installed "
-                    f"(found {installed_fixture}); resolve the selected fixture first"
+                    f"pytest-homeassistant {selected_ha} is not installed "
+                    f"(found {installed_fixture}); install the fixture matching HA"
                 )
         else:
             text = args.requirements.read_text(encoding="utf-8")
-            selected_ha, selected_fixture = selected_versions_from_requirements(text)
+            selected_ha = selected_ha_version_from_requirements(text)
+            ensure_legacy_fixture_absent()
             installed_ha = installed_version(HA_DISTRIBUTION)
             installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
-            if installed_ha != selected_ha or installed_fixture != selected_fixture:
+            if installed_ha != selected_ha or installed_fixture != selected_ha:
                 raise SyncError(
-                    "installed Home Assistant/fixture versions do not match "
-                    f"{args.requirements} (HA {selected_ha}, fixture {selected_fixture}; "
+                    "installed Home Assistant/pytest-homeassistant versions do not match "
+                    f"{args.requirements} (both {selected_ha}; "
                     f"installed HA {installed_ha}, fixture {installed_fixture})"
                 )
         expected = expected_stack(
             components_root_for_ha(),
             ha_version=selected_ha,
-            fixture_version=selected_fixture,
         )
         if args.sync:
             current = args.requirements.read_text(encoding="utf-8")
@@ -407,7 +430,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"error: {error}", file=sys.stderr)
             return 1
         print(
-            f"HA {selected_ha}, fixture {selected_fixture}, and component manifest pins are synchronized"
+            f"HA {selected_ha}, pytest-homeassistant {selected_ha}, and component manifest pins are synchronized"
         )
     except (OSError, SyncError) as err:
         print(f"error: {err}", file=sys.stderr)

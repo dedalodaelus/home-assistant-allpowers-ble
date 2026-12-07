@@ -12,11 +12,10 @@ FIXTURES = Path(__file__).parent / "fixtures" / "ha_test_deps"
 UNMANAGED_REQUIREMENTS = "pytest>=9,<10\nruff==0.17.4\n"
 
 
-def _expected(release: str, *, ha_version: str, fixture_version: str) -> dict[str, str]:
+def _expected(release: str, *, ha_version: str) -> dict[str, str]:
     return sync.expected_stack(
         FIXTURES / release / "components",
         ha_version=ha_version,
-        fixture_version=fixture_version,
     )
 
 
@@ -25,11 +24,11 @@ def _requirements_text(expected: dict[str, str]) -> str:
 
 
 def test_manifest_pins_are_read_from_selected_components() -> None:
-    expected = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    expected = _expected("old", ha_version="2026.10.4")
 
     assert expected["homeassistant"] == "homeassistant==2026.10.4"
-    assert expected["pytest-homeassistant-custom-component"] == (
-        "pytest-homeassistant-custom-component==0.13.375"
+    assert expected["pytest-homeassistant"] == (
+        "pytest-homeassistant[bluetooth]==2026.10.4"
     )
     assert expected["bleak"] == "bleak==3.0.2"
     assert expected["bleak-esphome"] == "bleak-esphome==4.0.0"
@@ -40,26 +39,22 @@ def test_manifest_pins_are_read_from_selected_components() -> None:
 
 
 def test_selected_manifest_version_changes_generated_pins() -> None:
-    old = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
-    new = _expected("new", ha_version="2026.11.0", fixture_version="0.13.400")
+    old = _expected("old", ha_version="2026.10.4")
+    new = _expected("new", ha_version="2026.11.3")
 
     assert old["bleak-esphome"] == "bleak-esphome==4.0.0"
     assert new["bleak-esphome"] == "bleak-esphome==4.1.0"
     assert old["serialx"] == "serialx==1.11.0"
     assert new["serialx"] == "serialx==1.15.1"
-    assert new["homeassistant"] == "homeassistant==2026.11.0"
-    assert new["pytest-homeassistant-custom-component"] == (
-        "pytest-homeassistant-custom-component==0.13.400"
-    )
+    assert new["homeassistant"] == "homeassistant==2026.11.3"
+    assert new["pytest-homeassistant"] == ("pytest-homeassistant[bluetooth]==2026.11.3")
 
 
 def test_sync_is_deterministic_idempotent_and_check_is_read_only() -> None:
-    expected = _expected("new", ha_version="2026.11.0", fixture_version="0.13.400")
+    expected = _expected("new", ha_version="2026.11.3")
     initial = (
         "# unrelated requirements\n"
-        + sync.render_stack_block(
-            _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
-        )
+        + sync.render_stack_block(_expected("old", ha_version="2026.10.4"))
         + "\n"
         + UNMANAGED_REQUIREMENTS
     )
@@ -79,11 +74,11 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     requirements = tmp_path / "requirements_test.txt"
-    old = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    old = _expected("old", ha_version="2026.10.4")
     requirements.write_text(_requirements_text(old), encoding="utf-8")
     versions = {
-        sync.HA_DISTRIBUTION: "2026.11.0",
-        sync.FIXTURE_DISTRIBUTION: "0.13.400",
+        sync.HA_DISTRIBUTION: "2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
     }
     monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
     monkeypatch.setattr(
@@ -97,9 +92,7 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
             [
                 "--sync",
                 "--ha-version",
-                "2026.11.0",
-                "--fixture-version",
-                "0.13.400",
+                "2026.11.3",
                 "--requirements",
                 str(requirements),
             ]
@@ -107,17 +100,17 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
         == 0
     )
     updated = requirements.read_text(encoding="utf-8")
-    assert "homeassistant==2026.11.0" in updated
-    assert "pytest-homeassistant-custom-component==0.13.400" in updated
+    assert "homeassistant==2026.11.3" in updated
+    assert "pytest-homeassistant[bluetooth]==2026.11.3" in updated
     assert "bleak-esphome==4.1.0" in updated
     assert "serialx==1.15.1" in updated
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == updated
-    assert "Synchronized HA 2026.11.0" in capsys.readouterr().out
+    assert "Synchronized HA 2026.11.3" in capsys.readouterr().out
 
 
 def test_check_rejects_stale_manifest_pin_without_modifying_input() -> None:
-    expected = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    expected = _expected("old", ha_version="2026.10.4")
     stale = _requirements_text(expected).replace(
         "bleak-esphome==4.0.0", "bleak-esphome==4.1.0"
     )
@@ -129,7 +122,7 @@ def test_check_rejects_stale_manifest_pin_without_modifying_input() -> None:
 
 
 def test_check_rejects_unreviewed_duplicate_override_outside_managed_block() -> None:
-    expected = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    expected = _expected("old", ha_version="2026.10.4")
     text = _requirements_text(expected) + "bleak-esphome==4.1.0\n"
 
     errors = sync.validate_requirements_text(text, expected)
@@ -137,30 +130,37 @@ def test_check_rejects_unreviewed_duplicate_override_outside_managed_block() -> 
     assert any("outside the managed block" in error for error in errors)
 
 
-def test_check_rejects_a_fixture_not_selected_for_this_upgrade() -> None:
-    old_fixture = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
-    reviewed_fixture = _expected(
-        "old", ha_version="2026.10.4", fixture_version="0.13.400"
+def test_check_rejects_fixture_version_mismatch() -> None:
+    mismatched = _requirements_text(_expected("old", ha_version="2026.10.4")).replace(
+        "pytest-homeassistant[bluetooth]==2026.10.4",
+        "pytest-homeassistant[bluetooth]==2026.11.3",
     )
 
-    errors = sync.validate_requirements_text(
-        _requirements_text(old_fixture), reviewed_fixture
+    with pytest.raises(sync.SyncError, match="must match the selected Home Assistant"):
+        sync.selected_ha_version_from_requirements(mismatched)
+
+
+def test_official_fixture_requires_bluetooth_extra() -> None:
+    without_extra = _requirements_text(
+        _expected("old", ha_version="2026.10.4")
+    ).replace(
+        "pytest-homeassistant[bluetooth]==2026.10.4",
+        "pytest-homeassistant==2026.10.4",
     )
 
-    assert any("pytest-homeassistant-custom-component" in error for error in errors)
+    with pytest.raises(sync.SyncError, match="must include the 'bluetooth' extra"):
+        sync.selected_ha_version_from_requirements(without_extra)
 
 
 def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     requirements = tmp_path / "requirements_test.txt"
-    original = _requirements_text(
-        _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
-    )
+    original = _requirements_text(_expected("old", ha_version="2026.10.4"))
     requirements.write_text(original, encoding="utf-8")
     versions = {
         sync.HA_DISTRIBUTION: "2026.10.4",
-        sync.FIXTURE_DISTRIBUTION: "0.13.375",
+        sync.FIXTURE_DISTRIBUTION: "2026.10.4",
     }
     monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
     monkeypatch.setattr(
@@ -179,14 +179,12 @@ def test_check_rejects_installed_versions_that_differ_from_requirements(
 ) -> None:
     requirements = tmp_path / "requirements_test.txt"
     requirements.write_text(
-        _requirements_text(
-            _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
-        ),
+        _requirements_text(_expected("old", ha_version="2026.10.4")),
         encoding="utf-8",
     )
     versions = {
         sync.HA_DISTRIBUTION: "2026.10.4",
-        sync.FIXTURE_DISTRIBUTION: "0.13.400",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
     }
     monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
 
@@ -195,7 +193,7 @@ def test_check_rejects_installed_versions_that_differ_from_requirements(
 
 
 def test_dependabot_ignores_match_all_managed_pins_and_leave_tools_eligible() -> None:
-    expected = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    expected = _expected("old", ha_version="2026.10.4")
     requirements = _requirements_text(expected)
     ignored = "\n".join(
         f'      - dependency-name: "{name}"' for name in sorted(expected)
@@ -215,7 +213,7 @@ def test_dependabot_ignores_match_all_managed_pins_and_leave_tools_eligible() ->
 
 
 def test_dependabot_ignore_validation_detects_new_generated_stack_pin() -> None:
-    expected = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    expected = _expected("old", ha_version="2026.10.4")
     requirements = _requirements_text(expected).replace(
         "# END HA TEST STACK", "future-ha-library==2.0.0\n# END HA TEST STACK"
     )
@@ -237,7 +235,7 @@ def test_dependabot_ignore_validation_detects_new_generated_stack_pin() -> None:
 
 
 def test_dependabot_ignore_validation_rejects_version_scoped_stack_ignores() -> None:
-    expected = _expected("old", ha_version="2026.10.4", fixture_version="0.13.375")
+    expected = _expected("old", ha_version="2026.10.4")
     requirements = _requirements_text(expected)
     ignored = "\n".join(
         f'      - dependency-name: "{name}"' for name in sorted(expected)
@@ -259,9 +257,46 @@ def test_dependabot_ignore_validation_rejects_version_scoped_stack_ignores() -> 
     assert any("exclude all versions" in error for error in errors)
 
 
-def test_sync_requires_explicit_ha_and_fixture_selections() -> None:
+def test_sync_requires_explicit_ha_selection() -> None:
     with pytest.raises(SystemExit):
         sync._parse_args(["--sync"])
+
+
+def test_sync_no_longer_accepts_an_independent_fixture_version() -> None:
+    with pytest.raises(SystemExit):
+        sync._parse_args(
+            ["--sync", "--ha-version", "2026.11.3", "--fixture-version", "2026.11.3"]
+        )
+
+
+def test_reused_environment_with_legacy_fixture_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        sync.metadata,
+        "version",
+        lambda distribution: (
+            "0.13.375"
+            if distribution == sync.LEGACY_FIXTURE_DISTRIBUTION
+            else pytest.fail(f"unexpected distribution lookup: {distribution}")
+        ),
+    )
+
+    with pytest.raises(sync.SyncError, match="use a clean environment"):
+        sync.ensure_legacy_fixture_absent()
+
+
+def test_requirements_reject_the_legacy_fixture_distribution() -> None:
+    expected = _expected("old", ha_version="2026.10.4")
+    text = _requirements_text(expected).replace(
+        "pytest-homeassistant[bluetooth]==2026.10.4",
+        "pytest-homeassistant[bluetooth]==2026.10.4\npytest-homeassistant-custom-component==0.13.375",
+    )
+
+    with pytest.raises(
+        sync.SyncError, match="legacy pytest-homeassistant-custom-component"
+    ):
+        sync.selected_ha_version_from_requirements(text)
 
 
 def test_manifest_conflicts_across_components_are_rejected(tmp_path: Path) -> None:
@@ -286,4 +321,4 @@ def test_manifest_conflicts_across_components_are_rejected(tmp_path: Path) -> No
 
 def test_invalid_selected_version_is_rejected() -> None:
     with pytest.raises(sync.SyncError, match="invalid Home Assistant version"):
-        _expected("old", ha_version="latest", fixture_version="0.13.375")
+        _expected("old", ha_version="latest")

@@ -7,10 +7,6 @@ on:
         description: Explicit Home Assistant release to select
         required: true
         type: string
-      fixture-version:
-        description: Explicit compatible pytest-homeassistant-custom-component release
-        required: true
-        type: string
 
 permissions: {}
 
@@ -50,36 +46,32 @@ jobs:
       - name: Validate explicit version inputs
         env:
           HA_VERSION: ${{ inputs.ha-version }}
-          FIXTURE_VERSION: ${{ inputs.fixture-version }}
         run: |
           python - <<'PY'
           import os
           import re
-          for key in ("HA_VERSION", "FIXTURE_VERSION"):
-              value = os.environ[key]
-              if re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)", value) is None:
-                  raise SystemExit(f"{key} must be a plain three-part package version")
+          value = os.environ["HA_VERSION"]
+          if re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)", value) is None:
+              raise SystemExit("HA_VERSION must be a plain three-part package version")
           PY
 
       - name: Create isolated Python 3.14 environment
         run: uv venv --python 3.14 .venv
 
-      - name: Resolve selected Home Assistant and fixture
+      - name: Resolve matching Home Assistant and official pytest fixture
         env:
           HA_VERSION: ${{ inputs.ha-version }}
-          FIXTURE_VERSION: ${{ inputs.fixture-version }}
         run: >-
           uv pip install --python .venv/bin/python
           "homeassistant==${HA_VERSION}"
-          "pytest-homeassistant-custom-component==${FIXTURE_VERSION}"
+          "pytest-homeassistant[bluetooth]==${HA_VERSION}"
 
       - name: Synchronize coordinated requirements
         env:
           HA_VERSION: ${{ inputs.ha-version }}
-          FIXTURE_VERSION: ${{ inputs.fixture-version }}
         run: |
           .venv/bin/python scripts/sync_ha_test_deps.py \
-            --sync --ha-version "$HA_VERSION" --fixture-version "$FIXTURE_VERSION"
+            --sync --ha-version "$HA_VERSION"
           HA_VERSION="$HA_VERSION" .venv/bin/python - <<'PY'
           import os
           from pathlib import Path
@@ -129,7 +121,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HA_VERSION: ${{ inputs.ha-version }}
-          FIXTURE_VERSION: ${{ inputs.fixture-version }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           branch=automation/ha-stack-upgrade
@@ -148,7 +139,7 @@ jobs:
           cat > "$body_file" <<EOF
           ## Summary
 
-          Selects Home Assistant ${HA_VERSION} with pytest-homeassistant-custom-component ${FIXTURE_VERSION} and synchronizes the HA-owned test pins from the selected component manifests.
+          Selects Home Assistant ${HA_VERSION} with the matching official pytest-homeassistant ${HA_VERSION} fixture and synchronizes the HA-owned test pins from the selected component manifests.
 
           This PR was prepared from trusted devel code after dependency resolution, uv pip check, the HA drift check, pre-commit, fake HA/BLE tests, and real Home Assistant lifecycle tests passed.
 

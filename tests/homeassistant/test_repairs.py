@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.config_entries import ConfigEntryState
@@ -320,7 +320,7 @@ async def test_runtime_failure_repair_survives_failed_reload_and_setup_retry(
     """Only functional recovery or entry removal clears the terminal Repair."""
     del enable_custom_integrations, bluetooth_callbacks
     from datetime import UTC, datetime, timedelta
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 

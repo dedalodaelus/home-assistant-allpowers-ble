@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.sync_ha_test_deps import (  # noqa: E402
     HA_DISTRIBUTION,
-    selected_versions_from_requirements,
+    selected_ha_version_from_requirements,
 )
 from scripts.git import GitExecutionError, run_git_process  # noqa: E402
 
@@ -32,7 +32,7 @@ UPGRADE_MANIFEST_PATHS = frozenset(
 def validate_candidate(active_text: str, candidate_text: str) -> list[str]:
     """Reject proposals that are not exactly the selected HA version pin."""
     try:
-        selected_ha, _ = selected_versions_from_requirements(active_text)
+        selected_ha = selected_ha_version_from_requirements(active_text)
     except ValueError as err:
         return [f"cannot read selected HA baseline: {err}"]
 
@@ -101,10 +101,8 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
         else None
     )
     inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
-    if not isinstance(inputs, dict) or set(inputs) != {"ha-version", "fixture-version"}:
-        errors.append(
-            "HA upgrade workflow must dispatch with explicit HA and fixture inputs"
-        )
+    if not isinstance(inputs, dict) or set(inputs) != {"ha-version"}:
+        errors.append("HA upgrade workflow must dispatch with one HA version input")
     if isinstance(workflow_events, dict) and "pull_request_target" in workflow_events:
         errors.append("HA upgrade workflow must not use pull_request_target")
 
@@ -124,6 +122,11 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
         )
     steps = job.get("steps")
     steps = steps if isinstance(steps, list) else []
+    named_steps = {
+        step.get("name"): step
+        for step in steps
+        if isinstance(step, dict) and isinstance(step.get("name"), str)
+    }
     checkout_refs = [
         step.get("with", {}).get("ref")
         for step in steps
@@ -136,6 +139,15 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
     run_commands = "\n".join(
         step.get("run", "") for step in steps if isinstance(step, dict)
     )
+    input_validation = named_steps.get("Validate explicit version inputs", {})
+    validation_command = input_validation.get("run", "")
+    if (
+        "HA_VERSION" not in validation_command
+        or "[0-9]+(?:\\.[0-9]+){2}" not in validation_command
+    ):
+        errors.append("HA upgrade workflow must validate a plain HA version input")
+    if "FIXTURE_VERSION" in run_commands or "--fixture-version" in run_commands:
+        errors.append("HA upgrade workflow must derive the fixture version from HA")
     for temp_dir in (
         "pytest-tmp-upgrade-unit",
         "pytest-tmp-upgrade-homeassistant",
@@ -144,13 +156,48 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
             errors.append(
                 "HA upgrade pytest basetemp directories must be under RUNNER_TEMP"
             )
-    for required in ("git push", "gh pr create", "--base devel", "uv pip check"):
+    for required in (
+        "git push",
+        "gh pr create",
+        "--base devel",
+        "uv pip check",
+        '"pytest-homeassistant[bluetooth]==${HA_VERSION}"',
+        '--sync --ha-version "$HA_VERSION"',
+        '"homeassistant==${HA_VERSION}"',
+        "branch=automation/ha-stack-upgrade",
+        "git add requirements_test.txt requirements/ha-candidate/requirements.txt",
+        'git push --force origin "HEAD:refs/heads/${branch}"',
+        "if git diff --cached --quiet; then",
+        "already selected; no PR update is needed.",
+        "exit 0",
+    ):
         if required not in run_commands:
             errors.append(
                 f"HA upgrade workflow is missing required command: {required}"
             )
     if not isinstance(ci_events, dict) or "pull_request" not in ci_events:
         errors.append("CI must run on pull_request events for generated upgrade PRs")
+    publication_index = next(
+        (
+            index
+            for index, step in enumerate(steps)
+            if isinstance(step, dict)
+            and step.get("name") == "Create or update coordinated upgrade PR"
+        ),
+        None,
+    )
+    required_before_publication = (
+        "Run pre-commit hooks",
+        "Validate generated upgrade",
+        "Run fake HA/BLE tests",
+        "Run real Home Assistant lifecycle tests",
+        "Confirm only coordinated manifests changed",
+    )
+    if publication_index is None or any(
+        name not in named_steps or steps.index(named_steps[name]) >= publication_index
+        for name in required_before_publication
+    ):
+        errors.append("HA upgrade validation must pass before publishing the PR")
     return errors
 
 
