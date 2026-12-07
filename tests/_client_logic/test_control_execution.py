@@ -11,12 +11,17 @@ from types import SimpleNamespace
 
 import pytest
 from typing import Any
+from collections.abc import Awaitable
+from typing import cast
 
 from custom_components.allpowers_ble.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StatusData, WorkMode
 from tests._client_logic.support import (
     NotConnectedError,
     _connected_client,
+    _set_loop_time,
+    _set_runtime_model_support,
+    _set_schedule_status_refresh,
     _settings,
     _status,
     client_module,
@@ -28,7 +33,7 @@ def test_output_freshness_uses_the_execution_clock_domain() -> None:
     client, _fake = _connected_client()
     client._status = _status()
     client._options = replace(client._options, stale_timeout=1)
-    client._loop_time = lambda: 100.0
+    _set_loop_time(client, lambda: 100.0)
 
     for timestamp in (100.0, 99.0):
         client._status_monotonic = timestamp
@@ -51,18 +56,18 @@ async def test_noop_confirmed_control_does_not_block_real_change(control: str) -
     client._status = _status()
     client._status_monotonic = now
     client._settings_monotonic = now
-    requests = {
-        "ac": (client.async_set_ac, False),
-        "dc": (client.async_set_dc, False),
-        "light": (client.async_set_light, True),
-        "eco": (client.async_set_eco, False),
-        "work_mode": (client.async_set_work_mode, WorkMode.MUTE),
-        "eco_timeout": (client.async_set_eco_timeout, 2),
-        "car_charger": (client.async_set_car_charger, False),
+    requests: dict[str, Callable[[], Awaitable[None]]] = {
+        "ac": lambda: client.async_set_ac(False),
+        "dc": lambda: client.async_set_dc(False),
+        "light": lambda: client.async_set_light(True),
+        "eco": lambda: client.async_set_eco(False),
+        "work_mode": lambda: client.async_set_work_mode(WorkMode.MUTE),
+        "eco_timeout": lambda: client.async_set_eco_timeout(2),
+        "car_charger": lambda: client.async_set_car_charger(False),
     }
-    command, value = requests[control]
+    command = requests[control]
     for _ in range(2):
-        await command(value)
+        await command()
     assert fake.writes == []
     assert client._pending_output_transaction is None
     assert client._pending_settings_transaction is None
@@ -118,7 +123,7 @@ async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readb
         profile="synthetic-v1",
         capabilities=SimpleNamespace(write_output_controls=False),
     )
-    client._runtime_model_support = lambda: support
+    _set_runtime_model_support(client, support)
 
     def validator(profile: str, status: object) -> bool:
         return profile == "synthetic-v1" and isinstance(status, StatusData)
@@ -157,7 +162,7 @@ async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readb
     def schedule_refresh() -> None:
         asyncio.get_running_loop().create_task(client.async_request_status())
 
-    client._schedule_status_refresh = schedule_refresh
+    _set_schedule_status_refresh(client, schedule_refresh)
     result = await client.async_hil_set_output(
         ModelFeature.DC_OUTPUT,
         True,
@@ -215,7 +220,7 @@ async def test_hil_candidate_semantic_denial_has_zero_gatt_tx(
         profile="synthetic-v1",
         capabilities=SimpleNamespace(write_output_controls=False),
     )
-    client._runtime_model_support = lambda: support
+    _set_runtime_model_support(client, support)
 
     def validator(_profile: str, status: object) -> bool:
         return isinstance(status, StatusData) and status.raw_flags & ~0x11 == 0
@@ -299,7 +304,7 @@ async def test_hil_executor_fails_closed_without_retry(
         ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
     )
     support = SimpleNamespace(model="SYNTHETIC TEST MODEL", profile="synthetic-v1")
-    client._runtime_model_support = lambda: support
+    _set_runtime_model_support(client, support)
     client._settings = _settings(firmware_version="1.1")
     client._settings_monotonic = monotonic()
     if failure in {"late_matching", "timeout", "wait_timeout", "wait_confirm"}:
@@ -393,7 +398,7 @@ async def test_hil_executor_fails_closed_without_retry(
     if failure == "late_matching":
         packet = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
         now = [100.0]
-        client._loop_time = lambda: now[0]
+        _set_loop_time(client, lambda: now[0])
         # Keep the freshness timestamps in the same clock domain as execution.
         # The real monotonic clock may be either side of this synthetic value.
         client._status_monotonic = client._loop_time()
@@ -441,12 +446,12 @@ async def test_hil_executor_fails_closed_without_retry(
 
         monkeypatch.setattr(fake, "write_gatt_char", write_contradictory)
     if failure == "timeout":
-        client._loop_time = lambda: 100.0
+        _set_loop_time(client, lambda: 100.0)
         client._status_monotonic = client._loop_time()
         client._settings_monotonic = client._loop_time()
         client._options = replace(client._options, stale_timeout=0)
     if failure in {"wait_timeout", "wait_confirm"}:
-        client._loop_time = lambda: 100.0
+        _set_loop_time(client, lambda: 100.0)
         client._status_monotonic = client._loop_time()
         client._settings_monotonic = client._loop_time()
         client._options = replace(client._options, stale_timeout=5)
@@ -468,10 +473,10 @@ async def test_hil_executor_fails_closed_without_retry(
                     client._status_version += 1
                     return True
 
-            client._hil_status_event = ConfirmingEvent()
+            client.__dict__["_hil_status_event"] = ConfirmingEvent()
 
     feature = ModelFeature.DC_OUTPUT
-    target = 1 if failure == "invalid_target" else True
+    target: bool = cast(bool, 1 if failure == "invalid_target" else True)
     expected_exception = (
         TimeoutError
         if failure in {"timeout", "wait_timeout", "late_matching"}

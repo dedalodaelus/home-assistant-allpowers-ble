@@ -16,6 +16,8 @@ from custom_components.allpowers_ble.protocol import WorkMode
 from tests._client_logic.support import (
     NotConnectedError,
     _connected_client,
+    _pending_output_transaction,
+    _pending_settings_transaction,
     _settings,
     _status,
     client_module,
@@ -40,10 +42,10 @@ def test_hil_client_revokes_entry_grants() -> None:
         feature="dc_output",
         target=True,
     )
-    client._hass = SimpleNamespace(data={KEY: grants})
+    client.__dict__["_hass"] = SimpleNamespace(data={KEY: grants})
     client._revoke_hil_grants()
     assert grants.grants == {}
-    client._hass = SimpleNamespace(data={})
+    client.__dict__["_hass"] = SimpleNamespace(data={})
     client._revoke_hil_grants()
 
 
@@ -89,11 +91,15 @@ async def test_transaction_expiration_during_write_keeps_group_ambiguous(
     async def write_and_expire(*args: Any, **kwargs: Any) -> None:
         nonlocal now
         await original_write(*args, **kwargs)
-        pending = (
-            client._pending_output_transaction
-            if group == "output"
-            else client._pending_settings_transaction
-        )
+        if group == "output":
+            pending: (
+                client_module.PendingOutputTransaction
+                | client_module.PendingSettingsTransaction
+                | None
+            ) = _pending_output_transaction(client)
+        else:
+            pending = _pending_settings_transaction(client)
+        assert pending is not None
         now = pending.confirm_deadline_monotonic + 1
         client._notification_handler(
             fake_notification_characteristic(), bytearray(notification)
@@ -108,7 +114,7 @@ async def test_transaction_expiration_during_write_keeps_group_ambiguous(
             await command(True)
     else:
         await command(True)
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
     assert client._pending_settings_transaction is None
     blocked = (
         client._output_blocked_until_version
@@ -192,11 +198,15 @@ async def test_transaction_notification_during_write(
     )
 
     async def write_and_notify(*args: Any, **kwargs: Any) -> None:
-        pending = (
-            client._pending_output_transaction
-            if group == "output"
-            else client._pending_settings_transaction
-        )
+        if group == "output":
+            pending: (
+                client_module.PendingOutputTransaction
+                | client_module.PendingSettingsTransaction
+                | None
+            ) = _pending_output_transaction(client)
+        else:
+            pending = _pending_settings_transaction(client)
+        assert pending is not None
         assert pending.phase is client_module.TransactionPhase.SENDING
         await original_write(*args, **kwargs)
         client._notification_handler(
@@ -211,6 +221,7 @@ async def test_transaction_notification_during_write(
     else:
         await client.async_set_eco(True)
         assert client._pending_settings_transaction is None
+        assert client._settings is not None
         assert client._settings.eco_enabled is True
     assert len(fake.writes) == 1
 
@@ -238,6 +249,7 @@ async def test_transaction_rejects_unconfirmed_dependent_write(group: str) -> No
                 client_module.StateUnavailableError, match="confirmation"
             ):
                 await client.async_set_work_mode(WorkMode.FAST)
+            assert client._settings is not None
             assert client._settings.eco_enabled is False
     finally:
         assert len(fake.writes) == 1, "pending transaction caused an extra GATT write"
@@ -259,6 +271,7 @@ async def test_transaction_keepalive_rejects_pending_settings() -> None:
         )
 
     assert len(fake.writes) == 1
+    assert client._settings is not None
     assert client._settings.eco_enabled is False
 
 
@@ -428,11 +441,15 @@ async def test_transaction_contradiction_during_write_revokes_convergence(
     monkeypatch.setattr(fake, "write_gatt_char", write_and_notify)
     command = client.async_set_ac if group == "output" else client.async_set_eco
     await command(True)
-    pending = (
-        client._pending_output_transaction
-        if group == "output"
-        else client._pending_settings_transaction
-    )
+    if group == "output":
+        pending: (
+            client_module.PendingOutputTransaction
+            | client_module.PendingSettingsTransaction
+            | None
+        ) = _pending_output_transaction(client)
+    else:
+        pending = _pending_settings_transaction(client)
+    assert pending is not None
     assert pending.phase is client_module.TransactionPhase.AWAITING_CONFIRMATION
     with pytest.raises(client_module.StateUnavailableError, match="confirmation"):
         await command(False)
@@ -482,7 +499,7 @@ async def test_transaction_pre_send_notification_is_not_confirmation(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(notification)
     )
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
     assert client._pending_settings_transaction is None
 
 
@@ -555,9 +572,11 @@ async def test_mixed_feature_profile_guards_writes_and_preserves_sibling_bits(
     client._status_monotonic = asyncio.get_running_loop().time()
     await client.async_set_eco(True)
     assert fake.writes[-1][7] == 0xA1  # Preserve unrelated settings bits.
-    pending = client._pending_settings_transaction
-    assert pending is not None
-    assert pending.phase is client_module.TransactionPhase.AWAITING_CONFIRMATION
+    settings_pending = client._pending_settings_transaction
+    assert settings_pending is not None
+    assert (
+        settings_pending.phase is client_module.TransactionPhase.AWAITING_CONFIRMATION
+    )
     settings_confirmation = notification_builder(
         0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11))
     )
@@ -626,12 +645,12 @@ async def test_consecutive_output_commands_handle_delayed_and_duplicate_confirma
     client._notification_handler(
         fake_notification_characteristic(), bytearray(matching)
     )
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
 
     client._notification_handler(
         fake_notification_characteristic(), bytearray(matching)
     )
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
 
     await client.async_set_light(True)
     assert fake.writes[-1][7] == 0x23

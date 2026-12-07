@@ -11,10 +11,16 @@ from types import SimpleNamespace
 import pytest
 from typing import Any, cast
 
-from tests.ha_stubs import FakeCharacteristic, FakeClient
+from tests.ha_stubs import FakeClient
 from tests._client_logic.support import (
     NotConnectedError,
     _connected_client,
+    _make_fake_disconnected_callback,
+    _make_fake_notification_handler,
+    _pending_output_transaction,
+    _pending_settings_transaction,
+    _set_fake_client,
+    _set_loop_time,
     _settings,
     client_module,
     fake_notification_characteristic,
@@ -40,7 +46,7 @@ def test_notification_handler_updates_pending_transaction_error_paths(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(status_frame)
     )
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
 
     client._pending_output_transaction = client_module.PendingOutputTransaction(
         session_generation=1,
@@ -54,7 +60,7 @@ def test_notification_handler_updates_pending_transaction_error_paths(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(status_frame)
     )
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
     assert client._output_blocked_until_version is not None
 
     client._pending_settings_transaction = client_module.PendingSettingsTransaction(
@@ -67,7 +73,7 @@ def test_notification_handler_updates_pending_transaction_error_paths(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(settings_frame)
     )
-    assert client._pending_settings_transaction is None
+    assert _pending_settings_transaction(client) is None
 
     client._pending_settings_transaction = client_module.PendingSettingsTransaction(
         session_generation=1,
@@ -79,7 +85,7 @@ def test_notification_handler_updates_pending_transaction_error_paths(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(settings_frame)
     )
-    assert client._pending_settings_transaction is None
+    assert _pending_settings_transaction(client) is None
     assert client._settings_blocked_until_version is not None
 
 
@@ -106,7 +112,7 @@ def test_notification_handler_clears_pending_transactions_on_exact_match(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(status_frame)
     )
-    assert client._pending_output_transaction is None
+    assert _pending_output_transaction(client) is None
 
     client._notification_handler(
         fake_notification_characteristic(), bytearray(settings_frame)
@@ -122,7 +128,7 @@ def test_notification_handler_clears_pending_transactions_on_exact_match(
     client._notification_handler(
         fake_notification_characteristic(), bytearray(settings_frame)
     )
-    assert client._pending_settings_transaction is None
+    assert _pending_settings_transaction(client) is None
 
 
 def test_notification_handler_keeps_pending_settings_when_confirmation_mismatches(
@@ -155,36 +161,37 @@ async def test_callback_factories_ignore_stale_generation_and_client_mismatch(
     second = FakeClient()
 
     client._loop = loop
-    client._client = first
+    _set_fake_client(client, first)
     client._active_session_generation = 1
 
-    stale_disconnect = client._make_disconnected_callback(2)
+    stale_disconnect = _make_fake_disconnected_callback(client, 2)
     stale_disconnect(first)
     await asyncio.sleep(0)
     assert not client._disconnect_event.is_set()
 
-    wrong_client_disconnect = client._make_disconnected_callback(1)
+    wrong_client_disconnect = _make_fake_disconnected_callback(client, 1)
     wrong_client_disconnect(second)
     await asyncio.sleep(0)
     assert not client._disconnect_event.is_set()
 
-    stale_notify = client._make_notification_handler(2, first)
-    stale_notify(FakeCharacteristic(), bytearray(status_frame))
+    stale_notify = _make_fake_notification_handler(client, 2, first)
+    stale_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert client._status is None
 
-    wrong_client_notify = client._make_notification_handler(1, second)
-    wrong_client_notify(FakeCharacteristic(), bytearray(status_frame))
+    wrong_client_notify = _make_fake_notification_handler(client, 1, second)
+    wrong_client_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert client._status is None
 
 
 def test_callback_factory_ignores_disconnect_when_loop_is_missing() -> None:
     client, _ = _connected_client()
     client._loop = None
-    client._client = FakeClient()
+    fake = FakeClient()
+    _set_fake_client(client, fake)
     client._active_session_generation = 1
 
-    callback = client._make_disconnected_callback(1)
-    callback(client._client)
+    callback = _make_fake_disconnected_callback(client, 1)
+    callback(fake)
 
     assert not client._disconnect_event.is_set()
 
@@ -240,7 +247,7 @@ def test_fragmented_extended_status_cannot_supply_fresh_client_state(
     settings_frame: bytes,
 ) -> None:
     client, _ = _connected_client()
-    client._loop_time = lambda: 100.0
+    _set_loop_time(client, lambda: 100.0)
     original_settings = client._settings
     original_status_version = client._status_version
     original_settings_version = client._settings_version
@@ -278,7 +285,7 @@ def test_recovered_statuses_update_client_freshness_once(
 ) -> None:
     client, _ = _connected_client()
     now = [100.0]
-    client._loop_time = lambda: now[0]
+    _set_loop_time(client, lambda: now[0])
     invalid_prefix = bytes.fromhex("A5 65 00 00 00 80 01")
     first_status = bytes.fromhex("A5 65 B1 00 01 08 01 00 32 00 64 00 32 00 78 65")
     second_status = notification_builder(
@@ -385,7 +392,7 @@ def test_notification_handler_without_packets_or_discards_skips_emit_update() ->
         nonlocal callbacks
         callbacks += 1
 
-    client._decoder = IdleDecoder()
+    client.__dict__["_decoder"] = IdleDecoder()
     client.set_update_callback(update)
     client._notification_handler(fake_notification_characteristic(), bytearray(b"noop"))
 
@@ -409,7 +416,7 @@ def test_notification_handler_with_only_byte_discards_emits_update() -> None:
         nonlocal callbacks
         callbacks += 1
 
-    client._decoder = ByteDiscardDecoder()
+    client.__dict__["_decoder"] = ByteDiscardDecoder()
     client.set_update_callback(update)
     client._notification_handler(fake_notification_characteristic(), bytearray(b"noop"))
 

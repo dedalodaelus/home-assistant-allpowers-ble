@@ -12,6 +12,8 @@ from custom_components.allpowers_ble import config_flow
 from custom_components.allpowers_ble.const import (
     SERVICE_UUID,
 )
+from homeassistant.core import HomeAssistant
+from tests.ha_stubs import ConfigEntry as StubConfigEntry
 
 from tests.helpers import ADDRESS, FakeHass
 
@@ -36,22 +38,24 @@ def service_info(
     )
 
 
-def new_flow() -> Any:
+def new_flow() -> config_flow.AllpowersConfigFlow:
     flow = config_flow.AllpowersConfigFlow()
-    cast(Any, flow).hass = FakeHass()
+    flow.hass = cast(HomeAssistant, FakeHass())
     flow.context = {}
-    return cast(Any, flow)
+    return flow
 
 
 def new_reconfigure_flow(
     entry: ConfigEntry[Any],
     *,
     other_entries: list[ConfigEntry[Any]] | None = None,
-) -> Any:
+) -> config_flow.AllpowersConfigFlow:
     flow = new_flow()
     flow.context = {"source": "reconfigure"}
-    cast(Any, flow)._reconfigure_entry = entry
-    cast(Any, flow.hass.config_entries).entries = [entry, *(other_entries or [])]
+    flow.__dict__["_reconfigure_entry"] = entry
+    cast(FakeHass, flow.hass).config_entries.entries = [
+        cast(StubConfigEntry[Any], item) for item in [entry, *(other_entries or [])]
+    ]
     return flow
 
 

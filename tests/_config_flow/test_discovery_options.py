@@ -58,9 +58,11 @@ async def test_bluetooth_discovery_opens_confirm_form() -> None:
 
     assert result["type"] == "form"
     assert result["step_id"] == "confirm"
-    assert result["description_placeholders"]["name"].endswith(f"({ADDRESS})")
+    placeholders = result["description_placeholders"]
+    assert placeholders is not None
+    assert placeholders["name"].endswith(f"({ADDRESS})")
     assert flow.unique_id == ADDRESS
-    assert flow.confirm_only
+    assert getattr(flow, "confirm_only", False)
 
 
 @pytest.mark.asyncio

@@ -14,7 +14,10 @@ from tests.ha_stubs import FakeBleakError
 from tests._client_logic.support import (
     AllpowersBLEClient,
     NotConnectedError,
+    _fake_home_assistant,
     _connected_client,
+    _pending_output_transaction,
+    _pending_settings_transaction,
     _settings,
     _status,
     client_module,
@@ -135,12 +138,12 @@ async def test_consecutive_settings_commands_handle_contradictory_and_duplicate_
     client._notification_handler(
         fake_notification_characteristic(), bytearray(matching)
     )
-    assert client._pending_settings_transaction is None
+    assert _pending_settings_transaction(client) is None
 
     client._notification_handler(
         fake_notification_characteristic(), bytearray(matching)
     )
-    assert client._pending_settings_transaction is None
+    assert _pending_settings_transaction(client) is None
 
 
 @pytest.mark.asyncio
@@ -159,7 +162,7 @@ async def test_multiple_clients_keep_transactions_isolated(
     await second.async_set_dc(True)
 
     assert first._pending_output_transaction is not None
-    assert second._pending_output_transaction is not None
+    assert _pending_output_transaction(second) is not None
 
     ac_only = notification_builder(
         0x01,
@@ -171,8 +174,8 @@ async def test_multiple_clients_keep_transactions_isolated(
     )
 
     first._notification_handler(fake_notification_characteristic(), bytearray(ac_only))
-    assert first._pending_output_transaction is None
-    assert second._pending_output_transaction is not None
+    assert _pending_output_transaction(first) is None
+    assert _pending_output_transaction(second) is not None
 
     second._notification_handler(fake_notification_characteristic(), bytearray(dc_only))
     assert second._pending_output_transaction is None
@@ -359,7 +362,7 @@ async def test_status_request_records_write() -> None:
 @pytest.mark.asyncio
 async def test_write_rejects_disconnected_client() -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="R600",
         options=ConnectionOptions(),

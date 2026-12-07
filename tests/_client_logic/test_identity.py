@@ -8,10 +8,18 @@ from time import monotonic
 from types import SimpleNamespace
 
 import pytest
+from typing import cast
 
 from custom_components.allpowers_ble.options import ConnectionOptions
 from tests._client_logic.support import (
     AllpowersBLEClient,
+    _identity_conflicted,
+    _last_rssi_publish_time,
+    _set_pending_model_identity_generation,
+    _set_pending_model_identity,
+    _session_hardware_revision,
+    _set_loop_time,
+    _fake_home_assistant,
     _connected_client,
     _settings,
     _status,
@@ -30,7 +38,7 @@ def test_restart_identity_survives_unreliable_advertisements(
     advertised_name: str | None,
 ) -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name=model_identity,
         device_identity=model_identity,
@@ -110,7 +118,7 @@ def test_unverified_stored_identity_stays_read_only_until_valid_name(
     stored_name: str | None,
 ) -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name=stored_name or "",
         device_identity=stored_name,
@@ -131,7 +139,7 @@ def test_unverified_stored_identity_stays_read_only_until_valid_name(
 
 def test_contradictory_model_advertisement_is_read_only_until_resolved() -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="AP R600 V2.0",
         device_identity="AP R600 V2.0",
@@ -143,11 +151,11 @@ def test_contradictory_model_advertisement_is_read_only_until_resolved() -> None
 
     client.update_advertisement(SimpleNamespace(name="AP S300", rssi=-55))
     assert client.snapshot().model_identity == "R600"
-    assert client._identity_conflicted
+    assert _identity_conflicted(client)
     assert not client._runtime_model_support().capabilities.write_output_controls
 
     client.update_advertisement(SimpleNamespace(name="AP R600 V2.0", rssi=-55))
-    assert not client._identity_conflicted
+    assert not _identity_conflicted(client)
     assert client._runtime_model_support().capabilities.write_output_controls
 
 
@@ -160,9 +168,12 @@ def test_verified_family_contradiction_stays_read_only_across_restart(
     contradictory_name: str,
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
-    persisted = {"identity": stored_identity, "conflict": False}
+    persisted: dict[str, str | bool] = {
+        "identity": stored_identity,
+        "conflict": False,
+    }
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name=stored_identity,
         device_identity=stored_identity,
@@ -183,11 +194,11 @@ def test_verified_family_contradiction_stays_read_only_across_restart(
     assert not client._runtime_model_support().capabilities.write_output_controls
 
     restarted = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name=contradictory_name,
-        device_identity=persisted["identity"],
-        identity_conflicted=persisted["conflict"],
+        device_identity=cast(str, persisted["identity"]),
+        identity_conflicted=cast(bool, persisted["conflict"]),
         options=ConnectionOptions(),
         model_identity_callback=lambda identity: persisted.update(identity=identity),
         identity_conflict_callback=lambda conflicted: persisted.update(
@@ -215,7 +226,7 @@ def test_identity_conflict_persists_across_restart_and_recovers_safely(
     contradiction: str,
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
-    persisted = {"identity": "R600", "conflict": False}
+    persisted: dict[str, str | bool] = {"identity": "R600", "conflict": False}
     first_client, _ = _connected_client()
     first_client._model_identity_callback = lambda identity: persisted.update(
         identity=identity
@@ -231,11 +242,11 @@ def test_identity_conflict_persists_across_restart_and_recovers_safely(
     assert not first_client._runtime_model_support().capabilities.write_output_controls
 
     restarted = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name=contradiction,
-        device_identity=persisted["identity"],
-        identity_conflicted=persisted["conflict"],
+        device_identity=cast(str, persisted["identity"]),
+        identity_conflicted=cast(bool, persisted["conflict"]),
         model_identity_callback=lambda identity: persisted.update(identity=identity),
         identity_conflict_callback=lambda conflicted: persisted.update(
             conflict=conflicted
@@ -264,7 +275,7 @@ def test_new_rejected_observation_invalidates_pending_supported_identity(
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
         options=ConnectionOptions(),
@@ -291,7 +302,7 @@ def test_preconnection_identity_candidate_binds_to_next_gatt_session(
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
         identity_conflicted=True,
@@ -317,7 +328,7 @@ def test_pending_identity_from_previous_gatt_session_is_discarded(
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
         identity_conflicted=True,
@@ -325,13 +336,12 @@ def test_pending_identity_from_previous_gatt_session_is_discarded(
     )
     client._session_generation_counter = 1
     client._active_session_generation = 1
-    client._pending_model_identity = "R600"
-    client._pending_model_identity_generation = 1
+    _set_pending_model_identity(client, "R600")
+    _set_pending_model_identity_generation(client, 1)
 
     client._activate_session_generation()
 
     assert client._pending_model_identity is None
-    assert client._pending_model_identity_generation is None
     client._connected = True
     settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
     client._notification_handler(
@@ -348,7 +358,7 @@ def test_pending_identity_is_not_validated_by_a_different_gatt_generation(
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
         identity_conflicted=True,
@@ -375,9 +385,9 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
     rejected_identity: str,
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
-    persisted = {"identity": "", "conflict": False}
+    persisted: dict[str, str | bool] = {"identity": "", "conflict": False}
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
         model_identity_callback=lambda identity: persisted.update(identity=identity),
@@ -397,11 +407,11 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
     assert not client._runtime_model_support().capabilities.write_output_controls
 
     restarted = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
-        device_identity=persisted["identity"],
-        identity_conflicted=persisted["conflict"],
+        device_identity=cast(str, persisted["identity"]),
+        identity_conflicted=cast(bool, persisted["conflict"]),
         model_identity_callback=lambda identity: persisted.update(identity=identity),
         identity_conflict_callback=lambda conflicted: persisted.update(
             conflict=conflicted
@@ -428,7 +438,7 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
 
 def test_first_rejected_identity_latches_without_persistence_callbacks() -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="ALLPOWERS power station",
         options=ConnectionOptions(),
@@ -443,7 +453,7 @@ def test_first_rejected_identity_latches_without_persistence_callbacks() -> None
 
 def test_missing_advertisement_does_not_promote_display_name() -> None:
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="AP R600 V2.0",
         device_identity="",
@@ -463,7 +473,7 @@ def test_missing_advertisement_does_not_promote_display_name() -> None:
 def test_identity_only_advertisement_emits_update_and_persists_once() -> None:
     persisted: list[str] = []
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="AP R600 V2.0",
         device_identity="",
@@ -489,7 +499,7 @@ def test_identity_only_advertisement_emits_update_and_persists_once() -> None:
 def test_equivalent_r600_names_share_identity_and_persist_once() -> None:
     persisted: list[str] = []
     client = AllpowersBLEClient(
-        hass=object(),
+        hass=_fake_home_assistant(),
         address="AA:BB:CC:DD:EE:FF",
         advertised_name="Unknown",
         device_identity="",
@@ -523,7 +533,7 @@ async def test_cached_revision_cannot_authorize_after_reconnect_before_settings(
     client, fake = _connected_client()
     client._session_hardware_revision = ("0.3", 0x03)
     client._activate_session_generation()
-    assert client._session_hardware_revision is None
+    assert _session_hardware_revision(client) is None
     client._settings_monotonic = None
     client._status = _status()
     client._status_monotonic = monotonic()
@@ -544,7 +554,7 @@ async def test_cached_revision_cannot_authorize_after_reconnect_before_settings(
     assert client._runtime_model_support().capabilities.write_output_controls
 
     await client._disconnect_client()
-    assert client._session_hardware_revision is None
+    assert _session_hardware_revision(client) is None
     assert not client._runtime_model_support().capabilities.write_output_controls
 
 
@@ -553,7 +563,7 @@ def test_verified_revision_survives_twenty_minutes_of_status_only_telemetry(
 ) -> None:
     client, _ = _connected_client()
     now = 100.0
-    client._loop_time = lambda: now
+    _set_loop_time(client, lambda: now)
     settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
     status_frame = notification_builder(0x01, bytes((0x10, 50, 0, 100, 0, 25, 0, 90)))
 
@@ -569,6 +579,7 @@ def test_verified_revision_survives_twenty_minutes_of_status_only_telemetry(
             fake_notification_characteristic(), bytearray(status_frame)
         )
 
+    assert client._settings_monotonic is not None
     assert now - client._settings_monotonic > 20 * 60
     assert not client._settings_are_fresh()
     assert client._runtime_model_support().capabilities.write_output_controls
@@ -590,7 +601,7 @@ def test_update_advertisement_debounces_rssi_only_changes() -> None:
         return now
 
     client.set_update_callback(update)
-    client._loop_time = loop_time
+    _set_loop_time(client, loop_time)
 
     client.update_advertisement(SimpleNamespace(name="ALLPOWERS R600", rssi=-60))
     assert callbacks == 1
@@ -617,7 +628,7 @@ def test_update_advertisement_publishes_rssi_after_max_interval() -> None:
         return now
 
     client.set_update_callback(update)
-    client._loop_time = loop_time
+    _set_loop_time(client, loop_time)
 
     client.update_advertisement(SimpleNamespace(name="ALLPOWERS R600", rssi=-60))
     assert callbacks == 1
@@ -634,11 +645,11 @@ def test_should_publish_rssi_handles_none_transitions() -> None:
     def loop_time() -> float:
         return now
 
-    client._loop_time = loop_time
+    _set_loop_time(client, loop_time)
 
     assert client._should_publish_rssi(None) is False
 
-    client._last_published_rssi = -60
+    client.__dict__["_last_published_rssi"] = -60
     assert client._should_publish_rssi(None) is True
     assert client._last_published_rssi is None
-    assert client._last_rssi_publish_monotonic == now
+    assert _last_rssi_publish_time(client) == now

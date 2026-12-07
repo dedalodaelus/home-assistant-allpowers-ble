@@ -58,7 +58,7 @@ narrow and documented rather than ignoring owned test modules.
 Mypy targets are listed in `[tool.mypy].files`; the local and CI gate both run
 the single command `mypy`. The selector now includes the integration, scripts,
 and the complete `tests` tree recursively. This removes the staged test-file
-selector after all 201 Python test files passed the shared Mypy policy. The
+selector after all 202 Python test files passed the shared Mypy policy. The
 following inventory records the files checked at rollout completion:
 
 - `custom_components/allpowers_ble`
@@ -488,6 +488,22 @@ verification API boundary, and a prompt lambda returned `list.append`'s None
 instead of a string. Narrow casts and an explicitly typed prompt preserve the
 existing assertions. The inventory, provenance, and tier-plan suites exercise
 synthetic archives and policy fixtures; they are not physical-device evidence.
+
+The shared client-logic and config-flow helpers expose concrete owned API
+types (`AllpowersBLEClient` and `AllpowersConfigFlow`) instead of `Any`. The
+normal `mypy` gate was also run against temporary wrong-argument calls through
+`_connected_client()` and `new_flow()`; it rejected `str` passed to the
+boolean AC setter and to the dictionary-valued confirm step. Those temporary
+calls were removed, and the same gate passed on the restored tree. This
+demonstrates type checking at the shared helper call sites, in addition to
+recursive source selection. Synthetic transport and Home Assistant objects
+are cast only where they enter the real production API boundary.
+
+The WebSocket test bootstrap now imports `probatio` and Home Assistant schema
+typing only for annotations, keeping runtime stubs installable before real HA
+imports. Its compatibility adapter still extracts the command name from both
+mapping schemas and `probatio.All` schemas after the upstream decorator rejects
+the latter; focused tests cover each schema shape.
 
 
 Typing those review suites exposed 22 diagnostics in their shared archive

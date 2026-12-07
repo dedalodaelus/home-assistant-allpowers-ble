@@ -282,7 +282,6 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     from custom_components.allpowers_ble.hil_client import HilClientTracer
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
     from scripts.hil.evidence import export_archive, verify_public_archive
-    from tests.ha_stubs import FakeCharacteristic
     from tests.test_client_logic import _connected_client
 
     run_id = "0123456789abcdef"
@@ -314,8 +313,10 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
 
     def deliver_status_notification() -> None:
         packet = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
+        from tests._client_logic.support import fake_notification_characteristic
+
         real_status_client._notification_handler(
-            FakeCharacteristic(), bytearray(packet)
+            fake_notification_characteristic(), bytearray(packet)
         )
 
     class BronzeProbeHA:

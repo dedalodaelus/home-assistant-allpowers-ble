@@ -25,6 +25,7 @@ from tests._client_runtime.support import (
     _settings_blocked_version_is_clear,
     _encode_current_settings_control,
     _emit_fake_notification,
+    fake_notification_characteristic,
     _keepalive_retry_deadline_is_clear,
     _last_wait_is_positive,
     _make_fake_notification_handler,
@@ -307,7 +308,7 @@ async def test_settings_status_only_cycles_renew_session_without_replaying_mutat
         client._settings_monotonic = None
         client._last_settings_keepalive_monotonic = None
         client._connected_monotonic = now
-        old_handler(FakeCharacteristic(), bytearray(settings_frame))
+        old_handler(fake_notification_characteristic(), bytearray(settings_frame))
         assert client._settings is None
         client._stop_event.clear()
         now += options.status_interval

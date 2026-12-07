@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from typing import cast
+
+from bleak import BleakClient
 
 import pytest
+from bleak.backends.characteristic import BleakGATTCharacteristic
 
 from custom_components.allpowers_ble.options import ConnectionOptions
 from tests.ha_stubs import FakeCharacteristic, FakeClient
@@ -52,7 +56,10 @@ def test_required_characteristics() -> None:
     write = FakeCharacteristic(("write-without-response",))
     fake = FakeClient()
     fake.services = _gatt_services(notify, write)
-    assert client_module._required_characteristics(fake) == (notify, write)
+    assert client_module._required_characteristics(cast(BleakClient, fake)) == (
+        notify,
+        write,
+    )
 
 
 @pytest.mark.asyncio
@@ -69,7 +76,9 @@ async def test_status_and_control_writes_use_supported_mode(
     response: bool,
 ) -> None:
     client, fake = _connected_client()
-    client._write_characteristic = FakeCharacteristic(write_properties)
+    client._write_characteristic = cast(
+        BleakGATTCharacteristic, FakeCharacteristic(write_properties)
+    )
     client._status = _status()
     now = asyncio.get_running_loop().time()
     client._status_monotonic = now
@@ -91,11 +100,11 @@ def test_required_service_is_enforced() -> None:
     fake.services = Services()
 
     with pytest.raises(UnsupportedDeviceError, match="service"):
-        client_module._required_characteristics(fake)
+        client_module._required_characteristics(cast(BleakClient, fake))
 
 
 def test_required_characteristics_are_enforced() -> None:
     fake = FakeClient()
     fake.services = _gatt_services(None, None)
     with pytest.raises(UnsupportedDeviceError, match="characteristics"):
-        client_module._required_characteristics(fake)
+        client_module._required_characteristics(cast(BleakClient, fake))

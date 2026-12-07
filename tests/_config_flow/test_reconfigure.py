@@ -8,6 +8,7 @@ import pytest
 from typing import cast
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import config_flow
 from custom_components.allpowers_ble.client import (
@@ -22,7 +23,8 @@ from custom_components.allpowers_ble.const import (
 )
 from custom_components.allpowers_ble.options import ConnectionOptions
 
-from tests.helpers import ADDRESS
+from tests.ha_stubs import ConfigEntry as StubConfigEntry
+from tests.helpers import ADDRESS, FakeHass
 
 from tests._config_flow.support import (
     _config_entry,
@@ -865,7 +867,7 @@ def test_discover_reconfigure_candidates_filters_unsupported_and_non_matches(
 
 def test_is_address_in_use_without_config_entries_manager_returns_false() -> None:
     flow = new_flow()
-    flow.hass = object()
+    flow.hass = cast(HomeAssistant, object())
     entry = _config_entry(
         data={"address": ADDRESS, "device_name": "ALLPOWERS R600"},
         unique_id=ADDRESS,
@@ -891,6 +893,8 @@ def test_is_address_in_use_checks_multiple_entries() -> None:
         unique_id="11:22:33:44:55:66",
         entry_id="entry-matching",
     )
-    flow.hass.config_entries.entries = [primary, non_matching, matching]
+    cast(FakeHass, flow.hass).config_entries.entries = [
+        cast(StubConfigEntry[Any], entry) for entry in (primary, non_matching, matching)
+    ]
 
     assert flow._is_address_in_use(primary, "11:22:33:44:55:66")

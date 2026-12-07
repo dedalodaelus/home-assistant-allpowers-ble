@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import os
+from typing import TYPE_CHECKING
 
 import pytest
-import probatio
 
-from homeassistant.components.websocket_api import const as websocket_const
-from homeassistant.helpers.typing import VolDictType
+if TYPE_CHECKING:
+    import probatio
+
+    from homeassistant.components.websocket_api import const as websocket_const
+    from homeassistant.helpers.typing import VolDictType
 
 if os.environ.get("USE_REAL_HOMEASSISTANT") != "1":
     from tests.ha_stubs import install
@@ -53,17 +56,20 @@ def pytest_configure() -> None:
                 return original_websocket_command(schema)(func)
             except SchemaError:
                 vars(func)["_ws_schema"] = False
-                command = (
-                    schema["type"]
-                    if isinstance(schema, dict)
-                    else schema.validators[0].schema["type"]
-                )
+                command = _compat_schema_command(schema)
                 vars(func)["_ws_command"] = command
                 return func
 
         return decorate
 
     websocket_api.websocket_command = compatible_websocket_command
+
+
+def _compat_schema_command(schema: VolDictType | probatio.All) -> str:
+    """Read the command name from either supported WebSocket schema form."""
+    if isinstance(schema, dict):
+        return schema["type"]
+    return schema.validators[0].schema["type"]
 
 
 def build_notification(command: int, payload: bytes) -> bytes:

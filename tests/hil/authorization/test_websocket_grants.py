@@ -12,6 +12,14 @@ from custom_components.allpowers_ble import hil_write
 from custom_components.allpowers_ble.const import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.model_support import ModelFeature, PhysicalPresence
+from tests._client_logic.support import (
+    _connected_client,
+    _set_runtime_model_support,
+    _set_schedule_status_refresh,
+    _settings,
+    _status,
+    fake_notification_characteristic,
+)
 
 from tests.hil.support.write_grants import _Connection, _FakeHass, _api_harness
 
@@ -250,8 +258,6 @@ async def test_websocket_grant_executes_exact_packet_on_fake_ble(
     )
     from custom_components.allpowers_ble.protocol import encode_output_control
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
-    from tests.test_client_logic import _connected_client, _settings, _status
-    from tests.ha_stubs import FakeCharacteristic
 
     client, fake_ble = _connected_client()
     client._status = _status()
@@ -263,9 +269,9 @@ async def test_websocket_grant_executes_exact_packet_on_fake_ble(
         1,
         ConnectedRoute("local_adapter", "bluez", cast(Any, "synthetic-device-path")),
     )
-    client._schedule_status_refresh = lambda: None
+    _set_schedule_status_refresh(client, lambda: None)
     support = SimpleNamespace(model="SYNTHETIC TEST MODEL", profile="synthetic-v1")
-    client._runtime_model_support = lambda: support
+    _set_runtime_model_support(client, support)
     coordinator = SimpleNamespace(
         data=SimpleNamespace(
             session_hardware_version="test-hw",
@@ -321,7 +327,9 @@ async def test_websocket_grant_executes_exact_packet_on_fake_ble(
         await original_write(characteristic, data, response=response)
         if transport_failure:
             raise BleakError("synthetic transport failure after write")
-        client._notification_handler(FakeCharacteristic(), bytearray(packet))
+        client._notification_handler(
+            fake_notification_characteristic(), bytearray(packet)
+        )
 
     monkeypatch.setattr(fake_ble, "write_gatt_char", write_and_confirm)
     connection = _Connection()

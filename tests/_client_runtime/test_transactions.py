@@ -26,6 +26,7 @@ from tests._client_runtime.support import (
     IterationStop,
     _emit_fake_disconnect,
     _emit_fake_notification,
+    fake_notification_characteristic,
     _make_fake_disconnected_callback,
     _make_fake_notification_handler,
     _runtime_ready_is_set,
@@ -338,19 +339,19 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     active_disconnect = _make_fake_disconnected_callback(client, generation_two)
     active_notify = _make_fake_notification_handler(client, generation_two, second)
 
-    stale_notify(FakeCharacteristic(), bytearray(status_frame))
+    stale_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert not _runtime_status_is_present(client)
     assert not _runtime_ready_is_set(client)
     assert _session_notification_count(client) == 0
 
-    active_notify(FakeCharacteristic(), bytearray(status_frame))
+    active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _runtime_status_is_present(client)
     assert _runtime_ready_is_set(client)
     assert _session_notification_count(client) == 1
-    active_notify(FakeCharacteristic(), bytearray(status_frame))
+    active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _session_notification_count(client) == 2
     assert _session_notification_count(client) == 2
-    active_notify(FakeCharacteristic(), bytearray(b"malformed"))
+    active_notify(fake_notification_characteristic(), bytearray(b"malformed"))
     assert _session_notification_count(client) == 2
 
     client._disconnect_event.clear()
@@ -365,7 +366,7 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     generation_three = client._activate_session_generation()
     assert generation_three != generation_two
     assert _session_notification_count(client) == 0
-    active_notify(FakeCharacteristic(), bytearray(status_frame))
+    active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _session_notification_count(client) == 0
 
 

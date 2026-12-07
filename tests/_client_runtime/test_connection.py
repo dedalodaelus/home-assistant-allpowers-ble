@@ -569,6 +569,8 @@ async def test_reconnect_requires_current_session_settings_for_write_capability(
         with pytest.raises(StateUnavailableError):
             await client.async_set_ac(True)
     finally:
+        if len(fake.writes) > 1:
+            await client.async_stop()
         assert fake.writes == [client_module.encode_status_request()], (
             "stale prior-session settings authorized an output GATT write"
         )
