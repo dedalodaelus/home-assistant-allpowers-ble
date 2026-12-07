@@ -22,30 +22,36 @@ from independent routine updates, while tooling outside the block remains
 eligible. Repository validation checks that the ignore list matches the managed
 pins, so adding or removing an HA component dependency requires a reviewed policy
 update too. The block is generated from the selected Home Assistant release's
-`bluetooth`, `esphome`, and `usb` component manifests, plus a separately selected
-pytest fixture. It contains only these components' direct requirements; Home
-Assistant core and transitive dependencies remain resolver-managed.
+`bluetooth`, `esphome`, and `usb` component manifests, plus the official
+`pytest-homeassistant` fixture at the same release version. It contains only
+these components' direct requirements; Home Assistant core and transitive
+dependencies remain resolver-managed.
 
-The current baseline is HA `2026.10.4` and fixture `0.13.375`. The BLE/ESPHome
-and USB pins match the HA manifests (`bleak-esphome==4.0.0`,
-`aioesphomeapi==46.6.0`, and `serialx==1.11.0`). This exact stack resolves and
-passes the real-HA lifecycle and proxy-route tests, so no version-specific
-exceptions are currently needed.
+The selected baseline is HA `2026.11.3` with
+`pytest-homeassistant[bluetooth]==2026.11.3`.
+The official plugin loads automatically and must not be installed alongside
+`pytest-homeassistant-custom-component`. The `-p no:respx` pytest option disables
+respx's separate plugin while keeping the `respx` API available to tests.
+The [HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+specifies the matching release, automatic plugin loading, and the prohibition
+on installing the overlapping legacy plugin.
+The suite installs the `bluetooth` extra because real HA tests import the
+Bluetooth component, whose dependency chain includes the supervisor package.
+The synchronizer also pins HA-owned Bluetooth, ESPHome, and USB component
+requirements from their manifests.
 
-To deliberately select another HA release, first choose and resolve a compatible
-`pytest-homeassistant-custom-component` version. Install both selections, then
+To deliberately select another HA release, resolve it together with the
+official fixture at the same version in a clean Python 3.14 environment. Then
 generate the component pins and resolve the full test requirements:
 
 ```bash
 HA_VERSION=2026.x.y
-FIXTURE_VERSION=x.y.z
 uv pip install --python "$(command -v python)" \
   "homeassistant==$HA_VERSION" \
-  "pytest-homeassistant-custom-component==$FIXTURE_VERSION"
+  "pytest-homeassistant[bluetooth]==$HA_VERSION"
 python scripts/sync_ha_test_deps.py \
   --sync \
-  --ha-version "$HA_VERSION" \
-  --fixture-version "$FIXTURE_VERSION"
+  --ha-version "$HA_VERSION"
 uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 uv pip check --python "$(command -v python)"
 python scripts/sync_ha_test_deps.py --check
@@ -56,10 +62,9 @@ Review the generated diff against those exact installed manifests, then run the
 ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
 versions: CI installs those pins, then `--check` confirms the installed versions
 and every managed direct requirement match the installed HA manifests before
-running `uv pip check`. Version values are not duplicated in the workflow or
-check command. Never infer fixture compatibility
-from recency alone: upgrade mode requires an explicit `--fixture-version`, and
-the resolved install plus real-HA suite validates that choice. If an HA manifest
+running `uv pip check`. The synchronizer derives the fixture pin from the HA
+version, requires its `bluetooth` extra, and rejects mismatched pins or an
+installed legacy fixture. If an HA manifest
 pin cannot support required tests, stop and document a minimal HA-version-specific
 exception with a resolved install and relevant real-HA coverage before changing
 the synchronizer. Other pip dependencies, including independent test and
@@ -73,8 +78,8 @@ open an informational PR against `devel` for **Home Assistant only**. The
 notifications. This file is advisory: `requirements_test.txt` remains the
 selected environment baseline. CI rejects a proposal whose candidate pin differs
 from the selected baseline, so an informational PR cannot be merged as an
-upgrade. Review the release and choose a compatible
-`pytest-homeassistant-custom-component` version before selecting anything.
+upgrade. Review the release and select it together with its matching official fixture
+through the coordinated upgrade workflow.
 
 Dependabot reads its authoritative configuration from default branch `main`.
 The matching `devel` configuration keeps local policy validation and development
@@ -85,9 +90,10 @@ entry continues to ignore every HA-managed stack pin, leaving independent tools
 and security updates enabled.
 
 To prepare a coordinated upgrade, use **Actions → Prepare coordinated Home
-Assistant upgrade → Run workflow** on `main`, entering both the explicit HA and
-fixture versions. The workflow checks out trusted `devel` code, creates an
-isolated Python 3.14 environment, resolves the requested HA and fixture normally,
+Assistant upgrade → Run workflow** on `main`, entering the explicit HA version.
+The workflow derives the official fixture version from that selection, checks
+out trusted `devel` code, creates an isolated Python 3.14 environment, resolves
+the matching HA and fixture normally,
 reuses `scripts/sync_ha_test_deps.py`, synchronizes the managed pins and advisory
 baseline, then runs `uv pip check`, the drift and repository checks, pre-commit,
 fake HA/BLE tests, and real HA lifecycle tests. Resolver or test failures stop

@@ -43,7 +43,7 @@ def test_degraded_run_is_still_recorded_with_preflight_result(
 def test_bluetooth_scanner_subscription_collects_only_aggregate_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """HA 2026.10.4 sends a WS result followed by a scanner add event."""
+    """A scanner subscription can send a WS result followed by an add event."""
     sent: list[dict[str, Any]] = []
     replies: list[dict[str, Any]] = [
         {"type": "auth_required"},

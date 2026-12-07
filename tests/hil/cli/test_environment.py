@@ -14,7 +14,7 @@ from tests.hil.support.cli_fixtures import RegistryData
 
 
 def test_compatibility_version_is_explicit() -> None:
-    environment.check_ha_version("2026.10.4")
+    environment.check_ha_version("2026.11.3")
     with pytest.raises(api.HAAPIError, match="Unsupported"):
         environment.check_ha_version("2026.7.4")
     with pytest.raises(api.HAAPIError, match="verify"):
@@ -26,7 +26,7 @@ def test_compatibility_version_is_explicit() -> None:
 def test_public_environment_allowlists_ha_config_and_labels() -> None:
     payload = environment.build_environment(
         {
-            "version": "2026.10.4",
+            "version": "2026.11.3",
             "location_name": "private home",
             "longitude": -0.3763,
             "latitude": 39.4699,
@@ -258,7 +258,7 @@ def test_json_storage_excludes_internal_ids_when_public_types_are_used(
     allpowers_registry: RegistryData,
 ) -> None:
     device = discovery.find_devices(*allpowers_registry)[0]
-    env = environment.build_environment({"version": "2026.10.4"}, {"version": "0.3.0"})
+    env = environment.build_environment({"version": "2026.11.3"}, {"version": "0.3.0"})
     session = environment.build_session(
         run_id="0123456789abcdef",
         requested_route="auto",

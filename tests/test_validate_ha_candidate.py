@@ -1,5 +1,7 @@
 """Tests for the advisory-only Home Assistant version proposal guard."""
 
+import pytest
+
 from scripts.validate_ha_candidate import (
     validate_candidate,
     validate_proposal_update,
@@ -8,8 +10,8 @@ from scripts.validate_ha_candidate import (
 )
 
 ACTIVE = """# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)
-homeassistant==2026.10.4
-pytest-homeassistant-custom-component==0.13.375
+homeassistant==2026.11.3
+pytest-homeassistant[bluetooth]==2026.11.3
 # END HA TEST STACK
 """
 
@@ -29,14 +31,25 @@ updates:
 
 
 def test_candidate_must_match_active_ha_baseline() -> None:
-    assert validate_candidate(ACTIVE, "homeassistant==2026.10.4\n") == []
-    errors = validate_candidate(ACTIVE, "homeassistant==2026.11.0\n")
+    assert validate_candidate(ACTIVE, "homeassistant==2026.11.3\n") == []
+    errors = validate_candidate(ACTIVE, "homeassistant==2026.11.4\n")
     assert "must contain only the selected baseline" in errors[0]
 
 
 def test_candidate_must_contain_only_one_homeassistant_pin() -> None:
-    errors = validate_candidate(ACTIVE, "homeassistant==2026.10.4\nbleak==3.0.2\n")
+    errors = validate_candidate(ACTIVE, "homeassistant==2026.11.3\nbleak==3.0.2\n")
     assert "must contain only the selected baseline" in errors[0]
+
+
+def test_candidate_rejects_mismatched_official_fixture_version() -> None:
+    active = ACTIVE.replace(
+        "pytest-homeassistant[bluetooth]==2026.11.3",
+        "pytest-homeassistant[bluetooth]==2026.11.2",
+    )
+
+    errors = validate_candidate(active, "homeassistant==2026.11.3\n")
+
+    assert "must match the selected Home Assistant" in errors[0]
 
 
 def test_proposal_dependabot_entry_is_narrow_and_low_volume() -> None:
@@ -67,6 +80,97 @@ def test_upgrade_workflow_keeps_pytest_temporary_files_outside_checkout() -> Non
     errors = validate_upgrade_workflow(workflow, ci)
 
     assert "HA upgrade pytest basetemp directories must be under RUNNER_TEMP" in errors
+
+
+def test_upgrade_workflow_has_one_ha_version_input_and_matching_fixture() -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = workflow.replace(
+        "        type: string\n",
+        "        type: string\n      fixture-version:\n        type: string\n",
+        1,
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any("one HA version input" in error for error in errors)
+
+
+def test_upgrade_workflow_rejects_a_malformed_version_guard() -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    publisher = publisher.replace(
+        'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"', 'r".+"'
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci, publisher)
+
+    assert any("validate a plain HA version input" in error for error in errors)
+
+
+def test_upgrade_workflow_validates_before_publication() -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = workflow.replace(
+        "      - name: Confirm only coordinated manifests changed\n",
+        "      - name: Create or update coordinated upgrade PR\n        run: publish\n"
+        "      - name: Confirm only coordinated manifests changed\n",
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any("must pass before publishing" in error for error in errors)
+
+
+def test_upgrade_workflow_no_change_exits_without_publishing() -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    publisher = publisher.replace("if not changed:", "if changed:", 1)
+
+    errors = validate_upgrade_workflow(workflow, ci, publisher)
+
+    assert any("publisher is missing required guard" in error for error in errors)
+
+
+def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    publisher = publisher.replace(
+        '"git", "add", *sorted(UPGRADE_MANIFESTS)', '"git", "add", "."'
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci, publisher)
+
+    assert any("publisher is missing required guard" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("step_name", "gate"),
+    [
+        ("Validate explicit version inputs", "if: always()"),
+        ("Run real Home Assistant lifecycle tests", "continue-on-error: true"),
+        ("Create or update coordinated upgrade PR", "if: always()"),
+    ],
+)
+def test_upgrade_workflow_critical_steps_cannot_bypass_success_gating(
+    step_name: str, gate: str
+) -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    workflow = workflow.replace(
+        f"      - name: {step_name}\n",
+        f"      - name: {step_name}\n        {gate}\n",
+        1,
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any(
+        "success gating" in error or "ignore failure" in error for error in errors
+    )
 
 
 def test_upgrade_path_guard_accepts_both_manifests() -> None:

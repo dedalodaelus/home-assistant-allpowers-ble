@@ -1,6 +1,6 @@
 # ALLPOWERS BLE for Home Assistant
 
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.4%2B-41BDF5.svg)](https://www.home-assistant.io/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11.3%2B-41BDF5.svg)](https://www.home-assistant.io/)
 [![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -65,7 +65,7 @@ features by [contributing hardware test results](docs/hil-contributor-quickstart
 
 ## Requirements & installation
 
-- Home Assistant **2026.10.4 or later** (declared support minimum).
+- Home Assistant **2026.11.3 or later** (declared support minimum).
 - A connectable local Bluetooth adapter or an **active** ESPHome Bluetooth Proxy.
   Passive-only proxies are not supported.
 - Your station powered on and within reliable Bluetooth range.
@@ -76,12 +76,17 @@ features by [contributing hardware test results](docs/hil-contributor-quickstart
 
 Recommended for Home Assistant 2026.11 and later.
 
+Marketplace is available to administrators. The first time you open it, review
+and accept the warning about community-published content; Home Assistant blocks
+installs and updates until you accept it.
+
 1. Open **Settings → Marketplace** and search for **ALLPOWERS BLE**.
 2. Open its repository page, select **Install**, and confirm.
-3. Restart Home Assistant if requested.
+3. Complete setup when Home Assistant opens the integration flow. If Marketplace
+   says a restart is required before setup, restart Home Assistant first.
 
-For supported Home Assistant 2026.10.x versions using HACS or alternative
-installation methods, see the [installation guide](docs/user-guide.md#installation).
+For migration details when upgrading an existing HACS installation, see the
+[installation guide](docs/user-guide.md#installation).
 
 <!-- ha-marketplace:exclude-end -->
 

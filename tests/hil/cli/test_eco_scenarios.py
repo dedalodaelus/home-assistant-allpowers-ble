@@ -201,7 +201,7 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
         control_entities={"eco_mode": "switch.private_eco_mode"},
         config_entry_id="entry-safe",
     )
-    environment = build_environment({"version": "2026.10.4"}, None)
+    environment = build_environment({"version": "2026.11.3"}, None)
     session = build_session(
         run_id="0123456789abcdef",
         requested_route=requested_route,

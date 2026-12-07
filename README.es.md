@@ -1,6 +1,6 @@
 # ALLPOWERS BLE para Home Assistant
 
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10.4%2B-41BDF5.svg)](https://www.home-assistant.io/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11.3%2B-41BDF5.svg)](https://www.home-assistant.io/)
 [![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![Licencia: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -67,7 +67,7 @@ funciones [aportando resultados de pruebas de hardware](docs/hil-contributor-qui
 
 ## Requisitos e instalación
 
-- Home Assistant **2026.10.4 o posterior** (mínimo de soporte declarado).
+- Home Assistant **2026.11.3 o posterior** (mínimo de soporte declarado).
 - Un adaptador Bluetooth local conectable o un ESPHome Bluetooth Proxy **activo**.
   Los proxies exclusivamente pasivos no son compatibles.
 - Estación encendida y dentro de un alcance Bluetooth fiable.
@@ -78,12 +78,18 @@ funciones [aportando resultados de pruebas de hardware](docs/hil-contributor-qui
 
 Recomendado para Home Assistant 2026.11 y posteriores.
 
+Marketplace está disponible para administradores. La primera vez que lo abras,
+revisa y acepta el aviso sobre el contenido publicado por la comunidad; Home
+Assistant bloqueará las instalaciones y actualizaciones hasta que lo aceptes.
+
 1. Abre **Ajustes → Marketplace** y busca **ALLPOWERS BLE**.
 2. Abre la página de su repositorio, selecciona **Instalar** y confirma.
-3. Reinicia Home Assistant si se solicita.
+3. Completa la configuración cuando Home Assistant abra el flujo de la
+   integración. Si Marketplace indica que hace falta reiniciar antes de
+   configurarla, reinicia Home Assistant primero.
 
-Para las versiones compatibles de Home Assistant 2026.10.x con HACS u otros
-métodos de instalación, consulta la [guía de instalación](docs/user-guide.es.md#instalación).
+Para conocer la migración de instalaciones existentes de HACS, consulta la
+[guía de instalación](docs/user-guide.es.md#instalación).
 
 <!-- ha-marketplace:exclude-end -->
 

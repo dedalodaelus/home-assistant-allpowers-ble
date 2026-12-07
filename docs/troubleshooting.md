@@ -191,9 +191,14 @@ debug logs for personal data before sharing.
 ## Installed integration does not appear in Home Assistant
 
 - Confirm Home Assistant meets the minimum version in `hacs.json`.
-- On Home Assistant 2026.11+, check Marketplace for installation errors or
-  a restart repair. On Home Assistant 2026.10.x, check HACS and restart Home
-  Assistant after installation. Restart if needed before retrying setup.
+- On Home Assistant 2026.11+, Marketplace is available to administrators and
+  does not load in recovery mode. Accept its community-content warning on first
+  use, then check Marketplace for installation errors or a restart repair under
+  **Settings → System → Repairs**. If you closed the setup flow, add the
+  integration under **Settings → Devices & services**.
+- If upgrading an existing HACS installation, Home Assistant migrates installed
+  content to Marketplace on first startup after upgrading to 2026.11 or later.
+  See the [installation guide](user-guide.md#installation) for details.
 - Confirm `config/custom_components/allpowers_ble/manifest.json` exists.
 - For a release asset, verify `manifest.json` is at the ZIP root rather than nested
   under another `custom_components/allpowers_ble` directory.

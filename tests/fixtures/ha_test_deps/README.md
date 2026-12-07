@@ -1,6 +1,8 @@
 # HA test dependency synchronizer fixtures
 
-`old/components` records the direct `bluetooth`, `esphome`, and `usb` manifest
-requirements from Home Assistant 2026.10.4. `new/components` is a synthetic
-second release used to prove the generator reacts to changed manifest pins;
-it does not claim to represent a published Home Assistant release.
+`old/components` is the recorded pre-migration dependency snapshot for Home
+Assistant 2026.10.4. It remains so tests can cover upgrading from the former
+stack to the current 2026.11.3 baseline; it is not the active test baseline.
+`new/components` is a synthetic second release used to prove the generator
+reacts to changed manifest pins; it does not claim to represent a published
+Home Assistant release.

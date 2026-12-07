@@ -163,7 +163,7 @@ async def test_terminal_failure_before_first_status_requires_explicit_reload(
 
     from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
     from homeassistant.helpers import issue_registry as ir
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     import custom_components.allpowers_ble.client as client_module
 

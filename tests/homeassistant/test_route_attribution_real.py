@@ -1,4 +1,4 @@
-"""Verify HA 2026.10.4's installed Bluetooth patch and real WS route evidence."""
+"""Verify HA 2026.11.3's Bluetooth backend and real WS route evidence."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from habluetooth.usage import (
 )
 from habluetooth.wrappers import HaBleakClientWrapper
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
 

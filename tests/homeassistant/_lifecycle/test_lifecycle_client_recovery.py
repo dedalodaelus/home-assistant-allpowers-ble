@@ -7,7 +7,7 @@ from time import monotonic
 from types import SimpleNamespace
 from typing import Any, cast
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -215,7 +215,7 @@ async def test_failed_partial_cleanup_blocks_core_recovery(
     """Recoverable Core states must not restart incompletely unloaded platforms."""
     del enable_custom_integrations
     from datetime import UTC, datetime, timedelta
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     import custom_components.allpowers_ble.client as client_module
     from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform

@@ -20,7 +20,7 @@ def test_report_projects_only_safe_environment_and_inconclusive_session(
                 "schema_version": 1,
                 "home_assistant": {
                     "version": {
-                        "value": "2026.10.4",
+                        "value": "2026.11.3",
                         "source": "ha_rest_config",
                         "verified": True,
                     },

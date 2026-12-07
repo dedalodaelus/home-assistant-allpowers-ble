@@ -307,7 +307,7 @@ bounded jitter to reduce synchronized reconnect spikes across multiple devices.
 
 ## Runtime initialization deadlines and ownership
 
-The tested Home Assistant stack is 2026.10.4 with Bleak 3.0.2,
+The tested Home Assistant stack is 2026.11.3 with Bleak 3.0.2,
 `bleak-retry-connector` 4.7.1, and `bleak-esphome` 4.0.0. Home Assistant selects
 the current connectable route synchronously from its advertisement state; the
 integration does not wait on a separate slot semaphore. On an ESPHome proxy,

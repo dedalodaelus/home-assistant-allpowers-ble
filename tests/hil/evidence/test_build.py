@@ -31,7 +31,7 @@ def test_real_environment_checkout_and_mismatch_facts_verify(
     )
     monkeypatch.setattr(environment, "_checkout_clean", lambda paths: True)
     env = environment.build_environment(
-        {"version": "2026.10.4", "installation_type": "Home Assistant OS"},
+        {"version": "2026.11.3", "installation_type": "Home Assistant OS"},
         {"version": "1.0.0"},
         remote_fingerprint="b" * 64,
     )
@@ -72,7 +72,7 @@ def test_verified_build_provenance_survives_report_and_public_zip(
         lambda: environment.observed(commit, "runner_git_checkout"),
     )
     facts = environment.build_environment(
-        {"version": "2026.10.4", "installation_type": "Home Assistant Core"},
+        {"version": "2026.11.3", "installation_type": "Home Assistant Core"},
         {"version": "0.3.0"},
         remote_fingerprint=fingerprint,
     )

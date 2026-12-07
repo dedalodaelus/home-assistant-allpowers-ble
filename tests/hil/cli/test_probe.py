@@ -614,7 +614,7 @@ def test_real_ha_websocket_error_reaches_probe_cli_diagnostic(
     ):
         monkeypatch.setitem(sys.modules, name, module)
 
-    environment = build_environment({"version": "2026.10.4"}, {"version": "0.3.0"})
+    environment = build_environment({"version": "2026.11.3"}, {"version": "0.3.0"})
     client = HAClient("https://example.test", "PRIVATE_TOKEN")
     monkeypatch.setattr(
         cli,
