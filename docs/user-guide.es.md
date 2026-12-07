@@ -38,13 +38,12 @@ Para cualificar hardware real, sigue la [guía de cualificación HIL](hil-qualif
 
 ## Requisitos
 
-- Mínimo de soporte del proyecto: Home Assistant **2026.10.4**. El baseline
-  actual de pruebas con Core real es **2026.11.3**; esta versión de prueba más
-  reciente no cambia por sí sola el mínimo de soporte declarado. Las versiones
-  anteriores quedan fuera de la política de soporte; esto no afirma que sean
-  técnicamente incompatibles.
-- Marketplace (integrado en Home Assistant 2026.11 y posteriores) o HACS en
-  Home Assistant 2026.10.x para los métodos de instalación recomendados.
+- Mínimo de soporte del proyecto: Home Assistant **2026.11.3**, que coincide con
+  el baseline actual de pruebas con Core real. Las versiones anteriores quedan
+  fuera de la política de soporte; esto no afirma que sean técnicamente
+  incompatibles.
+- Marketplace (integrado en Home Assistant 2026.11 y posteriores) para el método
+  de instalación recomendado.
 - Una ruta Bluetooth conectable:
   - adaptador Bluetooth disponible para Home Assistant, o
   - ESPHome Bluetooth Proxy con conexiones activas habilitadas.
@@ -73,27 +72,19 @@ añadir un repositorio personalizado.
    **Ajustes → Dispositivos y servicios** y acepta el descubrimiento o selecciona
    **Añadir integración → ALLPOWERS BLE**.
 
-### Instalación mediante HACS
+### Instalaciones existentes de HACS
 
-Si utilizas una versión compatible de Home Assistant anterior a 2026.11
-con HACS instalado:
-
-1. Abre **HACS** desde la barra lateral de Home Assistant.
-2. Busca **ALLPOWERS BLE** y abre su repositorio.
-3. Selecciona **Descargar**, confirma y reinicia Home Assistant.
-4. Abre **Ajustes → Dispositivos y servicios** y acepta el descubrimiento o
-   selecciona **Añadir integración → ALLPOWERS BLE**.
-
-Cuando Home Assistant arranca después de actualizar a 2026.11 o posterior,
-Marketplace migra automáticamente el contenido instalado con HACS y elimina la
-integración HACS antigua y sus archivos. Las integraciones instaladas permanecen;
-los repositorios personalizados y sus entidades de actualización también se
+Home Assistant migra el contenido instalado con HACS a Marketplace en el primer
+arranque después de actualizar a 2026.11 o posterior, y elimina la integración
+HACS antigua y sus archivos. Las integraciones instaladas permanecen; los
+repositorios personalizados y sus entidades de actualización también se
 conservan. Un repositorio personalizado sin archivo `hacs.json` permanece
 instalado, pero Marketplace no puede actualizarlo. No elimines ni reinstales
-ALLPOWERS BLE solo porque aparezca en el catálogo o se produzca la migración.
-Consulta las [notas oficiales sobre la migración a
+ALLPOWERS BLE por aparecer en el catálogo o por la migración. Consulta las
+[notas oficiales sobre la migración a
 Marketplace](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
-para conocer otros cambios de HACS.
+para conocer otros cambios de HACS. Las versiones de Home Assistant anteriores
+a 2026.11.3 quedan fuera de la política de soporte del proyecto.
 
 ### Alternativa mediante repositorio personalizado (opcional)
 
@@ -110,14 +101,6 @@ como alternativa.
 3. Introduce `https://github.com/dedalodaelus/home-assistant-allpowers-ble` y
    selecciona **Añadir**. Elige **Integración** si se solicita el tipo.
 4. Sigue los pasos de instalación mediante Marketplace indicados arriba.
-
-#### Repositorio personalizado en HACS
-
-En Home Assistant 2026.10.x, abre el menú de tres puntos de HACS, selecciona
-**Repositorios personalizados** y añade
-`https://github.com/dedalodaelus/home-assistant-allpowers-ble` como repositorio
-de tipo **Integración**. Sigue los pasos de instalación mediante HACS indicados
-arriba.
 
 ### Instalación manual
 

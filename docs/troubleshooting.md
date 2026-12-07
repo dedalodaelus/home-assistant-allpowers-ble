@@ -196,8 +196,9 @@ debug logs for personal data before sharing.
   use, then check Marketplace for installation errors or a restart repair under
   **Settings → System → Repairs**. If you closed the setup flow, add the
   integration under **Settings → Devices & services**.
-- On Home Assistant 2026.10.x, check HACS and restart Home Assistant after
-  installation. Restart if needed before retrying setup.
+- If upgrading an existing HACS installation, Home Assistant migrates installed
+  content to Marketplace on first startup after upgrading to 2026.11 or later.
+  See the [installation guide](user-guide.md#installation) for details.
 - Confirm `config/custom_components/allpowers_ble/manifest.json` exists.
 - For a release asset, verify `manifest.json` is at the ZIP root rather than nested
   under another `custom_components/allpowers_ble` directory.
