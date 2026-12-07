@@ -1,0 +1,453 @@
+"""Real Home Assistant lifecycle tests for entities."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from time import monotonic
+from typing import Any
+
+import pytest
+
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.allpowers_ble.const import (
+    DOMAIN,
+)
+
+from tests.helpers import settings, snapshot, status
+
+from tests.homeassistant.lifecycle_support import (
+    bluetooth_callbacks as _bluetooth_callbacks,  # noqa: F401
+    StatefulFakeClient,
+    _count_unique_id,
+    _keys_for_address,
+    _make_entry,
+    reset_stateful_client,  # noqa: F401
+    strict_reload_listener_contract,  # noqa: F401
+)
+
+
+pytestmark = pytest.mark.homeassistant
+
+
+@pytest.mark.asyncio
+async def test_command_errors_surface_via_real_service_call(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Writable entity commands should raise translated Home Assistant errors."""
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = StatefulFakeClient.instances[-1]
+    client.errors["set_ac"] = TimeoutError("synthetic timeout")
+
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "switch",
+        DOMAIN,
+        "AA:BB:CC:DD:EE:FF_ac_output",
+    )
+    assert entity_id is not None
+
+    with pytest.raises(HomeAssistantError) as error:
+        await hass.services.async_call(
+            "switch",
+            "turn_on",
+            {"entity_id": entity_id},
+            blocking=True,
+        )
+
+    assert getattr(error.value, "translation_domain", None) == DOMAIN
+    assert getattr(error.value, "translation_key", None) == "command_timeout"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings", "keepalive"])
+async def test_pending_transaction_blocks_real_service_until_notification(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    notification_builder,
+    group: str,
+) -> None:
+    """Use the production transaction client under HA with only BLE replaced."""
+    del enable_custom_integrations, bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+    from custom_components.allpowers_ble.protocol import WorkMode
+    from tests.ha_stubs import FakeCharacteristic, FakeClient
+
+    real_client_type = client_module.AllpowersBLEClient
+    clients = []
+    transports = []
+
+    def create_client(**kwargs):
+        client = real_client_type(**kwargs)
+        transport = FakeClient()
+
+        async def start() -> None:
+            now = monotonic()
+            client._client = transport
+            client._write_characteristic = FakeCharacteristic()
+            client._activate_session_generation()
+            client._connected = True
+            client._status = status(dc_enabled=False, raw_flags=0x10)
+            client._status_monotonic = now
+            client._settings = settings(
+                eco_enabled=False, work_mode=WorkMode.MUTE, raw_flags=0xA0
+            )
+            client._settings_monotonic = now
+            client._ready_event.set()
+            client._emit_update()
+
+        monkeypatch.setattr(client, "async_start", start)
+        monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+        clients.append(client)
+        transports.append(transport)
+        return client
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", create_client)
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    if group == "keepalive":
+        er.async_get(hass).async_get_or_create(
+            "button", DOMAIN, f"{address}_settings_keepalive", config_entry=entry
+        )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = clients[0]
+    transport = transports[0]
+    registry = er.async_get(hass)
+    first_key = "ac_output" if group == "output" else "eco_mode"
+    first_id = registry.async_get_entity_id("switch", DOMAIN, f"{address}_{first_key}")
+    assert first_id is not None
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": first_id}, blocking=True
+    )
+    assert len(transport.writes) == 1
+    assert client.snapshot().status.ac_enabled is False
+    assert client.snapshot().settings.eco_enabled is False
+
+    second_domain = "button" if group == "keepalive" else "switch"
+    second_key = (
+        "dc_output"
+        if group == "output"
+        else "settings_keepalive"
+        if group == "keepalive"
+        else "eco_mode"
+    )
+    second_service = (
+        "press"
+        if group == "keepalive"
+        else "turn_off"
+        if group == "settings"
+        else "turn_on"
+    )
+    second_id = registry.async_get_entity_id(
+        second_domain, DOMAIN, f"{address}_{second_key}"
+    )
+    assert second_id is not None
+    try:
+        with pytest.raises(HomeAssistantError) as error:
+            await hass.services.async_call(
+                second_domain, second_service, {"entity_id": second_id}, blocking=True
+            )
+    finally:
+        assert len(transport.writes) == 1, (
+            "pending transaction allowed a dependent GATT write: "
+            f"writes={transport.writes!r}"
+        )
+    assert error.value.translation_domain == DOMAIN
+    assert error.value.translation_key == "command_unconfirmed"
+    if group == "output":
+        # AC has been submitted but is unconfirmed: the dependent DC service
+        # call must produce no second output_control frame.
+        assert transport.writes[0][7] == 0x22
+
+    contradictory = notification_builder(
+        0x01 if group == "output" else 0x03,
+        bytes((0x10, 73, 0, 44, 0, 150, 0, 120))
+        if group == "output"
+        else bytes((0xA0, 2, 0, 0, 0x03, 0x11)),
+    )
+    client._notification_handler(FakeCharacteristic(), bytearray(contradictory))
+    await hass.async_block_till_done()
+    try:
+        with pytest.raises(HomeAssistantError) as error:
+            await hass.services.async_call(
+                second_domain, second_service, {"entity_id": second_id}, blocking=True
+            )
+    finally:
+        assert len(transport.writes) == 1, (
+            "contradictory telemetry allowed a dependent GATT write: "
+            f"writes={transport.writes!r}"
+        )
+    assert error.value.translation_key == "command_unconfirmed"
+
+    notification = notification_builder(
+        0x01 if group == "output" else 0x03,
+        bytes((0x12, 73, 1, 44, 0, 150, 0, 120))
+        if group == "output"
+        else bytes((0xA1, 4, 0, 0, 0x03, 0x34)),
+    )
+    client._notification_handler(FakeCharacteristic(), bytearray(notification))
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        second_domain, second_service, {"entity_id": second_id}, blocking=True
+    )
+    assert len(transport.writes) == 2
+    if group == "output":
+        # After matching fresh telemetry confirms AC, DC may be added while
+        # preserving the already confirmed AC bit in the combined bitmap.
+        assert transport.writes[1][7] == 0x23
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert client._pending_output_transaction is None
+    assert client._pending_settings_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_status_before_settings_adds_controls_once_without_reload(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Control platforms should be added exactly once when verified settings arrive."""
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    StatefulFakeClient.default_state = replace(
+        snapshot(),
+        settings=None,
+        settings_monotonic=None,
+    )
+
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert (
+        registry.async_get_entity_id("sensor", DOMAIN, f"{address}_battery") is not None
+    )
+    assert (
+        registry.async_get_entity_id("switch", DOMAIN, f"{address}_ac_output") is None
+    )
+    assert (
+        registry.async_get_entity_id("select", DOMAIN, f"{address}_work_mode") is None
+    )
+    assert (
+        registry.async_get_entity_id("button", DOMAIN, f"{address}_settings_keepalive")
+        is None
+    )
+
+    client = StatefulFakeClient.instances[-1]
+    client.set_snapshot(
+        replace(
+            client.snapshot(),
+            settings=settings(),
+            settings_monotonic=monotonic(),
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert (
+        registry.async_get_entity_id("switch", DOMAIN, f"{address}_ac_output")
+        is not None
+    )
+    assert (
+        registry.async_get_entity_id("switch", DOMAIN, f"{address}_eco_mode")
+        is not None
+    )
+    assert (
+        registry.async_get_entity_id("select", DOMAIN, f"{address}_work_mode")
+        is not None
+    )
+    assert (
+        registry.async_get_entity_id("button", DOMAIN, f"{address}_settings_keepalive")
+        is not None
+    )
+
+    client.set_snapshot(replace(client.snapshot(), rssi=-48))
+    client.set_snapshot(replace(client.snapshot(), connected=False))
+    client.set_snapshot(
+        replace(
+            client.snapshot(),
+            connected=True,
+            settings=settings(firmware_version="3.5", raw_firmware_version=0x35),
+            settings_monotonic=monotonic(),
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert _count_unique_id(hass, f"{address}_ac_output", domain="switch") == 1
+    assert _count_unique_id(hass, f"{address}_work_mode", domain="select") == 1
+    assert (
+        _count_unique_id(
+            hass,
+            f"{address}_settings_keepalive",
+            domain="button",
+        )
+        == 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_settings_before_status_and_status_before_settings_converge_to_same_entities(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Entity lifecycle should converge regardless of settings timing."""
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+
+    delayed_address = "AA:BB:CC:DD:EE:FF"
+    delayed_entry = _make_entry(delayed_address, title="ALLPOWERS R600 AABB")
+    delayed_entry.add_to_hass(hass)
+    StatefulFakeClient.default_state = replace(
+        snapshot(),
+        settings=None,
+        settings_monotonic=None,
+    )
+
+    assert await hass.config_entries.async_setup(delayed_entry.entry_id)
+    await hass.async_block_till_done()
+
+    delayed_client = StatefulFakeClient.instances[-1]
+    delayed_client.set_snapshot(
+        replace(
+            delayed_client.snapshot(),
+            settings=settings(),
+            settings_monotonic=monotonic(),
+        )
+    )
+    await hass.async_block_till_done()
+
+    immediate_address = "11:22:33:44:55:66"
+    immediate_entry = _make_entry(immediate_address, title="ALLPOWERS R600 5566")
+    immediate_entry.add_to_hass(hass)
+    StatefulFakeClient.default_state = snapshot()
+
+    assert await hass.config_entries.async_setup(immediate_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert _keys_for_address(hass, delayed_address) == _keys_for_address(
+        hass, immediate_address
+    )
+
+
+@pytest.mark.asyncio
+async def test_settings_never_arrive_keeps_controls_uncreated(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Unverified sessions should keep writable entities absent."""
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    StatefulFakeClient.default_state = replace(
+        snapshot(),
+        settings=None,
+        settings_monotonic=None,
+    )
+
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = StatefulFakeClient.instances[-1]
+    client.set_snapshot(replace(client.snapshot(), rssi=-49))
+    client.set_snapshot(replace(client.snapshot(), rssi=-52))
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    assert (
+        registry.async_get_entity_id("switch", DOMAIN, f"{address}_ac_output") is None
+    )
+    assert (
+        registry.async_get_entity_id("select", DOMAIN, f"{address}_work_mode") is None
+    )
+    assert (
+        registry.async_get_entity_id("button", DOMAIN, f"{address}_settings_keepalive")
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_capability_downgrade_marks_existing_controls_unavailable(
+    hass,
+    enable_custom_integrations,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Created controls must remain registered but become unavailable after downgrade."""
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    ac_entity_id = registry.async_get_entity_id(
+        "switch", DOMAIN, f"{address}_ac_output"
+    )
+    mode_entity_id = registry.async_get_entity_id(
+        "select", DOMAIN, f"{address}_work_mode"
+    )
+    assert ac_entity_id is not None
+    assert mode_entity_id is not None
+
+    client = StatefulFakeClient.instances[-1]
+    client.set_snapshot(
+        replace(
+            client.snapshot(),
+            settings=settings(
+                hardware_version="9.9",
+                raw_hardware_version=0x99,
+            ),
+            settings_monotonic=monotonic(),
+        )
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.get(ac_entity_id) is not None
+    assert hass.states.get(mode_entity_id) is not None
+    assert hass.states.get(ac_entity_id).state == "unavailable"
+    assert hass.states.get(mode_entity_id).state == "unavailable"
+    assert _count_unique_id(hass, f"{address}_ac_output", domain="switch") == 1
+    assert _count_unique_id(hass, f"{address}_work_mode", domain="select") == 1
