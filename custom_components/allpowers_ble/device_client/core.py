@@ -11,14 +11,14 @@ from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
 import bleak_retry_connector as brc
 from bleak_retry_connector import establish_connection
-from .const import COMMAND_REFRESH_DELAY, CONNECTION_ATTEMPTS, WRITE_TIMEOUT
-from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
-from .client_transactions import (
+from .constants import COMMAND_REFRESH_DELAY, CONNECTION_ATTEMPTS, WRITE_TIMEOUT
+from .observer import ClientObserver, ObserverSlot, TransactionObservation
+from .decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
     SnapshotReadinessDecision,
 )
-from .runtime_setup import RuntimeSetupDeadline
+from .setup import RuntimeSetupDeadline
 from .model_support import (
     ModelFeature,
     ModelSupport,
@@ -28,7 +28,7 @@ from .model_support import (
 )
 from .models import ConnectionStatistics
 from .options import ConnectionOptions
-from .protocol import (
+from ..protocol import (
     NotificationStreamDecoder,
     SettingsData,
     StatusData,
@@ -38,17 +38,17 @@ from .protocol import (
     settings_write_validation_errors,
     status_write_validation_errors,
 )
-from .device_client_models import CandidatePolicy, ConnectedRoute
+from .models import CandidatePolicy, ConnectedRoute
 from collections.abc import Awaitable
-from .device_client_api import DeviceClientPublicAPI
-from . import device_client_commands as _commands
-from . import device_client_transactions as _transactions
-from . import device_client_identity as _identity
-from . import device_client_supervision as _supervision
-from . import device_client_connection as _connection
-from . import device_client_notifications as _notifications
-from . import device_client_maintenance as _maintenance
-from . import device_client_session as _session
+from .api import DeviceClientPublicAPI
+from . import commands as _commands
+from . import transactions as _transactions
+from . import identity as _identity
+from . import supervision as _supervision
+from . import connection as _connection
+from . import notifications as _notifications
+from . import maintenance as _maintenance
+from . import session as _session
 
 
 def _unverified_route(_client: object) -> ConnectedRoute:

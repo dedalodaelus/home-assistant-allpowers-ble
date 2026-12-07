@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from custom_components.allpowers_ble.model_support import MODEL_FEATURE_PROFILES
-from custom_components.allpowers_ble.model_support import (
+from custom_components.allpowers_ble.device_client.model_support import (
+    MODEL_FEATURE_PROFILES,
+)
+from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
     identify_model,
     model_feature_capability,

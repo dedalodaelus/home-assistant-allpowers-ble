@@ -73,8 +73,8 @@ from .hil_probe import (
     register_flow_candidates,
     skip_probe,
 )
-from .model_support import has_specific_model_identity, identify_model
-from .options import ConnectionOptions
+from .device_client.model_support import has_specific_model_identity, identify_model
+from .device_client.options import ConnectionOptions
 from .repairs import async_unload_block_reason
 from .registry import (
     async_registry_source_address,

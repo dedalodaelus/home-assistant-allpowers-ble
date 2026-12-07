@@ -5,8 +5,8 @@ from __future__ import annotations
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 
-from .const import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
-from .device_client_models import UnsupportedDeviceError
+from .constants import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
+from .models import UnsupportedDeviceError
 
 
 def required_characteristics(

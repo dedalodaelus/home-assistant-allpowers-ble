@@ -29,7 +29,7 @@ from custom_components.allpowers_ble.const import (
     CONF_REPLACE_DEVICE,
     SERVICE_UUID,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests.ha_stubs import FakeBleakError
 from tests.helpers import ADDRESS, FakeHass

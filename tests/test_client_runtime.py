@@ -18,8 +18,8 @@ from custom_components.allpowers_ble.client import (
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
-from custom_components.allpowers_ble.client_observer import ClientObserver
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.observer import ClientObserver
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 

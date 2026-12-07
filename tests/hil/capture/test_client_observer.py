@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from custom_components.allpowers_ble.client_observer import (
+from custom_components.allpowers_ble.device_client.observer import (
     ClientObserver,
     ObserverSlot,
     TransactionObservation,

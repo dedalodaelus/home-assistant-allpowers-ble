@@ -11,7 +11,7 @@ import asyncio
 import re
 from typing import Any
 
-from .device_client_models import ConnectedRoute
+from .device_client.models import ConnectedRoute
 
 
 def _backend_types() -> tuple[

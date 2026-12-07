@@ -5,21 +5,21 @@ import asyncio
 from dataclasses import replace
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from .client_transactions import decide_confirmation
-from .runtime_setup import check_setup_deadline
-from .runtime_setup import session_matches
-from .protocol import (
+from .decisions.transactions import decide_confirmation
+from .setup import check_setup_deadline
+from .setup import session_matches
+from ..protocol import (
     DeviceNameData,
     SettingsData,
     StatusData,
 )
-from .device_client_gatt import _write_with_response
-from .device_client_models import NotConnectedError
-from .device_client_utils import _utcnow
+from .gatt import _write_with_response
+from .models import NotConnectedError
+from .utils import _utcnow
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 def _notification_handler(

@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .entity import runtime_model_support
-from .model_support import ModelFeature, model_feature_capability
+from .device_client.model_support import ModelFeature, model_feature_capability
 
 _SCHEMA: dict[Any, Any] = {
     vol.Required("type"): DOMAIN + "/hil/capabilities",

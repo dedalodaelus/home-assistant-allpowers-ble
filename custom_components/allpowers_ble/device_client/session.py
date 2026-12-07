@@ -3,11 +3,11 @@
 from __future__ import annotations
 from dataclasses import replace
 from bleak.backends.device import BLEDevice
-from .device_client_utils import _utcnow
+from .utils import _utcnow
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:

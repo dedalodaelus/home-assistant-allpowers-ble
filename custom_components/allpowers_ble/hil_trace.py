@@ -19,7 +19,7 @@ import probatio as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
-from .client_observer import ClientObserver
+from .device_client.observer import ClientObserver
 from .const import DOMAIN
 from .hil_client import HilClientTracer
 from .route_attribution import ConnectedRoute

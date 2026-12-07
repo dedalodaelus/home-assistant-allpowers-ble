@@ -25,9 +25,13 @@ from bleak.exc import BleakError
 
 from .const import DOMAIN, NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
 from .client import AllpowersClientError
-from .device_client_models import CandidatePolicy
+from .device_client.models import CandidatePolicy
 from .entity import runtime_model_support
-from .model_support import ModelFeature, PhysicalPresence, model_feature_capability
+from .device_client.model_support import (
+    ModelFeature,
+    PhysicalPresence,
+    model_feature_capability,
+)
 from .protocol import StateUnavailableError
 
 KEY = DOMAIN + "_hil_write_grants"

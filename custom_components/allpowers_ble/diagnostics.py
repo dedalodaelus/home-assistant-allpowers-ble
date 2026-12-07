@@ -22,7 +22,7 @@ from .const import (
     CONF_REGISTRY_ID,
 )
 from .coordinator import AllpowersConfigEntry
-from .model_support import resolve_runtime_model_support
+from .device_client.model_support import resolve_runtime_model_support
 
 TO_REDACT = {
     CONF_ADDRESS,

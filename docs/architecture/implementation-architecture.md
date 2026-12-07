@@ -27,7 +27,7 @@ flowchart TB
 
     subgraph INT[ALLPOWERS BLE integration]
         HAADAPTER[Home Assistant adapter: client.py]
-        CL[AllpowersDeviceClient: device_client.py]
+        CL[AllpowersDeviceClient: device_client/core.py]
         DEC[NotificationStreamDecoder]
         ENC[Command encoders]
         MOD[Immutable state models]
@@ -57,6 +57,34 @@ flowchart TB
     OPT --> CL
 ```
 
+## Package layout and dependency direction
+
+```text
+custom_components/allpowers_ble/
+├── client.py                       # Home Assistant adapter and compatibility API
+├── device_client/
+│   ├── __init__.py                 # intentionally minimal
+│   ├── core.py                     # sole live connection/state owner
+│   ├── api.py, commands.py
+│   ├── connection.py, gatt.py, notifications.py, probe.py
+│   ├── identity.py, maintenance.py, session.py, supervision.py, transactions.py
+│   ├── constants.py, model_support.py, models.py, observer.py, options.py
+│   ├── setup.py, utils.py
+│   └── decisions/
+│       ├── __init__.py              # intentionally minimal
+│       ├── identity.py, maintenance.py, session.py, transactions.py
+├── protocol/
+└── Home Assistant integration modules, including route_attribution.py
+```
+
+Home Assistant-facing modules call into `device_client/`; that package depends
+on its sibling modules and `protocol/`, plus Bleak and the Python standard
+library. No `device_client` module imports an integration-root module. The
+package can therefore move with `protocol/` into a standalone distribution
+without changing its runtime dependency direction. `route_attribution.py`,
+config entries, lifecycle, entities, and HIL authorization stay in the
+integration adapter.
+
 ## Module responsibilities
 
 | Module | Responsibility |
@@ -64,18 +92,14 @@ flowchart TB
 | `protocol/models.py` | Immutable decoded protocol values and enums. |
 | `protocol/codec.py` | Frame validation, stream recovery, decoding, encoding, and safe settings mutation. |
 | `client.py` | Home Assistant adapter. Resolves fresh `BLEDevice` instances and connected routes, supplies connector and lifecycle callbacks, provides the HIL candidate-policy lookup, and revokes entry-scoped HIL grants. It owns no BLE session state. |
-| `device_client.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. It receives discovery, route, connector, HIL policy, and HA cleanup behavior through injected callbacks and imports no Home Assistant modules. |
-| `device_client_api.py` | HA-independent public operations, snapshots, and option access exposed by the core. |
-| `device_client_commands.py` | Serialized output, settings, and keepalive commands operating on the single core owner. |
-| `device_client_connection.py`, `device_client_notifications.py`, `device_client_maintenance.py`, `device_client_supervision.py` | Cohesive connection, notification, maintenance, and task-supervision operations. Each receives the core owner explicitly; none creates a second transport or lock. |
-| `device_client_probe.py` | Read-only config-flow probe using injected device, route, connector, GATT, and encoder functions. |
-| `device_client_models.py`, `device_client_gatt.py` | HA-independent route value, domain errors, probe result, and GATT topology validation. |
-| `client_session.py` | Home Assistant-independent active-generation/client identity and telemetry freshness decisions. It owns no connection, session state, callback, or deadline. |
-| `client_identity.py` | Home Assistant-independent eligibility decision for persisting an observed model identity. The client retains identity state, conflict callbacks, and persistence effects. |
-| `client_transactions.py` | Home Assistant-independent immutable transaction records and pure confirmation and snapshot-readiness decisions. The live client remains their only runtime state owner. |
-| `client_maintenance.py` | Home Assistant-independent watchdog classification, settings-keepalive recovery action, and maintenance poll/freshness deadlines. The live client retains reconnect/status-poll effects, cooldown scheduling, task, and wakeup ownership. |
-| `models.py` | Integration-level snapshots and connection counters. |
-| `options.py` | Home Assistant-independent option defaults and relationship validation. |
+| `device_client/core.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. Injected callbacks provide device discovery, route attribution, connector behavior, candidate policy, and grant cleanup. |
+| `device_client/api.py`, `device_client/commands.py` | Public runtime operations and serialized output, settings, and keepalive commands operating on the single core owner. |
+| `device_client/connection.py`, `device_client/notifications.py`, `device_client/maintenance.py`, `device_client/supervision.py`, `device_client/transactions.py`, `device_client/session.py`, `device_client/identity.py` | Runtime connection, notification, maintenance, supervision, transaction, session, and identity operations. Each receives the core owner explicitly; none creates a second transport or lock. |
+| `device_client/probe.py`, `device_client/gatt.py` | Read-only device probe and GATT topology validation using injected device, route, connector, and observer functions. |
+| `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model capabilities, and runtime constants. |
+| `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
+| `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
+| `hil_*.py` | HA-facing HIL grant, WebSocket, probe, and capture integration. These files remain a separate package-organization follow-up; the package destination is `hil/`. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
 | `config_flow.py` | Discovery, candidate filtering, active protocol probe, duplicate prevention, reconfigure flow for mutable entry data, and options flow. |
 | `entity.py` | Device metadata and freshness-based availability classes. |
@@ -83,18 +107,24 @@ flowchart TB
 | `diagnostics.py` | Redacted entry/device diagnostics. |
 | `repairs.py` | Entry-scoped Repairs with persistence thresholds, deduplication, and automatic dismissal. |
 
+The flat `hil_*.py` cluster belongs in a future `hil/` package. Its WebSocket
+registration, grant authorization, and capture tracing form a Home Assistant
+subsystem with separate ownership and test patch targets. Keeping that move as
+a scoped follow-up limits this change to extracting the device-client boundary.
+
 ### Transaction boundary and future device-library seam
 
-`AllpowersDeviceClient` is the only owner of the live connection, operation
+`AllpowersDeviceClient` in `device_client/core.py` is the only owner of the
+live connection, operation
 lock, active session generation, pending transaction instances, callbacks, and
 serialized GATT writes. `AllpowersBLEClient` in `client.py` adapts Home
 Assistant discovery and route attribution to that owner. It injects the fresh
 device provider, connected-route provider, connector, timeout policy, HIL
 candidate-policy provider, and entry-scoped HIL grant revoker. The core and its
 operation modules contain no Home Assistant imports; they depend on Bleak, the
-protocol package, and plain Python types. The extraction in
-`client_transactions.py` owns only immutable transaction data and pure decision
-functions. Confirmation accepts
+protocol package, sibling `device_client` modules, and plain Python types. The
+pure decision in `device_client/decisions/transactions.py` owns only immutable
+transaction data and pure decision functions. Confirmation accepts
 a typed pending transaction plus the current generation, monotonic time,
 packet version, semantic-validity result, and target-match result. Snapshot
 readiness accepts connection status, a pending transaction deadline, version
@@ -107,50 +137,60 @@ and translated by the integration.
 
 Session identity and freshness decisions follow the same boundary. The core
 continues to own the current generation, transport reference, connection state,
-notification registration, and timestamps. `client_session.py` compares the
-callback generation and transport identity and evaluates supplied monotonic
+notification registration, and timestamps.
+`device_client/decisions/session.py` compares the callback generation and
+transport identity and evaluates supplied monotonic
 timestamps against the existing configured freshness bounds. It does not
 activate or invalidate a session, start or cancel a callback, or select a
 timeout policy. This keeps the runtime initialization deadline and cleanup
-ownership in `runtime_setup.py` and the core unchanged.
+ownership in `device_client/setup.py` and the core unchanged.
 
 Model identity persistence eligibility follows the same boundary. The core
 passes its stored identity, pending candidate and generation, active generation,
 current-session settings freshness, and hardware revision to
-`client_identity.py`. It evaluates candidate support and selects whether to
-retain state, persist the current identity, or adopt the pending candidate. The
+`device_client/decisions/identity.py`. It evaluates candidate support and
+selects whether to retain state, persist the current identity, or adopt the
+pending candidate. The
 client applies adoption, clears conflict state, and invokes persistence
 callbacks; the helper owns none of those effects. The helper uses only
-`model_support.py` and the Python standard library, so both modules remain
-importable without the Home Assistant package.
+`device_client/model_support.py` and the Python standard library, so both
+modules remain importable without the Home Assistant package.
 
 ```mermaid
 flowchart LR
     HA[HA config flow and Bluetooth routing] -->|connectable BLEDevice, route, and callbacks| ADAPTER[client.py: AllpowersBLEClient]
-    ADAPTER -->|injected providers and lifecycle seams| CLIENT[device_client.py: AllpowersDeviceClient]
-    CLIENT -->|generation, version, freshness result, target match| TX[client_transactions: pure typed decision]
+    ADAPTER -->|injected providers and lifecycle seams| CLIENT[device_client/core.py: AllpowersDeviceClient]
+    CLIENT -->|generation, version, freshness result, target match| TX[device_client/decisions/transactions.py: pure typed decision]
     TX -->|transaction transition and event| CLIENT
-    CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[client_session: pure identity and freshness decisions]
+    CLIENT -->|generation, transport identity, timestamps, configured age bounds| SESSION[device_client/decisions/session.py: pure identity and freshness decisions]
     SESSION -->|identity match and freshness flags| CLIENT
-    CLIENT -->|stored and pending model identity, generation, freshness, hardware revision| ID[client_identity: pure persistence eligibility]
+    CLIENT -->|stored and pending model identity, generation, freshness, hardware revision| ID[device_client/decisions/identity.py: pure persistence eligibility]
     ID -->|keep, persist current, or adopt pending| CLIENT
-    CLIENT -->|session eligibility, capabilities, freshness, pending confirmation and timestamps| MAINT[client_maintenance: pure watchdog and keepalive recovery decisions]
+    CLIENT -->|session eligibility, capabilities, freshness, pending confirmation and timestamps| MAINT[device_client/decisions/maintenance.py: pure watchdog and keepalive recovery decisions]
     MAINT -->|watchdog kind, recovery action and deadlines| CLIENT
     CLIENT -->|serialized GATT and immutable snapshots| ADAPTER
     ADAPTER -->|coordinator updates| HA
 ```
 
-Runtime import direction is one-way: `client.py` imports the HA-independent
-`device_client.py` core; the core imports focused operation modules, protocol
-types, and pure decisions. Operation modules refer to the owner only for type
-checking and receive its single live instance explicitly. `route_attribution.py`
-stays in the HA adapter because it inspects HA Bluetooth wrappers after connect.
-The core and its transitive operation modules do not import Home Assistant.
+Runtime import direction is one-way: Home Assistant-facing modules import
+`device_client` modules, and the device-client package imports only its own
+modules, `protocol`, Bleak, and standard-library types. Operation modules refer
+to the owner only for type checking and receive its single live instance
+explicitly. `route_attribution.py` stays in the HA adapter because it inspects
+HA Bluetooth wrappers after connect. The package initializers stay minimal so
+imports do not eagerly load the whole integration or create runtime cycles.
 
-The isolated core test loads the module graph under a synthetic package name,
-rejects any new `homeassistant` import, and constructs `AllpowersDeviceClient`
-with a plain device provider. It does this because importing through
-`custom_components.allpowers_ble` executes the integration package initializer.
+The package boundary is ready to copy with `protocol/` into a separate Python
+distribution when that work is approved. `client.py` remains the Home Assistant
+adapter and keeps the established client-facing imports. Its route provider,
+candidate-policy provider, grant revoker, and current device provider remain
+injected seams; scanner ownership, config entries, lifecycle, entities, and HIL
+authorization remain in Home Assistant.
+
+The isolated core tests load the module graph under a synthetic package name,
+reject any `homeassistant` import, and exercise both construction and a
+fake-GATT connect, telemetry, and output-write sequence. The synthetic package
+avoids executing the integration package initializer.
 
 Maintenance helpers use the same explicit-input pattern. Watchdog
 classification receives the packet, status, and connection timestamps plus the
@@ -166,7 +206,7 @@ maintenance task, wait/cancel behavior, current model evidence, and all writes.
 Isolated tests exercise these helpers without loading the integration package.
 
 For a future library decision tracked in issue #56, the current
-`device_client.py` core and its HA-independent operation modules provide a
+`device_client/` package and `protocol/` provide a
 starting boundary for extracting protocol models/codecs, capability and
 transaction decisions, and the single Bleak/GATT device client with its locks,
 generations, and command serialization. Home Assistant must continue to

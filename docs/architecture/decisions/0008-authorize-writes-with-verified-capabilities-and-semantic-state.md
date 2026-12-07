@@ -71,7 +71,7 @@ revision or device fault.
 
 ## Evidence
 
-- [`model_support.py`](../../../custom_components/allpowers_ble/model_support.py)
+- [`device_client/model_support.py`](../../../custom_components/allpowers_ble/device_client/model_support.py)
 - [`protocol/semantics.py`](../../../custom_components/allpowers_ble/protocol/semantics.py)
 - [`client.py`](../../../custom_components/allpowers_ble/client.py)
 - [Compatibility](../../compatibility.md)

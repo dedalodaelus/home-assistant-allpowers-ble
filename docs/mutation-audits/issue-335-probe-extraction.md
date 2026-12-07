@@ -2,7 +2,8 @@
 
 This focused offline check covers the GATT capability and service-ownership
 guards exercised by the tests moved in PR #466. Each mutant was applied alone
-to `client.py`, run against the named fake-GATT tests, and immediately reverted.
+to `custom_components/allpowers_ble/device_client/gatt.py`, run against the
+named fake-GATT tests, and immediately reverted.
 No mutant production code or mutation tooling remains. No physical device was
 used.
 
@@ -35,8 +36,10 @@ USE_REAL_HOMEASSISTANT=0 pytest -vv \
   tests/test_gatt_topology.py::test_probe_rejects_misplaced_characteristics_before_io
 ```
 
-For M8, replace both service-scoped lookups as described above, then run only
+For M8, replace both service-scoped lookups in
+`custom_components/allpowers_ble/device_client/gatt.py` as described above, then run only
 `tests/test_gatt_topology.py::test_probe_rejects_misplaced_characteristics_before_io`.
-For M9, remove the notify/indicate guard, then run only the two
-`notify-properties` nodes listed in the table. Restore `client.py` and rerun the
+For M9, remove the notify/indicate guard from
+`custom_components/allpowers_ble/device_client/gatt.py`, then run only the two
+`notify-properties` nodes listed in the table. Restore the file and rerun the
 combined baseline command after either mutation.

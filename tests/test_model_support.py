@@ -5,7 +5,7 @@ from typing import cast
 
 import pytest
 
-from custom_components.allpowers_ble.model_support import (
+from custom_components.allpowers_ble.device_client.model_support import (
     FeatureQualification,
     ModelFeature,
     ModelSupport,

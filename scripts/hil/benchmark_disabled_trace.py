@@ -30,7 +30,7 @@ from custom_components.allpowers_ble.client import (
     PendingOutputTransaction,
     TransactionPhase,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol.codec import append_xor_checksum
 from custom_components.allpowers_ble.protocol.models import SettingsData, WorkMode
 

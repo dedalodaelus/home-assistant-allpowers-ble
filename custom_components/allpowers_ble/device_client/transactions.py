@@ -4,9 +4,9 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from typing import Literal, cast
-from .client_observer import ClientObserver, ObserverSlot, TransactionObservation
-from .client_session import telemetry_is_fresh
-from .client_transactions import (
+from .observer import ClientObserver, ObserverSlot, TransactionObservation
+from .decisions.session import telemetry_is_fresh
+from .decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
     SnapshotReadiness,
@@ -21,16 +21,16 @@ from .model_support import (
     PhysicalPresence,
     resolve_runtime_model_support,
 )
-from .protocol import (
+from ..protocol import (
     SettingsData,
     StateUnavailableError,
     StatusData,
 )
-from .device_client_models import NotConnectedError
+from .models import NotConnectedError
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 def _transaction_observation(

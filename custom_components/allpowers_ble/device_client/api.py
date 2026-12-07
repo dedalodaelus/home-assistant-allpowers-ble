@@ -5,12 +5,12 @@ from collections.abc import Callable
 from typing import Any
 from .models import AllpowersSnapshot
 from .options import ConnectionOptions
-from .protocol import encode_status_request
-from .device_client_models import NotConnectedError
+from ..protocol import encode_status_request
+from .models import NotConnectedError
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 def options(owner: AllpowersDeviceClient) -> ConnectionOptions:

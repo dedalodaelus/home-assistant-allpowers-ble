@@ -124,8 +124,9 @@ flowchart TB
         SETUP[__init__.py]
         COORD[coordinator.py]
         CLIENT[client.py]
-        POLICY[model_support.py]
-        OPTIONS[options.py]
+        DEVICE[device_client package]
+        POLICY[device_client/model_support.py]
+        OPTIONS[device_client/options.py]
         DIAG[diagnostics.py]
         REPAIRS[repairs.py]
         BASE[entity.py and platform modules]
@@ -136,7 +137,7 @@ flowchart TB
             SEM[semantics.py]
         end
 
-        SNAP[models.py integration snapshots]
+        SNAP[device_client/models.py snapshots]
     end
 
     DISC --> FLOW
@@ -144,8 +145,9 @@ flowchart TB
     CE --> SETUP
     SETUP --> CLIENT
     OPTIONS --> CLIENT
-    CLIENT --> DISC
+    CLIENT --> DEVICE
     CLIENT --> CODEC
+    DEVICE --> CODEC
     CODEC --> PMODELS
     CLIENT --> SEM
     CLIENT --> POLICY
@@ -166,12 +168,14 @@ flowchart TB
 |---|---|
 | `custom_components/allpowers_ble/__init__.py` | Config-entry migration, setup, platform forwarding, live option listener, and shutdown. |
 | `config_flow.py` | Discovery, candidate filtering, duplicate prevention, active probe, manual selection, and options UI. |
-| `client.py` | Session ownership, route resolution, GATT validation, parser lifecycle, retries, watchdogs, safe command transactions, and counters. |
+| `client.py` | Home Assistant Bluetooth adapter. Resolves fresh routes, injects route and lifecycle callbacks, and preserves the established client-facing API. |
+| `device_client/core.py` and `device_client/` | Sole owner of the live GATT session, lock, generation, transactions, runtime tasks, and serialized operations. The package contains HA-independent models, options, capabilities, GATT helpers, observer/setup support, runtime operations, and pure decisions. |
 | `coordinator.py` | Push bridge from client snapshots to Home Assistant entities; initial readiness gate. |
 | `entity.py` and platform modules | Entity metadata, freshness/capability availability, values, and service-error translation. |
-| `model_support.py` | Device classification and immutable per-profile capability flags. |
-| `options.py` | Home Assistant-independent defaults, types, range checks, and cross-field validation. |
-| `models.py` | Immutable integration snapshot and connection-statistic models. |
+| `device_client/model_support.py` | Device classification and immutable per-profile capability flags. |
+| `device_client/options.py` | Home Assistant-independent defaults, types, range checks, and cross-field validation. |
+| `device_client/models.py` | Immutable snapshots, connection statistics, route/policy values, and client errors. |
+| `hil_*.py` | Home Assistant HIL grants, WebSocket endpoints, probes, and captures; a future scoped move groups them under `hil/`. |
 | `repairs.py` | Entry-scoped persistent/debounced Repairs for actionable no-route, repeated watchdog, and invalid-migration states. |
 | `protocol/codec.py` | Frame validation, incremental stream recovery, packet decoding, command encoding, and bit-preserving mutation. |
 | `protocol/models.py` | Immutable protocol values and enums. |

@@ -64,7 +64,7 @@ This improves apparent continuity but risks treating old device state as current
 
 ## Evidence
 
-- [`models.py`](../../../custom_components/allpowers_ble/models.py)
+- [`device_client/models.py`](../../../custom_components/allpowers_ble/device_client/models.py)
 - [`client.py`](../../../custom_components/allpowers_ble/client.py)
 - [`coordinator.py`](../../../custom_components/allpowers_ble/coordinator.py)
 - [`entity.py`](../../../custom_components/allpowers_ble/entity.py)

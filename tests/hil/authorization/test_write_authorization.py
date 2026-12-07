@@ -9,7 +9,10 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.allpowers_ble import hil_write
-from custom_components.allpowers_ble.model_support import ModelFeature, PhysicalPresence
+from custom_components.allpowers_ble.device_client.model_support import (
+    ModelFeature,
+    PhysicalPresence,
+)
 
 from tests.hil.support.write_grants import _Connection, _FakeHass, _api_harness, _issue
 

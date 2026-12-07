@@ -7,19 +7,19 @@ from dataclasses import replace
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
-from .const import WRITE_TIMEOUT
-from .runtime_setup import RuntimeSetupDeadline
-from .runtime_setup import make_notify_handler, session_matches
+from .constants import WRITE_TIMEOUT
+from .setup import RuntimeSetupDeadline
+from .setup import make_notify_handler, session_matches
 from .model_support import identify_model
-from .protocol import NotificationStreamDecoder, encode_status_request
-from .device_client_constants import _LOGGER
-from .device_client_gatt import _required_characteristics
-from .device_client_models import DeviceNotFoundError, UnsupportedDeviceError
-from .device_client_utils import _utcnow
+from ..protocol import NotificationStreamDecoder, encode_status_request
+from .constants import _LOGGER
+from .gatt import _required_characteristics
+from .models import DeviceNotFoundError, UnsupportedDeviceError
+from .utils import _utcnow
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 async def _connect_once(owner: AllpowersDeviceClient) -> None:

@@ -9,11 +9,11 @@ from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak.backends.device import BLEDevice
 import bleak_retry_connector as brc
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from .client_observer import ClientObserver, ObserverSlot
+from .observer import ClientObserver, ObserverSlot
 from .model_support import identify_model
-from .protocol import NotificationStreamDecoder, SettingsData, StatusData
-from .device_client_constants import _LOGGER
-from .device_client_models import (
+from ..protocol import NotificationStreamDecoder, SettingsData, StatusData
+from .constants import _LOGGER
+from .models import (
     ConnectedRoute,
     DeviceNotFoundError,
     ProbeConnectionTimeoutError,

@@ -17,7 +17,7 @@ def test_inventory_preflight_survives_public_archive_and_import(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         MODEL_FEATURE_PROFILES,
         ModelFeature,
         identify_model,

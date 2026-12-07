@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 from typing import Any, Generic, Self, TypeVar, overload
 
 if TYPE_CHECKING:
-    from .protocol import SettingsData
+    from ...protocol import SettingsData
 
 
 class TransactionPhase(Enum):

@@ -23,9 +23,9 @@ from .const import (
     WRITE_TIMEOUT,
     WRITE_UUID,
 )
-from .device_client import AllpowersDeviceClient
-from .device_client_gatt import _required_characteristics, _write_with_response
-from .device_client_models import (
+from .device_client.core import AllpowersDeviceClient
+from .device_client.gatt import _required_characteristics, _write_with_response
+from .device_client.models import (
     AllpowersClientError,
     CandidatePolicy,
     ConnectedRoute,
@@ -39,21 +39,21 @@ from .device_client_models import (
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
-from .device_client_probe import probe_device
-from .device_client_utils import _utcnow
-from .client_observer import ClientObserver
-from .client_transactions import (
+from .device_client.probe import probe_device
+from .device_client.utils import _utcnow
+from .device_client.observer import ClientObserver
+from .device_client.decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
     TransactionPhase,
 )
-from .model_support import (
+from .device_client.model_support import (
     ModelFeature,
     ModelSupport,
     PhysicalPresence,
     model_feature_capability,
 )
-from .options import ConnectionOptions
+from .device_client.options import ConnectionOptions
 from .protocol import (
     DeviceNameData,
     NotificationStreamDecoder,
@@ -69,7 +69,7 @@ from .protocol import (
     updated_settings,
 )
 from .route_attribution import connected_route
-from .runtime_setup import RuntimeSetupDeadline
+from .device_client.setup import RuntimeSetupDeadline
 
 __all__ = (
     "AllpowersBLEClient",

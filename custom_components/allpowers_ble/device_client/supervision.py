@@ -4,12 +4,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from .device_client_constants import (
+from .constants import (
     _LOGGER,
     _UNEXPECTED_TASK_RECOVERY_LIMIT,
     _UNEXPECTED_TASK_RECOVERY_MAX_DELAY,
 )
-from .device_client_models import (
+from .models import (
     DeviceNotFoundError,
     NotConnectedError,
     RuntimeTaskFailureError,
@@ -18,7 +18,7 @@ from .device_client_models import (
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 async def async_start(owner: AllpowersDeviceClient) -> None:

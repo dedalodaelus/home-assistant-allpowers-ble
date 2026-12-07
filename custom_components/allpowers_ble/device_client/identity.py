@@ -1,7 +1,7 @@
 """HA-independent device client identity for the device state owner."""
 
 from __future__ import annotations
-from .client_identity import (
+from .decisions.identity import (
     ModelIdentityPersistenceAction,
     decide_model_identity_persistence,
 )
@@ -9,7 +9,7 @@ from .model_support import canonical_model_identity, identify_model
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 def _observe_model_identity(owner: AllpowersDeviceClient, name: str) -> bool:

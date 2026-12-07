@@ -9,8 +9,8 @@ import pytest
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import AllpowersBLEClient
-from custom_components.allpowers_ble.model_support import identify_model
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.model_support import identify_model
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
 from tests.helpers import FakeHass

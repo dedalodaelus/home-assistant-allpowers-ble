@@ -23,7 +23,7 @@ from custom_components.allpowers_ble.config_flow import (
 from custom_components.allpowers_ble.const import (
     DOMAIN,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 from tests.helpers import snapshot
 

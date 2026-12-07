@@ -21,8 +21,10 @@ async def test_mutating_generic_observer_cannot_change_notification_decoder(
 ):
     """Only an immutable copy reaches observers; the decoder keeps live input."""
 
-    from custom_components.allpowers_ble import client as client_module
-    from custom_components.allpowers_ble.client_observer import ClientObserver
+    from custom_components.allpowers_ble.device_client import (
+        notifications as notifications_module,
+    )
+    from custom_components.allpowers_ble.device_client.observer import ClientObserver
     from tests.ha_stubs import FakeCharacteristic
     from tests.test_client_runtime import connect_fake, make_client
 
@@ -53,7 +55,7 @@ async def test_mutating_generic_observer_cannot_change_notification_decoder(
         copied.append(len(data))
         return builtin_bytes(data)
 
-    monkeypatch.setattr(client_module, "bytes", copy_spy, raising=False)
+    monkeypatch.setattr(notifications_module, "bytes", copy_spy, raising=False)
     for frame in (status_frame, settings_frame):
         without_observer._notification_handler(FakeCharacteristic(), bytearray(frame))
     assert copied == [], "Disabled observers must not copy notification chunks"
@@ -70,6 +72,9 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
 ):
     """Fixed v1 witness: connect, GATT TX, mismatch, match, disconnect and stop."""
     from custom_components.allpowers_ble import client as client_module
+    from custom_components.allpowers_ble.device_client import (
+        notifications as notifications_module,
+    )
     from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
     from tests.helpers import status
     from tests.test_client_runtime import Services, make_client
@@ -217,7 +222,7 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
         copied.append(len(data))
         return real_bytes(data)
 
-    monkeypatch.setattr(client_module, "bytes", count_copies, raising=False)
+    monkeypatch.setattr(notifications_module, "bytes", count_copies, raising=False)
     plain._notification_handler(FakeCharacteristic(), bytearray(mismatch))
     plain._notification_handler(FakeCharacteristic(), bytearray(status_frame))
     assert copied == []

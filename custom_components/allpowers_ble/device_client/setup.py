@@ -7,8 +7,8 @@ from collections.abc import Awaitable, Callable
 from types import TracebackType
 from typing import Protocol, Self, TypeVar
 
-from .client_session import SessionIdentitySource, session_matches
-from .const import RUNTIME_GATT_SETUP_TIMEOUT
+from .decisions.session import SessionIdentitySource, session_matches
+from .constants import RUNTIME_GATT_SETUP_TIMEOUT
 
 _CharacteristicT = TypeVar("_CharacteristicT", contravariant=True)
 

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
 
 from tests.ha_stubs import (
@@ -138,7 +138,7 @@ async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readb
         SERVICE_UUID,
         WRITE_UUID,
     )
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         PhysicalPresence,
     )
@@ -236,7 +236,7 @@ async def test_hil_candidate_semantic_denial_has_zero_gatt_tx(
         SERVICE_UUID,
         WRITE_UUID,
     )
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         PhysicalPresence,
     )
@@ -331,7 +331,7 @@ async def test_hil_executor_fails_closed_without_retry(
         SERVICE_UUID,
         WRITE_UUID,
     )
-    from custom_components.allpowers_ble.model_support import (
+    from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         PhysicalPresence,
     )

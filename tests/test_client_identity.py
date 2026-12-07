@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import builtins
-from importlib.util import module_from_spec, spec_from_file_location
+from importlib import import_module
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -11,14 +11,12 @@ from types import ModuleType
 import pytest
 
 
-def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> object:
+def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     package_dir = Path(__file__).parents[1] / "custom_components" / "allpowers_ble"
     package_name = "isolated_client_identity_package"
     package = ModuleType(package_name)
     package.__path__ = [str(package_dir)]  # type: ignore[attr-defined]
     sys.modules[package_name] = package
-    support_name = f"{package_name}.model_support"
-    module_name = f"{package_name}.client_identity"
     original_import = builtins.__import__
 
     def reject_home_assistant(name: str, *args: object, **kwargs: object) -> object:
@@ -28,24 +26,11 @@ def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> object:
 
     monkeypatch.setattr(builtins, "__import__", reject_home_assistant)
     try:
-        support_spec = spec_from_file_location(
-            support_name, package_dir / "model_support.py"
-        )
-        assert support_spec is not None and support_spec.loader is not None
-        support_module = module_from_spec(support_spec)
-        sys.modules[support_name] = support_module
-        support_spec.loader.exec_module(support_module)
-
-        spec = spec_from_file_location(module_name, package_dir / "client_identity.py")
-        assert spec is not None and spec.loader is not None
-        module = module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
-        return module
+        return import_module(f"{package_name}.device_client.decisions.identity")
     finally:
-        sys.modules.pop(module_name, None)
-        sys.modules.pop(support_name, None)
-        sys.modules.pop(package_name, None)
+        for name in tuple(sys.modules):
+            if name == package_name or name.startswith(f"{package_name}."):
+                sys.modules.pop(name, None)
 
 
 @pytest.mark.parametrize(

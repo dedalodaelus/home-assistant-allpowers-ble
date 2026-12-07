@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from .client_observer import TransactionObservation
+from .device_client.observer import TransactionObservation
 from .const import NOTIFY_UUID, WRITE_UUID
 from .route_attribution import ConnectedRoute
 

@@ -5,8 +5,8 @@ import asyncio
 from dataclasses import replace
 from time import monotonic
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from .client_observer import ObserverSlot
-from .client_maintenance import (
+from .observer import ObserverSlot
+from .decisions.maintenance import (
     KeepaliveRecoveryAction,
     WatchdogKind,
     expired_watchdog_kind,
@@ -15,21 +15,21 @@ from .client_maintenance import (
     settings_keepalive_deadline,
     settings_keepalive_recovery_action,
 )
-from .client_session import freshness_state
+from .decisions.session import freshness_state
 from .model_support import ModelSupport, canonical_model_identity
-from .protocol import StateUnavailableError
-from .device_client_constants import (
+from ..protocol import StateUnavailableError
+from .constants import (
     _LOGGER,
     _RECONNECT_JITTER_RATIO,
     _RSSI_UPDATE_MIN_DELTA,
     _RSSI_UPDATE_MAX_INTERVAL,
     _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
 )
-from .device_client_models import NotConnectedError
+from .models import NotConnectedError
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .device_client import AllpowersDeviceClient
+    from .core import AllpowersDeviceClient
 
 
 async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:

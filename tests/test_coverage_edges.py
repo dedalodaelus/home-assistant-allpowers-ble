@@ -13,7 +13,7 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.allpowers_ble import config_flow, entity, select
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import DeviceNotFoundError
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import (
     StateUnavailableError,
     updated_settings,

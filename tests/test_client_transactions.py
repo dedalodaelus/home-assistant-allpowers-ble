@@ -15,7 +15,9 @@ def load_transactions_module(monkeypatch: pytest.MonkeyPatch) -> object:
         Path(__file__).parents[1]
         / "custom_components"
         / "allpowers_ble"
-        / "client_transactions.py"
+        / "device_client"
+        / "decisions"
+        / "transactions.py"
     )
     module_name = "isolated_client_transactions"
     spec = spec_from_file_location(module_name, source)

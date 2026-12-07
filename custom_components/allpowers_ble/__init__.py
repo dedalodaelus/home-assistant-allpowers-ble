@@ -27,12 +27,12 @@ from .const import (
     CONF_REPLACE_DEVICE,
     DOMAIN,
 )
-from .model_support import (
+from .device_client.model_support import (
     canonical_model_identity,
     has_specific_model_identity,
     identify_model,
 )
-from .options import ConnectionOptions
+from .device_client.options import ConnectionOptions
 from .repairs import (
     ISSUE_INVALID_MIGRATION,
     AllpowersRepairsManager,
@@ -186,7 +186,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
     from .client import AllpowersBLEClient
     from .const import CONF_DEVICE_NAME, INITIAL_DATA_TIMEOUT
     from .coordinator import AllpowersCoordinator, AllpowersRuntimeData
-    from .options import ConnectionOptions
+    from .device_client.options import ConnectionOptions
 
     if async_unload_block_reason(hass, entry):
         raise HomeAssistantError(
@@ -393,7 +393,7 @@ async def _async_update_listener(
     """Apply options live, or schedule one reload for changed runtime config."""
     from homeassistant.config_entries import ConfigEntryState
 
-    from .options import ConnectionOptions
+    from .device_client.options import ConnectionOptions
 
     if async_unload_block_reason(hass, entry):
         return
