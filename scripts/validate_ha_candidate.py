@@ -83,7 +83,9 @@ def validate_proposal_update(config_text: str) -> list[str]:
     return errors
 
 
-def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
+def validate_upgrade_workflow(
+    workflow_text: str, ci_text: str, publisher_text: str | None = None
+) -> list[str]:
     """Check the manual workflow's trusted source, inputs, permissions, and PR gate."""
     try:
         workflow = yaml.safe_load(workflow_text)
@@ -139,11 +141,17 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
     run_commands = "\n".join(
         step.get("run", "") for step in steps if isinstance(step, dict)
     )
+    if publisher_text is None:
+        publisher_text = (ROOT / "scripts/prepare_ha_upgrade.py").read_text(
+            encoding="utf-8"
+        )
     input_validation = named_steps.get("Validate explicit version inputs", {})
     validation_command = input_validation.get("run", "")
     if (
         "HA_VERSION" not in validation_command
-        or "[0-9]+(?:\\.[0-9]+){2}" not in validation_command
+        or "validate-version" not in validation_command
+        or 'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"' not in publisher_text
+        or "VERSION_PATTERN.fullmatch(value) is None" not in publisher_text
     ):
         errors.append("HA upgrade workflow must validate a plain HA version input")
     if "FIXTURE_VERSION" in run_commands or "--fixture-version" in run_commands:
@@ -157,24 +165,30 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
                 "HA upgrade pytest basetemp directories must be under RUNNER_TEMP"
             )
     for required in (
-        "git push",
-        "gh pr create",
-        "--base devel",
         "uv pip check",
         '"pytest-homeassistant[bluetooth]==${HA_VERSION}"',
         '--sync --ha-version "$HA_VERSION"',
         '"homeassistant==${HA_VERSION}"',
-        "branch=automation/ha-stack-upgrade",
-        "git add requirements_test.txt requirements/ha-candidate/requirements.txt",
-        'git push --force origin "HEAD:refs/heads/${branch}"',
-        "if git diff --cached --quiet; then",
-        "already selected; no PR update is needed.",
-        "exit 0",
+        'scripts/prepare_ha_upgrade.py validate-version "$HA_VERSION"',
+        'scripts/prepare_ha_upgrade.py publish "$HA_VERSION"',
     ):
         if required not in run_commands:
             errors.append(
                 f"HA upgrade workflow is missing required command: {required}"
             )
+    for required in (
+        'BRANCH = "automation/ha-stack-upgrade"',
+        'BASE_BRANCH = "devel"',
+        '"git", "add", *sorted(UPGRADE_MANIFESTS)',
+        '"git", "diff", "--cached", "--name-only"',
+        '"git", "push", "--force", "origin"',
+        '"--json",\n        "number,baseRefName"',
+        'pr.get("baseRefName") != BASE_BRANCH',
+        '"--base",\n            BASE_BRANCH',
+        "if not changed:\n        return None",
+    ):
+        if required not in publisher_text:
+            errors.append(f"HA upgrade publisher is missing required guard: {required}")
     if not isinstance(ci_events, dict) or "pull_request" not in ci_events:
         errors.append("CI must run on pull_request events for generated upgrade PRs")
     publication_index = next(
@@ -187,17 +201,39 @@ def validate_upgrade_workflow(workflow_text: str, ci_text: str) -> list[str]:
         None,
     )
     required_before_publication = (
+        "Validate explicit version inputs",
+        "Resolve matching Home Assistant and official pytest fixture",
+        "Synchronize coordinated requirements",
+        "Install full selected test requirements and verify resolution",
         "Run pre-commit hooks",
         "Validate generated upgrade",
         "Run fake HA/BLE tests",
         "Run real Home Assistant lifecycle tests",
         "Confirm only coordinated manifests changed",
     )
-    if publication_index is None or any(
-        name not in named_steps or steps.index(named_steps[name]) >= publication_index
+    critical_names = (
+        *required_before_publication,
+        "Create or update coordinated upgrade PR",
+    )
+    if any(name not in named_steps for name in critical_names):
+        errors.append(
+            "HA upgrade workflow is missing required validation or publication steps"
+        )
+    elif publication_index is None or any(
+        steps.index(named_steps[name]) >= publication_index
         for name in required_before_publication
     ):
         errors.append("HA upgrade validation must pass before publishing the PR")
+    for name in critical_names:
+        step = named_steps.get(name)
+        if not isinstance(step, dict):
+            continue
+        if "if" in step:
+            errors.append(
+                f"HA upgrade critical step must not override success gating: {name}"
+            )
+        if step.get("continue-on-error") not in (None, False):
+            errors.append(f"HA upgrade critical step must not ignore failure: {name}")
     return errors
 
 

@@ -1,5 +1,7 @@
 """Tests for the advisory-only Home Assistant version proposal guard."""
 
+import pytest
+
 from scripts.validate_ha_candidate import (
     validate_candidate,
     validate_proposal_update,
@@ -97,9 +99,12 @@ def test_upgrade_workflow_has_one_ha_version_input_and_matching_fixture() -> Non
 def test_upgrade_workflow_rejects_a_malformed_version_guard() -> None:
     workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
     ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
-    workflow = workflow.replace("[0-9]+(?:\\.[0-9]+){2}", ".+")
+    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    publisher = publisher.replace(
+        'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"', 'r".+"'
+    )
 
-    errors = validate_upgrade_workflow(workflow, ci)
+    errors = validate_upgrade_workflow(workflow, ci, publisher)
 
     assert any("validate a plain HA version input" in error for error in errors)
 
@@ -121,29 +126,51 @@ def test_upgrade_workflow_validates_before_publication() -> None:
 def test_upgrade_workflow_no_change_exits_without_publishing() -> None:
     workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
     ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
-    workflow = workflow.replace(
-        "if git diff --cached --quiet; then", "if git status --short; then"
-    )
+    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    publisher = publisher.replace("if not changed:", "if changed:", 1)
 
-    errors = validate_upgrade_workflow(workflow, ci)
+    errors = validate_upgrade_workflow(workflow, ci, publisher)
 
-    assert any(
-        "missing required command: if git diff --cached --quiet; then" in error
-        for error in errors
-    )
+    assert any("publisher is missing required guard" in error for error in errors)
 
 
 def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
     workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
     ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
+    publisher = open("scripts/prepare_ha_upgrade.py", encoding="utf-8").read()
+    publisher = publisher.replace(
+        '"git", "add", *sorted(UPGRADE_MANIFESTS)', '"git", "add", "."'
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci, publisher)
+
+    assert any("publisher is missing required guard" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("step_name", "gate"),
+    [
+        ("Validate explicit version inputs", "if: always()"),
+        ("Run real Home Assistant lifecycle tests", "continue-on-error: true"),
+        ("Create or update coordinated upgrade PR", "if: always()"),
+    ],
+)
+def test_upgrade_workflow_critical_steps_cannot_bypass_success_gating(
+    step_name: str, gate: str
+) -> None:
+    workflow = open(".github/workflows/prepare-ha-upgrade.yml", encoding="utf-8").read()
+    ci = open(".github/workflows/ci.yml", encoding="utf-8").read()
     workflow = workflow.replace(
-        "git add requirements_test.txt requirements/ha-candidate/requirements.txt",
-        "git add .",
+        f"      - name: {step_name}\n",
+        f"      - name: {step_name}\n        {gate}\n",
+        1,
     )
 
     errors = validate_upgrade_workflow(workflow, ci)
 
-    assert any("git add requirements_test.txt" in error for error in errors)
+    assert any(
+        "success gating" in error or "ignore failure" in error for error in errors
+    )
 
 
 def test_upgrade_path_guard_accepts_both_manifests() -> None:
