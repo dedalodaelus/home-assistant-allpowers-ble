@@ -166,6 +166,82 @@ def _validate_sync_contract(errors: list[str], workflow: str) -> None:
     _validate_merge_gate_contract(errors)
 
 
+def _validate_quality_audit_contract(errors: list[str]) -> None:
+    ci = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
+    ci_required = (
+        "if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'",
+        "python -m scripts.quality_audit run",
+        '--baseline-ref "$BASELINE_SHA"',
+        "--evidence-kind promotion-ci",
+        "structural-quality-${{ github.sha }}",
+        "if-no-files-found: error",
+    )
+    _validate_required_tokens(errors, ci, ci_required, "CI structural audit")
+    if "name: Python, tests, and release validation" not in ci:
+        errors.append(
+            "structural audit must remain in the existing required Python job"
+        )
+
+    workflow = _read_contract_text(
+        errors, ".github/workflows/quality-audit.yml", "Release quality audit workflow"
+    )
+    required = (
+        "name: Release quality audit",
+        "workflow_dispatch:",
+        "default: devel",
+        "default: main",
+        "github.ref == 'refs/heads/main'",
+        "contents: read",
+        "persist-credentials: false",
+        "scripts.quality_audit resolve-ref",
+        "python -m scripts.quality_audit run",
+        "--baseline-root",
+        "--evidence-kind manual",
+        "if-no-files-found: error",
+    )
+    _validate_required_tokens(errors, workflow, required, "manual structural audit")
+    _validate_forbidden_tokens(
+        errors,
+        workflow,
+        (
+            "pull_request:",
+            "pull_request_target",
+            "contents: write",
+            "pull-requests: write",
+            "secrets.",
+            "GH_TOKEN",
+            "concurrency:",
+            "gh release",
+            "git push",
+        ),
+        "manual structural audit",
+    )
+    for action in re.findall(r"^\s*uses:\s*(\S+)", workflow, re.MULTILINE):
+        if re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", action) is None:
+            errors.append(
+                f"manual structural audit action is not immutably pinned: {action}"
+            )
+
+    try:
+        requirements = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
+        hil_requirements = (ROOT / "requirements_hil.txt").read_text(encoding="utf-8")
+    except OSError as ex:
+        errors.append(f"failed reading audit dependency requirements: {ex}")
+        return
+    for package in ("radon==6.0.1", "vulture==2.16"):
+        if package not in requirements:
+            errors.append(f"requirements_test.txt must pin {package}")
+        if package.split("==", 1)[0] in hil_requirements:
+            errors.append(
+                f"{package.split('==', 1)[0]} must remain a development-only dependency"
+            )
+
+
+def _validate_quality_workflow_contract(errors: list[str]) -> None:
+    """Keep the automatic and manual structural-audit paths reproducible."""
+    _validate_quality_audit_contract(errors)
+
+
 def validate_branch_workflow_contract(errors: list[str]) -> None:
     """Enforce repository branch workflow invariants used by CI/release."""
     if str(ROOT) not in sys.path:
@@ -194,6 +270,7 @@ def validate_branch_workflow_contract(errors: list[str]) -> None:
     )
     if sync:
         _validate_sync_contract(errors, sync)
+    _validate_quality_workflow_contract(errors)
 
 
 def _module_list(value: Any) -> list[str]:

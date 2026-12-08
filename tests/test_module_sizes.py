@@ -13,6 +13,7 @@ import yaml
 
 from scripts.check_module_sizes import (
     FUNCTION_SPAN_LIMITS,
+    function_span_inventory,
     validate_module_sizes,
 )
 
@@ -119,6 +120,17 @@ def test_function_span_finds_nested_functions_and_qualified_methods(
     errors = validate_module_sizes(root)
     assert any("A.method spans 203 physical lines" in error for error in errors)
     assert any("A.method.nested spans 201 physical lines" in error for error in errors)
+
+
+def test_function_span_inventory_reports_nested_source_spans(tmp_path: Path) -> None:
+    root = make_repository(tmp_path)
+    (root / "scripts" / "inventory.py").write_text(
+        "class Worker:\n    def run(self):\n        def nested():\n            return 1\n        return nested()\n",
+        encoding="utf-8",
+    )
+    inventory = function_span_inventory(root)
+    assert ("scripts/inventory.py", "Worker.run", 4, 200) in inventory
+    assert ("scripts/inventory.py", "Worker.run.nested", 2, 200) in inventory
 
 
 def test_function_span_rejects_malformed_source(tmp_path: Path) -> None:

@@ -16,6 +16,7 @@ venv/
 env/
 
 # Builds and editors
+.quality-audit/
 dist/
 build/
 *.egg-info/

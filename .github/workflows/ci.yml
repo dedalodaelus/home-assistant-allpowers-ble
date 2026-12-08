@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -50,6 +52,27 @@ jobs:
           python scripts/sync_ha_test_deps.py --check
           python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
+
+      - name: Pre-release structural quality audit
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        env:
+          AUDIT_SHA: ${{ github.sha }}
+          BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
+          AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python -m scripts.quality_audit run
+          --source-root .
+          --audit-sha "$AUDIT_SHA"
+          --baseline-ref "$BASELINE_SHA"
+          --evidence-kind promotion-ci
+          --output-dir "$AUDIT_OUTPUT"
+
+      - name: Add structural audit summary
+        if: success() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        env:
+          AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
+        run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       # Pre-commit contains autofix hooks and must finish before readers start.
       - name: Pre-commit hooks
@@ -160,6 +183,15 @@ jobs:
         with:
           name: coverage-${{ github.sha }}
           path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload structural audit reports
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: structural-quality-${{ github.sha }}
+          path: ${{ runner.temp }}/structural-quality
           if-no-files-found: error
           retention-days: 14
 

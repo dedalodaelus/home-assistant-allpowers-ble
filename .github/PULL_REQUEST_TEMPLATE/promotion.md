@@ -30,6 +30,7 @@ Changed test files, not test results:
 Do not mark checks as passed before they finish.
 
 - [ ] CI, HACS validation, Hassfest, CodeQL, dependency review, and Merge gate
+- [ ] Review the structural quality audit; record fix, defer, or accept rationale for material findings.
 
 ### Manual pre-merge checklist
 
