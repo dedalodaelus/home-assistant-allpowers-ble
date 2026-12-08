@@ -237,13 +237,15 @@ through `end_lineno`, inclusive.
 | tests | `tests/ha_stubs.py::install` | 676–994 | 319 |
 | tests | `tests/hil/cli/test_eco_scenarios.py::test_eco_scenario_requires_real_validated_trace_and_matching_control_frame` | 24–334 | 311 |
 
-On the final tree, the same AST inventory covers 4,230 definitions in the same
+On the final tree, the same AST inventory covers 4,237 definitions in the same
 428 source files, with no parse or read errors and no violations. The largest
 spans are 194 lines in the integration, 200 in scripts, and 298 in tests. The
-refactors introduced 32 helper definitions in scripts and 20 in tests to give
+refactors introduced 32 helper definitions in scripts and 27 in tests to give
 the extracted responsibilities explicit owners; no integration functions
 needed splitting. The before/after pytest node-ID comparison retained all 2,142
 baseline unit IDs and all 107 real-Home-Assistant IDs. The 12 additional unit
-IDs exercise the new function-span checker. The full CI-equivalent suites and
-the synthetic HIL transaction-safety simulation are recorded in the PR; the
-simulation is not physical-device evidence.
+IDs exercise the new function-span checker; two more IDs cover invalid output
+session generations. The 2,156 current unit IDs therefore comprise the 2,142
+baseline IDs and 14 additions. The full CI-equivalent suites and the synthetic
+HIL transaction-safety simulation are recorded in the PR; the simulation is
+not physical-device evidence.

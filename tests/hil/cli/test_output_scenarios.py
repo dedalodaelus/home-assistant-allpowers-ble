@@ -344,9 +344,13 @@ def test_car_charger_output_scenario_requires_integration_opt_in(
         "0123456789abcdef",
     )
 
+    checkpoint = json.loads((output_dir / "checkpoint.json").read_text())
     assert result == 2
     assert api_fake.actions == []
     assert api_fake.trace_starts == 0
+    assert checkpoint["steps"][0]["reason"] == (
+        "live capability or expected pre-state check failed"
+    )
 
 
 @pytest.mark.parametrize("generation", [None, 3.0])
