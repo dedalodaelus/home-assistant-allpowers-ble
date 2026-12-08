@@ -223,11 +223,14 @@ The enforced contracts are:
   Home Assistant, or HA-facing HIL adapters. HIL adapters may depend on these
   reusable modules, while `device_client/` never depends on HIL.
 
-When a `from package import child` statement resolves `child` to an owned
-submodule, the graph records that submodule edge rather than a redundant edge
-to its already-loaded parent package. Package initializers still retain their
-real re-export edges to child modules, and unresolved package-level imports
-remain attached to the package so adapter dependencies are not hidden.
+When every imported name in a `from package import ...` statement resolves to
+an owned submodule, the graph records those submodule edges rather than a
+redundant edge to their parent package. If any alias is unresolved as a
+submodule (including a wildcard), the package edge is retained alongside the
+resolved child edges so package re-exports cannot hide adapter dependencies.
+Package self-edges remain suppressed while initializer re-export edges to
+children are preserved. The device-client models contract also permits imports
+from the protocol subtree, including its public package and protocol modules.
 
 Runtime cycles are rejected within this protected graph. The existing
 type-only references from device-client operation modules to

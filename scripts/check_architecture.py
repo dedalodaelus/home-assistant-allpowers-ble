@@ -125,8 +125,14 @@ class _ImportVisitor(ast.NodeVisitor):
             and base
             and f"{base}.{alias.name}" in self.known_modules
         ]
+        has_unresolved_alias = any(
+            alias.name == "*"
+            or not base
+            or f"{base}.{alias.name}" not in self.known_modules
+            for alias in node.names
+        )
         if base and base != self.module:
-            if base not in self.known_packages or not children:
+            if base not in self.known_packages or has_unresolved_alias:
                 self.edges.append(
                     ImportEdge(self.module, base, node.lineno, self.type_only)
                 )
@@ -205,7 +211,9 @@ def _pure_domain_import_violation(source: str, target: str) -> str | None:
 def _value_module_import_violation(source: str, target: str) -> str | None:
     if _is_standard_library(target):
         return None
-    if target in VALUE_MODULE_DEPENDENCIES[source]:
+    if target in VALUE_MODULE_DEPENDENCIES[source] or (
+        source == f"{DEVICE_CLIENT}.models" and _under(target, PROTOCOL)
+    ):
         return None
     return _policy(source)
 

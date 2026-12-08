@@ -84,6 +84,7 @@ def write_valid_graph(root: Path) -> None:
         root,
         f"{INTEGRATION}/device_client/models.py",
         "from .. import protocol\n"
+        "from ..protocol.models import State\n"
         "from .model_support import ModelFeature\n"
         "class Snapshot: ...\n",
     )
@@ -130,6 +131,54 @@ def test_real_layered_graph_accepts_legal_package_import_forms(
     assert check_architecture(tmp_path) == []
 
 
+def test_mixed_package_import_preserves_unresolved_alias_dependency(
+    tmp_path: Path,
+) -> None:
+    write_valid_graph(tmp_path)
+    write_module(
+        tmp_path,
+        f"{INTEGRATION}/__init__.py",
+        "from .const import DOMAIN\nimport homeassistant.core\n",
+    )
+    write_module(tmp_path, f"{INTEGRATION}/const.py", 'DOMAIN = "allpowers_ble"\n')
+
+    # The existing child-only import resolves to the allowed protocol package.
+    assert check_architecture(tmp_path) == []
+
+    models = f"{INTEGRATION}/device_client/models.py"
+    write_module(
+        tmp_path,
+        models,
+        "from .. import protocol, DOMAIN\n"
+        "from ..protocol.models import State\n"
+        "from .model_support import ModelFeature\n"
+        "class Snapshot: ...\n",
+    )
+    find_violation(
+        tmp_path,
+        source=models,
+        line=1,
+        target="custom_components.allpowers_ble",
+        rule="device-client value modules may depend only on their declared pure value dependencies",
+    )
+
+    write_module(
+        tmp_path,
+        models,
+        "from .. import *\n"
+        "from ..protocol.models import State\n"
+        "from .model_support import ModelFeature\n"
+        "class Snapshot: ...\n",
+    )
+    find_violation(
+        tmp_path,
+        source=models,
+        line=1,
+        target="custom_components.allpowers_ble",
+        rule="device-client value modules may depend only on their declared pure value dependencies",
+    )
+
+
 @pytest.mark.parametrize(
     ("relative", "source_text", "target", "rule"),
     [
@@ -156,6 +205,12 @@ def test_real_layered_graph_accepts_legal_package_import_forms(
             "from .. import gatt\n",
             "custom_components.allpowers_ble.device_client.gatt",
             "pure decisions may use only standard-library, protocol, sibling decisions, and model_support modules",
+        ),
+        (
+            f"{INTEGRATION}/device_client/core.py",
+            "from ..hil import core\n",
+            "custom_components.allpowers_ble.hil.core",
+            "device_client must not depend on HIL",
         ),
         (
             f"{INTEGRATION}/hil/core.py",
