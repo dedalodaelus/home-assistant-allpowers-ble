@@ -11,11 +11,16 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.check_module_sizes import DEFAULT_LIMITS, validate_module_sizes
+from scripts.check_module_sizes import validate_module_sizes
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CHECKER = PROJECT_ROOT / "scripts" / "check_module_sizes.py"
 LEGACY_SECTION = "[tool.module-size-budgets.legacy]"
+EXPECTED_LIMITS = {
+    "custom_components/allpowers_ble": 600,
+    "scripts": 600,
+    "tests": 1000,
+}
 
 
 def make_repository(
@@ -25,7 +30,7 @@ def make_repository(
     limits: dict[str, str] | None = None,
 ) -> Path:
     """Create a minimal repository with optional TOML policy mutations."""
-    configured = {scope: str(limit) for scope, limit in DEFAULT_LIMITS.items()}
+    configured = {scope: str(limit) for scope, limit in EXPECTED_LIMITS.items()}
     configured.update(limits or {})
     lines = [
         "[tool.module-size-budgets]",
@@ -34,7 +39,7 @@ def make_repository(
     if legacy is not None:
         lines.extend(["", legacy])
     (tmp_path / "pyproject.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    for directory in DEFAULT_LIMITS:
+    for directory in EXPECTED_LIMITS:
         (tmp_path / directory).mkdir(parents=True)
     return tmp_path
 
@@ -65,7 +70,7 @@ def test_absent_or_empty_legacy_table_passes(
 
 @pytest.mark.parametrize(
     ("relative", "limit"),
-    [(f"{scope}/fixture.py", limit) for scope, limit in DEFAULT_LIMITS.items()],
+    [(f"{scope}/fixture.py", limit) for scope, limit in EXPECTED_LIMITS.items()],
 )
 def test_fixed_limits_accept_boundary_and_reject_one_over(
     tmp_path: Path, relative: str, limit: int
@@ -84,10 +89,10 @@ def test_fixed_limits_accept_boundary_and_reject_one_over(
     ("scope", "raw_limit"),
     [
         (scope, str(limit + step))
-        for scope, limit in DEFAULT_LIMITS.items()
+        for scope, limit in EXPECTED_LIMITS.items()
         for step in (-1, 1)
     ]
-    + [("scripts", "true"), ("scripts", '"600"')],
+    + [("scripts", "true"), ("scripts", '"600"'), ("scripts", "600.0")],
 )
 def test_toml_cannot_change_approved_limits(
     tmp_path: Path, scope: str, raw_limit: str
@@ -95,7 +100,7 @@ def test_toml_cannot_change_approved_limits(
     root = make_repository(tmp_path, limits={scope: raw_limit})
     assert validate_module_sizes(root) == [
         f"module-size limit for {scope} must equal approved fixed limit "
-        f"{DEFAULT_LIMITS[scope]}"
+        f"{EXPECTED_LIMITS[scope]}"
     ]
 
 
@@ -152,8 +157,9 @@ def test_real_command_rejects_exception_malformed_table_limit_change_and_oversiz
 
 def test_non_python_and_out_of_scope_files_are_not_scanned(tmp_path: Path) -> None:
     root = make_repository(tmp_path)
-    write_source(root, "custom_components/other_integration/large.py", 20)
-    write_source(root, "docs/large.py", 20)
+    write_source(root, "custom_components/other_integration/large.py", 601)
+    write_source(root, "docs/large.py", 1001)
+    write_source(root, "scripts/large.txt", 1001)
     assert validate_module_sizes(root) == []
 
 
@@ -165,7 +171,11 @@ def test_generated_directories_are_not_scanned(tmp_path: Path) -> None:
     write_source(root, "scripts/env/lib/noise.py", 601)
     write_source(root, "tests/.pytest-tmp-unit/noise.py", 1001)
     write_source(root, "tests/.pytest_cache-unit/noise.py", 1001)
-    assert validate_module_sizes(root) == []
+    write_source(root, "scripts/vendor/large.py", 601)
+    assert validate_module_sizes(root) == [
+        "scripts/vendor/large.py: 601 physical lines exceeds fixed maximum 600; "
+        "refactor the module"
+    ]
 
 
 def test_pre_commit_hook_runs_full_tree_independently_of_filenames() -> None:

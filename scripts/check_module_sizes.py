@@ -73,7 +73,11 @@ def _configured_limits(section: dict[str, Any]) -> list[str]:
         )
     for scope in sorted(expected_limits & actual_limits):
         value = section[scope]
-        if value != DEFAULT_LIMITS[scope]:
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value != DEFAULT_LIMITS[scope]
+        ):
             errors.append(
                 f"module-size limit for {scope} must equal approved fixed limit "
                 f"{DEFAULT_LIMITS[scope]}"
