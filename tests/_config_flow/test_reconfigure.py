@@ -11,6 +11,9 @@ from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import config_flow
+from custom_components.allpowers_ble._config_flow import (
+    reconfigure as config_flow_reconfigure,
+)
 from custom_components.allpowers_ble.client import (
     DeviceNotFoundError,
     UnsupportedDeviceError,
@@ -134,7 +137,9 @@ async def test_reconfigure_rejects_unconfirmed_or_conflicting_registry_transitio
     )
     monkeypatch.setattr(config_flow, "async_probe_device", probe)
     monkeypatch.setattr(
-        config_flow, "async_registry_transition_conflicts", lambda *args: True
+        config_flow_reconfigure,
+        "async_registry_transition_conflicts",
+        lambda *args: True,
     )
     result = await flow.async_step_reconfigure(
         {
@@ -235,7 +240,9 @@ async def test_pending_replacement_rollback_restores_source_registry_identity(
     )
     monkeypatch.setattr(config_flow, "async_probe_device", probe)
     monkeypatch.setattr(
-        config_flow, "async_registry_source_address", lambda *args: ADDRESS
+        config_flow_reconfigure,
+        "async_registry_source_address",
+        lambda *args: ADDRESS,
     )
     result = await flow.async_step_reconfigure(
         {

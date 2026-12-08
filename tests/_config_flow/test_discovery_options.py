@@ -6,9 +6,11 @@ from typing import Any
 
 import pytest
 from typing import cast
+from homeassistant.const import CONF_ADDRESS
 
 
 from custom_components.allpowers_ble import config_flow
+from custom_components.allpowers_ble._config_flow import options as config_flow_options
 from custom_components.allpowers_ble.client import (
     DeviceNotFoundError,
     ProbeConnectionTimeoutError,
@@ -223,6 +225,24 @@ async def test_manual_step_probe_error_returns_form(
     assert result["errors"] == {"base": "cannot_connect"}
 
 
+@pytest.mark.asyncio
+async def test_manual_step_unsupported_probe_aborts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    flow = new_flow()
+    flow._discovered_devices[ADDRESS] = service_info()
+
+    async def probe(*args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        raise UnsupportedDeviceError("unsupported protocol")
+
+    monkeypatch.setattr(config_flow, "async_probe_device", probe)
+
+    result = await flow.async_step_user({CONF_ADDRESS: ADDRESS})
+
+    assert result == {"type": "abort", "reason": "not_supported"}
+
+
 def test_discover_candidates_skips_current_and_existing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -429,7 +449,7 @@ def test_flatten_options_input_ignores_non_mapping_section_values() -> None:
         **values,
     }
 
-    flattened = config_flow._flatten_options_input(payload)
+    flattened = config_flow_options._flatten_options_input(payload)
     assert flattened["status_interval"] == values["status_interval"]
     assert flattened["settings_keepalive"] == values["settings_keepalive"]
 
