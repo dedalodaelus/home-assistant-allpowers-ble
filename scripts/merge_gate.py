@@ -235,20 +235,18 @@ def _applicable_workflow_runs(
     tested_sha: str,
 ) -> tuple[
     dict[int, dict[str, Any]],
-    dict[int, dict[str, Any]],
-    dict[str, dict[int, list[dict[str, Any]]]],
+    dict[str, dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]],
 ]:
     workflow_cache: dict[int, dict[str, Any]] = {}
-    workflow_runs: dict[int, dict[str, Any]] = {}
-    applicable: dict[str, dict[int, list[dict[str, Any]]]] = {}
+    applicable: dict[str, dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]] = {}
     for candidate in runs:
         if not isinstance(candidate, dict):
             raise GateError("GitHub returned a malformed check-run entry.")
-        name = candidate.get("name")
+        check_name = candidate.get("name")
         if (
             candidate.get("head_sha") != head_sha
-            or not isinstance(name, str)
-            or name not in REQUIRED_WORKFLOWS
+            or not isinstance(check_name, str)
+            or check_name not in REQUIRED_WORKFLOWS
         ):
             continue
         candidate_id = candidate.get("id")
@@ -257,11 +255,12 @@ def _applicable_workflow_runs(
             or not isinstance(candidate_id, int)
             or candidate_id <= 0
         ):
-            raise GateError(f"Check run {name!r} has a missing or invalid ID.")
+            raise GateError(f"Check {check_name!r} has a missing or invalid ID.")
         run_id = _workflow_run_id(candidate.get("details_url"), owner, repo)
         if run_id is None:
             continue
-        if run_id not in workflow_runs:
+        check_runs = applicable.get(check_name)
+        if check_runs is None or run_id not in check_runs:
             revision = _current_workflow_run(
                 api,
                 candidate,
@@ -271,19 +270,19 @@ def _applicable_workflow_runs(
                 base_sha,
                 head_sha,
                 tested_sha,
-                name,
+                check_name,
                 workflow_cache,
             )
             if revision is None:
                 continue
-            workflow_runs[run_id] = revision
-        applicable.setdefault(name, {}).setdefault(run_id, []).append(candidate)
-    return workflow_cache, workflow_runs, applicable
+            check_runs = applicable.setdefault(check_name, {})
+            check_runs[run_id] = (revision, [])
+        check_runs[run_id][1].append(candidate)
+    return workflow_cache, applicable
 
 
 def _select_latest_workflow_checks(
-    applicable: dict[str, dict[int, list[dict[str, Any]]]],
-    workflow_runs: dict[int, dict[str, Any]],
+    applicable: dict[str, dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]],
     api: GitHubApi,
     owner: str,
     repo: str,
@@ -296,9 +295,9 @@ def _select_latest_workflow_checks(
     for name, runs_by_id in applicable.items():
         selected_run_id = max(
             runs_by_id,
-            key=lambda run_id: (workflow_runs[run_id]["run_number"], run_id),
+            key=lambda run_id: (runs_by_id[run_id][0]["run_number"], run_id),
         )
-        run_metadata = workflow_runs[selected_run_id]
+        run_metadata, selected_check_runs = runs_by_id[selected_run_id]
         attempt = run_metadata["run_attempt"]
         selected_attempts[name] = (selected_run_id, attempt)
         selected_runs[name] = run_metadata
@@ -309,7 +308,7 @@ def _select_latest_workflow_checks(
             selected_run_id,
             attempt,
             name,
-            runs_by_id[selected_run_id],
+            selected_check_runs,
         )
         if job is not None:
             latest[name] = job
@@ -418,11 +417,11 @@ def run_gate(
         runs = api.check_runs(head_sha)
         if not isinstance(runs, list):
             raise GateError("GitHub returned a malformed check-run list.")
-        _, workflow_runs, applicable = _applicable_workflow_runs(
+        _, applicable = _applicable_workflow_runs(
             runs, api, owner, repo, number, base_sha, head_sha, tested_sha
         )
         latest, selected_attempts, selected_runs = _select_latest_workflow_checks(
-            applicable, workflow_runs, api, owner, repo
+            applicable, api, owner, repo
         )
         changed_attempts = _changed_attempts(
             selected_attempts, selected_runs, api, head_sha

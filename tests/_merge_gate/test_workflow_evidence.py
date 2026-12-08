@@ -276,6 +276,22 @@ class FakeClock:
         self.value = 1801.0
 
 
+def _assert_missing_check(api: FakeApi) -> list[str]:
+    clock = FakeClock()
+    messages: list[str] = []
+    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            log=messages.append,
+            now=clock.now,
+            sleep=clock.sleep_to_missing_grace,
+        )
+    return messages
+
+
 def test_approved_hotfix_ancestry_is_preserved() -> None:
 
     hotfix = FakeApi(
@@ -294,18 +310,7 @@ def test_mutable_associations_cannot_substitute_for_run_title_evidence() -> None
     api.runs[0]["pull_requests"] = []
     api.workflow_runs[1010]["pull_requests"] = []
     api.workflow_runs[1010]["display_title"] = "old run with rewritten associations"
-    clock = FakeClock()
-
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
+    _assert_missing_check(api)
 
 
 def test_workflow_identity_comes_from_workflow_definition_not_run_name() -> None:
@@ -317,17 +322,29 @@ def test_workflow_identity_comes_from_workflow_definition_not_run_name() -> None
 
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
     api.workflows[1010]["path"] = ".github/workflows/attacker.yml"
-    clock = FakeClock()
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
+    _assert_missing_check(api)
+
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    ci_check = api.runs[0]
+    hacs_name = "HACS validation"
+    api.runs.remove(next(run for run in api.runs if run["name"] == hacs_name))
+    run_id = ci_check["id"] + 1000
+    forged_id = 99001
+    api.runs.append({**ci_check, "id": forged_id, "name": hacs_name})
+    job = api.workflow_jobs[(run_id, 1)][0]
+    api.workflow_jobs[(run_id, 1)].append(
+        {
+            **job,
+            "id": 99002,
+            "name": hacs_name,
+            "check_run_url": f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{forged_id}",
+        }
+    )
+    messages = _assert_missing_check(api)
+    assert any("Missing: HACS validation" in message for message in messages)
+    assert not any(
+        "All required checks completed successfully." in item for item in messages
+    )
 
 
 @pytest.mark.parametrize(
@@ -346,36 +363,14 @@ def test_invalid_or_mismatched_workflow_url_never_satisfies_gate(
 ) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
     api.runs[0]["details_url"] = details_url
-    clock = FakeClock()
-
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
+    _assert_missing_check(api)
 
 
 def test_missing_immutable_run_evidence_fails_closed() -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
     api.workflow_runs[1010]["pull_requests"] = []
     api.workflow_runs[1010]["display_title"] = "rewritten associations are not evidence"
-    clock = FakeClock()
-
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
+    _assert_missing_check(api)
 
 
 def test_rewritten_associations_do_not_make_old_revision_evidence_current() -> None:
@@ -393,17 +388,7 @@ def test_rewritten_associations_do_not_make_old_revision_evidence_current() -> N
         check["pull_requests"] = rewritten
     for workflow in api.workflow_runs.values():
         workflow["pull_requests"] = rewritten
-    clock = FakeClock()
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
+    _assert_missing_check(api)
 
 
 def test_fork_pr_with_empty_associations_uses_bound_run_evidence() -> None:
@@ -428,17 +413,7 @@ def test_fork_pr_with_empty_associations_uses_bound_run_evidence() -> None:
         }
     ]
     api.workflow_runs[1010]["display_title"] = "rewritten associations are not evidence"
-    clock = FakeClock()
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
+    _assert_missing_check(api)
 
 
 def test_api_failure_and_malformed_check_response_fail_closed() -> None:
