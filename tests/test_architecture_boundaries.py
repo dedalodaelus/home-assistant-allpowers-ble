@@ -131,6 +131,40 @@ def test_real_layered_graph_accepts_legal_package_import_forms(
     assert check_architecture(tmp_path) == []
 
 
+@pytest.mark.parametrize(
+    ("relative", "source_text", "target", "rule"),
+    [
+        (
+            f"{INTEGRATION}/device_client/__init__.py",
+            "from .gatt import Gatt\n",
+            "custom_components.allpowers_ble.device_client.gatt",
+            "device_client package initializer may depend only on standard-library, protocol, and device-client value APIs",
+        ),
+        (
+            f"{INTEGRATION}/hil/__init__.py",
+            "from ..device_client import gatt\n",
+            "custom_components.allpowers_ble.device_client.gatt",
+            "HIL package initializer may depend only on standard-library, protocol, reusable HIL, and device-client value APIs",
+        ),
+    ],
+)
+def test_device_client_and_hil_package_initializers_enforce_parent_import_safety(
+    tmp_path: Path, relative: str, source_text: str, target: str, rule: str
+) -> None:
+    write_valid_graph(tmp_path)
+    # The docstring-only initializers in the otherwise valid graph are allowed.
+    assert check_architecture(tmp_path) == []
+
+    write_module(tmp_path, relative, source_text)
+    find_violation(
+        tmp_path,
+        source=relative,
+        line=1,
+        target=target,
+        rule=rule,
+    )
+
+
 def test_mixed_package_import_preserves_unresolved_alias_dependency(
     tmp_path: Path,
 ) -> None:

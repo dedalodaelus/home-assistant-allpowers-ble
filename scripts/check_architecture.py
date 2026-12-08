@@ -168,6 +168,7 @@ def _owned_source(path: Path) -> bool:
         (
             "custom_components/allpowers_ble/protocol/",
             "custom_components/allpowers_ble/device_client/",
+            "custom_components/allpowers_ble/hil/__init__.py",
             "custom_components/allpowers_ble/hil/core.py",
             "custom_components/allpowers_ble/hil/client.py",
         )
@@ -175,6 +176,10 @@ def _owned_source(path: Path) -> bool:
 
 
 def _policy(source: str) -> str | None:
+    if source == DEVICE_CLIENT:
+        return "device_client package initializer may depend only on standard-library, protocol, and device-client value APIs"
+    if source == HIL:
+        return "HIL package initializer may depend only on standard-library, protocol, reusable HIL, and device-client value APIs"
     if source.startswith(PROTOCOL + ".") or source == PROTOCOL:
         return "protocol may import only standard-library modules and its own protocol package"
     if source.startswith(DECISIONS + ".") or source == DECISIONS:
@@ -244,6 +249,23 @@ def _hil_import_violation(target: str) -> str | None:
 
 
 def _forbidden_external(source: str, target: str) -> str | None:
+    if source == DEVICE_CLIENT:
+        if (
+            _is_standard_library(target)
+            or _under(target, PROTOCOL)
+            or target in HIL_ALLOWED_DEVICE_CLIENT_MODULES
+        ):
+            return None
+        return _policy(source)
+    if source == HIL:
+        if (
+            _is_standard_library(target)
+            or _under(target, PROTOCOL)
+            or target in REUSABLE_HIL
+            or target in HIL_ALLOWED_DEVICE_CLIENT_MODULES
+        ):
+            return None
+        return _policy(source)
     if _under(source, PROTOCOL):
         if _is_standard_library(target) or _under(target, PROTOCOL):
             return None

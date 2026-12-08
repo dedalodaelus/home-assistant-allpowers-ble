@@ -209,6 +209,9 @@ The enforced contracts are:
 - `device_client/` depends on its own package, `protocol/`, the standard
   library, Bleak and `bleak_retry_connector`. It does not import Home
   Assistant, HIL, or integration-root adapters.
+- `device_client/__init__.py` may import only standard-library, protocol, and
+  device-client value APIs. It cannot re-export the live client, GATT, BLE
+  transport, Home Assistant, HIL, or integration-root adapters.
 - `device_client/decisions/` uses standard-library code, protocol value APIs,
   sibling pure decisions and `device_client/model_support.py`. It does not
   import the live client, runtime orchestration, GATT, HIL, or Home Assistant.
@@ -222,6 +225,14 @@ The enforced contracts are:
   and pure `model_support` APIs. They do not import the live client, GATT,
   Home Assistant, or HA-facing HIL adapters. HIL adapters may depend on these
   reusable modules, while `device_client/` never depends on HIL.
+- `hil/__init__.py` may import only standard-library, protocol, reusable HIL,
+  and device-client value APIs. It cannot load the live client, GATT, Home
+  Assistant, or HA-facing HIL adapters during package initialization.
+
+These rules cover the `device_client` and `hil` package initializers because
+Python executes them before loading their child modules. The outer integration
+`allpowers_ble/__init__.py` remains outside this protected graph because it is
+the Home Assistant adapter entry point.
 
 When every imported name in a `from package import ...` statement resolves to
 an owned submodule, the graph records those submodule edges rather than a
