@@ -21,6 +21,72 @@ class OnboardExportServices:
     onboard_import_review: Callable[..., bool]
 
 
+def _stop_on_blockers(
+    blockers: list[dict[str, Any]],
+    output_dir: _common.Path,
+    requested_tier: str,
+    device: str | None,
+    route: str,
+    ha_url: str,
+    output_root: _common.Path | None,
+    resume_command: str | None,
+) -> int:
+    _common.present("\nTEST GATE: FAILED — onboarding stopped before export.")
+    for blocker in blockers:
+        _common.present(
+            f"  {blocker['step_id']}: {blocker['outcome']} — "
+            f"{blocker['reason']}\n    Evidence: {blocker['evidence']}"
+        )
+    _common.present(
+        "No ZIP export prompt, import, review, or PR guidance was started. "
+        "Private evidence remains local."
+    )
+    if resume_command is not None and requested_tier == "platinum":
+        try:
+            _, checkpoint = _common.load_scenario_checkpoint(output_dir)
+        except _common.HAAPIError:
+            checkpoint = None
+        resumable = bool(
+            isinstance(checkpoint, dict)
+            and checkpoint.get("scenario_id") == "soak_24h_observation"
+            and isinstance(checkpoint.get("steps"), list)
+            and checkpoint["steps"]
+            and not any(
+                isinstance(step, dict) and step.get("outcome") == "pass"
+                for step in checkpoint["steps"]
+            )
+        )
+        if resumable:
+            _common.present("To resume the existing Platinum soak, run:")
+            _common.present(resume_command)
+    rerun = ["python", "-m", "scripts.hil", "onboard"]
+    if device:
+        rerun.extend(("--device", device))
+    rerun.extend(("--route", route))
+    if ha_url:
+        rerun.extend(("--ha-url", ha_url))
+    if output_root is not None:
+        rerun.extend(("--output-root", str(output_root.resolve())))
+    doctor = ["python", "-m", "scripts.hil", "doctor"]
+    if device:
+        doctor.extend(("--device", device))
+    doctor.extend(("--route", route))
+    if ha_url:
+        doctor.extend(("--ha-url", ha_url))
+    _common.present(
+        "\nTo diagnose and rerun after addressing the reported requirement:"
+    )
+    _common.present("  " + _shell_join(doctor))
+    _common.present("  " + _shell_join(rerun))
+    _common.present(
+        "  python -m scripts.hil report " + _shell_quote(output_dir.resolve())
+    )
+    _common.present(
+        "  python -m scripts.hil export " + _shell_quote(output_dir.resolve())
+    )
+    return 2
+
+
 def _onboard_export(
     output_dir: _common.Path,
     run_result: int,
@@ -59,60 +125,16 @@ def _onboard_export(
                 ", ".join(observed) if observed else "unknown / not proven",
             )
     if blockers:
-        _common.present("\nTEST GATE: FAILED — onboarding stopped before export.")
-        for blocker in blockers:
-            _common.present(
-                f"  {blocker['step_id']}: {blocker['outcome']} — "
-                f"{blocker['reason']}\n    Evidence: {blocker['evidence']}"
-            )
-        _common.present(
-            "No ZIP export prompt, import, review, or PR guidance was started. "
-            "Private evidence remains local."
+        return _stop_on_blockers(
+            blockers,
+            output_dir,
+            requested_tier,
+            device,
+            route,
+            ha_url,
+            output_root,
+            resume_command,
         )
-        if resume_command is not None and requested_tier == "platinum":
-            try:
-                _, checkpoint = _common.load_scenario_checkpoint(output_dir)
-            except _common.HAAPIError:
-                checkpoint = None
-            resumable = bool(
-                isinstance(checkpoint, dict)
-                and checkpoint.get("scenario_id") == "soak_24h_observation"
-                and isinstance(checkpoint.get("steps"), list)
-                and checkpoint["steps"]
-                and not any(
-                    isinstance(step, dict) and step.get("outcome") == "pass"
-                    for step in checkpoint["steps"]
-                )
-            )
-            if resumable:
-                _common.present("To resume the existing Platinum soak, run:")
-                _common.present(resume_command)
-        rerun = ["python", "-m", "scripts.hil", "onboard"]
-        if device:
-            rerun.extend(("--device", device))
-        rerun.extend(("--route", route))
-        if ha_url:
-            rerun.extend(("--ha-url", ha_url))
-        if output_root is not None:
-            rerun.extend(("--output-root", str(output_root.resolve())))
-        doctor = ["python", "-m", "scripts.hil", "doctor"]
-        if device:
-            doctor.extend(("--device", device))
-        doctor.extend(("--route", route))
-        if ha_url:
-            doctor.extend(("--ha-url", ha_url))
-        _common.present(
-            "\nTo diagnose and rerun after addressing the reported requirement:"
-        )
-        _common.present("  " + _shell_join(doctor))
-        _common.present("  " + _shell_join(rerun))
-        _common.present(
-            "  python -m scripts.hil report " + _shell_quote(output_dir.resolve())
-        )
-        _common.present(
-            "  python -m scripts.hil export " + _shell_quote(output_dir.resolve())
-        )
-        return 2
 
     _common.present(
         "TEST GATE: PASS (eligible for explicit operator attestation or separate "

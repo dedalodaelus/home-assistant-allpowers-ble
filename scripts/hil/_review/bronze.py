@@ -12,19 +12,11 @@ from .claim_support import (
 )
 
 
-def review_imported_run(
-    matrix_path: _core.Path,
-    *,
-    run_id: str,
-    review_file: _core.Path,
-    apply: bool = False,
-    repo_root: _core.Path = _core.DEFAULT_ROOT,
-    atomic_write: _core.Any = None,
-) -> int:
-    """Preview/apply digest-bound Bronze claims for a previously imported archive."""
-    if atomic_write is None:
-        atomic_write = _core._atomic_write
-    root = repo_root.absolute()
+def _load_review_target(
+    matrix_path: _core.Path, *, run_id: str, root: _core.Path
+) -> tuple[
+    _core.Path, bytes, dict[str, _core.Any], dict[str, _core.Any], dict[str, _core.Any]
+]:
     matrix_path = matrix_path.absolute()
     _core._reject_symlink_components(matrix_path, root)
     try:
@@ -63,167 +55,185 @@ def review_imported_run(
     if found is None or not run_id.startswith("archive-"):
         raise _core.HAAPIError("Imported archive run was not found")
     revision, run = found
-    reviewer, reviewed_at, assurance, decisions = _core._review_file(review_file, run)
-    members = _core._verified_members(run, root)
-    files: dict[_core.Path, bytes] = {}
-    updated = _core.json.loads(_core.json.dumps(run))
-    if not (
-        updated.get("authorization_context") == "production"
-        and updated.get("authorization_context_source") == "reviewed_production_session"
-    ):
-        updated["authorization_context"] = "read_only"
-        updated["authorization_context_source"] = "verified_read_only_session"
-    updated["qualification_status"] = "pending"
-    legacy_tier_evidence = _suspend_legacy_tier_evidence(updated)
-    previous_bronze = updated.get("bronze_evidence")
-    if not isinstance(previous_bronze, dict):
-        previous_bronze = {}
-    legacy_physical_reviews = {
-        claim: _core.json.loads(_core.json.dumps(item["physical_review"]))
-        for claim, item in previous_bronze.items()
-        if isinstance(item, dict)
-        and item.get("status") == "pass"
-        and isinstance(item.get("physical_review"), dict)
-        and item["physical_review"].get("assurance")
-        not in {"operator_attested", "independently_reviewed"}
+    return matrix_path, before, matrix, revision, run
+
+
+def _protocol_capture_rows(
+    members: dict[str, bytes],
+    *,
+    run_rel: _core.Path,
+    revision: dict[str, _core.Any],
+    updated: dict[str, _core.Any],
+) -> tuple[str, bytes]:
+    capture_rel = (run_rel / "bronze-protocol-capture.jsonl").as_posix()
+    bronze = _core.json.loads(members["tier-bronze-read-only.json"])
+    scope = {
+        "revision_id": revision["id"],
+        "model": revision["model"],
+        "hardware_revision": revision["hardware_version"],
+        "firmware_version": updated["firmware_version"],
+        "route": updated["route"],
+        "run_id": updated["run_id"],
+        "captured_at": updated["captured_at"],
+        "session_id": updated["session_id"],
+        "build_fingerprint": updated["build_fingerprint"],
     }
-    updated["bronze_evidence"] = dict(previous_bronze)
-    run_rel = _core.Path("tests/hil/fixtures") / revision["id"] / "runs" / run_id
+    capture_rows = [
+        {
+            **scope,
+            "capture_id": bronze["protocol_capture_id"],
+            "session_generation": bronze["protocol_session_generation"],
+            "seq": bronze["protocol_status_request_seq"],
+            "scenario": "read_only_snapshot",
+            "operation_id": "read_only_snapshot",
+            "event": "write_attempt",
+            "direction": "write",
+            "frame_hex": _core.STATUS_REQUEST_HEX,
+            "verdict": "ok",
+        },
+        {
+            **scope,
+            "capture_id": bronze["protocol_capture_id"],
+            "session_generation": bronze["protocol_session_generation"],
+            "seq": bronze["protocol_status_write_ok_seq"],
+            "scenario": "read_only_snapshot",
+            "operation_id": "read_only_snapshot",
+            "event": "write_ok",
+            "direction": "write",
+            "verdict": "ok",
+        },
+        {
+            **scope,
+            "capture_id": bronze["protocol_capture_id"],
+            "session_generation": bronze["protocol_session_generation"],
+            "seq": bronze["protocol_decoded_response_seq"],
+            "scenario": "read_only_snapshot",
+            "operation_id": "read_only_snapshot",
+            "event": "status_data_decoded",
+            "direction": "notify",
+            "verdict": "ok",
+        },
+    ]
+    capture_rows.sort(key=lambda row: row["seq"])
+    content = "".join(
+        _core.json.dumps(row, sort_keys=True) + "\n" for row in capture_rows
+    ).encode()
+    return capture_rel, content
+
+
+def _telemetry_freshness(members: dict[str, bytes]) -> dict[str, _core.Any]:
+    telemetry_fields = {"battery", "input_power", "output_power", "remaining_time"}
+    samples = _core.json.loads(members["tier-bronze-read-only.json"])["samples"]
+    ages = [
+        record["sample_age_seconds"]
+        for sample in samples
+        for key, record in sample["telemetry"].items()
+        if key in telemetry_fields
+        and record.get("verified") is True
+        and type(record.get("sample_age_seconds")) is int
+    ]
+    recent_rest_ages = [
+        min(
+            record["sample_age_seconds"]
+            for key, record in sample["telemetry"].items()
+            if key in telemetry_fields
+            and record.get("verified") is True
+            and type(record.get("sample_age_seconds")) is int
+            and 0 <= record["sample_age_seconds"] <= 60
+        )
+        for sample in samples
+        if any(
+            key in telemetry_fields
+            and record.get("verified") is True
+            and type(record.get("sample_age_seconds")) is int
+            and 0 <= record["sample_age_seconds"] <= 60
+            for key, record in sample["telemetry"].items()
+        )
+    ]
+    rest_is_fresh = len(recent_rest_ages) == len(samples)
+    return {
+        "fresh": True,
+        "plausible": True,
+        "sample_age_seconds": max(recent_rest_ages) if rest_is_fresh else max(ages),
+        "freshness_basis": (
+            "recent_rest_sample" if rest_is_fresh else "capture_bound_status"
+        ),
+    }
+
+
+def _build_claim_artifact(
+    claim: str,
+    *,
+    revision: dict[str, _core.Any],
+    updated: dict[str, _core.Any],
+    run_rel: _core.Path,
+    members: dict[str, bytes],
+) -> tuple[str, bytes, str | None, bytes | None]:
+    capture_rel = None
+    capture_content = None
+    if claim == "protocol_probe":
+        capture_rel, capture_content = _protocol_capture_rows(
+            members, run_rel=run_rel, revision=revision, updated=updated
+        )
+    artifact: dict[str, _core.Any] = {
+        "artifact_type": "bronze_evidence",
+        "claim": claim,
+        "revision_id": revision["id"],
+        "model": revision["model"],
+        "hardware_revision": revision["hardware_version"],
+        "firmware_version": updated["firmware_version"],
+        "route": updated["route"],
+        "run_id": updated["run_id"],
+        "session_id": updated["session_id"],
+        "build_fingerprint": updated["build_fingerprint"],
+        "captured_at": updated["captured_at"],
+    }
+    if claim == "identity":
+        artifact["identity_confirmed"] = True
+    elif capture_rel is not None:
+        artifact["capture_evidence"] = capture_rel
+    else:
+        artifact.update(_telemetry_freshness(members))
+    artifact_rel = (run_rel / f"bronze-{claim}-claim.json").as_posix()
+    artifact_content = (
+        _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
+    ).encode()
+    return artifact_rel, artifact_content, capture_rel, capture_content
+
+
+def _apply_bronze_claim_decisions(
+    *,
+    root: _core.Path,
+    run_rel: _core.Path,
+    revision: dict[str, _core.Any],
+    run: dict[str, _core.Any],
+    members: dict[str, bytes],
+    updated: dict[str, _core.Any],
+    previous_bronze: dict[str, _core.Any],
+    decisions: dict[str, str],
+    assurance: str,
+    reviewer: str,
+    reviewed_at: str,
+    files: dict[_core.Path, bytes],
+) -> dict[str, _core.Any]:
     for claim in _core.CLAIMS:
         supported, evidence, _checks = _claim_support(claim, revision, run, members)
         passed = decisions[claim] == "pass" and supported and assurance != "unknown"
         item: dict[str, _core.Any] = {"status": "inconclusive", "evidence": []}
         if passed:
-            if claim == "protocol_probe":
-                capture_rel = (run_rel / "bronze-protocol-capture.jsonl").as_posix()
-                bronze = _core.json.loads(members["tier-bronze-read-only.json"])
-                capture_id = bronze["protocol_capture_id"]
-                status_seq = bronze["protocol_status_request_seq"]
-                write_ok_seq = bronze["protocol_status_write_ok_seq"]
-                decoded_seq = bronze["protocol_decoded_response_seq"]
-                generation = bronze["protocol_session_generation"]
-                scope = {
-                    "revision_id": revision["id"],
-                    "model": revision["model"],
-                    "hardware_revision": revision["hardware_version"],
-                    "firmware_version": updated["firmware_version"],
-                    "route": updated["route"],
-                    "run_id": updated["run_id"],
-                    "captured_at": updated["captured_at"],
-                    "session_id": updated["session_id"],
-                    "build_fingerprint": updated["build_fingerprint"],
-                }
-                capture_rows = [
-                    {
-                        **scope,
-                        "capture_id": capture_id,
-                        "session_generation": generation,
-                        "seq": status_seq,
-                        "scenario": "read_only_snapshot",
-                        "operation_id": "read_only_snapshot",
-                        "event": "write_attempt",
-                        "direction": "write",
-                        "frame_hex": _core.STATUS_REQUEST_HEX,
-                        "verdict": "ok",
-                    },
-                    {
-                        **scope,
-                        "capture_id": capture_id,
-                        "session_generation": generation,
-                        "seq": write_ok_seq,
-                        "scenario": "read_only_snapshot",
-                        "operation_id": "read_only_snapshot",
-                        "event": "write_ok",
-                        "direction": "write",
-                        "verdict": "ok",
-                    },
-                    {
-                        **scope,
-                        "capture_id": capture_id,
-                        "session_generation": generation,
-                        "seq": decoded_seq,
-                        "scenario": "read_only_snapshot",
-                        "operation_id": "read_only_snapshot",
-                        "event": "status_data_decoded",
-                        "direction": "notify",
-                        "verdict": "ok",
-                    },
-                ]
-                capture_rows.sort(key=lambda row: row["seq"])
-                files[root / capture_rel] = (
-                    "".join(
-                        _core.json.dumps(row, sort_keys=True) + "\n"
-                        for row in capture_rows
-                    )
-                ).encode()
-                evidence.append(capture_rel)
-            artifact_rel = (run_rel / f"bronze-{claim}-claim.json").as_posix()
-            artifact: dict[str, _core.Any] = {
-                "artifact_type": "bronze_evidence",
-                "claim": claim,
-                "revision_id": revision["id"],
-                "model": revision["model"],
-                "hardware_revision": revision["hardware_version"],
-                "firmware_version": updated["firmware_version"],
-                "route": updated["route"],
-                "run_id": updated["run_id"],
-                "session_id": updated["session_id"],
-                "build_fingerprint": updated["build_fingerprint"],
-                "captured_at": updated["captured_at"],
-            }
-            if claim == "identity":
-                artifact["identity_confirmed"] = True
-            elif claim == "protocol_probe":
-                artifact["capture_evidence"] = capture_rel
-            else:
-                samples = _core.json.loads(members["tier-bronze-read-only.json"])[
-                    "samples"
-                ]
-                ages = [
-                    record["sample_age_seconds"]
-                    for sample in samples
-                    for key, record in sample["telemetry"].items()
-                    if key
-                    in {"battery", "input_power", "output_power", "remaining_time"}
-                    and record.get("verified") is True
-                    and type(record.get("sample_age_seconds")) is int
-                ]
-                recent_rest_ages = [
-                    min(
-                        record["sample_age_seconds"]
-                        for key, record in sample["telemetry"].items()
-                        if key
-                        in {"battery", "input_power", "output_power", "remaining_time"}
-                        and record.get("verified") is True
-                        and type(record.get("sample_age_seconds")) is int
-                        and 0 <= record["sample_age_seconds"] <= 60
-                    )
-                    for sample in samples
-                    if any(
-                        key
-                        in {"battery", "input_power", "output_power", "remaining_time"}
-                        and record.get("verified") is True
-                        and type(record.get("sample_age_seconds")) is int
-                        and 0 <= record["sample_age_seconds"] <= 60
-                        for key, record in sample["telemetry"].items()
-                    )
-                ]
-                rest_is_fresh = len(recent_rest_ages) == len(samples)
-                artifact.update(
-                    fresh=True,
-                    plausible=True,
-                    sample_age_seconds=(
-                        max(recent_rest_ages) if rest_is_fresh else max(ages)
-                    ),
-                    freshness_basis=(
-                        "recent_rest_sample"
-                        if rest_is_fresh
-                        else "capture_bound_status"
-                    ),
+            artifact_rel, artifact_content, capture_rel, capture_content = (
+                _build_claim_artifact(
+                    claim,
+                    revision=revision,
+                    updated=updated,
+                    run_rel=run_rel,
+                    members=members,
                 )
-            files[root / artifact_rel] = (
-                _core.json.dumps(artifact, sort_keys=True, indent=2) + "\n"
-            ).encode()
+            )
+            if capture_rel is not None and capture_content is not None:
+                files[root / capture_rel] = capture_content
+                evidence.append(capture_rel)
+            files[root / artifact_rel] = artifact_content
             evidence.append(artifact_rel)
             item = {
                 "status": "pass",
@@ -236,7 +246,7 @@ def review_imported_run(
                     "assurance": assurance,
                 },
             }
-            if claim == "protocol_probe":
+            if capture_rel is not None:
                 item["capture_evidence"] = capture_rel
         else:
             item["rationale"] = (
@@ -266,6 +276,15 @@ def review_imported_run(
             item["physical_review"]["evidence_sha256"] = _evidence_digests(
                 item["evidence"], files, root
             )
+    return updated
+
+
+def _replace_reviewed_run_and_suspend_legacy(
+    matrix: dict[str, _core.Any],
+    *,
+    updated: dict[str, _core.Any],
+    run_id: str,
+) -> dict[str, _core.Any]:
     proposed = _core.json.loads(_core.json.dumps(matrix))
     for proposed_revision in proposed.get("revisions", []):
         if not isinstance(proposed_revision, dict):
@@ -287,6 +306,68 @@ def review_imported_run(
                 candidate, bronze=suspended_bronze, tier=suspended_tier
             )
     proposed["generated_at"] = _core.datetime.now(_core.UTC).date().isoformat()
+    return proposed
+
+
+def review_imported_run(
+    matrix_path: _core.Path,
+    *,
+    run_id: str,
+    review_file: _core.Path,
+    apply: bool = False,
+    repo_root: _core.Path = _core.DEFAULT_ROOT,
+    atomic_write: _core.Any = None,
+) -> int:
+    """Preview/apply digest-bound Bronze claims for a previously imported archive."""
+    if atomic_write is None:
+        atomic_write = _core._atomic_write
+    root = repo_root.absolute()
+    matrix_path, before, matrix, revision, run = _load_review_target(
+        matrix_path, run_id=run_id, root=root
+    )
+    reviewer, reviewed_at, assurance, decisions = _core._review_file(review_file, run)
+    members = _core._verified_members(run, root)
+    files: dict[_core.Path, bytes] = {}
+    updated = _core.json.loads(_core.json.dumps(run))
+    if not (
+        updated.get("authorization_context") == "production"
+        and updated.get("authorization_context_source") == "reviewed_production_session"
+    ):
+        updated["authorization_context"] = "read_only"
+        updated["authorization_context_source"] = "verified_read_only_session"
+    updated["qualification_status"] = "pending"
+    legacy_tier_evidence = _suspend_legacy_tier_evidence(updated)
+    previous_bronze = updated.get("bronze_evidence")
+    if not isinstance(previous_bronze, dict):
+        previous_bronze = {}
+    legacy_physical_reviews = {
+        claim: _core.json.loads(_core.json.dumps(item["physical_review"]))
+        for claim, item in previous_bronze.items()
+        if isinstance(item, dict)
+        and item.get("status") == "pass"
+        and isinstance(item.get("physical_review"), dict)
+        and item["physical_review"].get("assurance")
+        not in {"operator_attested", "independently_reviewed"}
+    }
+    updated["bronze_evidence"] = dict(previous_bronze)
+    run_rel = _core.Path("tests/hil/fixtures") / revision["id"] / "runs" / run_id
+    updated = _apply_bronze_claim_decisions(
+        root=root,
+        run_rel=run_rel,
+        revision=revision,
+        run=run,
+        members=members,
+        updated=updated,
+        previous_bronze=previous_bronze,
+        decisions=decisions,
+        assurance=assurance,
+        reviewer=reviewer,
+        reviewed_at=reviewed_at,
+        files=files,
+    )
+    proposed = _replace_reviewed_run_and_suspend_legacy(
+        matrix, updated=updated, run_id=run_id
+    )
     statuses = {
         claim: item["status"] for claim, item in updated["bronze_evidence"].items()
     }

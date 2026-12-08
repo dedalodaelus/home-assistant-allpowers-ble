@@ -187,6 +187,44 @@ def inspect_promotion(
     }
 
 
+def _existing_promotion_url(existing: dict[str, Any] | None) -> str | None:
+    if not existing:
+        return None
+    number = existing.get("number")
+    if not isinstance(number, int):
+        raise PromotionError("Existing promotion PR has an invalid number")
+    inspected = inspect_promotion(str(existing["url"]), number)
+    return str(inspected["url"])
+
+
+def _recover_create_error(
+    create_error: PromotionError | GitHubApiError,
+    base_sha: str,
+    head_sha: str,
+) -> str:
+    existing = open_promotion()
+    if existing:
+        number = existing.get("number")
+        if not isinstance(number, int):
+            raise PromotionError(
+                "Existing promotion PR has an invalid number"
+            ) from create_error
+        inspected = inspect_promotion(str(existing["url"]), number)
+        if (
+            inspected.get("isDraft") is True
+            and inspected.get("baseSha") == base_sha
+            and inspected.get("headSha") == head_sha
+        ):
+            return str(inspected["url"])
+        raise PromotionError(
+            "A promotion PR exists after the ambiguous create, but its draft or "
+            "validated refs do not match this run; inspect it before retrying."
+        ) from create_error
+    if isinstance(create_error, PromotionError):
+        raise create_error
+    raise PromotionError(str(create_error)) from create_error
+
+
 def render_body(template: str, base_sha: str, head_sha: str) -> str:
     """Render a traceable commit list and changed test paths from real Git data."""
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -231,12 +269,9 @@ def render_body(template: str, base_sha: str, head_sha: str) -> str:
 def prepare_promotion(template: str) -> str | None:
     """Preflight current refs and create or reuse a draft promotion PR."""
     existing = open_promotion()
-    if existing:
-        number = existing.get("number")
-        if not isinstance(number, int):
-            raise PromotionError("Existing promotion PR has an invalid number")
-        inspected = inspect_promotion(str(existing["url"]), number)
-        return str(inspected["url"])
+    existing_url = _existing_promotion_url(existing)
+    if existing_url:
+        return existing_url
 
     run(["git", "fetch", "--no-tags", REMOTE, "main", "devel"])
     base_sha, head_sha = remote_refs()
@@ -270,12 +305,9 @@ def prepare_promotion(template: str) -> str | None:
             "main or devel moved during preflight; rerun the workflow."
         )
     existing = open_promotion()
-    if existing:
-        number = existing.get("number")
-        if not isinstance(number, int):
-            raise PromotionError("Existing promotion PR has an invalid number")
-        inspected = inspect_promotion(str(existing["url"]), number)
-        return str(inspected["url"])
+    existing_url = _existing_promotion_url(existing)
+    if existing_url:
+        return existing_url
     try:
         api = client_from_env(allow_pull_request_creation=True)
         created = api.create_pull_request(
@@ -299,27 +331,7 @@ def prepare_promotion(template: str) -> str | None:
             api_url=api.api_url,
         )
     except (PromotionError, GitHubApiError) as create_error:
-        existing = open_promotion()
-        if existing:
-            number = existing.get("number")
-            if not isinstance(number, int):
-                raise PromotionError(
-                    "Existing promotion PR has an invalid number"
-                ) from create_error
-            inspected = inspect_promotion(str(existing["url"]), number)
-            if (
-                inspected.get("isDraft") is True
-                and inspected.get("baseSha") == base_sha
-                and inspected.get("headSha") == head_sha
-            ):
-                return str(inspected["url"])
-            raise PromotionError(
-                "A promotion PR exists after the ambiguous create, but its draft or "
-                "validated refs do not match this run; inspect it before retrying."
-            ) from create_error
-        if isinstance(create_error, PromotionError):
-            raise
-        raise PromotionError(str(create_error)) from create_error
+        return _recover_create_error(create_error, base_sha, head_sha)
     inspected = inspect_promotion(url, number, api=api)
     if inspected.get("isDraft") is not True or (
         inspected.get("headSha"),

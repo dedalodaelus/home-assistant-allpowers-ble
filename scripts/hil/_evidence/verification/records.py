@@ -28,6 +28,290 @@ from ..schema.observations import _valid_public_observation
 from ..schema.plan import _valid_public_tier_plan
 
 
+_ENVIRONMENT_FIELDS = {"home_assistant", "runner_host", "integration"}
+_SESSION_FIELDS = {
+    "run_id",
+    "scenario_id",
+    "qualification_status",
+    "mode",
+    "route",
+    "preflight",
+    "telemetry",
+    "runtime_capabilities",
+    "controls",
+    "test_plan",
+    "started_at",
+    "device",
+}
+_RUNTIME_FIELDS = {
+    "available",
+    "connected",
+    "status_fresh",
+    "settings_fresh",
+    "pending_transaction",
+    "capabilities",
+}
+_EXTENDED_RUNTIME_FIELDS = _RUNTIME_FIELDS | {
+    "schema_version",
+    "verified",
+    "identity_conflicted",
+    "session_generation",
+    "features",
+}
+_IDENTITY_RUNTIME_FIELDS = _EXTENDED_RUNTIME_FIELDS | {
+    "model",
+    "hardware_revision",
+    "firmware_revision",
+}
+_OPTIONAL_RUNTIME_BOOLEANS = {
+    "connected",
+    "status_fresh",
+    "settings_fresh",
+    "pending_transaction",
+}
+
+
+def _validate_public_route(route: Any) -> None:
+    observed = route.get("observed") if isinstance(route, dict) else None
+    if (
+        not isinstance(route, dict)
+        or not route
+        or set(route) - {"observed", "requested"}
+        or (
+            "requested" in route
+            and (
+                not isinstance(route["requested"], str)
+                or route["requested"] not in REQUESTED_ROUTES
+            )
+        )
+        or (
+            "observed" in route
+            and (
+                not isinstance(observed, dict)
+                or set(observed) != {"value", "verified"}
+                or not isinstance(observed.get("value"), str)
+                or observed.get("value")
+                not in {"local_adapter", "active_proxy", "unverified"}
+                or type(observed.get("verified")) is not bool
+            )
+        )
+    ):
+        raise HAAPIError("Invalid public route metadata")
+
+
+def _validate_public_preflight(preflight: Any) -> None:
+    if (
+        not isinstance(preflight, dict)
+        or set(preflight) - {"overall", "checks"}
+        or "overall" not in preflight
+        or not isinstance(preflight.get("overall"), str)
+        or preflight.get("overall") not in {"ready", "incomplete", "inconclusive"}
+    ):
+        raise HAAPIError("Invalid public preflight metadata")
+    if "checks" not in preflight:
+        return
+    checks = preflight["checks"]
+    if (
+        not isinstance(checks, dict)
+        or set(checks) - PREFLIGHT_CHECKS
+        or any(
+            not isinstance(status, str) or status not in PREFLIGHT_RESULTS
+            for status in checks.values()
+        )
+    ):
+        raise HAAPIError("Invalid public preflight metadata")
+
+
+def _validate_public_telemetry(telemetry: Any) -> None:
+    if not isinstance(telemetry, dict) or set(telemetry) - set(
+        SENSOR_KEYS + BINARY_KEYS
+    ):
+        raise HAAPIError("Invalid public telemetry metadata")
+    for key, fact in telemetry.items():
+        if (
+            not isinstance(fact, dict)
+            or set(fact) != {"value", "verified"}
+            or type(fact.get("verified")) is not bool
+            or not _is_public_read_only_value(key, fact.get("value"))
+            or fact["verified"] != (fact["value"] is not None)
+        ):
+            raise HAAPIError("Invalid public telemetry value")
+
+
+def _validate_runtime_shape(runtime: Any) -> None:
+    if not isinstance(runtime, dict) or set(runtime) not in (
+        _RUNTIME_FIELDS,
+        _EXTENDED_RUNTIME_FIELDS,
+        _IDENTITY_RUNTIME_FIELDS,
+    ):
+        raise HAAPIError("Invalid public runtime capabilities")
+    if type(runtime.get("available")) is not bool:
+        raise HAAPIError("Invalid public runtime capabilities")
+    if any(
+        runtime.get(name) is not None and type(runtime[name]) is not bool
+        for name in _OPTIONAL_RUNTIME_BOOLEANS
+    ):
+        raise HAAPIError("Invalid public runtime capabilities")
+    capabilities = runtime.get("capabilities")
+    if (
+        not isinstance(capabilities, dict)
+        or set(capabilities) - RUNTIME_CAPABILITIES
+        or any(type(flag) is not bool for flag in capabilities.values())
+    ):
+        raise HAAPIError("Invalid public runtime capabilities")
+    if not runtime["available"] and (
+        capabilities
+        or any(runtime[name] is not None for name in _OPTIONAL_RUNTIME_BOOLEANS)
+    ):
+        raise HAAPIError("Invalid public runtime capabilities")
+
+
+def _validate_extended_runtime(runtime: dict[str, Any]) -> None:
+    if set(runtime) not in (_EXTENDED_RUNTIME_FIELDS, _IDENTITY_RUNTIME_FIELDS):
+        return
+    features = runtime.get("features")
+    charger = features.get("car_charger") if isinstance(features, dict) else None
+    if (
+        runtime.get("schema_version") != 2
+        or runtime.get("available") is not True
+        or runtime.get("verified") is not True
+        or type(runtime.get("identity_conflicted")) is not bool
+        or type(runtime.get("session_generation")) is not int
+        or runtime["session_generation"] < 1
+        or not isinstance(features, dict)
+        or set(features) != {"car_charger"}
+        or not isinstance(charger, dict)
+        or set(charger) != {"physical_presence", "runtime_ready"}
+        or charger.get("physical_presence") not in {"present", "absent", "unknown"}
+        or type(charger.get("runtime_ready")) is not bool
+    ):
+        raise HAAPIError("Invalid public runtime capabilities")
+
+
+def _validate_runtime_identity(runtime: dict[str, Any]) -> None:
+    if set(runtime) != _IDENTITY_RUNTIME_FIELDS:
+        return
+    if (
+        not _is_public_model(runtime.get("model"))
+        or runtime.get("model") not in KNOWN_MODELS
+        or not _is_public_version(runtime.get("hardware_revision"))
+        or not _is_public_version(runtime.get("firmware_revision"))
+    ):
+        raise HAAPIError("Invalid public runtime capabilities")
+
+
+def _validate_public_runtime(runtime: Any) -> None:
+    _validate_runtime_shape(runtime)
+    _validate_extended_runtime(runtime)
+    _validate_runtime_identity(runtime)
+
+
+def _validate_public_controls(controls: Any) -> None:
+    if (
+        not isinstance(controls, dict)
+        or set(controls) != {"car_charger"}
+        or not isinstance(controls["car_charger"], dict)
+        or set(controls["car_charger"])
+        not in ({"available"}, {"available", "availability_verified"})
+        or type(controls["car_charger"].get("available")) is not bool
+        or (
+            "availability_verified" in controls["car_charger"]
+            and type(controls["car_charger"]["availability_verified"]) is not bool
+        )
+    ):
+        raise HAAPIError("Invalid public control availability")
+
+
+def _validate_public_device(device: Any) -> None:
+    if not isinstance(device, dict):
+        raise HAAPIError("Invalid public device metadata")
+    if set(device) - {"model", "hardware_version", "firmware_version"}:
+        raise HAAPIError("Unexpected public device metadata")
+    for key, fact in device.items():
+        valid_record = (
+            isinstance(fact, dict)
+            and set(fact) == {"value", "source", "verified"}
+            and fact.get("source") == "ha_device_registry"
+            and type(fact.get("verified")) is bool
+        )
+        if key == "model":
+            valid_value = (
+                isinstance(fact, dict)
+                and isinstance(fact.get("value"), str)
+                and _is_public_model(fact["value"])
+            )
+        else:
+            valid_value = isinstance(fact, dict) and _is_public_version(
+                fact.get("value")
+            )
+        if not valid_record or not valid_value:
+            raise HAAPIError("Unsafe public device values")
+
+
+def _validate_device_runtime_scope(
+    public_session: dict[str, Any], device: dict[str, Any]
+) -> None:
+    runtime = public_session.get("runtime_capabilities", {})
+    identity = {"model", "hardware_revision", "firmware_revision"}
+    if not isinstance(runtime, dict) or not identity <= set(runtime):
+        return
+    plan = public_session.get("test_plan", {})
+    plan_device = plan.get("device") if isinstance(plan, dict) else None
+    scope_matches = (
+        isinstance(plan_device, dict)
+        and device.get("model", {}).get("verified") is True
+        and device.get("hardware_version", {}).get("verified") is True
+        and device.get("firmware_version", {}).get("verified") is True
+        and plan_device.get("model") == runtime.get("model")
+        and plan_device.get("hardware_revision") == runtime.get("hardware_revision")
+        and plan_device.get("firmware_revision") == runtime.get("firmware_revision")
+        and device.get("model", {}).get("value") == runtime.get("model")
+        and device.get("hardware_version", {}).get("value")
+        == runtime.get("hardware_revision")
+        and device.get("firmware_version", {}).get("value")
+        == runtime.get("firmware_revision")
+    )
+    if not scope_matches:
+        raise HAAPIError("Public runtime identity does not match the run scope")
+
+
+def _validate_session_fields(public_session: dict[str, Any]) -> None:
+    run_id = public_session.get("run_id")
+    if run_id is not None and (
+        not isinstance(run_id, str) or re.fullmatch(r"[a-f0-9]{16}", run_id) is None
+    ):
+        raise HAAPIError("Invalid public run identity")
+    scenario_id = public_session.get("scenario_id")
+    if scenario_id is not None and (
+        not isinstance(scenario_id, str) or scenario_id not in SCENARIO_IDS
+    ):
+        raise HAAPIError("Invalid public scenario identity")
+    if public_session.get("mode") not in (None, "read_only_preflight"):
+        raise HAAPIError("Invalid public execution mode")
+    if (
+        "started_at" in public_session
+        and _safe_utc(public_session["started_at"]) is None
+    ):
+        raise HAAPIError("Invalid public session timestamp")
+    if "route" in public_session:
+        _validate_public_route(public_session["route"])
+    if "preflight" in public_session:
+        _validate_public_preflight(public_session["preflight"])
+    if "telemetry" in public_session:
+        _validate_public_telemetry(public_session["telemetry"])
+    if "runtime_capabilities" in public_session:
+        _validate_public_runtime(public_session["runtime_capabilities"])
+    if "controls" in public_session:
+        _validate_public_controls(public_session["controls"])
+    if "test_plan" in public_session and not _valid_public_tier_plan(
+        public_session["test_plan"]
+    ):
+        raise HAAPIError("Invalid public guided tier plan")
+    device = public_session.get("device", {})
+    _validate_public_device(device)
+    _validate_device_runtime_scope(public_session, device)
+
+
 def _validate_environment_session(name: str, value: dict[str, Any]) -> None:
     expected = {"schema_version", "source_schema_version", "data"}
     if set(value) not in (expected, expected | {"omitted"}):
@@ -41,282 +325,19 @@ def _validate_environment_session(name: str, value: dict[str, Any]) -> None:
         raise HAAPIError("Invalid public omission marker")
     if not isinstance(value["data"], dict):
         raise HAAPIError("Invalid public JSON data")
-    allowed = (
-        {"home_assistant", "runner_host", "integration"}
-        if name == "environment.json"
-        else {
-            "run_id",
-            "scenario_id",
-            "qualification_status",
-            "mode",
-            "route",
-            "preflight",
-            "telemetry",
-            "runtime_capabilities",
-            "controls",
-            "test_plan",
-            "started_at",
-            "device",
-        }
-    )
+    allowed = _ENVIRONMENT_FIELDS if name == "environment.json" else _SESSION_FIELDS
     if set(value["data"]) - allowed:
         raise HAAPIError("Unexpected public data fields")
-    if name == "environment.json" and not _valid_public_facts(value["data"]):
-        raise HAAPIError("Unsafe environment values in archive")
-    if (
-        name == "session.json"
-        and value["data"].get("qualification_status") != "inconclusive"
-    ):
+    if name == "environment.json":
+        if not _valid_public_facts(value["data"]):
+            raise HAAPIError("Unsafe environment values in archive")
+        return
+    if name != "session.json":
+        return
+    public_session = value["data"]
+    if public_session.get("qualification_status") != "inconclusive":
         raise HAAPIError("Invalid public qualification status")
-    if name == "session.json":
-        public_session = value["data"]
-        run_id = public_session.get("run_id")
-        if run_id is not None and (
-            not isinstance(run_id, str) or re.fullmatch(r"[a-f0-9]{16}", run_id) is None
-        ):
-            raise HAAPIError("Invalid public run identity")
-        scenario_id = public_session.get("scenario_id")
-        if scenario_id is not None and (
-            not isinstance(scenario_id, str) or scenario_id not in SCENARIO_IDS
-        ):
-            raise HAAPIError("Invalid public scenario identity")
-        if public_session.get("mode") not in (
-            None,
-            "read_only_preflight",
-        ):
-            raise HAAPIError("Invalid public execution mode")
-        if "device" in public_session and not isinstance(
-            public_session["device"], dict
-        ):
-            raise HAAPIError("Invalid public device metadata")
-        if (
-            "started_at" in public_session
-            and _safe_utc(public_session["started_at"]) is None
-        ):
-            raise HAAPIError("Invalid public session timestamp")
-        if "route" in public_session:
-            route = public_session["route"]
-            observed = route.get("observed") if isinstance(route, dict) else None
-            if (
-                not isinstance(route, dict)
-                or not route
-                or set(route) - {"observed", "requested"}
-                or (
-                    "requested" in route
-                    and (
-                        not isinstance(route["requested"], str)
-                        or route["requested"] not in REQUESTED_ROUTES
-                    )
-                )
-                or (
-                    "observed" in route
-                    and (
-                        not isinstance(observed, dict)
-                        or set(observed) != {"value", "verified"}
-                        or not isinstance(observed.get("value"), str)
-                        or observed.get("value")
-                        not in {
-                            "local_adapter",
-                            "active_proxy",
-                            "unverified",
-                        }
-                        or type(observed.get("verified")) is not bool
-                    )
-                )
-            ):
-                raise HAAPIError("Invalid public route metadata")
-        if "preflight" in public_session:
-            preflight = public_session["preflight"]
-            if (
-                not isinstance(preflight, dict)
-                or set(preflight) - {"overall", "checks"}
-                or "overall" not in preflight
-                or not isinstance(preflight.get("overall"), str)
-                or preflight.get("overall")
-                not in {"ready", "incomplete", "inconclusive"}
-                or (
-                    "checks" in preflight
-                    and (
-                        not isinstance(preflight["checks"], dict)
-                        or set(preflight["checks"]) - PREFLIGHT_CHECKS
-                        or any(
-                            not isinstance(status, str)
-                            or status not in PREFLIGHT_RESULTS
-                            for status in preflight["checks"].values()
-                        )
-                    )
-                )
-            ):
-                raise HAAPIError("Invalid public preflight metadata")
-        if "telemetry" in public_session:
-            telemetry = public_session["telemetry"]
-            if not isinstance(telemetry, dict) or set(telemetry) - set(
-                SENSOR_KEYS + BINARY_KEYS
-            ):
-                raise HAAPIError("Invalid public telemetry metadata")
-            for key, fact in telemetry.items():
-                if (
-                    not isinstance(fact, dict)
-                    or set(fact) != {"value", "verified"}
-                    or type(fact.get("verified")) is not bool
-                    or not _is_public_read_only_value(key, fact.get("value"))
-                    or fact["verified"] != (fact["value"] is not None)
-                ):
-                    raise HAAPIError("Invalid public telemetry value")
-        if "runtime_capabilities" in public_session:
-            runtime = public_session["runtime_capabilities"]
-            runtime_fields = {
-                "available",
-                "connected",
-                "status_fresh",
-                "settings_fresh",
-                "pending_transaction",
-                "capabilities",
-            }
-            extended_runtime_fields = runtime_fields | {
-                "schema_version",
-                "verified",
-                "identity_conflicted",
-                "session_generation",
-                "features",
-            }
-            identity_runtime_fields = extended_runtime_fields | {
-                "model",
-                "hardware_revision",
-                "firmware_revision",
-            }
-            optional_bools = {
-                "connected",
-                "status_fresh",
-                "settings_fresh",
-                "pending_transaction",
-            }
-            if (
-                not isinstance(runtime, dict)
-                or set(runtime)
-                not in (
-                    runtime_fields,
-                    extended_runtime_fields,
-                    identity_runtime_fields,
-                )
-                or type(runtime.get("available")) is not bool
-                or any(
-                    runtime.get(name) is not None and type(runtime[name]) is not bool
-                    for name in optional_bools
-                )
-                or not isinstance(runtime.get("capabilities"), dict)
-                or set(runtime["capabilities"]) - RUNTIME_CAPABILITIES
-                or any(
-                    type(flag) is not bool for flag in runtime["capabilities"].values()
-                )
-                or (
-                    not runtime["available"]
-                    and (
-                        runtime["capabilities"]
-                        or any(runtime[name] is not None for name in optional_bools)
-                    )
-                )
-                or (
-                    set(runtime) in (extended_runtime_fields, identity_runtime_fields)
-                    and (
-                        runtime.get("schema_version") != 2
-                        or runtime.get("available") is not True
-                        or runtime.get("verified") is not True
-                        or type(runtime.get("identity_conflicted")) is not bool
-                        or type(runtime.get("session_generation")) is not int
-                        or runtime["session_generation"] < 1
-                        or not isinstance(runtime.get("features"), dict)
-                        or set(runtime["features"]) != {"car_charger"}
-                        or not isinstance(runtime["features"]["car_charger"], dict)
-                        or set(runtime["features"]["car_charger"])
-                        != {"physical_presence", "runtime_ready"}
-                        or runtime["features"]["car_charger"].get("physical_presence")
-                        not in {"present", "absent", "unknown"}
-                        or type(runtime["features"]["car_charger"].get("runtime_ready"))
-                        is not bool
-                    )
-                )
-                or (
-                    set(runtime) == identity_runtime_fields
-                    and (
-                        not _is_public_model(runtime.get("model"))
-                        or runtime.get("model") not in KNOWN_MODELS
-                        or not _is_public_version(runtime.get("hardware_revision"))
-                        or not _is_public_version(runtime.get("firmware_revision"))
-                    )
-                )
-            ):
-                raise HAAPIError("Invalid public runtime capabilities")
-        if "controls" in public_session:
-            controls = public_session["controls"]
-            if (
-                not isinstance(controls, dict)
-                or set(controls) != {"car_charger"}
-                or not isinstance(controls["car_charger"], dict)
-                or set(controls["car_charger"])
-                not in (
-                    {"available"},
-                    {"available", "availability_verified"},
-                )
-                or type(controls["car_charger"].get("available")) is not bool
-                or (
-                    "availability_verified" in controls["car_charger"]
-                    and type(controls["car_charger"]["availability_verified"])
-                    is not bool
-                )
-            ):
-                raise HAAPIError("Invalid public control availability")
-        if "test_plan" in public_session and not _valid_public_tier_plan(
-            public_session["test_plan"]
-        ):
-            raise HAAPIError("Invalid public guided tier plan")
-        device = public_session.get("device", {})
-        if set(device) - {"model", "hardware_version", "firmware_version"}:
-            raise HAAPIError("Unexpected public device metadata")
-        for key, fact in device.items():
-            if (
-                not isinstance(fact, dict)
-                or set(fact) != {"value", "source", "verified"}
-                or fact.get("source") != "ha_device_registry"
-                or type(fact.get("verified")) is not bool
-                or (
-                    key == "model"
-                    and (
-                        not isinstance(fact.get("value"), str)
-                        or not _is_public_model(fact["value"])
-                    )
-                )
-                or (key != "model" and not _is_public_version(fact.get("value")))
-            ):
-                raise HAAPIError("Unsafe public device values")
-        runtime = public_session.get("runtime_capabilities", {})
-        identity_fields = {
-            "model",
-            "hardware_revision",
-            "firmware_revision",
-        }
-        if isinstance(runtime, dict) and identity_fields <= set(runtime):
-            plan = public_session.get("test_plan", {})
-            plan_device = plan.get("device") if isinstance(plan, dict) else None
-            scope_links = (
-                isinstance(plan_device, dict)
-                and isinstance(device, dict)
-                and device.get("model", {}).get("verified") is True
-                and device.get("hardware_version", {}).get("verified") is True
-                and device.get("firmware_version", {}).get("verified") is True
-                and plan_device.get("model") == runtime.get("model")
-                and plan_device.get("hardware_revision")
-                == runtime.get("hardware_revision")
-                and plan_device.get("firmware_revision")
-                == runtime.get("firmware_revision")
-                and device.get("model", {}).get("value") == runtime.get("model")
-                and device.get("hardware_version", {}).get("value")
-                == runtime.get("hardware_revision")
-                and device.get("firmware_version", {}).get("value")
-                == runtime.get("firmware_revision")
-            )
-            if not scope_links:
-                raise HAAPIError("Public runtime identity does not match the run scope")
+    _validate_session_fields(public_session)
 
 
 def _validate_scenario_member(value: dict[str, Any]) -> None:

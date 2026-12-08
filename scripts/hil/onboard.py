@@ -46,18 +46,19 @@ def _finding(step_id: str, outcome: str, reason: str, evidence: Path) -> dict[st
     }
 
 
-def assess_run_gate(
-    run_directory: Path,
-    *,
-    run_result: int,
-    requested_tier: str,
-    status_exchange: Any = None,
-) -> list[dict[str, str]]:
-    """Return objective blockers; an empty list means eligible for review only."""
+def _load_gate_evidence(
+    run_directory: Path, run_result: int
+) -> tuple[
+    list[dict[str, str]],
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    dict[str, Any] | None,
+    Path,
+    Path,
+]:
     blockers: list[dict[str, str]] = []
     session_path = run_directory / "session.json"
     execution_path = run_directory / "tier-execution.json"
-    environment_path = run_directory / "environment.json"
     if run_result != 0:
         blockers.append(
             _finding(
@@ -69,7 +70,7 @@ def assess_run_gate(
         )
     session = _read_json(session_path)
     execution = _read_json(execution_path)
-    environment = _read_json(environment_path)
+    environment = _read_json(run_directory / "environment.json")
     if session is None:
         blockers.append(
             _finding(
@@ -88,9 +89,17 @@ def assess_run_gate(
                 execution_path,
             )
         )
-    if session is None or execution is None:
-        return blockers
+    return blockers, session, execution, environment, session_path, execution_path
 
+
+def _validate_run_identity_scope(
+    session: dict[str, Any],
+    execution: dict[str, Any],
+    environment: dict[str, Any] | None,
+    blockers: list[dict[str, str]],
+    session_path: Path,
+    execution_path: Path,
+) -> dict[str, Any] | None:
     if execution.get("run_id") != session.get("run_id"):
         blockers.append(
             _finding(
@@ -109,7 +118,6 @@ def assess_run_gate(
                 execution_path,
             )
         )
-
     session_device = session.get("device")
     execution_device = execution.get("device")
     plan = session.get("test_plan")
@@ -148,7 +156,6 @@ def assess_run_gate(
                 session_path,
             )
         )
-
     provenance = (
         plan_device.get("build_provenance") if isinstance(plan_device, dict) else None
     )
@@ -172,7 +179,17 @@ def assess_run_gate(
                 session_path,
             )
         )
+    return plan if isinstance(plan, dict) else None
 
+
+def _validate_tier_route_scope(
+    session: dict[str, Any],
+    execution: dict[str, Any],
+    plan: dict[str, Any] | None,
+    requested_tier: str,
+    blockers: list[dict[str, str]],
+    execution_path: Path,
+) -> tuple[Any, Any]:
     if requested_tier not in TIER_REQUIRED_STEP_IDS:
         blockers.append(
             _finding(
@@ -184,7 +201,7 @@ def assess_run_gate(
         )
     actual_requested = execution.get("requested_tier")
     actual_executed = execution.get("execution_tier")
-    plan_requested = plan.get("requested_tier") if isinstance(plan, dict) else None
+    plan_requested = plan.get("requested_tier") if plan is not None else None
     if (
         actual_requested != requested_tier
         or plan_requested != requested_tier
@@ -198,7 +215,6 @@ def assess_run_gate(
                 execution_path,
             )
         )
-
     routes = execution.get("verified_routes")
     if (
         not isinstance(routes, list)
@@ -217,7 +233,6 @@ def assess_run_gate(
                 execution_path,
             )
         )
-
     requested_route = execution.get("requested_route")
     route_mismatch = (
         not isinstance(requested_route, str)
@@ -240,6 +255,34 @@ def assess_run_gate(
                 execution_path,
             )
         )
+    return routes, requested_route
+
+
+def assess_run_gate(
+    run_directory: Path,
+    *,
+    run_result: int,
+    requested_tier: str,
+    status_exchange: Any = None,
+) -> list[dict[str, str]]:
+    """Return objective blockers; an empty list means eligible for review only."""
+    (
+        blockers,
+        session,
+        execution,
+        environment,
+        session_path,
+        execution_path,
+    ) = _load_gate_evidence(run_directory, run_result)
+    if session is None or execution is None:
+        return blockers
+
+    plan = _validate_run_identity_scope(
+        session, execution, environment, blockers, session_path, execution_path
+    )
+    routes, requested_route = _validate_tier_route_scope(
+        session, execution, plan, requested_tier, blockers, execution_path
+    )
 
     plan_steps = plan.get("steps") if isinstance(plan, dict) else None
     execution_steps = execution.get("steps")

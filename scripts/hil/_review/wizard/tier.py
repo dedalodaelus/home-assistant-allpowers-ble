@@ -3,69 +3,176 @@
 from __future__ import annotations
 
 from . import support as _wizard
+from .reviewer import _reviewer_identity
 
 
-def _interactive_higher_tier_review(
-    *,
-    tier: str,
-    run: dict,
-    revision: dict | None = None,
-    members: dict[str, bytes],
-    repo_root: _wizard.Path,
-    matrix_path: _wizard.Path | None = None,
-    expected_assurance: str | None = None,
-) -> int:
-    """Explain which imported proof is reviewable without promoting unsupported data."""
-    if tier not in {"silver", "gold", "platinum"}:
-        raise _wizard.HAAPIError("Unsupported review tier")
-    route = run.get("route")
-    if not isinstance(route, str):
-        raise _wizard.HAAPIError("Imported run has no verified route")
-    revision = revision or {}
-    _wizard.present(
-        f"{expected_assurance.replace('_', ' ').title() if expected_assurance else 'Offline'} "
-        f"{tier.title()} evidence review"
-    )
-    _wizard.present(
-        "Model / hardware revision: "
-        f"{revision.get('model', 'unknown')} / "
-        f"{revision.get('hardware_version', 'unknown')}"
-    )
-    _wizard.present(
-        "Machine evidence and physical observations are assessed separately."
-    )
-    _wizard.present(f"Run ID: {run.get('run_id')}")
-    _wizard.present(f"Session ID: {run.get('session_id')}")
-    _wizard.present(f"Archive SHA-256: {run.get('archive_sha256')}")
-    _wizard.present(f"Observed route: {run.get('route')}")
-    _wizard.present(f"Firmware: {run.get('firmware_version')}")
-    _wizard.present(f"Build fingerprint: {run.get('build_fingerprint')}")
-    if tier == "platinum":
+def _collect_physical_cycle_decisions(
+    reviewable: list[tuple[str, dict[str, _wizard.Any]]],
+    final_restorations: dict[str, dict[str, _wizard.Any]],
+) -> list[dict[str, _wizard.Any]]:
+    decisions: list[dict[str, _wizard.Any]] = []
+    for feature, cycle in reviewable:
         _wizard.present(
-            "Blocked: the public archive/import contract does not preserve the "
-            "scoped continuous 24-hour soak evidence required by the evaluator."
+            f"Physical evidence for {feature}: {cycle['step_id']}, "
+            f"{cycle['initial_state']} → {cycle['target_state']} → "
+            f"{cycle['initial_state']}"
         )
-        return 2
-    try:
-        execution = _wizard.json.loads(members["tier-execution.json"])
-        artifacts = _wizard.json.loads(members["tier-artifacts.json"])
-    except KeyError, UnicodeError, ValueError:
-        execution, artifacts = {}, {}
-    artifact_rows = artifacts.get("artifacts", [])
-    by_id = {
-        item.get("artifact_id"): item.get("content", {})
-        for item in artifact_rows
-        if isinstance(item, dict) and isinstance(item.get("artifact_id"), str)
-    }
-    by_source_digest: dict[str, _wizard.Any] = {}
-    for artifact in artifact_rows:
-        if (
-            isinstance(artifact, dict)
-            and isinstance(artifact.get("source_sha256"), str)
-            and isinstance(artifact.get("content"), dict)
-        ):
-            by_source_digest[artifact["source_sha256"]] = artifact["content"]
-    steps = execution.get("steps", []) if isinstance(execution, dict) else []
+        _wizard.present(
+            "  Change trace SHA-256 references: "
+            + (", ".join(cycle["change_trace_sha256"]) or "none")
+        )
+        for label in ("change", "restore"):
+            reference = cycle.get(f"{label}_frame_evidence")
+            if isinstance(reference, dict):
+                _wizard.present(
+                    f"  {label.title()} frame: trace {reference['trace_sha256']}, "
+                    f"seq {reference['frame_seq']}, "
+                    f"frame SHA-256 {reference['frame_sha256']}, "
+                    f"session generation {reference['session_generation']}"
+                )
+        production_authorization_confirmed = _wizard._confirm(
+            "  Did you verify this used the production authorization path, "
+            "not a temporary HIL grant? [no/yes] (default no): "
+        )
+        change_confirmed = _wizard._confirm(
+            f"  Did you physically observe {feature} change to "
+            f"{cycle['target_state']}? [no/yes] (default no): "
+        )
+        restore_confirmed = _wizard._confirm(
+            f"  Did you physically observe {feature} restore to "
+            f"{cycle['initial_state']}? [no/yes] (default no): "
+        )
+        decisions.append(
+            {
+                **cycle,
+                "production_authorization_confirmed": production_authorization_confirmed,
+                "physical_change_confirmed": change_confirmed,
+                "physical_restoration_confirmed": restore_confirmed,
+                "final_restoration_confirmed": (
+                    restore_confirmed
+                    if feature not in {"ac_output", "dc_output", "light_output"}
+                    else False
+                ),
+            }
+        )
+    reviewed_output_steps = sorted(
+        {
+            decision["step_id"]
+            for decision in decisions
+            if _wizard._FEATURE_STEPS.get(decision["step_id"])
+            in {"ac_output", "dc_output", "light_output"}
+            and _wizard._FEATURE_STEPS[decision["step_id"]] in final_restorations
+        }
+    )
+    for step_id in reviewed_output_steps:
+        feature = _wizard._FEATURE_STEPS[step_id]
+        final = final_restorations[feature]
+        reference = final["frame_evidence"]
+        final_state = "on" if reference["requested_state"] else "off"
+        _wizard.present(
+            f"Final physical restoration for {feature}: action 4 returns to "
+            f"the original {final_state} state."
+        )
+        _wizard.present(
+            f"  Final frame: trace {reference['trace_sha256']}, seq "
+            f"{reference['frame_seq']}, frame SHA-256 "
+            f"{reference['frame_sha256']}, session generation "
+            f"{reference['session_generation']}"
+        )
+        final_confirmed = _wizard._confirm(
+            "  Did you physically confirm the unit returned "
+            "to its original safe state after this final action? "
+            "[no/yes] (default no): "
+        )
+        for decision in decisions:
+            if decision["step_id"] == step_id:
+                decision["final_restoration_confirmed"] = final_confirmed
+    return decisions
+
+
+def _collect_other_physical_decisions(
+    reconnect_candidate: dict[str, _wizard.Any] | None,
+    absence_candidates: list[dict[str, _wizard.Any]],
+    exclusion_candidates: list[dict[str, _wizard.Any]],
+) -> tuple[
+    list[dict[str, _wizard.Any]],
+    list[dict[str, _wizard.Any]],
+    list[dict[str, _wizard.Any]],
+]:
+    scenario_decisions: list[dict[str, _wizard.Any]] = []
+    absence_decisions: list[dict[str, _wizard.Any]] = []
+    exclusion_decisions: list[dict[str, _wizard.Any]] = []
+    if reconnect_candidate is not None:
+        _wizard.present(
+            "Physical reconnect evidence: source step basic_reconnect, "
+            f"trace {reconnect_candidate['trace_sha256']}, frame "
+            f"{reconnect_candidate['frame_sha256']} at seq "
+            f"{reconnect_candidate['frame_seq']}, session generation "
+            f"{reconnect_candidate['session_generation']}"
+        )
+        physical_action_confirmed = _wizard._confirm(
+            "  Did you physically confirm the route interruption and "
+            "restoration? [no/yes] (default no): "
+        )
+        physical_recovery_confirmed = _wizard._confirm(
+            "  Did you confirm the recovered session and "
+            "fresh status telemetry? [no/yes] (default no): "
+        )
+        scenario_decisions.append(
+            {
+                **reconnect_candidate,
+                "physical_action_confirmed": physical_action_confirmed,
+                "physical_recovery_confirmed": physical_recovery_confirmed,
+            }
+        )
+    for candidate in absence_candidates:
+        feature = candidate["feature"]
+        _wizard.present(
+            f"Profile-declared physical absence for {feature}; source plan step "
+            f"{candidate['id']}. Unknown or unsupported assertions cannot exclude it."
+        )
+        physically_absent = _wizard._confirm(
+            "  Did physical inspection confirm this control is absent? [no/yes] (default no): "
+        )
+        safe_disable_confirmed = _wizard._confirm(
+            "  Did you confirm the feature is safely unavailable/disabled? [no/yes] (default no): "
+        )
+        absence_decisions.append(
+            {
+                "feature": feature,
+                "source_step_id": candidate["id"],
+                "physical_absence_confirmed": physically_absent,
+                "safe_disable_confirmed": safe_disable_confirmed,
+            }
+        )
+    for candidate in exclusion_candidates:
+        _wizard.present(
+            "car_charger is not physically absent: the verified runtime option is "
+            "OFF and its normal Home Assistant control is unavailable. It will be "
+            "reported excluded/unverified, not physically tested or supported."
+        )
+        scope_confirmed = _wizard._confirm(
+            "  Confirm this optional feature exclusion and its limits? [no/yes] (default no): "
+        )
+        exclusion_decisions.append(
+            {
+                "feature": "car_charger",
+                "source_step_id": candidate["id"],
+                "scope_confirmed": scope_confirmed,
+            }
+        )
+    return scenario_decisions, absence_decisions, exclusion_decisions
+
+
+def _review_plan_candidates(
+    run: dict[str, _wizard.Any],
+    revision: dict[str, _wizard.Any],
+    members: dict[str, bytes],
+    steps: list[dict[str, _wizard.Any]],
+    tier: str,
+) -> tuple[
+    list[dict[str, _wizard.Any]], list[dict[str, _wizard.Any]], dict[str, _wizard.Any]
+]:
     absence_candidates = []
     exclusion_candidates = []
     inventory_preflight: dict[str, _wizard.Any] = {}
@@ -189,11 +296,30 @@ def _interactive_higher_tier_review(
                     exclusion_candidates.append(plan_step)
     except KeyError, TypeError, ValueError, UnicodeError:
         absence_candidates = []
-    execution_by_step = {
-        item.get("step_id"): item
-        for item in steps
-        if isinstance(item, dict) and isinstance(item.get("step_id"), str)
-    }
+    return absence_candidates, exclusion_candidates, inventory_preflight
+
+
+def _prepare_tier_evidence_review(
+    steps: list[dict[str, _wizard.Any]],
+    artifact_rows: list[dict[str, _wizard.Any]],
+    by_id: dict[str, _wizard.Any],
+    by_source_digest: dict[str, _wizard.Any],
+    inventory_preflight: dict[str, _wizard.Any],
+    route: str,
+    run: dict[str, _wizard.Any],
+    tier: str,
+) -> tuple[
+    dict[str, dict[str, _wizard.Any]],
+    dict[str, _wizard.Any] | None,
+    dict[str, set[str]],
+    dict[str, list[dict[str, _wizard.Any]]],
+    dict[str, dict[str, _wizard.Any]],
+    list[tuple[str, dict[str, _wizard.Any]]],
+]:
+    execution_by_step: dict[str, dict[str, _wizard.Any]] = {}
+    for item in steps:
+        if isinstance(item, dict) and isinstance(item.get("step_id"), str):
+            execution_by_step[item["step_id"]] = item
     reconnect_candidate = next(
         (
             candidate
@@ -254,190 +380,115 @@ def _interactive_higher_tier_review(
         for feature, cycles in recorded_cycles.items()
         for cycle in cycles
     ]
-    reviewed_by = None
-    reviewed_at = _wizard.datetime.now(_wizard.UTC).isoformat()
-    decisions = []
-    scenario_decisions = []
-    absence_decisions = []
-    exclusion_decisions = []
-    assurance = "unknown"
-    if (
-        reviewable
-        or reconnect_candidate is not None
-        or absence_candidates
-        or exclusion_candidates
-    ):
-        if expected_assurance is None:
-            _wizard.present(
-                "Assurance: [1] operator_attested  [2] independently_reviewed"
-            )
-            assurance = {
-                "1": "operator_attested",
-                "operator_attested": "operator_attested",
-                "2": "independently_reviewed",
-                "independently_reviewed": "independently_reviewed",
-            }.get(
-                _wizard.prompt_text(
-                    "Choose assurance (default unknown): ",
-                    choices=("1", "2"),
-                    default="unknown",
-                )
-                .strip()
-                .lower(),
-                "unknown",
-            )
-        else:
-            assurance = expected_assurance
-            _wizard.present(f"Assurance selected by onboarding: {assurance}")
-        reviewer_identifier = _wizard.prompt_text(
-            "Person attesting (public identifier): "
-        ).strip()
-        if _wizard.re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", reviewer_identifier):
-            reviewed_by = reviewer_identifier
-            if assurance == "independently_reviewed" and not _wizard._confirm(
-                "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
-            ):
-                assurance = "unknown"
-        else:
-            _wizard.present(
-                "Invalid reviewer identifier; all observations remain inconclusive."
-            )
-    if reviewed_by is not None:
-        for feature, cycle in reviewable:
-            _wizard.present(
-                f"Physical evidence for {feature}: {cycle['step_id']}, "
-                f"{cycle['initial_state']} → {cycle['target_state']} → "
-                f"{cycle['initial_state']}"
-            )
-            _wizard.present(
-                "  Change trace SHA-256 references: "
-                + (", ".join(cycle["change_trace_sha256"]) or "none")
-            )
-            for label in ("change", "restore"):
-                reference = cycle.get(f"{label}_frame_evidence")
-                if isinstance(reference, dict):
-                    _wizard.present(
-                        f"  {label.title()} frame: trace {reference['trace_sha256']}, "
-                        f"seq {reference['frame_seq']}, "
-                        f"frame SHA-256 {reference['frame_sha256']}, "
-                        f"session generation {reference['session_generation']}"
-                    )
-            production_authorization_confirmed = _wizard._confirm(
-                "  Did you verify this used the production authorization path, "
-                "not a temporary HIL grant? [no/yes] (default no): "
-            )
-            change_confirmed = _wizard._confirm(
-                f"  Did you physically observe {feature} change to "
-                f"{cycle['target_state']}? [no/yes] (default no): "
-            )
-            restore_confirmed = _wizard._confirm(
-                f"  Did you physically observe {feature} restore to "
-                f"{cycle['initial_state']}? [no/yes] (default no): "
-            )
-            decisions.append(
-                {
-                    **cycle,
-                    "production_authorization_confirmed": production_authorization_confirmed,
-                    "physical_change_confirmed": change_confirmed,
-                    "physical_restoration_confirmed": restore_confirmed,
-                    "final_restoration_confirmed": (
-                        restore_confirmed
-                        if feature not in {"ac_output", "dc_output", "light_output"}
-                        else False
-                    ),
-                }
-            )
-        reviewed_output_steps = sorted(
-            {
-                decision["step_id"]
-                for decision in decisions
-                if _wizard._FEATURE_STEPS.get(decision["step_id"])
-                in {"ac_output", "dc_output", "light_output"}
-                and _wizard._FEATURE_STEPS[decision["step_id"]] in final_restorations
-            }
+    return (
+        execution_by_step,
+        reconnect_candidate,
+        recorded_targets,
+        recorded_cycles,
+        final_restorations,
+        reviewable,
+    )
+
+
+def _interactive_higher_tier_review(
+    *,
+    tier: str,
+    run: dict,
+    revision: dict | None = None,
+    members: dict[str, bytes],
+    repo_root: _wizard.Path,
+    matrix_path: _wizard.Path | None = None,
+    expected_assurance: str | None = None,
+) -> int:
+    """Explain which imported proof is reviewable without promoting unsupported data."""
+    if tier not in {"silver", "gold", "platinum"}:
+        raise _wizard.HAAPIError("Unsupported review tier")
+    route = run.get("route")
+    if not isinstance(route, str):
+        raise _wizard.HAAPIError("Imported run has no verified route")
+    revision = revision or {}
+    _wizard.present(
+        f"{expected_assurance.replace('_', ' ').title() if expected_assurance else 'Offline'} "
+        f"{tier.title()} evidence review"
+    )
+    _wizard.present(
+        "Model / hardware revision: "
+        f"{revision.get('model', 'unknown')} / "
+        f"{revision.get('hardware_version', 'unknown')}"
+    )
+    _wizard.present(
+        "Machine evidence and physical observations are assessed separately."
+    )
+    _wizard.present(f"Run ID: {run.get('run_id')}")
+    _wizard.present(f"Session ID: {run.get('session_id')}")
+    _wizard.present(f"Archive SHA-256: {run.get('archive_sha256')}")
+    _wizard.present(f"Observed route: {run.get('route')}")
+    _wizard.present(f"Firmware: {run.get('firmware_version')}")
+    _wizard.present(f"Build fingerprint: {run.get('build_fingerprint')}")
+    if tier == "platinum":
+        _wizard.present(
+            "Blocked: the public archive/import contract does not preserve the "
+            "scoped continuous 24-hour soak evidence required by the evaluator."
         )
-        for step_id in reviewed_output_steps:
-            feature = _wizard._FEATURE_STEPS[step_id]
-            final = final_restorations[feature]
-            reference = final["frame_evidence"]
-            final_state = "on" if reference["requested_state"] else "off"
-            _wizard.present(
-                f"Final physical restoration for {feature}: action 4 returns to "
-                f"the original {final_state} state."
-            )
-            _wizard.present(
-                f"  Final frame: trace {reference['trace_sha256']}, seq "
-                f"{reference['frame_seq']}, frame SHA-256 "
-                f"{reference['frame_sha256']}, session generation "
-                f"{reference['session_generation']}"
-            )
-            final_confirmed = _wizard._confirm(
-                "  Did you physically confirm the unit returned "
-                "to its original safe state after this final action? "
-                "[no/yes] (default no): "
-            )
-            for decision in decisions:
-                if decision["step_id"] == step_id:
-                    decision["final_restoration_confirmed"] = final_confirmed
-        if reconnect_candidate is not None:
-            _wizard.present(
-                "Physical reconnect evidence: source step basic_reconnect, "
-                f"trace {reconnect_candidate['trace_sha256']}, frame "
-                f"{reconnect_candidate['frame_sha256']} at seq "
-                f"{reconnect_candidate['frame_seq']}, session generation "
-                f"{reconnect_candidate['session_generation']}"
-            )
-            physical_action_confirmed = _wizard._confirm(
-                "  Did you physically confirm the route interruption and "
-                "restoration? [no/yes] (default no): "
-            )
-            physical_recovery_confirmed = _wizard._confirm(
-                "  Did you confirm the recovered session and "
-                "fresh status telemetry? [no/yes] (default no): "
-            )
-            scenario_decisions.append(
-                {
-                    **reconnect_candidate,
-                    "physical_action_confirmed": physical_action_confirmed,
-                    "physical_recovery_confirmed": physical_recovery_confirmed,
-                }
-            )
-        for candidate in absence_candidates:
-            feature = candidate["feature"]
-            _wizard.present(
-                f"Profile-declared physical absence for {feature}; source plan step "
-                f"{candidate['id']}. Unknown or unsupported assertions cannot exclude it."
-            )
-            physically_absent = _wizard._confirm(
-                "  Did physical inspection confirm this control is absent? [no/yes] (default no): "
-            )
-            safe_disable_confirmed = _wizard._confirm(
-                "  Did you confirm the feature is safely unavailable/disabled? [no/yes] (default no): "
-            )
-            absence_decisions.append(
-                {
-                    "feature": feature,
-                    "source_step_id": candidate["id"],
-                    "physical_absence_confirmed": physically_absent,
-                    "safe_disable_confirmed": safe_disable_confirmed,
-                }
-            )
-        for candidate in exclusion_candidates:
-            _wizard.present(
-                "car_charger is not physically absent: the verified runtime option is "
-                "OFF and its normal Home Assistant control is unavailable. It will be "
-                "reported excluded/unverified, not physically tested or supported."
-            )
-            scope_confirmed = _wizard._confirm(
-                "  Confirm this optional feature exclusion and its limits? [no/yes] (default no): "
-            )
-            exclusion_decisions.append(
-                {
-                    "feature": "car_charger",
-                    "source_step_id": candidate["id"],
-                    "scope_confirmed": scope_confirmed,
-                }
-            )
+        return 2
+    try:
+        execution = _wizard.json.loads(members["tier-execution.json"])
+        artifacts = _wizard.json.loads(members["tier-artifacts.json"])
+    except KeyError, UnicodeError, ValueError:
+        execution, artifacts = {}, {}
+    artifact_rows = artifacts.get("artifacts", [])
+    by_id: dict[str, _wizard.Any] = {}
+    for item in artifact_rows:
+        if isinstance(item, dict) and isinstance(item.get("artifact_id"), str):
+            by_id[item["artifact_id"]] = item.get("content", {})
+    by_source_digest: dict[str, _wizard.Any] = {}
+    for artifact in artifact_rows:
+        if (
+            isinstance(artifact, dict)
+            and isinstance(artifact.get("source_sha256"), str)
+            and isinstance(artifact.get("content"), dict)
+        ):
+            by_source_digest[artifact["source_sha256"]] = artifact["content"]
+    steps = execution.get("steps", []) if isinstance(execution, dict) else []
+    (absence_candidates, exclusion_candidates, inventory_preflight) = (
+        _review_plan_candidates(run, revision, members, steps, tier)
+    )
+    (
+        execution_by_step,
+        reconnect_candidate,
+        recorded_targets,
+        recorded_cycles,
+        final_restorations,
+        reviewable,
+    ) = _prepare_tier_evidence_review(
+        steps,
+        artifact_rows,
+        by_id,
+        by_source_digest,
+        inventory_preflight,
+        route,
+        run,
+        tier,
+    )
+    reviewed_by, assurance = _reviewer_identity(
+        reviewable,
+        reconnect_candidate,
+        absence_candidates,
+        exclusion_candidates,
+        expected_assurance,
+    )
+    reviewed_at = _wizard.datetime.now(_wizard.UTC).isoformat()
+    decisions = (
+        _collect_physical_cycle_decisions(reviewable, final_restorations)
+        if reviewed_by is not None
+        else []
+    )
+    (scenario_decisions, absence_decisions, exclusion_decisions) = (
+        _collect_other_physical_decisions(
+            reconnect_candidate, absence_candidates, exclusion_candidates
+        )
+    )
+    if reviewed_by is not None:
         audit_dir = repo_root / "hil-results" / "tier-reviews"
         _wizard._reject_symlink_components(audit_dir, repo_root)
         audit_dir.mkdir(parents=True, exist_ok=True)

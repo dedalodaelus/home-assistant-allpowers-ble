@@ -6,7 +6,7 @@ import logging
 from typing import Any
 from uuid import uuid4
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import CONF_ADDRESS
 
 from ..const import (
@@ -106,3 +106,14 @@ def build_reconfigure_entry_updates(
         }
     )
     return entry_title, data_updates, None
+
+
+def schedule_reconfigure_reload(
+    hass: Any, entry: ConfigEntry[Any], changed: bool
+) -> None:
+    """Reload changed entries without listeners or entries in setup error."""
+    if not entry.update_listeners and (
+        changed
+        or entry.state in (ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR)
+    ):
+        hass.config_entries.async_schedule_reload(entry.entry_id)

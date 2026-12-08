@@ -19,6 +19,104 @@ from ..schema.common import (
 from ...trace import _validate_trace_result
 
 
+def _transaction_kinds(
+    scenario_source: dict[str, Any],
+    trace_name: str,
+    source_by_seq: dict[int, dict[str, Any]],
+    frames_by_seq: dict[int, dict[str, Any]],
+) -> dict[int, str]:
+    kinds = {}
+    for step in scenario_source.get("steps", []):
+        if not isinstance(step, dict):
+            continue
+        for trace_key, transaction_key in (
+            ("trace", "transaction"),
+            ("cleanup_trace", "cleanup_transaction"),
+        ):
+            transaction = step.get(transaction_key)
+            if step.get(trace_key) != trace_name or not isinstance(transaction, dict):
+                continue
+            seqs = _verified_transaction_references(
+                transaction, source_by_seq, frames_by_seq
+            )
+            for seq in seqs:
+                kinds[seq] = transaction["kind"]
+    return kinds
+
+
+def _event_rows(
+    capture_rows: list[tuple[Any, ...]],
+    source_by_seq: dict[int, dict[str, Any]],
+    capture_id: str,
+    transaction_kinds: dict[int, str],
+) -> list[dict[str, Any]]:
+    rows = []
+    for seq, event, utc, elapsed_ms, generation, event_route in capture_rows:
+        item = source_by_seq[seq]
+        public_row = {
+            "schema_version": PUBLIC_SCHEMA,
+            "capture_id": capture_id,
+            "seq": seq,
+            "event": event,
+            "layer": "gatt_api",
+            "utc": utc,
+            "elapsed_ms": elapsed_ms,
+            "session_generation": generation,
+            "observed_route": event_route,
+            "transaction_kind": item.get("transaction_kind")
+            if item.get("transaction_kind") in {"output", "settings"}
+            else transaction_kinds.get(seq),
+        }
+        measurement = item.get("status_measurement")
+        if event == "status_data_decoded" and isinstance(measurement, dict):
+            public_row["status_measurement"] = dict(measurement)
+        rows.append(public_row)
+    return rows
+
+
+def _frame_rows(frames: list[dict[str, Any]], capture_id: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "schema_version": PUBLIC_SCHEMA,
+            "capture_id": capture_id,
+            "seq": frame["seq"],
+            "direction": frame["direction"],
+            "command_type": frame["command_type"],
+            "frame_validation": frame["frame_validation"],
+            "session_generation": frame["session_generation"],
+            "payload_omitted": True,
+        }
+        for frame in frames
+        if frame.get("event") in EVENT_NAMES
+    ]
+
+
+def _capture_rows(source_events: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    rows = []
+    for item in source_events:
+        event = item["event"]
+        if event not in EVENT_NAMES:
+            continue
+        public_event = event
+        if (
+            event == "notification_decoded"
+            and isinstance(item.get("decoded_packet_types"), list)
+            and "StatusData" in item["decoded_packet_types"]
+        ):
+            public_event = "status_data_decoded"
+        rows.append(
+            (
+                item["seq"],
+                public_event,
+                item["utc"],
+                item["elapsed_ms"],
+                item["session_generation"],
+                item["observed_route"],
+            )
+        )
+    return rows
+
+
 def _project_private_traces(
     private: Path,
     raw_run_id: Any,
@@ -39,7 +137,6 @@ def _project_private_traces(
         str,
         tuple[list[str], bool, dict[int, dict[str, Any]], dict[int, dict[str, Any]]],
     ] = {}
-    transaction_kind_by_trace_seq: dict[tuple[str, int], str] = {}
     scenario_source = scenario_source or {}
     trace_root = private / "traces"
     trace_dirs = (
@@ -96,46 +193,11 @@ def _project_private_traces(
         source_frames = trace_result["frames"]
         frames_by_seq = {item["seq"]: item for item in source_frames}
         trace_name = f"traces/{base.name}"
-        for step in scenario_source.get("steps", []):
-            if not isinstance(step, dict):
-                continue
-            for trace_key, transaction_key in (
-                ("trace", "transaction"),
-                ("cleanup_trace", "cleanup_transaction"),
-            ):
-                transaction = step.get(transaction_key)
-                if step.get(trace_key) != trace_name or not isinstance(
-                    transaction, dict
-                ):
-                    continue
-                seqs = _verified_transaction_references(
-                    transaction, source_by_seq, frames_by_seq
-                )
-                for seq in seqs:
-                    transaction_kind_by_trace_seq[(trace_name, seq)] = transaction[
-                        "kind"
-                    ]
+        transaction_kinds = _transaction_kinds(
+            scenario_source, trace_name, source_by_seq, frames_by_seq
+        )
         total_rows = len(source_events)
-        capture_rows = []
-        for item in source_events:
-            seq, event = item["seq"], item["event"]
-            if event in EVENT_NAMES:
-                capture_rows.append(
-                    (
-                        seq,
-                        (
-                            "status_data_decoded"
-                            if event == "notification_decoded"
-                            and isinstance(item.get("decoded_packet_types"), list)
-                            and "StatusData" in item["decoded_packet_types"]
-                            else event
-                        ),
-                        item["utc"],
-                        item["elapsed_ms"],
-                        item["session_generation"],
-                        item["observed_route"],
-                    )
-                )
+        capture_rows = _capture_rows(source_events)
         if (
             type(trace_meta.get("event_count")) is not int
             or trace_meta["event_count"] != total_rows
@@ -185,56 +247,17 @@ def _project_private_traces(
                     {item["seq"]: item for item in source_events},
                     {item["seq"]: item for item in source_frames},
                 )
-            rows = []
-            for (
-                seq,
-                event,
-                item_utc,
-                elapsed_ms,
-                generation,
-                event_route,
-            ) in capture_rows:
-                item = source_by_seq[seq]
-                public_row = {
-                    "schema_version": PUBLIC_SCHEMA,
-                    "capture_id": public_capture_id,
-                    "seq": seq,
-                    "event": event,
-                    "layer": "gatt_api",
-                    "utc": item_utc,
-                    "elapsed_ms": elapsed_ms,
-                    "session_generation": generation,
-                    "observed_route": event_route,
-                    "transaction_kind": item.get("transaction_kind")
-                    if item.get("transaction_kind") in {"output", "settings"}
-                    else transaction_kind_by_trace_seq.get(
-                        (f"traces/{base.name}", seq)
-                    ),
-                }
-                measurement = item.get("status_measurement")
-                if event == "status_data_decoded" and isinstance(measurement, dict):
-                    public_row["status_measurement"] = dict(measurement)
-                rows.append(public_row)
+            rows = _event_rows(
+                capture_rows,
+                source_by_seq,
+                public_capture_id,
+                transaction_kinds,
+            )
             existing = files.get("events.jsonl", b"")
             files["events.jsonl"] = existing + b"".join(
                 (json.dumps(row, sort_keys=True) + "\n").encode() for row in rows
             )
-            public_frames = []
-            for frame in trace_result["frames"]:
-                if frame.get("event") not in EVENT_NAMES:
-                    continue
-                public_frames.append(
-                    {
-                        "schema_version": PUBLIC_SCHEMA,
-                        "capture_id": public_capture_id,
-                        "seq": frame["seq"],
-                        "direction": frame["direction"],
-                        "command_type": frame["command_type"],
-                        "frame_validation": frame["frame_validation"],
-                        "session_generation": frame["session_generation"],
-                        "payload_omitted": True,
-                    }
-                )
+            public_frames = _frame_rows(trace_result["frames"], public_capture_id)
             capture_stats[-1]["frames"] = len(public_frames)
             existing_frames = files.get("frames.jsonl", b"")
             files["frames.jsonl"] = existing_frames + b"".join(

@@ -195,34 +195,29 @@ def _declared_public_target_expected(
     return target, expected
 
 
-def _safe_fact_value(key: str, value: Any) -> bool:
-    if not isinstance(value, str):
-        return False
-    if re.search(
-        r"(?i)(?:token|secret|password|credential|bearer|ssid|hostname)", value
-    ):
-        return False
-    if re.search(r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}", value):
-        return False
-    if re.search(r"(?i)(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])", value):
-        return False
-    if re.search(
+def _contains_private_fact(value: str) -> bool:
+    patterns = (
+        r"(?i)(?:token|secret|password|credential|bearer|ssid|hostname)",
+        r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}",
+        r"(?i)(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])",
         r"(?i)(?<![a-z0-9_-])(?:[a-z0-9](?:[a-z0-9-]{0,62})\.)+[a-z]{2,63}(?![a-z0-9_-])",
-        value,
-    ):
-        return False
+    )
+    if any(re.search(pattern, value) for pattern in patterns):
+        return True
     for match in re.finditer(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)", value):
         try:
             ipaddress.ip_address(match.group())
         except ValueError:
             continue
-        return False
+        return True
     try:
         ipaddress.ip_address(value)
     except ValueError:
-        pass
-    else:
         return False
+    return True
+
+
+def _valid_fact_for_key(key: str, value: str) -> bool:
     if key == "cpu":
         return (
             re.fullmatch(r"(?:Intel|AMD|Apple|ARM)[A-Za-z0-9_.+ -]{0,50}", value)
@@ -268,6 +263,14 @@ def _safe_fact_value(key: str, value: Any) -> bool:
             "installed and checkout manifest versions differ",
         }
     return False
+
+
+def _safe_fact_value(key: str, value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and not _contains_private_fact(value)
+        and _valid_fact_for_key(key, value)
+    )
 
 
 def _valid_status_measurement(value: Any) -> bool:

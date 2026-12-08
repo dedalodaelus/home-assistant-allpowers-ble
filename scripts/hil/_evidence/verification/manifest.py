@@ -9,6 +9,59 @@ from ...api import HAAPIError
 from ..schema.common import PUBLIC_SCHEMA, _load_public_json, _safe_fact_value
 
 
+def _validate_capture_counters(captures: Any) -> dict[str, Any]:
+    capture_fields = {
+        "count",
+        "events",
+        "frames",
+        "dropped_events",
+        "dropped_frames",
+        "complete",
+        "by_capture",
+    }
+    if (
+        not isinstance(captures, dict)
+        or set(captures) != capture_fields
+        or any(
+            type(captures.get(key)) is not int or captures[key] < 0
+            for key in capture_fields - {"complete", "by_capture"}
+        )
+        or type(captures.get("complete")) is not bool
+        or not isinstance(captures.get("by_capture"), list)
+    ):
+        raise HAAPIError("Invalid HIL archive counters")
+    for capture in captures["by_capture"]:
+        if (
+            not isinstance(capture, dict)
+            or set(capture)
+            != {
+                "capture_id",
+                "events",
+                "frames",
+                "dropped_events",
+                "dropped_frames",
+                "complete",
+                "route",
+            }
+            or not isinstance(capture.get("capture_id"), str)
+            or re.fullmatch(r"capture-[0-9]{4}", capture["capture_id"]) is None
+            or any(
+                type(capture.get(key)) is not int or capture[key] < 0
+                for key in ("events", "frames", "dropped_events", "dropped_frames")
+            )
+            or type(capture.get("complete")) is not bool
+            or not isinstance(capture.get("route"), str)
+            or capture.get("route")
+            not in {"local_adapter", "active_proxy", "unverified", "mixed"}
+        ):
+            raise HAAPIError("Invalid HIL archive capture counters")
+        if capture["complete"] and (
+            capture["dropped_events"] > 0 or capture["dropped_frames"] > 0
+        ):
+            raise HAAPIError("Complete HIL capture declares dropped events or frames")
+    return captures
+
+
 def _validate_archive_manifest(
     data: dict[str, bytes],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
@@ -144,56 +197,7 @@ def _validate_archive_manifest(
         expected_build = {key: expected_build[key] for key in legacy_build_keys}
     if build != expected_build:
         raise HAAPIError("HIL archive build provenance disagrees with environment")
-    captures = manifest.get("captures")
-    capture_fields = {
-        "count",
-        "events",
-        "frames",
-        "dropped_events",
-        "dropped_frames",
-        "complete",
-        "by_capture",
-    }
-    if (
-        not isinstance(captures, dict)
-        or set(captures) != capture_fields
-        or any(
-            type(captures.get(key)) is not int or captures[key] < 0
-            for key in capture_fields - {"complete", "by_capture"}
-        )
-        or type(captures.get("complete")) is not bool
-        or not isinstance(captures.get("by_capture"), list)
-    ):
-        raise HAAPIError("Invalid HIL archive counters")
-    for capture in captures["by_capture"]:
-        if (
-            not isinstance(capture, dict)
-            or set(capture)
-            != {
-                "capture_id",
-                "events",
-                "frames",
-                "dropped_events",
-                "dropped_frames",
-                "complete",
-                "route",
-            }
-            or not isinstance(capture.get("capture_id"), str)
-            or re.fullmatch(r"capture-[0-9]{4}", capture["capture_id"]) is None
-            or any(
-                type(capture.get(key)) is not int or capture[key] < 0
-                for key in ("events", "frames", "dropped_events", "dropped_frames")
-            )
-            or type(capture.get("complete")) is not bool
-            or not isinstance(capture.get("route"), str)
-            or capture.get("route")
-            not in {"local_adapter", "active_proxy", "unverified", "mixed"}
-        ):
-            raise HAAPIError("Invalid HIL archive capture counters")
-        if capture["complete"] and (
-            capture["dropped_events"] > 0 or capture["dropped_frames"] > 0
-        ):
-            raise HAAPIError("Complete HIL capture declares dropped events or frames")
+    captures = _validate_capture_counters(manifest.get("captures"))
     manifest_files = manifest.get("files")
     if not isinstance(manifest_files, list) or any(
         not isinstance(item, dict) or set(item) != {"name", "size", "sha256"}

@@ -264,23 +264,39 @@ under the proposed policy. Notable measured functions include
 `custom_components.allpowers_ble.async_setup_entry` (26 complexity, 18
 branches, 108 statements), `scripts.hil.live_commands.execute_live_command`
 (62, 64, 213), and `scripts.hil.soak._execute_soak_suite` (57, 60, 237).
-Enabling these guards immediately would fail the existing Ruff CI command and
-would require broad HIL and integration refactoring. Stage the remediation by
-cohesive subsystem: first evidence projection/validation and repository
-validators, then HIL onboarding/review/soak flows, then integration setup and
-device-client state machines. Each stage must preserve existing authorization,
-read-only, restoration, cancellation, and evidence assertions. Enable the
-measured thresholds and add test-only advisory fixtures once the integration
-and scripts scope has been remediated. Issue #476 owns the detailed release
-structural report; this baseline records only the evidence needed to select
-the #478 gates.
+The original inventory would have made the existing Ruff CI command fail, so
+the measured thresholds were adopted only after the integration and scripts
+scope reached zero diagnostics. Refactors were organized by cohesive subsystem
+and retained authorization, read-only, restoration, cancellation, and evidence
+assertions. Tests remain advisory for these three rules through exact
+test-only ignores. Issue #476 owns the detailed release structural report; this
+baseline records the evidence used to select the #478 gates.
 
-The selected rules are enforced by the existing `ruff check` command, which
-continues to cover all three owned source trees. Controlled stdin fixtures in
-`tests/test_ruff_policy.py` assert that the configured command fails with the
-expected rule ID for representative new violations and that existing `F401`
-remains active. No workflow, dependency, formatter, or existing lint rule was
-removed. Static lint does not establish BLE safety or physical behavior.
+Issue #478 remediation snapshot (2026-12-08): the complete
+`custom_components/allpowers_ble` and `scripts` trees report zero `C901`,
+`PLR0912`, and `PLR0915` diagnostics at 20/15/80. These rules are selected by
+the normal Ruff command. Tests remain advisory through exact `tests/*` ignores.
+The full local CI unit suite passed 2,147 tests with 100% line and branch
+coverage; real Home Assistant lifecycle tests passed 107 tests, merge-gate
+tests passed 121 tests, and config-flow coverage passed all 59 tests at 100%.
+The simulated transaction-safety gate passed 41 synthetic cases; HIL
+metadata validation and the isolated standalone CLI help checks passed. These
+synthetic tests and repository checks do not establish physical BLE behavior.
+The first unit-suite attempt inherited an SSH signing key from the local Git
+configuration, which is absent in this container; the completed run isolated
+Git's system and global configuration for its temporary repository fixtures.
+Agent commits continue to require a verified signature.
+Structural fixtures in `tests/test_ruff_policy.py` exercise all three globally
+selected rules at 20/15/80, verify compliant boundaries, verify integration
+and scripts violations, and confirm test-scope advisory behavior. Exact
+thresholds and test-only ignores are defined in `pyproject.toml`.
+
+The previously adopted rule families remain enforced by the existing
+`ruff check` command, which covers all three owned source trees. Controlled
+stdin fixtures in `tests/test_ruff_policy.py` exercise the configured rules and
+their thresholds and scope. Existing `F401` remains active. No workflow,
+dependency, formatter, or existing lint rule was removed. Static lint does not
+establish BLE safety or physical behavior.
 
 ## CI dependency graph
 

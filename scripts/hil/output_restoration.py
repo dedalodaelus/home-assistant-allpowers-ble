@@ -15,6 +15,313 @@ from .scenarios import Scenario
 from .suite_runtime import SuiteServices
 
 
+def _observe_restoration_state(
+    api: HAClient,
+    services: SuiteServices,
+    entry_id: str,
+    restore_key: str,
+    restore_entity: str,
+    restore_expected: str,
+    restore_freshness_key: str,
+    cleanup: dict[str, Any],
+) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
+    restore_caps: Mapping[str, Any] | None = None
+    restored: dict[str, Any] = {"available": False, "state": None}
+    restore_deadline = services.monotonic() + 30
+    while services.monotonic() < restore_deadline:
+        try:
+            restore_caps = api.hil_capabilities(entry_id)
+            restored = api.control_state(
+                restore_key,
+                restore_entity,
+            )
+        except HAAPIError:
+            break
+        if (
+            restore_caps.get("session_generation") != cleanup.get("session_generation")
+            or restore_caps.get("connected") is not True
+        ):
+            break
+        if (
+            restore_caps.get(restore_freshness_key) is True
+            and restored.get("available") is True
+            and restored.get("state") == restore_expected
+        ):
+            break
+        services.sleep(
+            min(
+                1,
+                max(0, restore_deadline - services.monotonic()),
+            )
+        )
+    cleanup.update(
+        {
+            "cleanup_observed_state": restored.get("state"),
+            "cleanup_observed_available": (restored.get("available") is True),
+            "cleanup_observed_fresh": (
+                restore_caps is not None
+                and restore_caps.get(restore_freshness_key) is True
+            ),
+            "cleanup_observed_generation": (
+                restore_caps.get("session_generation")
+                if restore_caps is not None
+                else None
+            ),
+            "cleanup_observed_pending_transaction": (
+                restore_caps.get("pending_transaction")
+                if restore_caps is not None
+                else None
+            ),
+            "cleanup_status": (
+                "restoration_observed"
+                if cleanup.get("cleanup_service_attempted") is True
+                else cleanup.get("cleanup_status")
+            ),
+        }
+    )
+    return restore_caps, restored
+
+
+def _record_restoration_evidence(
+    services: SuiteServices,
+    args: argparse.Namespace,
+    scenario: Scenario,
+    output_dir: Path,
+    run_id: str,
+    entry_id: str,
+    restore_capture_id: str,
+    restore_trace: dict[str, Any],
+    restore_key: str,
+    restore_expected: str,
+    restore_is_settings: bool,
+    restore_freshness_key: str,
+    restore_caps: Mapping[str, Any] | None,
+    restored: dict[str, Any],
+    restore_action_submitted: bool,
+    ambiguous_cleanup: bool,
+    cleanup: dict[str, Any],
+) -> None:
+    services.validate_trace_result(
+        restore_trace,
+        run_id=run_id,
+        scenario_id=scenario.id,
+        capture_id=restore_capture_id,
+        requested_route=args.route,
+        expected_version=2,
+    )
+    trace_name = f"{restore_key}_cleanup"
+    trace_dir = output_dir / "traces" / trace_name
+    trace_dir.parent.mkdir(mode=0o700, exist_ok=True)
+    trace_dir.mkdir(mode=0o700, exist_ok=False)
+    services.save_private_trace(trace_dir, restore_trace)
+    restore_tx = services.correlate_transaction(
+        restore_trace,
+        expected_generation=cleanup["session_generation"],
+        kind="settings" if restore_is_settings else "output",
+    )
+    physical_restore = services.prompt(
+        f"Restoration physical outcome: 1={restore_expected}, "
+        f"2=not {restore_expected}, 3=unable to observe: ",
+        choices=("1", "2", "3"),
+        default="3",
+    ).strip()
+    physical_restore_outcome = {
+        "1": "yes",
+        "2": "no",
+        "3": "unable_to_observe",
+    }.get(physical_restore)
+    cleanup.update(
+        {
+            "cleanup_trace": f"traces/{trace_name}",
+            "cleanup_post_state": restored.get("state"),
+            "cleanup_transaction": restore_tx,
+            "cleanup_physical_outcome": physical_restore_outcome,
+            "cleanup_route": restore_trace.get("observed_route"),
+        }
+    )
+    cleanup["cleanup_outcome"] = services.verdict(
+        telemetry_matches=(
+            restore_caps is not None
+            and restore_caps.get("session_generation")
+            == cleanup.get("session_generation")
+            and restore_caps.get(restore_freshness_key) is True
+            and restore_caps.get("pending_transaction") is False
+            and restored.get("available") is True
+            and restored.get("state") == restore_expected
+        ),
+        telemetry_contradictory=(
+            restored.get("available") is True
+            and restored.get("state") not in {"off", "on"}
+        ),
+        physical_outcome=physical_restore_outcome,
+        route_verified=services.route_matches_request(
+            args.route, restore_trace.get("observed_route")
+        ),
+        trace_complete=restore_trace.get("complete") is True,
+        action_submitted=restore_action_submitted,
+        transaction_confirmed=restore_tx is not None,
+    )
+    cleanup["cleanup_status"] = (
+        "restoration_confirmed"
+        if cleanup["cleanup_outcome"] == "pass"
+        else "restoration_inconclusive"
+    )
+    cleanup["cleanup_reason"] = (
+        "restoration evidence collected after ambiguous write; "
+        "original scenario remains inconclusive"
+        if ambiguous_cleanup
+        else "restoration evidence collected after pre-write "
+        "trace setup failure; original scenario remains inconclusive"
+    )
+
+
+def _authorize_ambiguous_restoration(
+    api: HAClient,
+    services: SuiteServices,
+    entry_id: str,
+    restore_key: str,
+    restore_entity: str,
+    restore_pre_state: str,
+    restore_expected: str,
+    restore_freshness_key: str,
+    restore_capability_key: str,
+    cleanup: dict[str, Any],
+    checkpoint: Callable[[], None],
+) -> bool:
+    cleanup_authorized = False
+    cleanup["cleanup_status"] = "checking_live_state_before_authorization"
+    checkpoint()
+    try:
+        offer_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
+        offer_state = api.control_state(restore_key, restore_entity)
+        offer_is_safe = (
+            offer_caps.get("verified") is True
+            and offer_caps.get("identity_conflicted") is False
+            and offer_caps.get("connected") is True
+            and offer_caps.get(restore_freshness_key) is True
+            and offer_caps.get("pending_transaction") is False
+            and offer_caps.get("session_generation")
+            == cleanup.get("session_generation")
+            and feature_write_authorized(
+                offer_caps, restore_key, restore_capability_key
+            )
+            and (
+                restore_key != "car_charger"
+                or offer_caps.get("capabilities", {}).get("car_charger_enabled") is True
+            )
+            and offer_state.get("available") is True
+            and offer_state.get("state") == restore_pre_state
+        )
+        if offer_is_safe:
+            cleanup["cleanup_status"] = "awaiting_restoration_authorization"
+            checkpoint()
+            cleanup_authorized = (
+                services.prompt(
+                    f"Fresh telemetry confirms {restore_key} is "
+                    f"{restore_pre_state}. Type 1 to authorize one traced "
+                    f"restoration to {restore_expected}: ",
+                    choices=("1",),
+                ).strip()
+                == "1"
+            )
+            cleanup["cleanup_status"] = (
+                "restoration_authorized"
+                if cleanup_authorized
+                else "restoration_authorization_declined"
+            )
+        else:
+            cleanup["cleanup_reason"] = (
+                "fresh same-session state did not prove the expected "
+                "intermediate state with no transaction pending"
+            )
+            cleanup["cleanup_status"] = "manual_inspection_required"
+    except HAAPIError:
+        cleanup_authorized = False
+        cleanup["cleanup_status"] = "manual_inspection_required"
+        cleanup["cleanup_reason"] = (
+            "fresh same-session state was unavailable before restoration authorization"
+        )
+    except EOFError, KeyboardInterrupt:
+        cleanup_authorized = False
+        cleanup["cleanup_status"] = "restoration_authorization_interrupted"
+    cleanup["cleanup_authorized"] = cleanup_authorized
+    checkpoint()
+    return cleanup_authorized
+
+
+def _restoration_trigger_modes(
+    steps: list[dict[str, Any]],
+    cleanup: dict[str, Any],
+    restore_step_id: Any,
+    restore_expected: str,
+    restore_pre_state: Any,
+) -> tuple[bool, bool]:
+    prewrite_cleanup = (
+        len(steps) > 1
+        and any(step.get("outcome") == "pass" for step in steps[:-1])
+        and cleanup.get("step_id") == restore_step_id
+        and cleanup.get("authorized") is True
+        and cleanup.get("prewrite_trace_failed") is True
+        and cleanup.get("service_attempted") is not True
+        and restore_pre_state != restore_expected
+    )
+    ambiguous_cleanup = (
+        cleanup.get("step_id") == restore_step_id
+        and cleanup.get("authorized") is True
+        and cleanup.get("service_attempted") is True
+        and cleanup.get("outcome") != "pass"
+        and restore_expected in {"on", "off"}
+        and restore_pre_state in {"on", "off"}
+        and restore_pre_state != restore_expected
+    )
+    return prewrite_cleanup, ambiguous_cleanup
+
+
+def _resolve_cleanup_authorization(
+    api: HAClient,
+    services: SuiteServices,
+    entry_id: str,
+    restore_key: str,
+    restore_entity: str,
+    restore_pre_state: str,
+    restore_expected: str,
+    restore_freshness_key: str,
+    restore_capability_key: str,
+    cleanup: dict[str, Any],
+    checkpoint: Callable[[], None],
+    prewrite_cleanup: bool,
+    ambiguous_cleanup: bool,
+) -> bool:
+    if ambiguous_cleanup:
+        return _authorize_ambiguous_restoration(
+            api,
+            services,
+            entry_id,
+            restore_key,
+            restore_entity,
+            restore_pre_state,
+            restore_expected,
+            restore_freshness_key,
+            restore_capability_key,
+            cleanup,
+            checkpoint,
+        )
+    return prewrite_cleanup
+
+
+def _restoration_pre_state(cleanup: dict[str, Any], restore_expected: str) -> str:
+    restore_pre_state = cleanup.get("post_state")
+    if restore_pre_state not in {"on", "off"}:
+        restore_pre_state = (
+            ("off" if restore_expected == "on" else "on")
+            if cleanup.get("service_attempted") is True
+            else cleanup.get("pre_state")
+        )
+    if restore_pre_state not in {"on", "off"}:
+        restore_pre_state = "off" if restore_expected == "on" else "on"
+    return restore_pre_state
+
+
 def _restore_output_state(
     api: HAClient,
     args: argparse.Namespace,
@@ -55,15 +362,7 @@ def _restore_output_state(
                 "Output restoration control is unavailable; inspect the station manually"
             )
             return 2
-        restore_pre_state = cleanup.get("post_state")
-        if restore_pre_state not in {"on", "off"}:
-            restore_pre_state = (
-                ("off" if restore_expected == "on" else "on")
-                if cleanup.get("service_attempted") is True
-                else cleanup.get("pre_state")
-            )
-        if restore_pre_state not in {"on", "off"}:
-            restore_pre_state = "off" if restore_expected == "on" else "on"
+        restore_pre_state = _restoration_pre_state(cleanup, restore_expected)
         restore_is_settings = restore_key in {"eco_mode", "car_charger"}
         restore_freshness_key = (
             "settings_fresh" if restore_is_settings else "status_fresh"
@@ -73,85 +372,24 @@ def _restore_output_state(
             if restore_is_settings
             else "write_output_controls"
         )
-        prewrite_cleanup = (
-            len(steps) > 1
-            and any(step.get("outcome") == "pass" for step in steps[:-1])
-            and cleanup.get("step_id") == restore_step_id
-            and cleanup.get("authorized") is True
-            and cleanup.get("prewrite_trace_failed") is True
-            and cleanup.get("service_attempted") is not True
-            and restore_pre_state != restore_expected
+        prewrite_cleanup, ambiguous_cleanup = _restoration_trigger_modes(
+            steps, cleanup, restore_step_id, restore_expected, restore_pre_state
         )
-        ambiguous_cleanup = (
-            cleanup.get("step_id") == restore_step_id
-            and cleanup.get("authorized") is True
-            and cleanup.get("service_attempted") is True
-            and cleanup.get("outcome") != "pass"
-            and restore_expected in {"on", "off"}
-            and restore_pre_state in {"on", "off"}
-            and restore_pre_state != restore_expected
+        cleanup_authorized = _resolve_cleanup_authorization(
+            api,
+            services,
+            entry_id,
+            restore_key,
+            restore_entity,
+            restore_pre_state,
+            restore_expected,
+            restore_freshness_key,
+            restore_capability_key,
+            cleanup,
+            checkpoint,
+            prewrite_cleanup,
+            ambiguous_cleanup,
         )
-        cleanup_authorized = prewrite_cleanup
-        if ambiguous_cleanup:
-            cleanup["cleanup_status"] = "checking_live_state_before_authorization"
-            checkpoint()
-            try:
-                offer_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
-                offer_state = api.control_state(restore_key, restore_entity)
-                offer_is_safe = (
-                    offer_caps.get("verified") is True
-                    and offer_caps.get("identity_conflicted") is False
-                    and offer_caps.get("connected") is True
-                    and offer_caps.get(restore_freshness_key) is True
-                    and offer_caps.get("pending_transaction") is False
-                    and offer_caps.get("session_generation")
-                    == cleanup.get("session_generation")
-                    and feature_write_authorized(
-                        offer_caps, restore_key, restore_capability_key
-                    )
-                    and (
-                        restore_key != "car_charger"
-                        or offer_caps.get("capabilities", {}).get("car_charger_enabled")
-                        is True
-                    )
-                    and offer_state.get("available") is True
-                    and offer_state.get("state") == restore_pre_state
-                )
-                if offer_is_safe:
-                    cleanup["cleanup_status"] = "awaiting_restoration_authorization"
-                    checkpoint()
-                    cleanup_authorized = (
-                        services.prompt(
-                            f"Fresh telemetry confirms {restore_key} is "
-                            f"{restore_pre_state}. Type 1 to authorize one traced "
-                            f"restoration to {restore_expected}: ",
-                            choices=("1",),
-                        ).strip()
-                        == "1"
-                    )
-                    cleanup["cleanup_status"] = (
-                        "restoration_authorized"
-                        if cleanup_authorized
-                        else "restoration_authorization_declined"
-                    )
-                else:
-                    cleanup["cleanup_reason"] = (
-                        "fresh same-session state did not prove the expected "
-                        "intermediate state with no transaction pending"
-                    )
-                    cleanup["cleanup_status"] = "manual_inspection_required"
-            except HAAPIError:
-                cleanup_authorized = False
-                cleanup["cleanup_status"] = "manual_inspection_required"
-                cleanup["cleanup_reason"] = (
-                    "fresh same-session state was unavailable before restoration "
-                    "authorization"
-                )
-            except EOFError, KeyboardInterrupt:
-                cleanup_authorized = False
-                cleanup["cleanup_status"] = "restoration_authorization_interrupted"
-            cleanup["cleanup_authorized"] = cleanup_authorized
-            checkpoint()
         if prewrite_cleanup or (ambiguous_cleanup and cleanup_authorized):
             cleanup.update(
                 {
@@ -269,62 +507,15 @@ def _restore_output_state(
                             else:
                                 raise
                         finally:
-                            restore_deadline = services.monotonic() + 30
-                            while services.monotonic() < restore_deadline:
-                                try:
-                                    restore_caps = api.hil_capabilities(entry_id)
-                                    restored = api.control_state(
-                                        restore_key,
-                                        restore_entity,
-                                    )
-                                except HAAPIError:
-                                    break
-                                if (
-                                    restore_caps.get("session_generation")
-                                    != cleanup.get("session_generation")
-                                    or restore_caps.get("connected") is not True
-                                ):
-                                    break
-                                if (
-                                    restore_caps.get(restore_freshness_key) is True
-                                    and restored.get("available") is True
-                                    and restored.get("state") == restore_expected
-                                ):
-                                    break
-                                services.sleep(
-                                    min(
-                                        1,
-                                        max(0, restore_deadline - services.monotonic()),
-                                    )
-                                )
-                            cleanup.update(
-                                {
-                                    "cleanup_observed_state": restored.get("state"),
-                                    "cleanup_observed_available": (
-                                        restored.get("available") is True
-                                    ),
-                                    "cleanup_observed_fresh": (
-                                        restore_caps is not None
-                                        and restore_caps.get(restore_freshness_key)
-                                        is True
-                                    ),
-                                    "cleanup_observed_generation": (
-                                        restore_caps.get("session_generation")
-                                        if restore_caps is not None
-                                        else None
-                                    ),
-                                    "cleanup_observed_pending_transaction": (
-                                        restore_caps.get("pending_transaction")
-                                        if restore_caps is not None
-                                        else None
-                                    ),
-                                    "cleanup_status": (
-                                        "restoration_observed"
-                                        if cleanup.get("cleanup_service_attempted")
-                                        is True
-                                        else cleanup.get("cleanup_status")
-                                    ),
-                                }
+                            restore_caps, restored = _observe_restoration_state(
+                                api,
+                                services,
+                                entry_id,
+                                restore_key,
+                                restore_entity,
+                                restore_expected,
+                                restore_freshness_key,
+                                cleanup,
                             )
                             checkpoint()
                             restore_trace = api.websocket(
@@ -336,77 +527,24 @@ def _restore_output_state(
                                     }
                                 ]
                             )[0]
-                        services.validate_trace_result(
+                        _record_restoration_evidence(
+                            services,
+                            args,
+                            scenario,
+                            output_dir,
+                            run_id,
+                            entry_id,
+                            restore_capture_id,
                             restore_trace,
-                            run_id=run_id,
-                            scenario_id=scenario.id,
-                            capture_id=restore_capture_id,
-                            requested_route=args.route,
-                            expected_version=2,
-                        )
-                        trace_name = f"{restore_key}_cleanup"
-                        trace_dir = output_dir / "traces" / trace_name
-                        trace_dir.parent.mkdir(mode=0o700, exist_ok=True)
-                        trace_dir.mkdir(mode=0o700, exist_ok=False)
-                        services.save_private_trace(trace_dir, restore_trace)
-                        restore_tx = services.correlate_transaction(
-                            restore_trace,
-                            expected_generation=cleanup["session_generation"],
-                            kind="settings" if restore_is_settings else "output",
-                        )
-                        physical_restore = services.prompt(
-                            f"Restoration physical outcome: 1={restore_expected}, "
-                            f"2=not {restore_expected}, 3=unable to observe: ",
-                            choices=("1", "2", "3"),
-                            default="3",
-                        ).strip()
-                        physical_restore_outcome = {
-                            "1": "yes",
-                            "2": "no",
-                            "3": "unable_to_observe",
-                        }.get(physical_restore)
-                        cleanup.update(
-                            {
-                                "cleanup_trace": f"traces/{trace_name}",
-                                "cleanup_post_state": restored.get("state"),
-                                "cleanup_transaction": restore_tx,
-                                "cleanup_physical_outcome": physical_restore_outcome,
-                                "cleanup_route": restore_trace.get("observed_route"),
-                            }
-                        )
-                        cleanup["cleanup_outcome"] = services.verdict(
-                            telemetry_matches=(
-                                restore_caps is not None
-                                and restore_caps.get("session_generation")
-                                == cleanup.get("session_generation")
-                                and restore_caps.get(restore_freshness_key) is True
-                                and restore_caps.get("pending_transaction") is False
-                                and restored.get("available") is True
-                                and restored.get("state") == restore_expected
-                            ),
-                            telemetry_contradictory=(
-                                restored.get("available") is True
-                                and restored.get("state") not in {"off", "on"}
-                            ),
-                            physical_outcome=physical_restore_outcome,
-                            route_verified=services.route_matches_request(
-                                args.route, restore_trace.get("observed_route")
-                            ),
-                            trace_complete=restore_trace.get("complete") is True,
-                            action_submitted=restore_action_submitted,
-                            transaction_confirmed=restore_tx is not None,
-                        )
-                        cleanup["cleanup_status"] = (
-                            "restoration_confirmed"
-                            if cleanup["cleanup_outcome"] == "pass"
-                            else "restoration_inconclusive"
-                        )
-                        cleanup["cleanup_reason"] = (
-                            "restoration evidence collected after ambiguous write; "
-                            "original scenario remains inconclusive"
-                            if ambiguous_cleanup
-                            else "restoration evidence collected after pre-write "
-                            "trace setup failure; original scenario remains inconclusive"
+                            restore_key,
+                            restore_expected,
+                            restore_is_settings,
+                            restore_freshness_key,
+                            restore_caps,
+                            restored,
+                            restore_action_submitted,
+                            ambiguous_cleanup,
+                            cleanup,
                         )
             except HAAPIError, OSError, EOFError, KeyboardInterrupt:
                 cleanup.setdefault(

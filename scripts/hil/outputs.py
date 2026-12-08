@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,232 @@ def _stop_capture(api: HAClient, entry_id: str, capture_id: str) -> bool:
     except HAAPIError:
         return False
     return True
+
+
+def _submit_and_observe_output(
+    api: HAClient,
+    services: SuiteServices,
+    entry_id: str,
+    key: str,
+    entity_id: str,
+    desired: str,
+    generation: int,
+    freshness_key: str,
+    timeout_seconds: float,
+    capture_id: str,
+    row: dict[str, Any],
+    checkpoint: Callable[[], None],
+) -> tuple[bool, Mapping[str, Any] | None, dict[str, Any], Any]:
+    action_submitted = False
+    observed_caps: Mapping[str, Any] | None = None
+    post: dict[str, Any] = {"available": False, "state": None}
+    row["service_attempted"] = True
+    try:
+        api.call_control(key, entity_id, desired)
+        action_submitted = True
+    except HAAPIError:
+        row["service_call"] = "unacknowledged; no retry performed"
+    finally:
+        deadline = services.monotonic() + timeout_seconds
+        while services.monotonic() < deadline:
+            try:
+                observed_caps = api.hil_capabilities(entry_id)
+                post = api.control_state(key, entity_id)
+            except HAAPIError:
+                row["telemetry"] = "unavailable during bounded observation"
+                break
+            if (
+                observed_caps.get("session_generation") != generation
+                or observed_caps.get("connected") is not True
+            ):
+                break
+            if (
+                observed_caps.get(freshness_key) is True
+                and post.get("available") is True
+                and post.get("state") == desired
+            ):
+                break
+            services.sleep(min(1, max(0, deadline - services.monotonic())))
+        row.update(
+            {
+                "post_state": post.get("state"),
+                "post_state_available": post.get("available") is True,
+                "post_state_fresh": (
+                    observed_caps is not None
+                    and observed_caps.get(freshness_key) is True
+                ),
+                "post_state_generation": (
+                    observed_caps.get("session_generation")
+                    if observed_caps is not None
+                    else None
+                ),
+                "post_state_pending_transaction": (
+                    observed_caps.get("pending_transaction")
+                    if observed_caps is not None
+                    else None
+                ),
+            }
+        )
+        checkpoint()
+        fetch_cmd = {
+            "type": "allpowers_ble/hil/fetch",
+            "entry_id": entry_id,
+            "capture_id": capture_id,
+        }
+        try:
+            trace = api.websocket(
+                [
+                    {
+                        "type": "allpowers_ble/hil/stop",
+                        "entry_id": entry_id,
+                        "capture_id": capture_id,
+                    }
+                ]
+            )[0]
+        except HAAPIError:
+            trace = api.websocket([fetch_cmd])[0]
+    return action_submitted, observed_caps, post, trace
+
+
+def _authorize_and_start_output_trace(
+    api: HAClient,
+    args: argparse.Namespace,
+    services: SuiteServices,
+    entry_id: str,
+    run_id: str,
+    scenario: Any,
+    index: int,
+    key: str,
+    desired: Any,
+    state: Mapping[str, Any],
+    generation: int,
+    row: dict[str, Any],
+    checkpoint: Callable[[], None],
+) -> str | None:
+    present(f"Step {index}: {key} {state['state']} → {desired}")
+    control_label = key.replace("_", " ")
+    present(
+        f"Confirm only if the station is attended and {control_label} "
+        "is safe to change."
+    )
+    if (
+        services.prompt(
+            "Type 1 to authorize this single action: ", choices=("1",)
+        ).strip()
+        != "1"
+    ):
+        row["outcome"] = "skipped"
+        row["reason"] = "authorization not granted"
+        checkpoint()
+        return None
+    row["pre_state"] = state["state"]
+    row["session_generation"] = generation
+    row["authorized"] = True
+    try:
+        capture = api.websocket(
+            [
+                {
+                    "type": "allpowers_ble/hil/start",
+                    "entry_id": entry_id,
+                    "run_id": run_id,
+                    "scenario_id": scenario.id,
+                    "requested_route": args.route,
+                }
+            ]
+        )[0]
+    except HAAPIError:
+        row["prewrite_trace_failed"] = True
+        raise
+    if (
+        not isinstance(capture, dict)
+        or capture.get("schema_version") != 2
+        or not isinstance(capture.get("capture_id"), str)
+    ):
+        row["reason"] = "trace start was not validated"
+        checkpoint()
+        return None
+    return capture["capture_id"]
+
+
+def _record_output_trace_result(
+    api: HAClient,
+    args: argparse.Namespace,
+    scenario: Any,
+    output_dir: Path,
+    entry_id: str,
+    run_id: str,
+    declaration: Mapping[str, Any],
+    capture_id: str,
+    trace: dict[str, Any],
+    key: str,
+    freshness_key: str,
+    settings_control: bool,
+    generation: int,
+    desired: Any,
+    state: Mapping[str, Any],
+    action_submitted: bool,
+    observed_caps: Mapping[str, Any] | None,
+    post: dict[str, Any],
+    row: dict[str, Any],
+    services: SuiteServices,
+    checkpoint: Callable[[], None],
+) -> None:
+    services.validate_trace_result(
+        trace,
+        run_id=run_id,
+        scenario_id=scenario.id,
+        capture_id=capture_id,
+        requested_route=args.route,
+        expected_version=2,
+    )
+    trace_dir = output_dir / "traces" / declaration["id"]
+    trace_dir.parent.mkdir(mode=0o700, exist_ok=True)
+    trace_dir.mkdir(mode=0o700, exist_ok=False)
+    services.save_private_trace(trace_dir, trace)
+    row["trace"] = f"traces/{declaration['id']}"
+    tx = services.correlate_transaction(
+        trace,
+        expected_generation=generation,
+        kind="settings" if settings_control else "output",
+    )
+    row["transaction"] = tx
+    after_caps = observed_caps or api.hil_capabilities(entry_id)
+    physical = services.prompt(
+        "Physical outcome: 1=yes, 2=no, 3=unable to observe: ",
+        choices=("1", "2", "3"),
+        default="3",
+    ).strip()
+    physical_outcome = {"1": "yes", "2": "no", "3": "unable_to_observe"}.get(physical)
+    route_verified = services.route_matches_request(
+        args.route, trace.get("observed_route")
+    )
+    telemetry_matches = (
+        after_caps.get("session_generation") == generation
+        and after_caps.get(freshness_key) is True
+        and after_caps.get("pending_transaction") is False
+        and post.get("available") is True
+        and post.get("state") == desired
+    )
+    row.update(
+        {
+            "post_state": post.get("state"),
+            "physical_outcome": physical_outcome,
+            "route": trace.get("observed_route"),
+            "causal_limit": "device transaction IDs are unavailable; convergence is not causal proof",
+        }
+    )
+    row["outcome"] = services.verdict(
+        telemetry_matches=telemetry_matches,
+        telemetry_contradictory=post.get("available") is True
+        and post.get("state") not in (desired, state["state"]),
+        physical_outcome=physical_outcome,
+        route_verified=route_verified,
+        trace_complete=trace.get("complete") is True,
+        action_submitted=action_submitted,
+        transaction_confirmed=tx is not None,
+    )
+    checkpoint()
+    present("Step outcome:", row["outcome"])
 
 
 def _execute_output_suite(
@@ -132,50 +358,23 @@ def _execute_output_suite(
                 checkpoint()
                 present("Step", index, "blocked by live preflight")
                 break
-            present(f"Step {index}: {key} {state['state']} → {desired}")
-            control_label = key.replace("_", " ")
-            present(
-                f"Confirm only if the station is attended and {control_label} "
-                "is safe to change."
+            capture_id = _authorize_and_start_output_trace(
+                api,
+                args,
+                services,
+                entry_id,
+                run_id,
+                scenario,
+                index,
+                key,
+                desired,
+                state,
+                generation,
+                row,
+                checkpoint,
             )
-            if (
-                services.prompt(
-                    "Type 1 to authorize this single action: ", choices=("1",)
-                ).strip()
-                != "1"
-            ):
-                row["outcome"] = "skipped"
-                row["reason"] = "authorization not granted"
-                checkpoint()
+            if capture_id is None:
                 break
-            row["pre_state"] = state["state"]
-            row["session_generation"] = generation
-            row["authorized"] = True
-
-            try:
-                capture = api.websocket(
-                    [
-                        {
-                            "type": "allpowers_ble/hil/start",
-                            "entry_id": entry_id,
-                            "run_id": run_id,
-                            "scenario_id": scenario.id,
-                            "requested_route": args.route,
-                        }
-                    ]
-                )[0]
-            except HAAPIError:
-                row["prewrite_trace_failed"] = True
-                raise
-            if (
-                not isinstance(capture, dict)
-                or capture.get("schema_version") != 2
-                or not isinstance(capture.get("capture_id"), str)
-            ):
-                row["reason"] = "trace start was not validated"
-                checkpoint()
-                break
-            capture_id = capture["capture_id"]
             # Authorization can sit at the prompt while HA state changes. Once
             # tracing is armed, repeat every live precondition at the write boundary.
             try:
@@ -210,132 +409,43 @@ def _execute_output_suite(
                 checkpoint()
                 present("Step stopped: live pre-write state changed")
                 break
-            action_submitted = False
-            observed_caps: Mapping[str, Any] | None = None
-            post: dict[str, Any] = {"available": False, "state": None}
-            row["service_attempted"] = True
-            try:
-                api.call_control(key, entity_id, desired)
-                action_submitted = True
-            except HAAPIError:
-                row["service_call"] = "unacknowledged; no retry performed"
-            finally:
-                deadline = services.monotonic() + declaration["timeout_seconds"]
-                while services.monotonic() < deadline:
-                    try:
-                        observed_caps = api.hil_capabilities(entry_id)
-                        post = api.control_state(key, entity_id)
-                    except HAAPIError:
-                        row["telemetry"] = "unavailable during bounded observation"
-                        break
-                    if (
-                        observed_caps.get("session_generation") != generation
-                        or observed_caps.get("connected") is not True
-                    ):
-                        break
-                    if (
-                        observed_caps.get(freshness_key) is True
-                        and post.get("available") is True
-                        and post.get("state") == desired
-                    ):
-                        break
-                    services.sleep(min(1, max(0, deadline - services.monotonic())))
-                row.update(
-                    {
-                        "post_state": post.get("state"),
-                        "post_state_available": post.get("available") is True,
-                        "post_state_fresh": (
-                            observed_caps is not None
-                            and observed_caps.get(freshness_key) is True
-                        ),
-                        "post_state_generation": (
-                            observed_caps.get("session_generation")
-                            if observed_caps is not None
-                            else None
-                        ),
-                        "post_state_pending_transaction": (
-                            observed_caps.get("pending_transaction")
-                            if observed_caps is not None
-                            else None
-                        ),
-                    }
-                )
-                checkpoint()
-                fetch_cmd = {
-                    "type": "allpowers_ble/hil/fetch",
-                    "entry_id": entry_id,
-                    "capture_id": capture_id,
-                }
-                try:
-                    trace = api.websocket(
-                        [
-                            {
-                                "type": "allpowers_ble/hil/stop",
-                                "entry_id": entry_id,
-                                "capture_id": capture_id,
-                            }
-                        ]
-                    )[0]
-                except HAAPIError:
-                    trace = api.websocket([fetch_cmd])[0]
-            services.validate_trace_result(
+            (action_submitted, observed_caps, post, trace) = _submit_and_observe_output(
+                api,
+                services,
+                entry_id,
+                key,
+                entity_id,
+                desired,
+                generation,
+                freshness_key,
+                declaration["timeout_seconds"],
+                capture_id,
+                row,
+                checkpoint,
+            )
+            _record_output_trace_result(
+                api,
+                args,
+                scenario,
+                output_dir,
+                entry_id,
+                run_id,
+                declaration,
+                capture_id,
                 trace,
-                run_id=run_id,
-                scenario_id=scenario.id,
-                capture_id=capture_id,
-                requested_route=args.route,
-                expected_version=2,
+                key,
+                freshness_key,
+                settings_control,
+                generation,
+                desired,
+                state,
+                action_submitted,
+                observed_caps,
+                post,
+                row,
+                services,
+                checkpoint,
             )
-            trace_dir = output_dir / "traces" / declaration["id"]
-            trace_dir.parent.mkdir(mode=0o700, exist_ok=True)
-            trace_dir.mkdir(mode=0o700, exist_ok=False)
-            services.save_private_trace(trace_dir, trace)
-            row["trace"] = f"traces/{declaration['id']}"
-            tx = services.correlate_transaction(
-                trace,
-                expected_generation=generation,
-                kind="settings" if settings_control else "output",
-            )
-            row["transaction"] = tx
-            after_caps = observed_caps or api.hil_capabilities(entry_id)
-            physical = services.prompt(
-                "Physical outcome: 1=yes, 2=no, 3=unable to observe: ",
-                choices=("1", "2", "3"),
-                default="3",
-            ).strip()
-            physical_outcome = {"1": "yes", "2": "no", "3": "unable_to_observe"}.get(
-                physical
-            )
-            route_verified = services.route_matches_request(
-                args.route, trace.get("observed_route")
-            )
-            telemetry_matches = (
-                after_caps.get("session_generation") == generation
-                and after_caps.get(freshness_key) is True
-                and after_caps.get("pending_transaction") is False
-                and post.get("available") is True
-                and post.get("state") == desired
-            )
-            row.update(
-                {
-                    "post_state": post.get("state"),
-                    "physical_outcome": physical_outcome,
-                    "route": trace.get("observed_route"),
-                    "causal_limit": "device transaction IDs are unavailable; convergence is not causal proof",
-                }
-            )
-            row["outcome"] = services.verdict(
-                telemetry_matches=telemetry_matches,
-                telemetry_contradictory=post.get("available") is True
-                and post.get("state") not in (desired, state["state"]),
-                physical_outcome=physical_outcome,
-                route_verified=route_verified,
-                trace_complete=trace.get("complete") is True,
-                action_submitted=action_submitted,
-                transaction_confirmed=tx is not None,
-            )
-            checkpoint()
-            present("Step outcome:", row["outcome"])
             if row["outcome"] != "pass":
                 break
         except HAAPIError, OSError, EOFError, KeyboardInterrupt:

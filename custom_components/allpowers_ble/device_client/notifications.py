@@ -22,6 +22,114 @@ if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
 
 
+def _handle_status_packet(
+    owner: AllpowersDeviceClient, packet: StatusData, now: float
+) -> None:
+    owner._status = packet
+    owner._status_monotonic = now
+    owner._status_version += 1
+    owner._session_status_notification_count += 1
+    poll_id = owner._runtime_status_poll_id
+    if (
+        poll_id is not None
+        and owner._runtime_status_poll_generation == owner._active_session_generation
+    ):
+        owner._runtime_status_poll_response_id = poll_id
+    if (
+        owner._output_blocked_until_version is not None
+        and owner._status_version >= owner._output_blocked_until_version
+    ):
+        owner._output_blocked_until_version = None
+    pending_output = owner._pending_output_transaction
+    if pending_output is not None:
+        output_decision = decide_confirmation(
+            pending_output,
+            active_generation=owner._active_session_generation,
+            now=now,
+            packet_version=owner._status_version,
+            packet_valid=(
+                owner._active_session_generation == pending_output.session_generation
+                and now <= pending_output.confirm_deadline_monotonic
+                and owner._status_version > pending_output.source_version
+                and not owner._status_validator(
+                    owner._runtime_model_support().profile, packet
+                )
+            ),
+            target_matches=(
+                packet.dc_enabled == pending_output.target_dc
+                and packet.ac_enabled == pending_output.target_ac
+                and packet.light_enabled == pending_output.target_light
+            ),
+        )
+        if output_decision.event is not None:
+            owner._observe_transaction(
+                output_decision.event,
+                pending_output,
+                reason=output_decision.reason,
+            )
+        if output_decision.timed_out:
+            owner._output_blocked_until_version = owner._status_version + 1
+        owner._pending_output_transaction = output_decision.transaction
+    owner._ready_event.set()
+    owner._hil_status_event.set()
+    owner._mark_functionally_healthy(
+        owner._active_session_generation,
+        owner._runtime_status_poll_id,
+    )
+
+
+def _handle_settings_packet(
+    owner: AllpowersDeviceClient, packet: SettingsData, now: float
+) -> None:
+    previous_settings = owner._settings
+    if previous_settings is not None and (
+        previous_settings.hardware_version != packet.hardware_version
+        or previous_settings.raw_hardware_version != packet.raw_hardware_version
+        or previous_settings.firmware_version != packet.firmware_version
+        or previous_settings.raw_firmware_version != packet.raw_firmware_version
+    ):
+        owner._revoke_hil_grants()
+    owner._settings = packet
+    owner._settings_monotonic = now
+    owner._session_hardware_revision = (
+        packet.hardware_version,
+        packet.raw_hardware_version,
+    )
+    owner._persist_model_identity_if_validated()
+    owner._settings_version += 1
+    if (
+        owner._settings_blocked_until_version is not None
+        and owner._settings_version >= owner._settings_blocked_until_version
+    ):
+        owner._settings_blocked_until_version = None
+    pending_settings = owner._pending_settings_transaction
+    if pending_settings is not None:
+        settings_decision = decide_confirmation(
+            pending_settings,
+            active_generation=owner._active_session_generation,
+            now=now,
+            packet_version=owner._settings_version,
+            packet_valid=(
+                owner._active_session_generation == pending_settings.session_generation
+                and now <= pending_settings.confirm_deadline_monotonic
+                and owner._settings_version > pending_settings.source_version
+                and not owner._settings_validator(
+                    owner._runtime_model_support().profile, packet
+                )
+            ),
+            target_matches=packet == pending_settings.target,
+        )
+        if settings_decision.event is not None:
+            owner._observe_transaction(
+                settings_decision.event,
+                pending_settings,
+                reason=settings_decision.reason,
+            )
+        if settings_decision.timed_out:
+            owner._settings_blocked_until_version = owner._settings_version + 1
+        owner._pending_settings_transaction = settings_decision.transaction
+
+
 def _notification_handler(
     owner: AllpowersDeviceClient,
     characteristic: BleakGATTCharacteristic,
@@ -57,108 +165,9 @@ def _notification_handler(
             valid_packets=owner._statistics.valid_packets + 1,
         )
         if isinstance(packet, StatusData):
-            owner._status = packet
-            owner._status_monotonic = now
-            owner._status_version += 1
-            owner._session_status_notification_count += 1
-            poll_id = owner._runtime_status_poll_id
-            if (
-                poll_id is not None
-                and owner._runtime_status_poll_generation
-                == owner._active_session_generation
-            ):
-                owner._runtime_status_poll_response_id = poll_id
-            if (
-                owner._output_blocked_until_version is not None
-                and owner._status_version >= owner._output_blocked_until_version
-            ):
-                owner._output_blocked_until_version = None
-            pending_output = owner._pending_output_transaction
-            if pending_output is not None:
-                output_decision = decide_confirmation(
-                    pending_output,
-                    active_generation=owner._active_session_generation,
-                    now=now,
-                    packet_version=owner._status_version,
-                    packet_valid=(
-                        owner._active_session_generation
-                        == pending_output.session_generation
-                        and now <= pending_output.confirm_deadline_monotonic
-                        and owner._status_version > pending_output.source_version
-                        and not owner._status_validator(
-                            owner._runtime_model_support().profile, packet
-                        )
-                    ),
-                    target_matches=(
-                        packet.dc_enabled == pending_output.target_dc
-                        and packet.ac_enabled == pending_output.target_ac
-                        and packet.light_enabled == pending_output.target_light
-                    ),
-                )
-                if output_decision.event is not None:
-                    owner._observe_transaction(
-                        output_decision.event,
-                        pending_output,
-                        reason=output_decision.reason,
-                    )
-                if output_decision.timed_out:
-                    owner._output_blocked_until_version = owner._status_version + 1
-                owner._pending_output_transaction = output_decision.transaction
-            owner._ready_event.set()
-            owner._hil_status_event.set()
-            owner._mark_functionally_healthy(
-                owner._active_session_generation,
-                owner._runtime_status_poll_id,
-            )
+            _handle_status_packet(owner, packet, now)
         elif isinstance(packet, SettingsData):
-            previous_settings = owner._settings
-            if previous_settings is not None and (
-                previous_settings.hardware_version != packet.hardware_version
-                or previous_settings.raw_hardware_version != packet.raw_hardware_version
-                or previous_settings.firmware_version != packet.firmware_version
-                or previous_settings.raw_firmware_version != packet.raw_firmware_version
-            ):
-                owner._revoke_hil_grants()
-            owner._settings = packet
-            owner._settings_monotonic = now
-            owner._session_hardware_revision = (
-                packet.hardware_version,
-                packet.raw_hardware_version,
-            )
-            owner._persist_model_identity_if_validated()
-            owner._settings_version += 1
-            if (
-                owner._settings_blocked_until_version is not None
-                and owner._settings_version >= owner._settings_blocked_until_version
-            ):
-                owner._settings_blocked_until_version = None
-            pending_settings = owner._pending_settings_transaction
-            if pending_settings is not None:
-                settings_decision = decide_confirmation(
-                    pending_settings,
-                    active_generation=owner._active_session_generation,
-                    now=now,
-                    packet_version=owner._settings_version,
-                    packet_valid=(
-                        owner._active_session_generation
-                        == pending_settings.session_generation
-                        and now <= pending_settings.confirm_deadline_monotonic
-                        and owner._settings_version > pending_settings.source_version
-                        and not owner._settings_validator(
-                            owner._runtime_model_support().profile, packet
-                        )
-                    ),
-                    target_matches=packet == pending_settings.target,
-                )
-                if settings_decision.event is not None:
-                    owner._observe_transaction(
-                        settings_decision.event,
-                        pending_settings,
-                        reason=settings_decision.reason,
-                    )
-                if settings_decision.timed_out:
-                    owner._settings_blocked_until_version = owner._settings_version + 1
-                owner._pending_settings_transaction = settings_decision.transaction
+            _handle_settings_packet(owner, packet, now)
         elif isinstance(packet, DeviceNameData) and packet.name:
             owner._advertised_name = packet.name
             owner._observe_model_identity(packet.name.strip())

@@ -103,35 +103,49 @@ def _scan_local_tree(
                 entries_seen += 1
                 if entries_seen > MAX_INTEGRATION_ENTRIES:
                     raise OSError("too many integration entries")
-                metadata = entry.stat(follow_symlinks=False)
-                identity = _file_identity(metadata)
-                if stat.S_ISLNK(metadata.st_mode):
-                    raise OSError("symlink in integration")
-                if stat.S_ISDIR(metadata.st_mode):
-                    if entry.name == "__pycache__":
-                        continue
-                    snapshot.append((entry.name, identity))
-                    child_directories.append(current / entry.name)
-                elif entry.name.endswith(".pyc"):
-                    if not stat.S_ISREG(metadata.st_mode):
-                        raise OSError("invalid generated integration file")
-                else:
-                    if not stat.S_ISREG(metadata.st_mode):
-                        raise OSError("invalid integration file")
-                    if metadata.st_size > MAX_INTEGRATION_FILE_BYTES:
-                        raise OSError("integration file exceeds size limit")
-                    total_bytes += metadata.st_size
-                    if total_bytes > MAX_INTEGRATION_TOTAL_BYTES:
-                        raise OSError("integration exceeds total size limit")
-                    files[current / entry.name] = identity
-                    if len(files) > MAX_INTEGRATION_FILES:
-                        raise OSError("too many integration files")
-                    snapshot.append((entry.name, identity))
+                row, child, total_bytes = _scan_local_entry(
+                    current, entry, files, total_bytes
+                )
+                if row is not None:
+                    snapshot.append(row)
+                if child is not None:
+                    child_directories.append(child)
         directories[current] = tuple(sorted(snapshot))
         pending.extend(reversed(sorted(child_directories)))
     if not files:
         raise OSError("empty integration")
     return files, directories
+
+
+def _scan_local_entry(
+    current: Path,
+    entry: os.DirEntry[str],
+    files: dict[Path, tuple[int, ...]],
+    total_bytes: int,
+) -> tuple[tuple[str, tuple[int, ...]] | None, Path | None, int]:
+    metadata = entry.stat(follow_symlinks=False)
+    identity = _file_identity(metadata)
+    if stat.S_ISLNK(metadata.st_mode):
+        raise OSError("symlink in integration")
+    if stat.S_ISDIR(metadata.st_mode):
+        if entry.name == "__pycache__":
+            return None, None, total_bytes
+        return (entry.name, identity), current / entry.name, total_bytes
+    if entry.name.endswith(".pyc"):
+        if not stat.S_ISREG(metadata.st_mode):
+            raise OSError("invalid generated integration file")
+        return None, None, total_bytes
+    if not stat.S_ISREG(metadata.st_mode):
+        raise OSError("invalid integration file")
+    if metadata.st_size > MAX_INTEGRATION_FILE_BYTES:
+        raise OSError("integration file exceeds size limit")
+    total_bytes += metadata.st_size
+    if total_bytes > MAX_INTEGRATION_TOTAL_BYTES:
+        raise OSError("integration exceeds total size limit")
+    files[current / entry.name] = identity
+    if len(files) > MAX_INTEGRATION_FILES:
+        raise OSError("too many integration files")
+    return (entry.name, identity), None, total_bytes
 
 
 def _local_integration_snapshot() -> tuple[str, list[Path]] | None:

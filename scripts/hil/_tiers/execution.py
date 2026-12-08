@@ -18,6 +18,266 @@ from .probe import execute_bronze_read_only_probe
 from .runtime import TierExecutionServices
 
 
+def _execute_scenario_step(
+    api: HAClient,
+    args: argparse.Namespace,
+    device: Device,
+    environment: dict[str, Any],
+    output_dir: Path,
+    run_id: str,
+    step_id: str,
+    suite: str,
+    scenario_id: str,
+    feature: str,
+    facts: dict[str, Any],
+    services: Any,
+    tier_services: TierExecutionServices,
+    execution: dict[str, Any],
+    recovery_completed: bool,
+    recovery_evidence_run: str | None,
+    stop_reason: str | None,
+    overall: int,
+) -> tuple[int, bool, str | None, str | None]:
+    import copy
+    import json
+    import secrets
+
+    from ..outputs import _execute_output_suite
+    from ..recovery import _execute_recovery_suite
+    from ..settings import _execute_settings_suite
+
+    # Checkpoints and trace validators require the same 16-hex run IDs
+    # used by standalone scenario runs.
+    child_run_id = secrets.token_hex(8)
+    child_session = {
+        "run_id": child_run_id,
+        "parent_tier_run_id": run_id,
+        "tier_step_id": step_id,
+        "requested_route": args.route,
+        "device": {
+            "model": device.model,
+            "hardware_version": device.hardware,
+            "firmware_version": device.firmware,
+        },
+    }
+    child_root = write_run(
+        args.output_root,
+        f"tier_{child_run_id}",
+        environment,
+        child_session,
+    )
+    child_args = copy.copy(args)
+    child_args.suite = suite
+    child_args.scenario_id = scenario_id if suite != "recovery" else None
+    child_args.resume = None
+    child_args.guided_reconnect_required = step_id == "basic_reconnect"
+    if suite == "outputs":
+        status = _execute_output_suite(
+            api, child_args, device, environment, child_root, child_run_id, services
+        )
+    elif suite == "settings":
+        status = _execute_settings_suite(
+            api, child_args, device, child_root, child_run_id, services
+        )
+    else:
+        status = _execute_recovery_suite(
+            api, child_args, device, child_root, child_run_id, services, None
+        )
+        recovery_completed = True
+    try:
+        checkpoint = json.loads(
+            (child_root / "checkpoint.json").read_text(encoding="utf-8")
+        )
+        rows = checkpoint.get("steps", [])
+    except OSError, ValueError:
+        rows = []
+    evidence_paths = sorted(
+        {
+            str(path.relative_to(child_root))
+            for path in child_root.rglob("*")
+            if path.is_file()
+            and (path.name == "trace.json" or path.name == "checkpoint.json")
+        }
+    )
+    verified_routes: set[str] = set()
+    for evidence_path in evidence_paths:
+        if Path(evidence_path).name != "trace.json":
+            continue
+        try:
+            trace_metadata = json.loads(
+                (child_root / evidence_path).read_text(encoding="utf-8")
+            )
+        except OSError, UnicodeError, ValueError:
+            continue
+        route = trace_metadata.get("observed_route")
+        if (
+            trace_metadata.get("complete") is True
+            and route in {"local_adapter", "active_proxy"}
+            and services.route_matches_request(args.route, route)
+        ):
+            verified_routes.add(route)
+    passed = (
+        status == 0
+        and bool(rows)
+        and any(Path(item).name == "trace.json" for item in evidence_paths)
+        and all(row.get("outcome") == "pass" for row in rows)
+    )
+    review_evidence_path: Path | None = None
+    if (
+        passed
+        and isinstance(facts, dict)
+        and facts.get("production_authorized") is True
+    ):
+        review_artifact = tier_services.reviewable_tier_step_artifact(
+            parent_private=output_dir,
+            child_private=child_root,
+            step_id=step_id,
+            feature=feature,
+            checkpoint_rows=rows,
+        )
+        if review_artifact is not None:
+            review_evidence_path = output_dir / f"tier-{step_id}.json"
+            review_evidence_path.write_text(
+                json.dumps(review_artifact, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            review_evidence_path.chmod(0o600)
+    reconnect_reason = None
+    if passed and step_id == "basic_reconnect":
+        action_row: dict[str, Any] = next(
+            (row for row in rows if row.get("step_id") == "operator_action"),
+            {},
+        )
+        reconnect_row: dict[str, Any] = next(
+            (row for row in rows if row.get("step_id") == "recovered_session"),
+            {},
+        )
+        before_generation = reconnect_row.get("session_generation_before")
+        after_generation = reconnect_row.get("session_generation_after")
+        reconnect_confirmed = bool(
+            action_row.get("action") == "route interruption and restoration"
+            and action_row.get("operator_confirmed") is True
+            and action_row.get("disconnect_observed") is True
+            and action_row.get("observed_connected") is False
+            and action_row.get("restoration_confirmed") is True
+            and type(before_generation) is int
+            and type(after_generation) is int
+            and after_generation != before_generation
+            and reconnect_row.get("connected") is True
+            and reconnect_row.get("disconnect_observed") is True
+            and reconnect_row.get("status_fresh") is True
+            and reconnect_row.get("fresh_status_telemetry") is True
+            and reconnect_row.get("route_verified") is True
+            and reconnect_row.get("trace_complete") is True
+            and reconnect_row.get("physical_outcome") == "yes"
+            and reconnect_row.get("route") in verified_routes
+        )
+        if not reconnect_confirmed:
+            passed = False
+            reconnect_reason = (
+                "mandatory reconnect requires a confirmed route interruption, "
+                "observed disconnect, confirmed restoration, "
+                "changed session generation, fresh status, "
+                "verified route, and positive physical confirmation"
+            )
+    failed = next((row for row in rows if row.get("outcome") != "pass"), None)
+    failed_reason = failed.get("reason") if isinstance(failed, dict) else None
+    step_reason = reconnect_reason or (
+        failed_reason.strip()
+        if isinstance(failed_reason, str) and failed_reason.strip()
+        else "guided scenario did not complete with confirmed evidence"
+    )
+    machine_evidence = [
+        {
+            "path": f"../../tier_{child_run_id}/private/{item}",
+            "sha256": hashlib.sha256((child_root / item).read_bytes()).hexdigest(),
+        }
+        for item in evidence_paths
+    ]
+    if review_evidence_path is not None:
+        machine_evidence.append(
+            {
+                "path": review_evidence_path.name,
+                "sha256": hashlib.sha256(review_evidence_path.read_bytes()).hexdigest(),
+            }
+        )
+    execution["steps"].append(
+        {
+            "step_id": step_id,
+            "scenario_id": scenario_id,
+            "outcome": "pass" if passed else "inconclusive",
+            **({} if passed else {"reason": step_reason}),
+            "observed_routes": sorted(verified_routes),
+            "human_review": "pending",
+            **(
+                {
+                    "authorization_context": "production",
+                    "authorization_context_source": "runtime_production_authorized",
+                }
+                if isinstance(facts, dict)
+                and facts.get("production_authorized") is True
+                else {}
+            ),
+            "machine_evidence": machine_evidence,
+            "evidence_run": f"../../tier_{child_run_id}/private",
+        }
+    )
+    if suite == "recovery":
+        recovery_evidence_run = f"../../tier_{child_run_id}/private"
+    if not passed:
+        overall = 2
+        stop_reason = step_reason
+    return overall, recovery_completed, recovery_evidence_run, stop_reason
+
+
+def _execute_candidate_step(
+    api: HAClient,
+    args: argparse.Namespace,
+    device: Device,
+    output_dir: Path,
+    run_id: str,
+    step_id: str,
+    feature: str,
+    facts: dict[str, Any],
+    services: Any,
+    tier_services: TierExecutionServices,
+    execution: dict[str, Any],
+    overall: int,
+) -> tuple[int, str | None]:
+    if (
+        feature in {"ac_output", "dc_output", "light_output"}
+        and facts.get("candidate_hil_eligible") is True
+    ):
+        result = tier_services.execute_experimental_output_step(
+            api, args, device, output_dir, run_id, step_id, feature, services
+        )
+        result["authorization_context"] = "experimental_hil"
+        result["authorization_context_source"] = "experimental_hil_grant"
+        execution["steps"].append(result)
+        if result.get("outcome") != "pass":
+            overall = 2
+        stop_reason = None
+        if (
+            result.get("outcome") != "pass"
+            or result.get("state_safe_to_continue") is False
+        ):
+            reason = result.get("reason")
+            stop_reason = (
+                reason.strip()
+                if isinstance(reason, str) and reason.strip()
+                else "candidate was denied or did not complete with confirmed restoration"
+            )
+        return overall, stop_reason
+    execution["steps"].append(
+        {
+            "step_id": step_id,
+            "outcome": "blocked",
+            "reason": "production capability absent; experimental grant execution unavailable for this control",
+        }
+    )
+    return 2, None
+
+
 def run_tier_suite(
     api: HAClient,
     args: argparse.Namespace,
@@ -30,13 +290,7 @@ def run_tier_suite(
     tier_services: TierExecutionServices,
 ) -> int:
     """Dispatch applicable guided steps through the existing scenario runners."""
-    import copy
     import json
-    import secrets
-
-    from ..outputs import _execute_output_suite
-    from ..recovery import _execute_recovery_suite
-    from ..settings import _execute_settings_suite
 
     services = tier_services.suite_services_factory()
     runtime_controls = tier_services.scenario_controls(api, device, capabilities)
@@ -216,46 +470,20 @@ def run_tier_suite(
                 overall = 2
                 continue
             if facts.get("production_authorized") is not True:
-                if (
-                    feature in {"ac_output", "dc_output", "light_output"}
-                    and facts.get("candidate_hil_eligible") is True
-                ):
-                    candidate_result = tier_services.execute_experimental_output_step(
-                        api,
-                        args,
-                        device,
-                        output_dir,
-                        run_id,
-                        step_id,
-                        feature,
-                        services,
-                    )
-                    candidate_result["authorization_context"] = "experimental_hil"
-                    candidate_result["authorization_context_source"] = (
-                        "experimental_hil_grant"
-                    )
-                    execution["steps"].append(candidate_result)
-                    if candidate_result.get("outcome") != "pass":
-                        overall = 2
-                    if (
-                        candidate_result.get("outcome") != "pass"
-                        or candidate_result.get("state_safe_to_continue") is False
-                    ):
-                        reason = candidate_result.get("reason")
-                        stop_reason = (
-                            reason.strip()
-                            if isinstance(reason, str) and reason.strip()
-                            else "candidate was denied or did not complete with confirmed restoration"
-                        )
-                    continue
-                execution["steps"].append(
-                    {
-                        "step_id": step_id,
-                        "outcome": "blocked",
-                        "reason": "production capability absent; experimental grant execution unavailable for this control",
-                    }
+                overall, stop_reason = _execute_candidate_step(
+                    api,
+                    args,
+                    device,
+                    output_dir,
+                    run_id,
+                    step_id,
+                    feature,
+                    facts,
+                    services,
+                    tier_services,
+                    execution,
+                    overall,
                 )
-                overall = 2
                 continue
         declaration = declarations.get(scenario_id)
         if declaration is None:
@@ -268,189 +496,28 @@ def run_tier_suite(
             )
             overall = 2
             continue
-        # Checkpoints and trace validators require the same 16-hex run IDs
-        # used by standalone scenario runs.
-        child_run_id = secrets.token_hex(8)
-        child_session = {
-            "run_id": child_run_id,
-            "parent_tier_run_id": run_id,
-            "tier_step_id": step_id,
-            "requested_route": args.route,
-            "device": {
-                "model": device.model,
-                "hardware_version": device.hardware,
-                "firmware_version": device.firmware,
-            },
-        }
-        child_root = write_run(
-            args.output_root,
-            f"tier_{child_run_id}",
-            environment,
-            child_session,
+        overall, recovery_completed, recovery_evidence_run, stop_reason = (
+            _execute_scenario_step(
+                api,
+                args,
+                device,
+                environment,
+                output_dir,
+                run_id,
+                step_id,
+                suite,
+                scenario_id,
+                feature,
+                facts,
+                services,
+                tier_services,
+                execution,
+                recovery_completed,
+                recovery_evidence_run,
+                stop_reason,
+                overall,
+            )
         )
-        child_args = copy.copy(args)
-        child_args.suite = suite
-        child_args.scenario_id = scenario_id if suite != "recovery" else None
-        child_args.resume = None
-        child_args.guided_reconnect_required = step_id == "basic_reconnect"
-        if suite == "outputs":
-            status = _execute_output_suite(
-                api, child_args, device, environment, child_root, child_run_id, services
-            )
-        elif suite == "settings":
-            status = _execute_settings_suite(
-                api, child_args, device, child_root, child_run_id, services
-            )
-        else:
-            status = _execute_recovery_suite(
-                api, child_args, device, child_root, child_run_id, services, None
-            )
-            recovery_completed = True
-        try:
-            checkpoint = json.loads(
-                (child_root / "checkpoint.json").read_text(encoding="utf-8")
-            )
-            rows = checkpoint.get("steps", [])
-        except OSError, ValueError:
-            rows = []
-        evidence_paths = sorted(
-            {
-                str(path.relative_to(child_root))
-                for path in child_root.rglob("*")
-                if path.is_file()
-                and (path.name == "trace.json" or path.name == "checkpoint.json")
-            }
-        )
-        verified_routes: set[str] = set()
-        for evidence_path in evidence_paths:
-            if Path(evidence_path).name != "trace.json":
-                continue
-            try:
-                trace_metadata = json.loads(
-                    (child_root / evidence_path).read_text(encoding="utf-8")
-                )
-            except OSError, UnicodeError, ValueError:
-                continue
-            route = trace_metadata.get("observed_route")
-            if (
-                trace_metadata.get("complete") is True
-                and route in {"local_adapter", "active_proxy"}
-                and services.route_matches_request(args.route, route)
-            ):
-                verified_routes.add(route)
-        passed = (
-            status == 0
-            and bool(rows)
-            and any(Path(item).name == "trace.json" for item in evidence_paths)
-            and all(row.get("outcome") == "pass" for row in rows)
-        )
-        review_evidence_path: Path | None = None
-        if (
-            passed
-            and isinstance(facts, dict)
-            and facts.get("production_authorized") is True
-        ):
-            review_artifact = tier_services.reviewable_tier_step_artifact(
-                parent_private=output_dir,
-                child_private=child_root,
-                step_id=step_id,
-                feature=feature,
-                checkpoint_rows=rows,
-            )
-            if review_artifact is not None:
-                review_evidence_path = output_dir / f"tier-{step_id}.json"
-                review_evidence_path.write_text(
-                    json.dumps(review_artifact, indent=2, sort_keys=True) + "\n",
-                    encoding="utf-8",
-                )
-                review_evidence_path.chmod(0o600)
-        reconnect_reason = None
-        if passed and step_id == "basic_reconnect":
-            action_row: dict[str, Any] = next(
-                (row for row in rows if row.get("step_id") == "operator_action"),
-                {},
-            )
-            reconnect_row: dict[str, Any] = next(
-                (row for row in rows if row.get("step_id") == "recovered_session"),
-                {},
-            )
-            before_generation = reconnect_row.get("session_generation_before")
-            after_generation = reconnect_row.get("session_generation_after")
-            reconnect_confirmed = bool(
-                action_row.get("action") == "route interruption and restoration"
-                and action_row.get("operator_confirmed") is True
-                and action_row.get("disconnect_observed") is True
-                and action_row.get("observed_connected") is False
-                and action_row.get("restoration_confirmed") is True
-                and type(before_generation) is int
-                and type(after_generation) is int
-                and after_generation != before_generation
-                and reconnect_row.get("connected") is True
-                and reconnect_row.get("disconnect_observed") is True
-                and reconnect_row.get("status_fresh") is True
-                and reconnect_row.get("fresh_status_telemetry") is True
-                and reconnect_row.get("route_verified") is True
-                and reconnect_row.get("trace_complete") is True
-                and reconnect_row.get("physical_outcome") == "yes"
-                and reconnect_row.get("route") in verified_routes
-            )
-            if not reconnect_confirmed:
-                passed = False
-                reconnect_reason = (
-                    "mandatory reconnect requires a confirmed route interruption, "
-                    "observed disconnect, confirmed restoration, "
-                    "changed session generation, fresh status, "
-                    "verified route, and positive physical confirmation"
-                )
-        failed = next((row for row in rows if row.get("outcome") != "pass"), None)
-        failed_reason = failed.get("reason") if isinstance(failed, dict) else None
-        step_reason = reconnect_reason or (
-            failed_reason.strip()
-            if isinstance(failed_reason, str) and failed_reason.strip()
-            else "guided scenario did not complete with confirmed evidence"
-        )
-        machine_evidence = [
-            {
-                "path": f"../../tier_{child_run_id}/private/{item}",
-                "sha256": hashlib.sha256((child_root / item).read_bytes()).hexdigest(),
-            }
-            for item in evidence_paths
-        ]
-        if review_evidence_path is not None:
-            machine_evidence.append(
-                {
-                    "path": review_evidence_path.name,
-                    "sha256": hashlib.sha256(
-                        review_evidence_path.read_bytes()
-                    ).hexdigest(),
-                }
-            )
-        execution["steps"].append(
-            {
-                "step_id": step_id,
-                "scenario_id": scenario_id,
-                "outcome": "pass" if passed else "inconclusive",
-                **({} if passed else {"reason": step_reason}),
-                "observed_routes": sorted(verified_routes),
-                "human_review": "pending",
-                **(
-                    {
-                        "authorization_context": "production",
-                        "authorization_context_source": "runtime_production_authorized",
-                    }
-                    if isinstance(facts, dict)
-                    and facts.get("production_authorized") is True
-                    else {}
-                ),
-                "machine_evidence": machine_evidence,
-                "evidence_run": f"../../tier_{child_run_id}/private",
-            }
-        )
-        if suite == "recovery":
-            recovery_evidence_run = f"../../tier_{child_run_id}/private"
-        if not passed:
-            overall = 2
-            stop_reason = step_reason
     target = output_dir / "tier-execution.json"
     execution["verified_routes"] = sorted(
         {

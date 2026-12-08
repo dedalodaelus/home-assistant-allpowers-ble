@@ -28,6 +28,107 @@ class SoakPreparation:
     baseline: HILCapabilities
 
 
+def _validate_resume_steps(
+    steps: list[dict[str, Any]], label: str, checkpoint: Callable[[], None]
+) -> None:
+    if not steps or any(step.get("step_id") != "soak_segment" for step in steps):
+        raise HAAPIError("Soak checkpoint contains unknown steps")
+    if any(step.get("outcome") == "pass" for step in steps):
+        raise HAAPIError(f"A completed {label.lower()} run cannot be resumed")
+    if any(
+        type(step.get("segment")) is not int
+        or step["segment"] < 1
+        or type(step.get("trace_count", 0)) is not int
+        or step.get("trace_count", 0) < 0
+        or type(step.get("sample_file_index", 1)) is not int
+        or step.get("sample_file_index", 1) < 1
+        or step.get("data_limit_hit") is True
+        for step in steps
+    ):
+        raise HAAPIError("Soak checkpoint state cannot be resumed safely")
+    steps[-1]["outcome"] = "inconclusive"
+    steps[-1]["restart_discontinuity"] = True
+    steps[-1]["reason"] = "process restart leaves an unobserved time gap"
+    checkpoint()
+
+
+def _fresh_baseline(
+    api: HAClient,
+    args: argparse.Namespace,
+    entry_id: str,
+    label: str,
+    services: SuiteServices,
+    is_short: bool,
+) -> HILCapabilities | None:
+    try:
+        baseline = api.hil_capabilities(entry_id)
+    except HAAPIError:
+        present(f"Cannot verify device status; {label.lower()} not started")
+        return None
+    settings_options = baseline.get("settings_options")
+    if not is_short:
+        if settings_options is None:
+            present("Cannot verify settings keepalive; soak not started")
+            return None
+        if not baseline["capabilities"]["write_settings_keepalive"]:
+            present(
+                "Settings keepalive is not supported for this device; soak not started"
+            )
+            return None
+    while (
+        not is_short
+        and settings_options is not None
+        and not settings_options["keepalive_enabled"]
+    ):
+        present(
+            "Settings keepalive is disabled. The soak may be interrupted if the "
+            "station powers off."
+        )
+        present(
+            "Enable it in Home Assistant: Settings → Devices & services → "
+            "Integrations → ALLPOWERS BLE → Configure → Advanced timing → "
+            "Enable settings keepalive."
+        )
+        present(
+            f"Current interval: {settings_options['keepalive_interval_seconds']:g}s; "
+            f"settings-stale timeout: {settings_options['stale_timeout_seconds']:g}s. "
+            "Keep the interval below the timeout; shorter intervals increase BLE traffic."
+        )
+        if getattr(args, "allow_keepalive_disabled", False):
+            present(
+                "Proceeding with keepalive disabled by explicit override; a "
+                "station cutoff can interrupt this soak."
+            )
+            break
+        if args.non_interactive:
+            present("Activate keepalive, then run soak-24h again.")
+            return None
+        try:
+            services.prompt(
+                "After enabling settings keepalive in Home Assistant, press Enter to check again: ",
+                choices=("",),
+                default="",
+            )
+        except KeyboardInterrupt, EOFError:
+            present("Soak not started; settings keepalive is still unverified.")
+            return None
+        try:
+            baseline = api.hil_capabilities(entry_id)
+        except HAAPIError:
+            present("Cannot verify settings keepalive; soak not started")
+            return None
+        settings_options = baseline.get("settings_options")
+        if settings_options is None:
+            present("Cannot verify settings keepalive; soak not started")
+            return None
+        if not baseline["capabilities"]["write_settings_keepalive"]:
+            present(
+                "Settings keepalive is not supported for this device; soak not started"
+            )
+            return None
+    return baseline
+
+
 def prepare_soak(
     api: HAClient,
     args: argparse.Namespace,
@@ -71,26 +172,7 @@ def prepare_soak(
         return None
 
     if resume_state is not None:
-        if not steps or any(step.get("step_id") != "soak_segment" for step in steps):
-            raise HAAPIError("Soak checkpoint contains unknown steps")
-        if any(step.get("outcome") == "pass" for step in steps):
-            raise HAAPIError(f"A completed {label.lower()} run cannot be resumed")
-        if any(
-            type(step.get("segment")) is not int
-            or step["segment"] < 1
-            or type(step.get("trace_count", 0)) is not int
-            or step.get("trace_count", 0) < 0
-            or type(step.get("sample_file_index", 1)) is not int
-            or step.get("sample_file_index", 1) < 1
-            or step.get("data_limit_hit") is True
-            for step in steps
-        ):
-            raise HAAPIError("Soak checkpoint state cannot be resumed safely")
-        if steps:
-            steps[-1]["outcome"] = "inconclusive"
-            steps[-1]["restart_discontinuity"] = True
-            steps[-1]["reason"] = "process restart leaves an unobserved time gap"
-            checkpoint()
+        _validate_resume_steps(steps, label, checkpoint)
 
     sample_file_index = 1
     if steps:
@@ -99,76 +181,9 @@ def prepare_soak(
             raise HAAPIError("Soak checkpoint sample rotation state is invalid")
         sample_file_index = stored_index
     segment_number = 1 + max((int(step.get("segment", 0)) for step in steps), default=0)
-    try:
-        baseline = api.hil_capabilities(entry_id)
-    except HAAPIError:
-        present(f"Cannot verify device status; {label.lower()} not started")
+    baseline = _fresh_baseline(api, args, entry_id, label, services, is_short)
+    if baseline is None:
         return None
-
-    if not is_short:
-        settings_options = baseline.get("settings_options")
-        if settings_options is None:
-            present("Cannot verify settings keepalive; soak not started")
-            return None
-        if not baseline["capabilities"]["write_settings_keepalive"]:
-            present(
-                "Settings keepalive is not supported for this device; soak not started"
-            )
-            return None
-
-    while (
-        not is_short
-        and settings_options is not None
-        and not settings_options["keepalive_enabled"]
-    ):
-        interval = settings_options["keepalive_interval_seconds"]
-        stale_timeout = settings_options["stale_timeout_seconds"]
-        present(
-            "Settings keepalive is disabled. The soak may be interrupted if the "
-            "station powers off."
-        )
-        present(
-            "Enable it in Home Assistant: Settings → Devices & services → "
-            "Integrations → ALLPOWERS BLE → Configure → Advanced timing → "
-            "Enable settings keepalive."
-        )
-        present(
-            f"Current interval: {interval:g}s; settings-stale timeout: "
-            f"{stale_timeout:g}s. Keep the interval below the timeout; shorter "
-            "intervals increase BLE traffic."
-        )
-        if getattr(args, "allow_keepalive_disabled", False):
-            present(
-                "Proceeding with keepalive disabled by explicit override; a "
-                "station cutoff can interrupt this soak."
-            )
-            break
-        if args.non_interactive:
-            present("Activate keepalive, then run soak-24h again.")
-            return None
-        try:
-            services.prompt(
-                "After enabling settings keepalive in Home Assistant, press Enter to check again: ",
-                choices=("",),
-                default="",
-            )
-        except KeyboardInterrupt, EOFError:
-            present("Soak not started; settings keepalive is still unverified.")
-            return None
-        try:
-            baseline = api.hil_capabilities(entry_id)
-        except HAAPIError:
-            present("Cannot verify settings keepalive; soak not started")
-            return None
-        settings_options = baseline.get("settings_options")
-        if settings_options is None:
-            present("Cannot verify settings keepalive; soak not started")
-            return None
-        if not baseline["capabilities"]["write_settings_keepalive"]:
-            present(
-                "Settings keepalive is not supported for this device; soak not started"
-            )
-            return None
 
     if (
         baseline["verified"] is not True

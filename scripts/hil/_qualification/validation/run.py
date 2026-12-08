@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 import re
-from typing import Any
+from typing import Any, NamedTuple
 from pathlib import Path
 from scripts.hil._qualification.provenance import (
     _archive_backed_run,
@@ -26,6 +26,114 @@ from scripts.hil._qualification.schema import (
 from scripts.hil._qualification.provenance import (
     _check_evidence,
 )
+
+
+class _RunMetadata(NamedTuple):
+    run_id: Any
+    route: Any
+    firmware: Any
+    captured_at: Any
+    captured_date: date | None
+    session_id: Any
+    build_fingerprint: Any
+    build_verification: Any
+    completeness: Any
+    evidence: Any
+    archive_backed: bool
+
+
+def _capture_date(captured_at: Any, context: str, errors: list[str]) -> date | None:
+    if captured_at is None:
+        return None
+    if not isinstance(captured_at, str):
+        _error(errors, f"{context} captured_at must be an ISO-8601 timestamp")
+        return None
+    try:
+        parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError
+    except ValueError:
+        _error(errors, f"{context} captured_at must include a timezone")
+        return None
+    parsed_capture = parsed.astimezone(UTC)
+    if parsed_capture > datetime.now(UTC):
+        _error(errors, f"{context} captured_at is in the future")
+    return parsed_capture.date()
+
+
+def _validate_run_metadata(
+    run: dict[str, Any],
+    context: str,
+    errors: list[str],
+    *,
+    require_pass: bool,
+    repo_root: Path | None,
+) -> _RunMetadata:
+    run_id = run.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id
+    ):
+        _error(errors, f"{context} run_id must be a stable opaque identifier")
+    route = run.get("route")
+    if not isinstance(route, str) or route not in RUN_ROUTES:
+        _error(errors, f"{context} route must be one of {sorted(RUN_ROUTES)}")
+    firmware = run.get("firmware_version")
+    if firmware is not None and (not isinstance(firmware, str) or not firmware.strip()):
+        _error(errors, f"{context} firmware_version must be a non-empty string or null")
+    if (
+        isinstance(route, str)
+        and route in VERIFIED_ROUTES
+        and firmware is None
+        and require_pass
+    ):
+        _error(errors, f"{context} cannot qualify without a firmware_version")
+    captured_at = run.get("captured_at")
+    captured_date = _capture_date(captured_at, context, errors)
+    session_id = run.get("session_id")
+    if not isinstance(session_id, str) or not session_id.strip():
+        _error(errors, f"{context} session_id must be an explicit non-empty value")
+    build_fingerprint = run.get("build_fingerprint")
+    if not isinstance(build_fingerprint, str) or not build_fingerprint.strip():
+        _error(
+            errors, f"{context} build_fingerprint must be an explicit non-empty value"
+        )
+    for field in ("tool_version", "integration_version"):
+        value = run.get(field)
+        if not isinstance(value, str) or not value.strip():
+            _error(
+                errors,
+                f"{context} {field} must be a non-empty string (use 'unknown' if unavailable)",
+            )
+    build_verification = run.get("build_verification")
+    if (
+        not isinstance(build_verification, str)
+        or build_verification not in BUILD_VERIFICATION
+    ):
+        _error(
+            errors,
+            f"{context} build_verification must be one of {sorted(BUILD_VERIFICATION)}",
+        )
+    completeness = run.get("capture_completeness")
+    if not isinstance(completeness, str) or completeness not in CAPTURE_COMPLETENESS:
+        _error(
+            errors,
+            f"{context} capture_completeness must be one of {sorted(CAPTURE_COMPLETENESS)}",
+        )
+    evidence = run.get("evidence")
+    _check_evidence(evidence, context, errors, repo_root=repo_root)
+    return _RunMetadata(
+        run_id,
+        route,
+        firmware,
+        captured_at,
+        captured_date,
+        session_id,
+        build_fingerprint,
+        build_verification,
+        completeness,
+        evidence,
+        _archive_backed_run(run),
+    )
 
 
 def _validate_feature_presence(
@@ -194,75 +302,20 @@ def _validate_run(
             errors,
             f"{context} uses an unsupported protocol profile; strict PASS supports only documented R600/VOLIX P1800 HW 0.3 profiles",
         )
-    run_id = run.get("run_id")
-    if not isinstance(run_id, str) or not re.fullmatch(
-        r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id
-    ):
-        _error(errors, f"{context} run_id must be a stable opaque identifier")
-    route = run.get("route")
-    if not isinstance(route, str) or route not in RUN_ROUTES:
-        _error(errors, f"{context} route must be one of {sorted(RUN_ROUTES)}")
-    firmware = run.get("firmware_version")
-    if firmware is not None and (not isinstance(firmware, str) or not firmware.strip()):
-        _error(errors, f"{context} firmware_version must be a non-empty string or null")
-    if (
-        isinstance(route, str)
-        and route in VERIFIED_ROUTES
-        and firmware is None
-        and require_pass
-    ):
-        _error(errors, f"{context} cannot qualify without a firmware_version")
-    captured_at = run.get("captured_at")
-    captured_date: date | None = None
-    parsed_capture: datetime | None = None
-    if captured_at is None:
-        pass
-    elif not isinstance(captured_at, str):
-        _error(errors, f"{context} captured_at must be an ISO-8601 timestamp")
-    else:
-        try:
-            parsed = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
-            if parsed.tzinfo is None:
-                raise ValueError
-            parsed_capture = parsed.astimezone(UTC)
-            captured_date = parsed_capture.date()
-        except ValueError:
-            _error(errors, f"{context} captured_at must include a timezone")
-    if parsed_capture is not None and parsed_capture > datetime.now(UTC):
-        _error(errors, f"{context} captured_at is in the future")
-    session_id = run.get("session_id")
-    if not isinstance(session_id, str) or not session_id.strip():
-        _error(errors, f"{context} session_id must be an explicit non-empty value")
-    build_fingerprint = run.get("build_fingerprint")
-    if not isinstance(build_fingerprint, str) or not build_fingerprint.strip():
-        _error(
-            errors, f"{context} build_fingerprint must be an explicit non-empty value"
-        )
-    for field in ("tool_version", "integration_version"):
-        value = run.get(field)
-        if not isinstance(value, str) or not value.strip():
-            _error(
-                errors,
-                f"{context} {field} must be a non-empty string (use 'unknown' if unavailable)",
-            )
-    build_verification = run.get("build_verification")
-    if (
-        not isinstance(build_verification, str)
-        or build_verification not in BUILD_VERIFICATION
-    ):
-        _error(
-            errors,
-            f"{context} build_verification must be one of {sorted(BUILD_VERIFICATION)}",
-        )
-    completeness = run.get("capture_completeness")
-    if not isinstance(completeness, str) or completeness not in CAPTURE_COMPLETENESS:
-        _error(
-            errors,
-            f"{context} capture_completeness must be one of {sorted(CAPTURE_COMPLETENESS)}",
-        )
-    run_evidence = run.get("evidence")
-    _check_evidence(run_evidence, context, errors, repo_root=repo_root)
-    archive_backed = _archive_backed_run(run)
+    metadata = _validate_run_metadata(
+        run, context, errors, require_pass=require_pass, repo_root=repo_root
+    )
+    run_id = metadata.run_id
+    route = metadata.route
+    firmware = metadata.firmware
+    captured_at = metadata.captured_at
+    captured_date = metadata.captured_date
+    session_id = metadata.session_id
+    build_fingerprint = metadata.build_fingerprint
+    build_verification = metadata.build_verification
+    completeness = metadata.completeness
+    run_evidence = metadata.evidence
+    archive_backed = metadata.archive_backed
     if (
         archive_backed
         and check_archive_provenance

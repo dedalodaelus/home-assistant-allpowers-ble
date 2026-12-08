@@ -8,15 +8,15 @@ import pytest
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _ruff_stdin(source: str) -> subprocess.CompletedProcess[str]:
+def _ruff_stdin(
+    source: str,
+    *,
+    filename: str = "custom_components/allpowers_ble/ruff_policy_fixture.py",
+) -> subprocess.CompletedProcess[str]:
+    command = ["ruff", "check"]
+    command.extend(["--stdin-filename", filename, "-"])
     return subprocess.run(
-        [
-            "ruff",
-            "check",
-            "--stdin-filename",
-            "custom_components/allpowers_ble/ruff_policy_fixture.py",
-            "-",
-        ],
+        command,
         check=False,
         capture_output=True,
         cwd=REPOSITORY_ROOT,
@@ -80,3 +80,84 @@ def test_existing_pyflakes_check_remains_active() -> None:
 
     assert result.returncode != 0
     assert "F401" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "custom_components/allpowers_ble/ruff_policy_fixture.py",
+        "scripts/ruff_policy_fixture.py",
+    ],
+)
+@pytest.mark.parametrize(
+    ("rule", "source"),
+    [
+        (
+            "C901",
+            "def complex(value: int) -> int:\n"
+            + "\n".join(
+                f"    {'if' if index == 0 else 'elif'} value == {index}:\n"
+                f"        return {index}"
+                for index in range(21)
+            )
+            + "\n    return -1\n",
+        ),
+        (
+            "PLR0912",
+            "def branched(value: int) -> int:\n"
+            + "\n".join(
+                f"    if value == {index}:\n        value += 1" for index in range(16)
+            )
+            + "\n    return value\n",
+        ),
+        (
+            "PLR0915",
+            "def many_statements(value: int) -> int:\n"
+            + "\n".join(f"    value = {index}" for index in range(81))
+            + "\n    return value\n",
+        ),
+    ],
+)
+def test_structural_rules_reject_over_budget_functions(
+    filename: str, rule: str, source: str
+) -> None:
+    result = _ruff_stdin(source, filename=filename)
+
+    assert result.returncode != 0
+    assert rule in result.stdout
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def simple(value: int) -> int:\n    return value + 1\n",
+        "def bounded(value: int) -> int:\n"
+        + "\n".join(
+            f"    if value == {index}:\n        value += 1" for index in range(15)
+        )
+        + "\n    return value\n",
+        "def bounded_statements(value: int) -> int:\n"
+        + "\n".join(f"    value = {index}" for index in range(79))
+        + "\n    return value\n",
+    ],
+)
+def test_structural_rules_accept_functions_within_budgets(source: str) -> None:
+    result = _ruff_stdin(source)
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_structural_rules_are_advisory_for_test_scope() -> None:
+    source = (
+        "def complex(value: int) -> int:\n"
+        + "\n".join(
+            f"    {'if' if index == 0 else 'elif'} value == {index}:\n"
+            f"        return {index}"
+            for index in range(21)
+        )
+        + "\n    return -1\n"
+    )
+
+    result = _ruff_stdin(source, filename="tests/ruff_policy_fixture.py")
+
+    assert result.returncode == 0, result.stdout
