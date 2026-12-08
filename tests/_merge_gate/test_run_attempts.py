@@ -281,6 +281,60 @@ def _record_sleep(
         clock.sleep(seconds)
 
 
+def test_check_name_requires_its_own_workflow_evidence() -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    ci_name = REQUIRED_CHECKS[0]
+    hacs_name = "HACS validation"
+    ci_check = next(item for item in api.runs if item["name"] == ci_name)
+    real_hacs = next(item for item in api.runs if item["name"] == hacs_name)
+    api.runs.remove(real_hacs)
+
+    ci_run_id = ci_check["id"] + 1000
+    forged_check_id = 99001
+    api.runs.append(
+        {
+            **ci_check,
+            "id": forged_check_id,
+            "name": hacs_name,
+            "details_url": (
+                f"https://github.com/{OWNER}/{REPO}/actions/runs/{ci_run_id}/job/1"
+            ),
+        }
+    )
+    api.workflow_jobs[(ci_run_id, 1)].append(
+        {
+            "id": 99002,
+            "run_id": ci_run_id,
+            "run_attempt": 1,
+            "name": hacs_name,
+            "status": "completed",
+            "conclusion": "success",
+            "check_run_url": (
+                f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/"
+                f"{forged_check_id}"
+            ),
+        }
+    )
+    clock = FakeClock()
+    messages: list[str] = []
+
+    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            log=messages.append,
+            now=clock.now,
+            sleep=clock.sleep_to_missing_grace,
+        )
+
+    assert any("Missing: HACS validation" in message for message in messages)
+    assert not any(
+        "All required checks completed successfully." in message for message in messages
+    )
+
+
 @pytest.mark.parametrize(
     "status,conclusion",
     [
