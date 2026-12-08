@@ -191,6 +191,40 @@ explicitly. `route_attribution.py` stays in the HA adapter because it inspects
 HA Bluetooth wrappers after connect. The package initializers stay minimal so
 imports do not eagerly load the whole integration or create runtime cycles.
 
+### Enforced dependency boundaries
+
+`scripts/check_architecture.py` parses imports in the protected packages and
+runs through `scripts/validate_repository.py`. It checks imports in every
+function and conditional branch, resolves relative imports, and distinguishes
+imports guarded by `TYPE_CHECKING`. Type-only imports still have to satisfy
+the package's dependency contract; they are excluded only from runtime-cycle
+detection. The checker reports the source line, imported module and boundary
+rule, and includes the path through owned modules for indirect violations.
+
+The enforced contracts are:
+
+- `protocol/` remains independent of Home Assistant and BLE runtime layers. It
+  does not import Home Assistant, `device_client/`, `hil/`, or integration
+  modules.
+- `device_client/` depends on its own package, `protocol/`, the standard
+  library, Bleak and `bleak_retry_connector`. It does not import Home
+  Assistant, HIL, or integration-root adapters.
+- `device_client/decisions/` uses standard-library code, protocol value APIs,
+  sibling pure decisions and `device_client/model_support.py`. It does not
+  import the live client, runtime orchestration, GATT, HIL, or Home Assistant.
+  The type-only `SettingsData` protocol reference is permitted.
+- `hil/core.py` and `hil/client.py` use standard-library code,
+  `protocol/`, and device-client value/observer APIs. They do not import Home
+  Assistant or HA-facing HIL adapters. HIL adapters may depend on these reusable
+  modules, while `device_client/` never depends on HIL.
+
+Runtime cycles are rejected within this protected graph. The existing
+type-only references from device-client operation modules to
+`AllpowersDeviceClient` remain valid and do not form runtime edges. This
+static check covers Python import statements, not dynamic imports constructed
+at runtime; the isolated core and HIL import/functional tests remain necessary
+to verify those runtime paths.
+
 The package boundary is ready to copy with `protocol/` into a separate Python
 distribution when that work is approved. `client.py` remains the Home Assistant
 adapter and keeps the established client-facing imports. Its route provider,
