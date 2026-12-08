@@ -203,9 +203,9 @@ rule, and includes the path through owned modules for indirect violations.
 
 The enforced contracts are:
 
-- `protocol/` remains independent of Home Assistant and BLE runtime layers. It
-  does not import Home Assistant, `device_client/`, `hil/`, or integration
-  modules.
+- `protocol/` depends only on the Python standard library and its own package.
+  It does not import Home Assistant, BLE transports, `device_client/`,
+  `hil/`, or integration modules.
 - `device_client/` depends on its own package, `protocol/`, the standard
   library, Bleak and `bleak_retry_connector`. It does not import Home
   Assistant, HIL, or integration-root adapters.
@@ -213,10 +213,21 @@ The enforced contracts are:
   sibling pure decisions and `device_client/model_support.py`. It does not
   import the live client, runtime orchestration, GATT, HIL, or Home Assistant.
   The type-only `SettingsData` protocol reference is permitted.
+- The shared device-client value modules `constants.py`, `model_support.py`,
+  `models.py`, and `observer.py` have their own small dependency contracts.
+  In particular, `model_support.py` remains standard-library-only, and model
+  and observer APIs cannot acquire live client or GATT dependencies transitively.
 - `hil/core.py` and `hil/client.py` use standard-library code,
-  `protocol/`, and device-client value/observer APIs. They do not import Home
-  Assistant or HA-facing HIL adapters. HIL adapters may depend on these reusable
-  modules, while `device_client/` never depends on HIL.
+  `protocol/`, and the device-client `constants`, `models`, `observer`,
+  and pure `model_support` APIs. They do not import the live client, GATT,
+  Home Assistant, or HA-facing HIL adapters. HIL adapters may depend on these
+  reusable modules, while `device_client/` never depends on HIL.
+
+When a `from package import child` statement resolves `child` to an owned
+submodule, the graph records that submodule edge rather than a redundant edge
+to its already-loaded parent package. Package initializers still retain their
+real re-export edges to child modules, and unresolved package-level imports
+remain attached to the package so adapter dependencies are not hidden.
 
 Runtime cycles are rejected within this protected graph. The existing
 type-only references from device-client operation modules to

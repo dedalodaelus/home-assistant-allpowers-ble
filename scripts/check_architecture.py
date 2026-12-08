@@ -14,6 +14,25 @@ DEVICE_CLIENT = f"{PACKAGE}.device_client"
 DECISIONS = f"{DEVICE_CLIENT}.decisions"
 HIL = f"{PACKAGE}.hil"
 REUSABLE_HIL = {f"{HIL}.core", f"{HIL}.client"}
+MODEL_SUPPORT = f"{DEVICE_CLIENT}.model_support"
+VALUE_MODULES = {
+    f"{DEVICE_CLIENT}.constants",
+    MODEL_SUPPORT,
+    f"{DEVICE_CLIENT}.models",
+    f"{DEVICE_CLIENT}.observer",
+}
+HIL_ALLOWED_DEVICE_CLIENT_MODULES = {
+    f"{DEVICE_CLIENT}.constants",
+    MODEL_SUPPORT,
+    f"{DEVICE_CLIENT}.models",
+    f"{DEVICE_CLIENT}.observer",
+}
+VALUE_MODULE_DEPENDENCIES = {
+    f"{DEVICE_CLIENT}.constants": set(),
+    MODEL_SUPPORT: set(),
+    f"{DEVICE_CLIENT}.models": {MODEL_SUPPORT, PROTOCOL},
+    f"{DEVICE_CLIENT}.observer": {f"{DEVICE_CLIENT}.models"},
+}
 ALLOWED_CLIENT_EXTERNALS = {"bleak", "bleak_retry_connector"}
 
 
@@ -46,10 +65,17 @@ class Violation:
 
 
 class _ImportVisitor(ast.NodeVisitor):
-    def __init__(self, module: str, package: str, known_modules: set[str]) -> None:
+    def __init__(
+        self,
+        module: str,
+        package: str,
+        known_modules: set[str],
+        known_packages: set[str],
+    ) -> None:
         self.module = module
         self.package = package
         self.known_modules = known_modules
+        self.known_packages = known_packages
         self.type_only = False
         self.edges: list[ImportEdge] = []
         self.type_checking_names = {"TYPE_CHECKING"}
@@ -92,9 +118,21 @@ class _ImportVisitor(ast.NodeVisitor):
             )
         except ValueError:
             base = node.module or self.package
-        if base:
+        children = [
+            f"{base}.{alias.name}"
+            for alias in node.names
+            if alias.name != "*"
+            and base
+            and f"{base}.{alias.name}" in self.known_modules
+        ]
+        if base and base != self.module:
+            if base not in self.known_packages or not children:
+                self.edges.append(
+                    ImportEdge(self.module, base, node.lineno, self.type_only)
+                )
+        for child in children:
             self.edges.append(
-                ImportEdge(self.module, base, node.lineno, self.type_only)
+                ImportEdge(self.module, child, node.lineno, self.type_only)
             )
         for alias in node.names:
             if (
@@ -106,10 +144,8 @@ class _ImportVisitor(ast.NodeVisitor):
             if alias.name == "*":
                 continue
             child = f"{base}.{alias.name}" if base else alias.name
-            if child in self.known_modules:
-                self.edges.append(
-                    ImportEdge(self.module, child, node.lineno, self.type_only)
-                )
+            # A package-level import of a known child is represented by that
+            # child edge above, avoiding a synthetic edge back to its package.
 
 
 def _module_name(path: Path, integration_dir: Path) -> str:
@@ -134,13 +170,15 @@ def _owned_source(path: Path) -> bool:
 
 def _policy(source: str) -> str | None:
     if source.startswith(PROTOCOL + ".") or source == PROTOCOL:
-        return "protocol must remain independent of HA, device-client, HIL, and integration modules"
+        return "protocol may import only standard-library modules and its own protocol package"
     if source.startswith(DECISIONS + ".") or source == DECISIONS:
-        return "pure decisions must not depend on HA, live client orchestration, GATT, or HIL"
+        return "pure decisions may use only standard-library, protocol, sibling decisions, and model_support modules"
+    if source in VALUE_MODULES:
+        return "device-client value modules may depend only on their declared pure value dependencies"
     if source.startswith(DEVICE_CLIENT + ".") or source == DEVICE_CLIENT:
         return "device_client must not depend on HA, HIL, or integration-root adapters"
     if source in REUSABLE_HIL:
-        return "reusable HIL core/client must remain independent of HA and HIL adapters"
+        return "reusable HIL core/client may depend only on standard-library, protocol, and device-client value/observer APIs"
     return None
 
 
@@ -148,24 +186,28 @@ def _is_standard_library(module: str) -> bool:
     return module.split(".", 1)[0] in sys.stdlib_module_names
 
 
-def _decision_import_violation(target: str) -> str | None:
-    if target.startswith("homeassistant"):
-        return "pure decisions must not depend on Home Assistant"
-    if target.startswith(DEVICE_CLIENT + "."):
-        if target.startswith((DECISIONS + ".", DEVICE_CLIENT + ".model_support")):
-            return None
-        return "pure decisions may use only sibling decisions and pure model_support from device_client"
-    if target == DEVICE_CLIENT:
+def _under(target: str, package: str) -> bool:
+    return target == package or target.startswith(package + ".")
+
+
+def _pure_domain_import_violation(source: str, target: str) -> str | None:
+    if _is_standard_library(target):
         return None
-    if target == PROTOCOL or target.startswith(PROTOCOL + "."):
+    if _under(target, PROTOCOL):
         return None
-    if target.startswith(PACKAGE + ".") or target == PACKAGE:
-        return (
-            "pure decisions may depend only on protocol and pure model_support modules"
-        )
-    if not _is_standard_library(target):
-        return "pure decisions may import only standard-library and approved pure domain modules"
-    return None
+    if _under(source, DECISIONS) and _under(target, DECISIONS):
+        return None
+    if target == MODEL_SUPPORT:
+        return None
+    return _policy(source)
+
+
+def _value_module_import_violation(source: str, target: str) -> str | None:
+    if _is_standard_library(target):
+        return None
+    if target in VALUE_MODULE_DEPENDENCIES[source]:
+        return None
+    return _policy(source)
 
 
 def _client_import_violation(target: str) -> str | None:
@@ -186,22 +228,22 @@ def _client_import_violation(target: str) -> str | None:
 
 
 def _hil_import_violation(target: str) -> str | None:
-    if target.startswith("homeassistant"):
-        return "reusable HIL core/client must remain independent of Home Assistant"
-    if target.startswith(HIL + ".") and target not in REUSABLE_HIL:
-        return "reusable HIL core/client must not depend on HA-facing HIL adapters"
-    if target.startswith(PACKAGE + ".") or target == PACKAGE:
-        if target.startswith((PROTOCOL + ".", DEVICE_CLIENT + ".", *REUSABLE_HIL)):
-            return None
-        return "reusable HIL core/client must not depend on integration-root adapters"
-    if not _is_standard_library(target):
-        return "reusable HIL core/client may import only standard-library and approved repository value APIs"
-    return None
+    if _is_standard_library(target) or _under(target, PROTOCOL):
+        return None
+    if target in REUSABLE_HIL or target in HIL_ALLOWED_DEVICE_CLIENT_MODULES:
+        return None
+    return "reusable HIL core/client may depend only on standard-library, protocol, and device-client value/observer APIs"
 
 
 def _forbidden_external(source: str, target: str) -> str | None:
-    if source.startswith(DECISIONS + ".") or source == DECISIONS:
-        return _decision_import_violation(target)
+    if _under(source, PROTOCOL):
+        if _is_standard_library(target) or _under(target, PROTOCOL):
+            return None
+        return _policy(source)
+    if _under(source, DECISIONS):
+        return _pure_domain_import_violation(source, target)
+    if source in VALUE_MODULES:
+        return _value_module_import_violation(source, target)
     if source.startswith(DEVICE_CLIENT + ".") or source == DEVICE_CLIENT:
         return _client_import_violation(target)
     if source in REUSABLE_HIL:
@@ -209,26 +251,11 @@ def _forbidden_external(source: str, target: str) -> str | None:
     return None
 
 
-def _forbidden_owned_edge(source: str, target: str) -> str | None:
-    """Return a boundary rule violation for an import to an owned module."""
-    rule = _policy(source)
-    if rule is None:
-        return None
-    if source == PROTOCOL or source.startswith(PROTOCOL + "."):
-        if (
-            target.startswith("homeassistant")
-            or (
-                target.startswith(PACKAGE + ".")
-                and not target.startswith(PROTOCOL + ".")
-            )
-            or target == PACKAGE
-        ):
-            return rule
-    return None
-
-
 def _runtime_cycle_violations(
-    graph: dict[str, set[str]], edges: list[ImportEdge]
+    graph: dict[str, set[str]],
+    edges: list[ImportEdge],
+    source_paths: dict[str, Path],
+    root: Path,
 ) -> list[Violation]:
     """Find runtime cycles in the protected owned-module graph."""
     violations: list[Violation] = []
@@ -248,7 +275,7 @@ def _runtime_cycle_violations(
                 source, target = cycle[-2], cycle[-1]
                 violations.append(
                     Violation(
-                        source,
+                        str(source_paths[source].relative_to(root)),
                         line_by_edge.get((source, target), 1),
                         target,
                         "protected packages must not contain runtime import cycles",
@@ -279,6 +306,11 @@ def check_architecture(root: Path) -> list[Violation]:
     known_modules = {
         _module_name(candidate, integration_dir) for candidate in python_paths
     }
+    known_packages = {
+        _module_name(candidate, integration_dir)
+        for candidate in python_paths
+        if candidate.name == "__init__.py"
+    }
     for path in python_paths:
         relative = path.relative_to(root)
         if not _owned_source(relative):
@@ -287,7 +319,7 @@ def check_architecture(root: Path) -> list[Violation]:
         source_paths[module] = path
         owned_modules.add(module)
         package = module if path.name == "__init__.py" else module.rpartition(".")[0]
-        visitor = _ImportVisitor(module, package, known_modules)
+        visitor = _ImportVisitor(module, package, known_modules, known_packages)
         visitor.visit(
             ast.parse(path.read_text(encoding="utf-8"), filename=str(relative))
         )
@@ -298,11 +330,6 @@ def check_architecture(root: Path) -> list[Violation]:
     violations: list[Violation] = []
     for edge in edges:
         source_path = str(source_paths[edge.source].relative_to(root))
-        owned_rule = _forbidden_owned_edge(edge.source, edge.target)
-        if owned_rule is not None:
-            violations.append(
-                Violation(source_path, edge.line, edge.target, owned_rule)
-            )
         external_rule = _forbidden_external(edge.source, edge.target)
         if external_rule is not None:
             violations.append(
@@ -316,8 +343,7 @@ def check_architecture(root: Path) -> list[Violation]:
     direct_forbidden: dict[str, list[ImportEdge]] = {}
     for edge in edges:
         policy = _policy(edge.source)
-        bad = _forbidden_owned_edge(edge.source, edge.target) is not None
-        bad = bad or _forbidden_external(edge.source, edge.target) is not None
+        bad = _forbidden_external(edge.source, edge.target) is not None
         if bad and not edge.type_only:
             direct_forbidden.setdefault(edge.source, []).append(edge)
     for start in sorted(graph):
@@ -337,14 +363,14 @@ def check_architecture(root: Path) -> list[Violation]:
                             str(source_paths[start].relative_to(root)),
                             runtime_edge_lines.get((start, chain[1]), 1),
                             leaf.target,
-                            f"{policy[1]} through an owned module",
+                            f"{policy} through an owned module",
                             tuple((*chain, leaf.target)),
                         )
                     )
             for target in sorted(graph.get(node, set()), reverse=True):
                 stack.append((target, (*chain, target)))
 
-    violations.extend(_runtime_cycle_violations(graph, edges))
+    violations.extend(_runtime_cycle_violations(graph, edges, source_paths, root))
     return sorted(
         set(violations),
         key=lambda item: (item.source, item.line, item.target, item.rule),
