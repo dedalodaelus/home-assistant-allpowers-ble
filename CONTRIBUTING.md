@@ -343,7 +343,9 @@ USE_REAL_HOMEASSISTANT=0 PYTHONDONTWRITEBYTECODE=1 \
 COVERAGE_FILE=.coverage.config-flow USE_REAL_HOMEASSISTANT=0 pytest \
   tests/_config_flow \
   --basetemp=.pytest-tmp-config-flow -o cache_dir=.pytest_cache-config-flow \
-  --cov=custom_components.allpowers_ble.config_flow --cov-branch \
+  --cov=custom_components.allpowers_ble.config_flow \
+  --cov=custom_components.allpowers_ble._config_flow.options \
+  --cov=custom_components.allpowers_ble._config_flow.reconfigure --cov-branch \
   --cov-report=term-missing --cov-report=xml:coverage-config-flow.xml \
   --cov-fail-under=100
 USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant \
