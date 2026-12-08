@@ -22,7 +22,7 @@ def _valid_guided_action_capture(
     frame_seq: int,
     transaction_sha: str,
     scope: dict[str, Any],
-    generation: int,
+    generation: Any,
     feature: str,
     requested_state: Any,
     action_index: int,
@@ -278,8 +278,6 @@ def _valid_public_frame_capture(
             None,
         )
         generation = row.get("session_generation")
-        if type(generation) is not int:
-            return False
         kind = (
             "output"
             if feature in {"ac_output", "dc_output", "light_output"}

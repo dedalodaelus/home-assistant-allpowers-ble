@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
@@ -368,12 +368,9 @@ def _execute_output_suite(
         try:
             caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
             generation = caps.get("session_generation")
-            if entity_id is None or type(generation) is not int:
-                row["reason"] = "live control entity or session generation unavailable"
-                checkpoint()
-                present("Step", index, "blocked by live preflight")
-                break
-            state = api.control_state(key, entity_id)
+            state = (
+                api.control_state(key, entity_id) if entity_id else {"available": False}
+            )
             if not _output_preflight_is_safe(
                 caps,
                 state,
@@ -388,6 +385,8 @@ def _execute_output_suite(
                 checkpoint()
                 present("Step", index, "blocked by live preflight")
                 break
+            entity_id = cast(str, entity_id)
+            generation = cast(int, generation)
             capture_id = _authorize_and_start_output_trace(
                 api,
                 args,

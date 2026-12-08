@@ -344,10 +344,88 @@ def test_car_charger_output_scenario_requires_integration_opt_in(
         "0123456789abcdef",
     )
 
-    checkpoint = json.loads((output_dir / "checkpoint.json").read_text())
     assert result == 2
     assert api_fake.actions == []
     assert api_fake.trace_starts == 0
+
+
+@pytest.mark.parametrize("generation", [None, 3.0])
+def test_output_preflight_rejects_non_integer_generation_before_authorization(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, generation: Any
+) -> None:
+    from types import SimpleNamespace
+
+    class InvalidGenerationHA:
+        origin = "https://ha.example.test"
+
+        def __init__(self) -> None:
+            self.actions: list[Any] = []
+            self.control_state_calls = 0
+            self.trace_starts = 0
+
+        def hil_capabilities(self, _entry: str) -> dict[str, Any]:
+            return {
+                "verified": True,
+                "identity_conflicted": False,
+                "connected": True,
+                "pending_transaction": False,
+                "status_fresh": True,
+                "session_generation": generation,
+                "capabilities": {"write_output_controls": True},
+            }
+
+        def control_state(self, _key: str, _entity: str) -> dict[str, Any]:
+            self.control_state_calls += 1
+            return {"available": True, "state": "off"}
+
+        def call_control(self, *args: Any) -> None:
+            self.actions.append(args)
+
+        def websocket(self, commands: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            if commands[0]["type"].endswith("/start"):
+                self.trace_starts += 1
+            return []
+
+    def reject_authorization(_prompt: str) -> str:
+        pytest.fail("invalid session generation must block before authorization")
+
+    monkeypatch.setattr(builtins, "input", reject_authorization)
+    api_fake = InvalidGenerationHA()
+    output_dir = tmp_path / "invalid-generation"
+    output_dir.mkdir(mode=0o700)
+    device = discovery.Device(
+        device_id="private-device",
+        model="R600",
+        hardware="0.3",
+        firmware="0.2",
+        state_entities={},
+        entry_state="loaded",
+        control_entities={"ac_output": "switch.private_ac"},
+        config_entry_id="entry-safe",
+    )
+
+    result = cli._execute_output_suite(
+        cast(Any, api_fake),
+        cast(
+            Any,
+            SimpleNamespace(
+                non_interactive=False,
+                route="auto",
+                scenario_id="output_ac_cycle",
+            ),
+        ),
+        device,
+        {},
+        output_dir,
+        "0123456789abcdef",
+    )
+
+    checkpoint = json.loads((output_dir / "checkpoint.json").read_text())
+    assert result == 2
+    assert api_fake.control_state_calls == 1
+    assert api_fake.actions == []
+    assert api_fake.trace_starts == 0
+    assert checkpoint["steps"][0]["outcome"] == "inconclusive"
     assert checkpoint["steps"][0]["reason"] == (
         "live capability or expected pre-state check failed"
     )
