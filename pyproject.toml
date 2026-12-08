@@ -28,13 +28,6 @@ skip_covered = false
 scripts = 600
 tests = 1000
 
-[tool.module-size-budgets.legacy]
-# Baseline at 838a96c643db532560ccbfa4c8349ba0feeebe71 (2026-12-02).
-# validate_repository.py includes four activation-time lines wiring in this checker.
-# Keep each ceiling synchronized with its file; remove entries at the default.
-# Exact-path exceptions remain only for reviewed legacy debt; do not raise a
-# ceiling as a substitute for splitting a cohesive module.
-
 [tool.ruff]
 line-length = 88
 src = ["custom_components", "scripts", "tests"]
