@@ -1,5 +1,6 @@
 """Contracts for the Ruff rules enforced by the repository configuration."""
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -23,6 +24,43 @@ def _ruff_stdin(
         input=source,
         text=True,
     )
+
+
+def _ruff_codes(source: str, *, filename: str) -> set[str]:
+    result = subprocess.run(
+        ["ruff", "check", "--output-format", "json", "--stdin-filename", filename, "-"],
+        check=False,
+        capture_output=True,
+        cwd=REPOSITORY_ROOT,
+        input=source,
+        text=True,
+    )
+    diagnostics = json.loads(result.stdout)
+    return {diagnostic["code"] for diagnostic in diagnostics}
+
+
+def _conditional_source(conditions: int) -> str:
+    lines = ["def conditional_measured(value: int) -> int:"]
+    for index in range(conditions):
+        keyword = "if" if index == 0 else "elif"
+        lines.extend((f"    {keyword} value == {index}:", f"        return {index}"))
+    lines.append("    return -1")
+    return "\n".join(lines) + "\n"
+
+
+def _branch_source(branches: int) -> str:
+    lines = ["def branch_measured(value: int) -> int:"]
+    for index in range(branches):
+        lines.extend((f"    if value == {index}:", "        value += 1"))
+    lines.append("    return value")
+    return "\n".join(lines) + "\n"
+
+
+def _statement_source(assignments: int) -> str:
+    lines = ["def statement_measured(value: int) -> int:"]
+    lines.extend(f"    value = {index}" for index in range(assignments))
+    lines.append("    return value")
+    return "\n".join(lines) + "\n"
 
 
 @pytest.mark.parametrize(
@@ -89,75 +127,52 @@ def test_existing_pyflakes_check_remains_active() -> None:
         "scripts/ruff_policy_fixture.py",
     ],
 )
-@pytest.mark.parametrize(
-    ("rule", "source"),
-    [
-        (
-            "C901",
-            "def complex(value: int) -> int:\n"
-            + "\n".join(
-                f"    {'if' if index == 0 else 'elif'} value == {index}:\n"
-                f"        return {index}"
-                for index in range(21)
-            )
-            + "\n    return -1\n",
-        ),
-        (
-            "PLR0912",
-            "def branched(value: int) -> int:\n"
-            + "\n".join(
-                f"    if value == {index}:\n        value += 1" for index in range(16)
-            )
-            + "\n    return value\n",
-        ),
-        (
-            "PLR0915",
-            "def many_statements(value: int) -> int:\n"
-            + "\n".join(f"    value = {index}" for index in range(81))
-            + "\n    return value\n",
-        ),
-    ],
-)
-def test_structural_rules_reject_over_budget_functions(
-    filename: str, rule: str, source: str
-) -> None:
-    result = _ruff_stdin(source, filename=filename)
+def test_complexity_budget_boundary_is_exact(filename: str) -> None:
+    at_limit = _ruff_codes(_conditional_source(19), filename=filename)
+    above_limit = _ruff_codes(_conditional_source(20), filename=filename)
 
-    assert result.returncode != 0
-    assert rule in result.stdout
+    assert "C901" not in at_limit
+    assert "C901" in above_limit
 
 
 @pytest.mark.parametrize(
-    "source",
+    "filename",
     [
-        "def simple(value: int) -> int:\n    return value + 1\n",
-        "def bounded(value: int) -> int:\n"
-        + "\n".join(
-            f"    if value == {index}:\n        value += 1" for index in range(15)
-        )
-        + "\n    return value\n",
-        "def bounded_statements(value: int) -> int:\n"
-        + "\n".join(f"    value = {index}" for index in range(79))
-        + "\n    return value\n",
+        "custom_components/allpowers_ble/ruff_policy_fixture.py",
+        "scripts/ruff_policy_fixture.py",
     ],
 )
-def test_structural_rules_accept_functions_within_budgets(source: str) -> None:
-    result = _ruff_stdin(source)
+def test_branch_budget_boundary_is_exact(filename: str) -> None:
+    at_limit = _ruff_codes(_branch_source(15), filename=filename)
+    above_limit = _ruff_codes(_branch_source(16), filename=filename)
 
-    assert result.returncode == 0, result.stdout
+    assert "PLR0912" not in at_limit
+    assert "PLR0912" in above_limit
 
 
-def test_structural_rules_are_advisory_for_test_scope() -> None:
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "custom_components/allpowers_ble/ruff_policy_fixture.py",
+        "scripts/ruff_policy_fixture.py",
+    ],
+)
+def test_statement_budget_boundary_is_exact(filename: str) -> None:
+    at_limit = _ruff_codes(_statement_source(80), filename=filename)
+    above_limit = _ruff_codes(_statement_source(81), filename=filename)
+
+    assert "PLR0915" not in at_limit
+    assert "PLR0915" in above_limit
+
+
+def test_nested_test_scope_ignores_only_structural_rules() -> None:
     source = (
-        "def complex(value: int) -> int:\n"
-        + "\n".join(
-            f"    {'if' if index == 0 else 'elif'} value == {index}:\n"
-            f"        return {index}"
-            for index in range(21)
-        )
-        + "\n    return -1\n"
+        "import os\n"
+        + _conditional_source(20)
+        + _branch_source(16)
+        + _statement_source(81)
     )
 
-    result = _ruff_stdin(source, filename="tests/ruff_policy_fixture.py")
+    codes = _ruff_codes(source, filename="tests/nested/ruff_policy_fixture.py")
 
-    assert result.returncode == 0, result.stdout
+    assert codes == {"F401"}

@@ -256,7 +256,8 @@ async def probe_device(
         connection_attempts=connection_attempts,
     )
 
-    _emit_probe_event(slot, "route_connected", generation, route_provider(client))
+    if slot is not None:
+        slot.emit("route_connected", generation, route_provider(client))
     _emit_probe_event(slot, "connection", "connected", generation)
 
     packet_state = _ProbePacketState()
