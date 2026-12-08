@@ -28,6 +28,11 @@ skip_covered = false
 scripts = 600
 tests = 1000
 
+[tool.function-span-budgets]
+"custom_components/allpowers_ble" = 200
+scripts = 200
+tests = 300
+
 [tool.ruff]
 line-length = 88
 src = ["custom_components", "scripts", "tests"]

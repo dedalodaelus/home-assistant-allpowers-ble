@@ -5,6 +5,7 @@ from scripts.hil._qualification import context as qualification_context
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 import pytest
 from scripts.hil.importer import import_archive
 from tests.hil.support.archives import _matrix
@@ -12,99 +13,18 @@ from tests.hil.support.import_review_fixtures import _review_answers, _tty
 from tests.hil.support.standard_tier_archive import _standard_tier_suite_archive
 
 
-def test_standard_tier_export_review_apply_reaches_silver_and_gold(
+def _assert_legacy_review_migration(
+    matrix: dict[str, Any],
+    matrix_path: Path,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    from scripts import validate_hil_qualification
-    from scripts.hil.review_wizard import interactive_review
-    from scripts.hil.tiers import evaluate_tiers
-
-    archive = _standard_tier_suite_archive(tmp_path / "standard")
-    archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
-    matrix_path = _matrix(tmp_path)
-    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
-    assert (
-        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
-        == 0
-    )
-    imported = json.loads(matrix_path.read_text(encoding="utf-8"))
-    run_id = imported["revisions"][0]["runs"][0]["run_id"]
-
-    _tty(monkeypatch)
-
-    def answer_review(responses: list[str]) -> None:
-        iterator = iter(responses)
-        monkeypatch.setattr("builtins.input", lambda _prompt="": next(iterator))
-
-    answer_review(
-        _review_answers(reviewer="Bronze reviewer", inspected=True, apply=True)
-    )
-    assert (
-        interactive_review(
-            matrix_path, run_id=run_id, tier="bronze", repo_root=tmp_path
-        )
-        == 0
-    )
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    assert evaluate_tiers(matrix)["tiers"][0]["tier"] == "bronze"
-
-    # Six output cycles each require authorization, change, and restore
-    # confirmations; each output's final restoration is also confirmed.
-    answer_review(["2", "Silver reviewer", *(["yes"] * 24), "APPLY REVIEW"])
-    assert (
-        interactive_review(
-            matrix_path, run_id=run_id, tier="silver", repo_root=tmp_path
-        )
-        == 0
-    )
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    silver = evaluate_tiers(matrix)["tiers"][0]
-    assert silver["tier"] == "silver"
-    assert set(silver["qualified_features"]) >= {
-        "ac_output",
-        "dc_output",
-        "light_output",
-    }
-    run = matrix["revisions"][0]["runs"][0]
-    from scripts.hil.cli import _verified_review_stage_paths
-
-    silver_stage = _verified_review_stage_paths(
-        matrix,
-        matrix_path,
-        tmp_path,
-        revision_id="r600-hw03",
-        run_id=run_id,
-        tier="silver",
-    )
-    assert silver_stage == [
-        "qualification_matrix.json",
-        *sorted(run["evidence"]),
-    ]
-    assert all((tmp_path / path).is_file() for path in silver_stage)
-    assert run["scenarios"]["reconnect_failover"]["status"] == "pass"
-    for feature in ("ac_output", "dc_output", "light_output"):
-        physical_review = run["write_capabilities"][feature]["physical_review"]
-        final_restoration = physical_review["final_restoration"]
-        assert final_restoration["state"] == "off"
-        assert final_restoration["confirmed"] is True
-        assert final_restoration["reviewer_independent_from_operator"] is True
-        assert final_restoration["frame_evidence"]["source_action_index"] == 3
-        final_rows = [
-            json.loads(line)
-            for line in (tmp_path / final_restoration["capture_evidence"])
-            .read_text(encoding="utf-8")
-            .splitlines()
-        ]
-        assert len(final_rows) == 1
-        assert final_rows[0]["source_action_index"] == 3
-        transitions = physical_review["output_transitions"]
-        for transition in transitions:
-            capture = tmp_path / transition["restoration_capture"]
-            rows = [json.loads(line) for line in capture.read_text().splitlines()]
-            assert all(row["source_action_index"] != 3 for row in rows)
-
+    run_id: str,
+    archive: Path,
+    archive_sha256: str,
+    answer_review: Any,
+    interactive_review: Any,
+    evaluate_tiers: Any,
+    validate_hil_qualification: Any,
+) -> tuple[Any, ...]:
     # Recreate the complete pre-#359 state: applied Bronze and Silver reviews
     # both lack assurance, with their schema-v1 independence declarations kept
     # only as untrusted historical fields.
@@ -288,98 +208,25 @@ def test_standard_tier_export_review_apply_reaches_silver_and_gold(
     assert legacy_silver["assurance"]["silver"] == "operator_attested"
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive_sha256
 
-    # Gold repeats the independent output review and additionally reviews all
-    # four settings cycles before dry-run and apply.
-    answer_review(["2", "Gold reviewer", *(["yes"] * 36), "APPLY REVIEW"])
-    assert (
-        interactive_review(matrix_path, run_id=run_id, tier="gold", repo_root=tmp_path)
-        == 0
-    )
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    errors, _ = validate_hil_qualification.validate_matrix(
-        matrix, matrix_path=matrix_path, require_pass=False, max_age_days=None
-    )
-    assert errors == []
-    gold = evaluate_tiers(matrix)["tiers"][0]
-    assert gold["tier"] == "gold"
-    assert set(gold["qualified_features"]) == {
-        "ac_output",
-        "dc_output",
-        "light_output",
-        "eco_mode",
-        "work_mode",
-        "eco_timeout",
-        "car_charger",
-    }
-    run = matrix["revisions"][0]["runs"][0]
-    gold_stage = _verified_review_stage_paths(
-        matrix,
-        matrix_path,
-        tmp_path,
-        revision_id="r600-hw03",
-        run_id=run_id,
-        tier="gold",
-    )
-    assert gold_stage == [
-        "qualification_matrix.json",
-        *sorted(run["evidence"]),
-    ]
-    assert all((tmp_path / path).is_file() for path in gold_stage)
-    assert run["scenarios"]["reconnect_failover"]["status"] == "pass"
-
-    archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
-    reviewed_state = {
-        key: json.loads(json.dumps(run[key]))
-        for key in (
-            "archive_sha256",
-            "feature_presence",
-            "review_history",
-            "scenarios",
-            "write_capabilities",
-        )
-    }
-    assert run["archive_sha256"] == archive_sha256
-    assert evaluate_tiers(matrix)["tiers"][0]["assurance"]["gold"] == ("mixed")
-    assert (
-        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
-        == 0
-    )
-    assert "This archive is already imported; no changes needed." in (
-        capsys.readouterr().out
-    )
-    reimported = json.loads(matrix_path.read_text(encoding="utf-8"))
-    assert len(reimported["revisions"][0]["runs"]) == 1
-    reimported_run = reimported["revisions"][0]["runs"][0]
-    assert {key: reimported_run[key] for key in reviewed_state} == reviewed_state
-    assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive_sha256
-    reimported_tier = evaluate_tiers(reimported)["tiers"][0]
-    assert reimported_tier["tier"] == "gold"
-    assert reimported_tier["assurance"]["gold"] == "mixed"
-
-    # An older qualified run may keep the scope's tier, but cannot qualify a
-    # newly imported run with no reviewed Bronze, control, or scenario results.
-    from scripts.hil.cli import _isolated_run_tier
-
-    mixed = json.loads(json.dumps(matrix))
-    incomplete = json.loads(json.dumps(run))
-    incomplete["run_id"] = "archive-" + "a" * 64
-    incomplete["session_id"] = "archive-session-incomplete"
-    incomplete["bronze_evidence"] = {}
-    incomplete["write_capabilities"] = {}
-    incomplete["scenarios"] = {}
-    mixed["revisions"][0]["runs"].append(incomplete)
-    assert evaluate_tiers(mixed)["tiers"][0]["tier"] == "gold"
-    assert (
-        _isolated_run_tier(
-            mixed,
-            revision_id="r600-hw03",
-            run_id=incomplete["run_id"],
-            firmware="1.1",
-            route="local_adapter",
-        )
-        == "unqualified"
+    return (
+        legacy,
+        old_silver_evidence,
+        historical_evidence,
+        bronze_audits,
+        silver_audits,
+        old_bronze_audit_bytes,
+        legacy_independent_review,
+        legacy_audit,
     )
 
+
+def _assert_tier_evidence_tampering_is_rejected(
+    matrix: dict[str, Any],
+    matrix_path: Path,
+    tmp_path: Path,
+    validate_hil_qualification: Any,
+    evaluate_tiers: Any,
+) -> None:
     # Removing the optional digest and final proof cannot turn off the archive
     # gate: imported origin comes from the archive identity and retained member
     # provenance, and the ordinary digest manifest is recomputed here.
@@ -537,3 +384,215 @@ def test_standard_tier_export_review_apply_reaches_silver_and_gold(
     assert any("on transition lacks bound observation" in error for error in errors)
     regressed = evaluate_tiers(raw_transition)["tiers"][0]
     assert "ac_output" not in regressed["qualified_features"]
+
+
+def test_standard_tier_export_review_apply_reaches_silver_and_gold(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from scripts import validate_hil_qualification
+    from scripts.hil.review_wizard import interactive_review
+    from scripts.hil.tiers import evaluate_tiers
+
+    archive = _standard_tier_suite_archive(tmp_path / "standard")
+    archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+    matrix_path = _matrix(tmp_path)
+    monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
+    assert (
+        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
+        == 0
+    )
+    imported = json.loads(matrix_path.read_text(encoding="utf-8"))
+    run_id = imported["revisions"][0]["runs"][0]["run_id"]
+
+    _tty(monkeypatch)
+
+    def answer_review(responses: list[str]) -> None:
+        iterator = iter(responses)
+        monkeypatch.setattr("builtins.input", lambda _prompt="": next(iterator))
+
+    answer_review(
+        _review_answers(reviewer="Bronze reviewer", inspected=True, apply=True)
+    )
+    assert (
+        interactive_review(
+            matrix_path, run_id=run_id, tier="bronze", repo_root=tmp_path
+        )
+        == 0
+    )
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+    assert evaluate_tiers(matrix)["tiers"][0]["tier"] == "bronze"
+
+    # Six output cycles each require authorization, change, and restore
+    # confirmations; each output's final restoration is also confirmed.
+    answer_review(["2", "Silver reviewer", *(["yes"] * 24), "APPLY REVIEW"])
+    assert (
+        interactive_review(
+            matrix_path, run_id=run_id, tier="silver", repo_root=tmp_path
+        )
+        == 0
+    )
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+    silver = evaluate_tiers(matrix)["tiers"][0]
+    assert silver["tier"] == "silver"
+    assert set(silver["qualified_features"]) >= {
+        "ac_output",
+        "dc_output",
+        "light_output",
+    }
+    run = matrix["revisions"][0]["runs"][0]
+    from scripts.hil.cli import _verified_review_stage_paths
+
+    silver_stage = _verified_review_stage_paths(
+        matrix,
+        matrix_path,
+        tmp_path,
+        revision_id="r600-hw03",
+        run_id=run_id,
+        tier="silver",
+    )
+    assert silver_stage == [
+        "qualification_matrix.json",
+        *sorted(run["evidence"]),
+    ]
+    assert all((tmp_path / path).is_file() for path in silver_stage)
+    assert run["scenarios"]["reconnect_failover"]["status"] == "pass"
+    for feature in ("ac_output", "dc_output", "light_output"):
+        physical_review = run["write_capabilities"][feature]["physical_review"]
+        final_restoration = physical_review["final_restoration"]
+        assert final_restoration["state"] == "off"
+        assert final_restoration["confirmed"] is True
+        assert final_restoration["reviewer_independent_from_operator"] is True
+        assert final_restoration["frame_evidence"]["source_action_index"] == 3
+        final_rows = [
+            json.loads(line)
+            for line in (tmp_path / final_restoration["capture_evidence"])
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert len(final_rows) == 1
+        assert final_rows[0]["source_action_index"] == 3
+        transitions = physical_review["output_transitions"]
+        for transition in transitions:
+            capture = tmp_path / transition["restoration_capture"]
+            rows = [json.loads(line) for line in capture.read_text().splitlines()]
+            assert all(row["source_action_index"] != 3 for row in rows)
+
+    (
+        matrix,
+        old_silver_evidence,
+        historical_evidence,
+        bronze_audits,
+        silver_audits,
+        old_bronze_audit_bytes,
+        legacy_independent_review,
+        legacy_audit,
+    ) = _assert_legacy_review_migration(
+        matrix,
+        matrix_path,
+        tmp_path,
+        run_id,
+        archive,
+        archive_sha256,
+        answer_review,
+        interactive_review,
+        evaluate_tiers,
+        validate_hil_qualification,
+    )
+
+    # Gold repeats the independent output review and additionally reviews all
+    # four settings cycles before dry-run and apply.
+    answer_review(["2", "Gold reviewer", *(["yes"] * 36), "APPLY REVIEW"])
+    assert (
+        interactive_review(matrix_path, run_id=run_id, tier="gold", repo_root=tmp_path)
+        == 0
+    )
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+    errors, _ = validate_hil_qualification.validate_matrix(
+        matrix, matrix_path=matrix_path, require_pass=False, max_age_days=None
+    )
+    assert errors == []
+    gold = evaluate_tiers(matrix)["tiers"][0]
+    assert gold["tier"] == "gold"
+    assert set(gold["qualified_features"]) == {
+        "ac_output",
+        "dc_output",
+        "light_output",
+        "eco_mode",
+        "work_mode",
+        "eco_timeout",
+        "car_charger",
+    }
+    run = matrix["revisions"][0]["runs"][0]
+    gold_stage = _verified_review_stage_paths(
+        matrix,
+        matrix_path,
+        tmp_path,
+        revision_id="r600-hw03",
+        run_id=run_id,
+        tier="gold",
+    )
+    assert gold_stage == [
+        "qualification_matrix.json",
+        *sorted(run["evidence"]),
+    ]
+    assert all((tmp_path / path).is_file() for path in gold_stage)
+    assert run["scenarios"]["reconnect_failover"]["status"] == "pass"
+
+    archive_sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
+    reviewed_state = {
+        key: json.loads(json.dumps(run[key]))
+        for key in (
+            "archive_sha256",
+            "feature_presence",
+            "review_history",
+            "scenarios",
+            "write_capabilities",
+        )
+    }
+    assert run["archive_sha256"] == archive_sha256
+    assert evaluate_tiers(matrix)["tiers"][0]["assurance"]["gold"] == ("mixed")
+    assert (
+        import_archive(archive, matrix_path=matrix_path, apply=True, repo_root=tmp_path)
+        == 0
+    )
+    assert "This archive is already imported; no changes needed." in (
+        capsys.readouterr().out
+    )
+    reimported = json.loads(matrix_path.read_text(encoding="utf-8"))
+    assert len(reimported["revisions"][0]["runs"]) == 1
+    reimported_run = reimported["revisions"][0]["runs"][0]
+    assert {key: reimported_run[key] for key in reviewed_state} == reviewed_state
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == archive_sha256
+    reimported_tier = evaluate_tiers(reimported)["tiers"][0]
+    assert reimported_tier["tier"] == "gold"
+    assert reimported_tier["assurance"]["gold"] == "mixed"
+
+    # An older qualified run may keep the scope's tier, but cannot qualify a
+    # newly imported run with no reviewed Bronze, control, or scenario results.
+    from scripts.hil.cli import _isolated_run_tier
+
+    mixed = json.loads(json.dumps(matrix))
+    incomplete = json.loads(json.dumps(run))
+    incomplete["run_id"] = "archive-" + "a" * 64
+    incomplete["session_id"] = "archive-session-incomplete"
+    incomplete["bronze_evidence"] = {}
+    incomplete["write_capabilities"] = {}
+    incomplete["scenarios"] = {}
+    mixed["revisions"][0]["runs"].append(incomplete)
+    assert evaluate_tiers(mixed)["tiers"][0]["tier"] == "gold"
+    assert (
+        _isolated_run_tier(
+            mixed,
+            revision_id="r600-hw03",
+            run_id=incomplete["run_id"],
+            firmware="1.1",
+            route="local_adapter",
+        )
+        == "unqualified"
+    )
+
+    _assert_tier_evidence_tampering_is_rejected(
+        matrix, matrix_path, tmp_path, validate_hil_qualification, evaluate_tiers
+    )

@@ -18,25 +18,13 @@ def _archive_contents(path: Path) -> tuple[dict[str, Any], dict[str, bytes], str
     return result
 
 
-@pytest.mark.parametrize("include_control_frame", [True, False])
-@pytest.mark.parametrize("requested_route", ["auto", "active_proxy"])
-@pytest.mark.parametrize("initial_state", ["off", "on"])
-def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    include_control_frame: bool,
-    requested_route: str,
-    initial_state: str,
-) -> None:
+def _traced_settings_ha(
+    initial_state: str, requested_route: str, include_control_frame: bool
+) -> Any:
     from datetime import UTC, datetime
-    from types import SimpleNamespace
 
     from custom_components.allpowers_ble.protocol import SettingsData, WorkMode
     from custom_components.allpowers_ble.protocol import encode_settings_control
-    from scripts.hil.discovery import Device
-    from scripts.hil.environment import build_environment, build_session
-    from scripts.hil.evidence import export_archive
-    from scripts.hil.storage import write_run
 
     class TracedSettingsHA:
         origin = "https://ha.example.test"
@@ -190,7 +178,28 @@ def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
                 ],
             }
 
-    api_fake = TracedSettingsHA()
+    return TracedSettingsHA()
+
+
+@pytest.mark.parametrize("include_control_frame", [True, False])
+@pytest.mark.parametrize("requested_route", ["auto", "active_proxy"])
+@pytest.mark.parametrize("initial_state", ["off", "on"])
+def test_eco_scenario_requires_real_validated_trace_and_matching_control_frame(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    include_control_frame: bool,
+    requested_route: str,
+    initial_state: str,
+) -> None:
+    from types import SimpleNamespace
+    from scripts.hil.discovery import Device
+    from scripts.hil.environment import build_environment, build_session
+    from scripts.hil.evidence import export_archive
+    from scripts.hil.storage import write_run
+
+    api_fake = _traced_settings_ha(
+        initial_state, requested_route, include_control_frame
+    )
     device = Device(
         device_id="private-device",
         model="R600",

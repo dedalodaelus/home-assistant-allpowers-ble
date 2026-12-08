@@ -407,7 +407,7 @@ Mandatory pre-commit policy:
 - Commits that skip local hooks (for example with `--no-verify`) are not accepted.
 - The CI workflow runs the same pre-commit hooks and blocks merging when any hook fails.
 
-### Python module-size budgets
+### Python source-size budgets
 
 The full-tree check `python scripts/check_module_sizes.py` enforces physical
 line limits of 600 for `custom_components/allpowers_ble`, 600 for `scripts`,
@@ -415,6 +415,15 @@ and 1,000 for `tests`. It counts `str.splitlines()`, including blank and comment
 lines, and ignores generated caches, local virtual environments, and build
 outputs. The check is also part of `pre-commit run --all-files`,
 `python scripts/validate_repository.py`, `make validate`, `make all`, and CI.
+
+The same check enforces AST function and method spans of 200 lines in
+`custom_components/allpowers_ble` and `scripts`, and 300 lines in `tests`.
+Each span runs from the `def` line through the final body line, counting
+multiline signatures, docstrings, comments, and blank lines; decorator lines
+are excluded. Nested definitions are checked independently and count toward
+their enclosing definition. Malformed or unreadable Python source fails the
+check. `[tool.function-span-budgets]` must contain exactly the approved scopes
+and values; TOML exceptions and limit increases are rejected.
 
 These fixed limits are review prompts, not a requirement to split cohesive
 code. The checker rejects every non-empty legacy table and any TOML change to

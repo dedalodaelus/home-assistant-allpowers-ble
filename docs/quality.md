@@ -183,3 +183,67 @@ evidence and never grant writes. First-time
 experiments require a separately reviewed candidate and the temporary, attended,
 single-use HIL-only authorization implemented under #275; they never expose
 normal Home Assistant write controls.
+
+## Python source-size guardrails
+
+`python scripts/check_module_sizes.py` enforces physical module limits through
+`[tool.module-size-budgets]` and AST function/method span limits through
+`[tool.function-span-budgets]`. Function limits are fixed at 200 lines in
+`custom_components/allpowers_ble` and `scripts`, and 300 lines in `tests`.
+Spans count from the `def` line through the final body line, including blank
+lines, comments, multiline signatures, and docstrings; decorator lines are
+excluded. Nested definitions are checked independently and remain part of the
+enclosing definition's span. TOML cannot add exceptions or change these
+approved values. Parse and source-read errors fail validation.
+
+### Function-span inventory and refactoring cost for #475
+
+The baseline was measured from the exact `origin/devel` base commit
+`dace35d9c449d0afc24cdb9ebe54f71e36fa2887` in 428 Python source files. The AST
+walk found 4,178 functions and methods, with no parse or read errors. It found
+28 spans above the proposed limits: 16 under `scripts` (204–357 lines) and 12
+under `tests` (311–554 lines); the integration tree had none. The complete
+baseline violations are listed below. Line ranges run from the `def` line
+through `end_lineno`, inclusive.
+
+| Scope | File and qualified name | Lines | Span |
+|---|---|---:|---:|
+| scripts | `scripts/hil/_evidence/schema/tiers.py::_valid_public_tier_artifact` | 33–389 | 357 |
+| scripts | `scripts/hil/_cli/import_review.py::_onboard_import_review` | 36–322 | 287 |
+| scripts | `scripts/hil/_review/tier_evidence.py::_tier_review_file` | 86–365 | 280 |
+| scripts | `scripts/hil/_qualification/proofs/frames.py::_valid_public_frame_capture` | 16–295 | 280 |
+| scripts | `scripts/hil/_tiers/probe.py::execute_bronze_read_only_probe` | 28–304 | 277 |
+| scripts | `scripts/hil/_evidence/verification/tiers.py::_validate_bronze_member` | 189–465 | 277 |
+| scripts | `scripts/hil/settings_write.py::_execute_settings_write` | 80–354 | 275 |
+| scripts | `scripts/hil/_review/tier_apply.py::apply_tier_review_changes` | 12–285 | 274 |
+| scripts | `scripts/hil/_tiers/execution.py::run_tier_suite` | 281–538 | 258 |
+| scripts | `scripts/hil/recovery.py::_execute_recovery_suite` | 28–269 | 242 |
+| scripts | `scripts/hil/output_restoration.py::_restore_output_state` | 325–556 | 232 |
+| scripts | `scripts/hil/outputs.py::_execute_output_suite` | 262–490 | 229 |
+| scripts | `scripts/hil/_review/wizard/tier_evidence.py::collect_tier_trace_evidence` | 203–413 | 211 |
+| scripts | `scripts/hil/_tiers/execution.py::_execute_scenario_step` | 21–230 | 210 |
+| scripts | `scripts/hil/_review/claim_support.py::_claim_support` | 77–282 | 206 |
+| scripts | `scripts/hil/importer.py::_build_proposal` | 62–265 | 204 |
+| tests | `tests/hil/support/standard_tier_archive.py::_standard_tier_suite_archive` | 20–573 | 554 |
+| tests | `tests/hil/review/test_standard_tier.py::test_standard_tier_export_review_apply_reaches_silver_and_gold` | 15–539 | 525 |
+| tests | `tests/hil/cli/test_bronze_evidence.py::test_bronze_protocol_probe_requires_status_data_through_public_export` | 267–770 | 504 |
+| tests | `tests/hil/cli/test_soak.py::test_soak_fake_clock_preserves_scope_and_fails_closed` | 342–793 | 452 |
+| tests | `tests/hil/review/test_gold_e2e.py::test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation` | 160–605 | 446 |
+| tests | `tests/hil/evidence/test_trace_proofs.py::test_validated_private_trace_exports_allowlisted_events_and_frame_metadata` | 20–464 | 445 |
+| tests | `tests/hil/support/archives.py::_captured_archive` | 47–432 | 386 |
+| tests | `tests/hil/scenarios/test_output_safety.py::test_onboard_dispatches_candidate_through_separate_grant_consents` | 214–554 | 341 |
+| tests | `tests/hil/support/guided_setting_archive.py::_guided_setting_review_archive` | 13–340 | 328 |
+| tests | `tests/hil/authorization/test_guided_grants.py::test_guided_candidate_executor_uses_backend_grants_and_fake_ble` | 45–372 | 328 |
+| tests | `tests/ha_stubs.py::install` | 676–994 | 319 |
+| tests | `tests/hil/cli/test_eco_scenarios.py::test_eco_scenario_requires_real_validated_trace_and_matching_control_frame` | 24–334 | 311 |
+
+On the final tree, the same AST inventory covers 4,230 definitions in the same
+428 source files, with no parse or read errors and no violations. The largest
+spans are 194 lines in the integration, 200 in scripts, and 298 in tests. The
+refactors introduced 32 helper definitions in scripts and 20 in tests to give
+the extracted responsibilities explicit owners; no integration functions
+needed splitting. The before/after pytest node-ID comparison retained all 2,142
+baseline unit IDs and all 107 real-Home-Assistant IDs. The 12 additional unit
+IDs exercise the new function-span checker. The full CI-equivalent suites and
+the synthetic HIL transaction-safety simulation are recorded in the PR; the
+simulation is not physical-device evidence.

@@ -17,7 +17,7 @@ repos:
   - repo: local
     hooks:
       - id: module-size-budgets
-        name: Python module-size budgets
+        name: Python source-size budgets
         entry: python scripts/check_module_sizes.py
         language: system
         pass_filenames: false

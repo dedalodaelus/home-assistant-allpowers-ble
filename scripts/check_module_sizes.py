@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Enforce progressive physical-line budgets for repository Python modules."""
+"""Enforce module and AST function-span budgets for repository Python."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 from pathlib import Path
 import sys
@@ -29,6 +30,11 @@ IGNORED_PARTS = {
     "dist",
     "env",
     "venv",
+}
+FUNCTION_SPAN_LIMITS = {
+    "custom_components/allpowers_ble": 200,
+    "scripts": 200,
+    "tests": 300,
 }
 
 
@@ -117,6 +123,62 @@ def _source_size_errors(
     return []
 
 
+def _function_span_errors(relative: str, path: Path) -> list[str]:
+    """Check every function/method using its inclusive AST source span."""
+    try:
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=relative)
+    except (OSError, UnicodeDecodeError, SyntaxError) as ex:
+        return [f"cannot parse Python source {relative}: {ex}"]
+    scope = next(
+        scope for scope in FUNCTION_SPAN_LIMITS if relative.startswith(scope + "/")
+    )
+    maximum = FUNCTION_SPAN_LIMITS[scope]
+    errors: list[str] = []
+
+    def visit(node: ast.AST, parents: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                qualified_name = ".".join((*parents, child.name))
+                end = child.end_lineno or child.lineno
+                span = end - child.lineno + 1
+                if span > maximum:
+                    errors.append(
+                        f"{relative}:{child.lineno}: {qualified_name} spans {span} "
+                        f"physical lines; maximum is {maximum}"
+                    )
+                visit(child, (*parents, child.name))
+            elif isinstance(child, ast.ClassDef):
+                visit(child, (*parents, child.name))
+            else:
+                visit(child, parents)
+
+    visit(tree, ())
+    return errors
+
+
+def _configured_function_limits(section: dict[str, Any]) -> list[str]:
+    expected_limits = set(FUNCTION_SPAN_LIMITS)
+    errors = []
+    if set(section) != expected_limits:
+        errors.append(
+            "[tool.function-span-budgets] must define exactly "
+            + ", ".join(sorted(expected_limits))
+        )
+    for scope in sorted(expected_limits & set(section)):
+        value = section[scope]
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value != FUNCTION_SPAN_LIMITS[scope]
+        ):
+            errors.append(
+                f"function-span limit for {scope} must equal approved fixed limit "
+                f"{FUNCTION_SPAN_LIMITS[scope]}"
+            )
+    return errors
+
+
 def validate_module_sizes(root: Path = ROOT) -> list[str]:
     """Return configuration and source-size violations for ``root``."""
     root = root.resolve()
@@ -133,8 +195,15 @@ def validate_module_sizes(root: Path = ROOT) -> list[str]:
     errors = _configured_limits(section)
     errors.extend(_validate_legacy_budgets(section))
 
+    function_section = config.get("tool", {}).get("function-span-budgets")
+    if not isinstance(function_section, dict):
+        errors.append("pyproject.toml must define [tool.function-span-budgets]")
+    else:
+        errors.extend(_configured_function_limits(function_section))
+
     for relative, path in _source_files(root).items():
         errors.extend(_source_size_errors(relative, path))
+        errors.extend(_function_span_errors(relative, path))
     return sorted(errors)
 
 
@@ -149,7 +218,7 @@ def main() -> int:
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print("Python module-size validation passed")
+    print("Python size and function-span validation passed")
     return 0
 
 

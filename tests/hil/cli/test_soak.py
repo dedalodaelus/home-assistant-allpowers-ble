@@ -318,39 +318,8 @@ def test_soak_keepalive_override_still_requires_verified_supported_option(
     assert api_fake.websocket_calls == []
 
 
-@pytest.mark.parametrize(
-    ("suite", "mode", "expected_outcome"),
-    [
-        ("soak-24h", "steady", "pass"),
-        ("stability-short", "steady", "pass"),
-        ("stability-short", "mixed_routes", "inconclusive"),
-        ("stability-short", "trace_incomplete", "inconclusive"),
-        ("stability-short", "missing_telemetry", "inconclusive"),
-        ("stability-short", "cached_notifications", "inconclusive"),
-        ("stability-short", "marker_loss", "pass"),
-        ("stability-short", "cutoff", "inconclusive"),
-        ("stability-short", "session_change", "inconclusive"),
-        ("stability-short", "repeated_cutoff", "inconclusive"),
-        ("stability-short", "interrupted", "inconclusive"),
-        ("stability-short", "overlong_gap", "inconclusive"),
-        ("stability-short", "clock_jump", "inconclusive"),
-        ("stability-short", "storage_cap", "inconclusive"),
-        ("stability-short", "recovering_gap", "pass"),
-        ("stability-short", "resumed", "pass"),
-    ],
-)
-def test_soak_fake_clock_preserves_scope_and_fails_closed(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    suite: str,
-    mode: str,
-    expected_outcome: str,
-) -> None:
+def _soak_fake_runtime(suite: str, mode: str) -> tuple[Any, Any, Any]:
     from datetime import UTC, datetime, timedelta
-    import os
-    from types import SimpleNamespace
-
-    from scripts.hil.discovery import Device
 
     class FakeClock:
         value = 10_000.0
@@ -536,10 +505,46 @@ def test_soak_fake_clock_preserves_scope_and_fails_closed(
                 }
             ]
 
+    return clock, FakeDateTime, SoakHA()
+
+
+@pytest.mark.parametrize(
+    ("suite", "mode", "expected_outcome"),
+    [
+        ("soak-24h", "steady", "pass"),
+        ("stability-short", "steady", "pass"),
+        ("stability-short", "mixed_routes", "inconclusive"),
+        ("stability-short", "trace_incomplete", "inconclusive"),
+        ("stability-short", "missing_telemetry", "inconclusive"),
+        ("stability-short", "cached_notifications", "inconclusive"),
+        ("stability-short", "marker_loss", "pass"),
+        ("stability-short", "cutoff", "inconclusive"),
+        ("stability-short", "session_change", "inconclusive"),
+        ("stability-short", "repeated_cutoff", "inconclusive"),
+        ("stability-short", "interrupted", "inconclusive"),
+        ("stability-short", "overlong_gap", "inconclusive"),
+        ("stability-short", "clock_jump", "inconclusive"),
+        ("stability-short", "storage_cap", "inconclusive"),
+        ("stability-short", "recovering_gap", "pass"),
+        ("stability-short", "resumed", "pass"),
+    ],
+)
+def test_soak_fake_clock_preserves_scope_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suite: str,
+    mode: str,
+    expected_outcome: str,
+) -> None:
+    import os
+    from types import SimpleNamespace
+
+    from scripts.hil.discovery import Device
+
+    clock, FakeDateTime, api_fake = _soak_fake_runtime(suite, mode)
     duration = 1800 if suite == "stability-short" else 86400
     minimum_samples = 31 if suite == "stability-short" else 289
     minimum_traces = 6 if suite == "stability-short" else 24
-    api_fake = SoakHA()
     device = Device(
         device_id="private-device",
         model="R600",

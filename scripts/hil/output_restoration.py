@@ -322,6 +322,186 @@ def _restoration_pre_state(cleanup: dict[str, Any], restore_expected: str) -> st
     return restore_pre_state
 
 
+def _attempt_output_restoration(
+    api: HAClient,
+    args: argparse.Namespace,
+    scenario: Scenario,
+    output_dir: Path,
+    run_id: str,
+    services: SuiteServices,
+    checkpoint: Callable[[], None],
+    cleanup: dict[str, Any],
+    restore_key: str,
+    restore_entity: str,
+    restore_expected: str,
+    restore_pre_state: str,
+    restore_is_settings: bool,
+    restore_freshness_key: str,
+    restore_capability_key: str,
+    entry_id: str,
+    prewrite_cleanup: bool,
+    ambiguous_cleanup: bool,
+    cleanup_authorized: bool,
+) -> None:
+    if prewrite_cleanup or (ambiguous_cleanup and cleanup_authorized):
+        cleanup.update(
+            {
+                "cleanup_attempted": True,
+                "cleanup_status": "restoration_preflight",
+                "cleanup_target": restore_expected,
+                "outcome": "inconclusive",
+            }
+        )
+        checkpoint()
+        try:
+            current_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
+            current_state = api.control_state(restore_key, restore_entity)
+            if (
+                current_caps.get("verified") is not True
+                or current_caps.get("identity_conflicted") is not False
+                or current_caps.get("connected") is not True
+                or current_caps.get(restore_freshness_key) is not True
+                or current_caps.get("pending_transaction") is not False
+                or current_caps.get("session_generation")
+                != cleanup.get("session_generation")
+                or not feature_write_authorized(
+                    current_caps, restore_key, restore_capability_key
+                )
+                or (
+                    restore_key == "car_charger"
+                    and current_caps.get("capabilities", {}).get("car_charger_enabled")
+                    is not True
+                )
+                or current_state.get("available") is not True
+                or current_state.get("state") != restore_pre_state
+            ):
+                cleanup["cleanup_reason"] = (
+                    "fresh same-session telemetry did not prove the "
+                    "control state and safe restoration"
+                )
+            else:
+                restore_capture = api.websocket(
+                    [
+                        {
+                            "type": "allpowers_ble/hil/start",
+                            "entry_id": entry_id,
+                            "run_id": run_id,
+                            "scenario_id": scenario.id,
+                            "requested_route": args.route,
+                        }
+                    ]
+                )[0]
+                if (
+                    not isinstance(restore_capture, dict)
+                    or restore_capture.get("schema_version") != 2
+                    or not isinstance(restore_capture.get("capture_id"), str)
+                ):
+                    cleanup["cleanup_reason"] = "restoration trace could not be armed"
+                else:
+                    restore_capture_id = restore_capture["capture_id"]
+                    restore_action_submitted = False
+                    restore_caps: Mapping[str, Any] | None = None
+                    restored: dict[str, Any] = {
+                        "available": False,
+                        "state": None,
+                    }
+                    try:
+                        write_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
+                        write_state = api.control_state(restore_key, restore_entity)
+                        if (
+                            write_caps.get("verified") is not True
+                            or write_caps.get("identity_conflicted") is not False
+                            or write_caps.get("connected") is not True
+                            or write_caps.get("pending_transaction") is not False
+                            or write_caps.get(restore_freshness_key) is not True
+                            or write_caps.get("session_generation")
+                            != cleanup.get("session_generation")
+                            or not feature_write_authorized(
+                                write_caps, restore_key, restore_capability_key
+                            )
+                            or (
+                                restore_key == "car_charger"
+                                and write_caps.get("capabilities", {}).get(
+                                    "car_charger_enabled"
+                                )
+                                is not True
+                            )
+                            or write_state.get("available") is not True
+                            or write_state.get("state") != restore_pre_state
+                        ):
+                            cleanup["cleanup_reason"] = (
+                                "live same-session state changed after the "
+                                "restoration trace was armed"
+                            )
+                            cleanup["cleanup_status"] = (
+                                "restoration_blocked_at_write_boundary"
+                            )
+                            raise HAAPIError("Restoration pre-write check failed")
+                        cleanup["cleanup_service_attempted"] = True
+                        cleanup["cleanup_status"] = "restoration_service_attempted"
+                        checkpoint()
+                        api.call_control(
+                            restore_key,
+                            restore_entity,
+                            restore_expected,
+                        )
+                        restore_action_submitted = True
+                    except HAAPIError:
+                        if cleanup.get("cleanup_service_attempted") is True:
+                            cleanup["cleanup_service_call"] = (
+                                "unacknowledged; no retry performed"
+                            )
+                        else:
+                            raise
+                    finally:
+                        restore_caps, restored = _observe_restoration_state(
+                            api,
+                            services,
+                            entry_id,
+                            restore_key,
+                            restore_entity,
+                            restore_expected,
+                            restore_freshness_key,
+                            cleanup,
+                        )
+                        checkpoint()
+                        restore_trace = api.websocket(
+                            [
+                                {
+                                    "type": "allpowers_ble/hil/stop",
+                                    "entry_id": entry_id,
+                                    "capture_id": restore_capture_id,
+                                }
+                            ]
+                        )[0]
+                    _record_restoration_evidence(
+                        services,
+                        args,
+                        scenario,
+                        output_dir,
+                        run_id,
+                        entry_id,
+                        restore_capture_id,
+                        restore_trace,
+                        restore_key,
+                        restore_expected,
+                        restore_is_settings,
+                        restore_freshness_key,
+                        restore_caps,
+                        restored,
+                        restore_action_submitted,
+                        ambiguous_cleanup,
+                        cleanup,
+                    )
+        except HAAPIError, OSError, EOFError, KeyboardInterrupt:
+            cleanup.setdefault(
+                "cleanup_reason",
+                "safe restoration could not be verified; no retry performed",
+            )
+            cleanup.setdefault("cleanup_status", "restoration_inconclusive")
+        checkpoint()
+
+
 def _restore_output_state(
     api: HAClient,
     args: argparse.Namespace,
@@ -390,167 +570,25 @@ def _restore_output_state(
             prewrite_cleanup,
             ambiguous_cleanup,
         )
-        if prewrite_cleanup or (ambiguous_cleanup and cleanup_authorized):
-            cleanup.update(
-                {
-                    "cleanup_attempted": True,
-                    "cleanup_status": "restoration_preflight",
-                    "cleanup_target": restore_expected,
-                    "outcome": "inconclusive",
-                }
-            )
-            checkpoint()
-            try:
-                current_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
-                current_state = api.control_state(restore_key, restore_entity)
-                if (
-                    current_caps.get("verified") is not True
-                    or current_caps.get("identity_conflicted") is not False
-                    or current_caps.get("connected") is not True
-                    or current_caps.get(restore_freshness_key) is not True
-                    or current_caps.get("pending_transaction") is not False
-                    or current_caps.get("session_generation")
-                    != cleanup.get("session_generation")
-                    or not feature_write_authorized(
-                        current_caps, restore_key, restore_capability_key
-                    )
-                    or (
-                        restore_key == "car_charger"
-                        and current_caps.get("capabilities", {}).get(
-                            "car_charger_enabled"
-                        )
-                        is not True
-                    )
-                    or current_state.get("available") is not True
-                    or current_state.get("state") != restore_pre_state
-                ):
-                    cleanup["cleanup_reason"] = (
-                        "fresh same-session telemetry did not prove the "
-                        "control state and safe restoration"
-                    )
-                else:
-                    restore_capture = api.websocket(
-                        [
-                            {
-                                "type": "allpowers_ble/hil/start",
-                                "entry_id": entry_id,
-                                "run_id": run_id,
-                                "scenario_id": scenario.id,
-                                "requested_route": args.route,
-                            }
-                        ]
-                    )[0]
-                    if (
-                        not isinstance(restore_capture, dict)
-                        or restore_capture.get("schema_version") != 2
-                        or not isinstance(restore_capture.get("capture_id"), str)
-                    ):
-                        cleanup["cleanup_reason"] = (
-                            "restoration trace could not be armed"
-                        )
-                    else:
-                        restore_capture_id = restore_capture["capture_id"]
-                        restore_action_submitted = False
-                        restore_caps: Mapping[str, Any] | None = None
-                        restored: dict[str, Any] = {
-                            "available": False,
-                            "state": None,
-                        }
-                        try:
-                            write_caps: Mapping[str, Any] = api.hil_capabilities(
-                                entry_id
-                            )
-                            write_state = api.control_state(restore_key, restore_entity)
-                            if (
-                                write_caps.get("verified") is not True
-                                or write_caps.get("identity_conflicted") is not False
-                                or write_caps.get("connected") is not True
-                                or write_caps.get("pending_transaction") is not False
-                                or write_caps.get(restore_freshness_key) is not True
-                                or write_caps.get("session_generation")
-                                != cleanup.get("session_generation")
-                                or not feature_write_authorized(
-                                    write_caps, restore_key, restore_capability_key
-                                )
-                                or (
-                                    restore_key == "car_charger"
-                                    and write_caps.get("capabilities", {}).get(
-                                        "car_charger_enabled"
-                                    )
-                                    is not True
-                                )
-                                or write_state.get("available") is not True
-                                or write_state.get("state") != restore_pre_state
-                            ):
-                                cleanup["cleanup_reason"] = (
-                                    "live same-session state changed after the "
-                                    "restoration trace was armed"
-                                )
-                                cleanup["cleanup_status"] = (
-                                    "restoration_blocked_at_write_boundary"
-                                )
-                                raise HAAPIError("Restoration pre-write check failed")
-                            cleanup["cleanup_service_attempted"] = True
-                            cleanup["cleanup_status"] = "restoration_service_attempted"
-                            checkpoint()
-                            api.call_control(
-                                restore_key,
-                                restore_entity,
-                                restore_expected,
-                            )
-                            restore_action_submitted = True
-                        except HAAPIError:
-                            if cleanup.get("cleanup_service_attempted") is True:
-                                cleanup["cleanup_service_call"] = (
-                                    "unacknowledged; no retry performed"
-                                )
-                            else:
-                                raise
-                        finally:
-                            restore_caps, restored = _observe_restoration_state(
-                                api,
-                                services,
-                                entry_id,
-                                restore_key,
-                                restore_entity,
-                                restore_expected,
-                                restore_freshness_key,
-                                cleanup,
-                            )
-                            checkpoint()
-                            restore_trace = api.websocket(
-                                [
-                                    {
-                                        "type": "allpowers_ble/hil/stop",
-                                        "entry_id": entry_id,
-                                        "capture_id": restore_capture_id,
-                                    }
-                                ]
-                            )[0]
-                        _record_restoration_evidence(
-                            services,
-                            args,
-                            scenario,
-                            output_dir,
-                            run_id,
-                            entry_id,
-                            restore_capture_id,
-                            restore_trace,
-                            restore_key,
-                            restore_expected,
-                            restore_is_settings,
-                            restore_freshness_key,
-                            restore_caps,
-                            restored,
-                            restore_action_submitted,
-                            ambiguous_cleanup,
-                            cleanup,
-                        )
-            except HAAPIError, OSError, EOFError, KeyboardInterrupt:
-                cleanup.setdefault(
-                    "cleanup_reason",
-                    "safe restoration could not be verified; no retry performed",
-                )
-                cleanup.setdefault("cleanup_status", "restoration_inconclusive")
-            checkpoint()
+        _attempt_output_restoration(
+            api,
+            args,
+            scenario,
+            output_dir,
+            run_id,
+            services,
+            checkpoint,
+            cleanup,
+            restore_key,
+            restore_entity,
+            restore_expected,
+            restore_pre_state,
+            restore_is_settings,
+            restore_freshness_key,
+            restore_capability_key,
+            entry_id,
+            prewrite_cleanup,
+            ambiguous_cleanup,
+            cleanup_authorized,
+        )
     return None

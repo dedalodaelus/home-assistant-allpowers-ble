@@ -200,112 +200,22 @@ def test_bronze_freshness_uses_capture_order_across_host_clock_offsets(
     assert _bronze_samples_fresh(samples, status_evidence=proof, status_event=event)
 
 
-@pytest.mark.parametrize(
-    (
-        "packet_types",
-        "write_completion",
-        "notification_mode",
-        "rest_sample_age",
-        "expected_probe",
-        "expected_public_event",
-    ),
-    [
-        (
-            ["SettingsData"],
-            "write_ok",
-            "synthetic",
-            2,
-            "inconclusive",
-            "notification_decoded",
-        ),
-        ([], "write_ok", "synthetic", 2, "inconclusive", "notification_decoded"),
-        ([], "write_ok", "no_response", 815, "inconclusive", None),
-        ([], "write_ok", "refresh_rejected", 2, "inconclusive", None),
-        ([], "write_ok", "refresh_unavailable", 2, "inconclusive", None),
-        (
-            ["StatusData"],
-            "write_ok",
-            "during_write",
-            2,
-            "pass",
-            "status_data_decoded",
-        ),
-        (
-            ["StatusData"],
-            "missing",
-            "synthetic",
-            2,
-            "inconclusive",
-            "status_data_decoded",
-        ),
-        (
-            ["StatusData"],
-            "write_error",
-            "synthetic",
-            2,
-            "inconclusive",
-            "status_data_decoded",
-        ),
-        (
-            ["StatusData"],
-            "write_ok",
-            "delayed_after_write",
-            2,
-            "pass",
-            "status_data_decoded",
-        ),
-        (
-            ["StatusData"],
-            "write_ok",
-            "during_write",
-            815,
-            "pass",
-            "status_data_decoded",
-        ),
-    ],
-)
-def test_bronze_protocol_probe_requires_status_data_through_public_export(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+def _bronze_probe_fake_api(
+    run_id: str,
+    status_request: bytes,
     notification_builder: Any,
     packet_types: list[str],
     write_completion: str,
     notification_mode: str,
-    rest_sample_age: int,
-    expected_probe: str,
-    expected_public_event: str | None,
-) -> None:
-    from argparse import Namespace
-    from datetime import UTC, datetime
-
+    use_production_client: bool,
+    real_status_client: Any,
+    fake_ble: Any,
+    real_write: Any,
+) -> tuple[Any, Any, list[float]]:
     from custom_components.allpowers_ble.hil.trace import Capture
     from custom_components.allpowers_ble.hil.client import HilClientTracer
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
-    from scripts.hil.evidence import export_archive, verify_public_archive
-    from tests.test_client_logic import _connected_client
 
-    run_id = "0123456789abcdef"
-    status_request = bytes.fromhex("a565b1000106010000000000")
-    sample = {
-        "battery": {
-            "value": 50,
-            "verified": True,
-            "source": "ha_rest_entity_state",
-            "sample_age_seconds": rest_sample_age,
-        },
-        "telemetry_available": {
-            "value": "on",
-            "verified": True,
-            "source": "ha_rest_entity_state",
-        },
-    }
-    real_status_client, fake_ble = _connected_client()
-    real_status_client._active_session_generation = 3
-    real_status_client._session_hardware_revision = ("0.3", 3)
-    real_write = fake_ble.write_gatt_char
-    use_production_client = (
-        packet_types == ["StatusData"] and write_completion == "write_ok"
-    )
     elapsed_sleep = [0.0]
 
     def advance_sleep(seconds: float) -> None:
@@ -476,113 +386,23 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
             if "StatusData" in packet_types:
                 self.synthetic_status_count += 1
 
-    api_fake = BronzeProbeHA()
-    (device,) = discovery.find_devices(
-        [
-            {
-                "device_id": "private-device-id",
-                "platform": "allpowers_ble",
-                "entity_id": "button.r600_actualizar_estado",
-                "unique_id": "registry_refresh",
-                "config_entry_id": "private-entry",
-                "disabled_by": None,
-            }
-        ],
-        [
-            {
-                "id": "private-device-id",
-                "config_entry_id": "private-entry",
-                "identifiers": [["allpowers_ble", "private-registry-id"]],
-                "model": "R600",
-                "hw_version": "0.3",
-                "sw_version": "0.2",
-            }
-        ],
-        [
-            {
-                "entry_id": "private-entry",
-                "domain": "allpowers_ble",
-                "state": "loaded",
-            }
-        ],
-    )
-    if notification_mode == "refresh_unavailable":
-        device.refresh_button = None
-    environment_data = {
-        "schema_version": 1,
-        "home_assistant": {},
-        "runner_host": {},
-        "integration": {"build_match": "verified"},
-    }
-    plan = {
-        "requested_tier": "bronze",
-        "steps": [
-            {
-                "id": "read_only_probe",
-                "feature": "telemetry",
-                "action": "read_only",
-                "eligibility": "eligible",
-                "required_evidence": ["fresh telemetry", "physical plausibility"],
-            },
-            {
-                "id": "physical_plausibility_observation",
-                "feature": "telemetry",
-                "action": "manual",
-                "eligibility": "eligible",
-                "required_evidence": [
-                    "separate operator observation",
-                    "fresh telemetry context",
-                ],
-            },
-        ],
-        "device": {
-            "model": "R600",
-            "hardware_revision": "0.3",
-            "firmware_revision": "0.2",
-            "build_provenance": {"build_match": "verified"},
-        },
-    }
-    session = {
-        "schema_version": 1,
-        "run_id": run_id,
-        "qualification_status": "inconclusive",
-        "mode": "read_only_preflight",
-        "scenario_id": "read_only_snapshot",
-        "started_at": datetime.now(UTC).isoformat(),
-        "route": {"requested": "active_proxy"},
-        "integration_build": {"build_match": "verified"},
-        "test_plan": plan,
-        "device": {
-            "model": {"value": "R600", "verified": True},
-            "hardware_version": {"value": "0.3", "verified": True},
-            "firmware_version": {"value": "0.2", "verified": True},
-        },
-    }
-    run_dir = storage.write_run(
-        tmp_path / "bronze-runs", "runner", environment_data, session
-    )
+    return BronzeProbeHA(), advance_sleep, elapsed_sleep
 
-    sample_times = []
 
-    def read_sample(*_args: Any) -> dict[str, Any]:
-        sample_times.append(elapsed_sleep[0])
-        return sample
-
-    monkeypatch.setattr(cli, "read_only_sample", read_sample)
-    monkeypatch.setattr(cli, "_has_verified_telemetry", lambda _sample: True)
-    monkeypatch.setattr(cli, "sleep", advance_sleep)
-    monkeypatch.setattr("builtins.input", lambda _prompt: "1")
-
-    result = cli._execute_tier_suite(
-        cast(Any, api_fake),
-        Namespace(route="active_proxy", non_interactive=False),
-        device,
-        environment_data,
-        run_dir,
-        run_id,
-        plan,
-        None,
-    )
+def _assert_bronze_probe_publication(
+    run_dir: Path,
+    tmp_path: Path,
+    api_fake: Any,
+    result: int,
+    expected_probe: str,
+    notification_mode: str,
+    rest_sample_age: int,
+    expected_public_event: str | None,
+    use_production_client: bool,
+    elapsed_sleep: list[float],
+    sample_times: list[float],
+) -> None:
+    from scripts.hil.evidence import export_archive, verify_public_archive
 
     assert result == (0 if expected_probe == "pass" else 2)
     private_bronze = json.loads((run_dir / "tier-bronze-read-only.json").read_text())
@@ -768,3 +588,239 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     if notification_mode == "no_response":
         assert api_fake.fetch_count <= 25
         assert elapsed_sleep[0] <= 12.0
+
+
+@pytest.mark.parametrize(
+    (
+        "packet_types",
+        "write_completion",
+        "notification_mode",
+        "rest_sample_age",
+        "expected_probe",
+        "expected_public_event",
+    ),
+    [
+        (
+            ["SettingsData"],
+            "write_ok",
+            "synthetic",
+            2,
+            "inconclusive",
+            "notification_decoded",
+        ),
+        ([], "write_ok", "synthetic", 2, "inconclusive", "notification_decoded"),
+        ([], "write_ok", "no_response", 815, "inconclusive", None),
+        ([], "write_ok", "refresh_rejected", 2, "inconclusive", None),
+        ([], "write_ok", "refresh_unavailable", 2, "inconclusive", None),
+        (
+            ["StatusData"],
+            "write_ok",
+            "during_write",
+            2,
+            "pass",
+            "status_data_decoded",
+        ),
+        (
+            ["StatusData"],
+            "missing",
+            "synthetic",
+            2,
+            "inconclusive",
+            "status_data_decoded",
+        ),
+        (
+            ["StatusData"],
+            "write_error",
+            "synthetic",
+            2,
+            "inconclusive",
+            "status_data_decoded",
+        ),
+        (
+            ["StatusData"],
+            "write_ok",
+            "delayed_after_write",
+            2,
+            "pass",
+            "status_data_decoded",
+        ),
+        (
+            ["StatusData"],
+            "write_ok",
+            "during_write",
+            815,
+            "pass",
+            "status_data_decoded",
+        ),
+    ],
+)
+def test_bronze_protocol_probe_requires_status_data_through_public_export(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    notification_builder: Any,
+    packet_types: list[str],
+    write_completion: str,
+    notification_mode: str,
+    rest_sample_age: int,
+    expected_probe: str,
+    expected_public_event: str | None,
+) -> None:
+    from argparse import Namespace
+    from datetime import UTC, datetime
+
+    from tests.test_client_logic import _connected_client
+
+    run_id = "0123456789abcdef"
+    status_request = bytes.fromhex("a565b1000106010000000000")
+    sample = {
+        "battery": {
+            "value": 50,
+            "verified": True,
+            "source": "ha_rest_entity_state",
+            "sample_age_seconds": rest_sample_age,
+        },
+        "telemetry_available": {
+            "value": "on",
+            "verified": True,
+            "source": "ha_rest_entity_state",
+        },
+    }
+    real_status_client, fake_ble = _connected_client()
+    real_status_client._active_session_generation = 3
+    real_status_client._session_hardware_revision = ("0.3", 3)
+    real_write = fake_ble.write_gatt_char
+    use_production_client = (
+        packet_types == ["StatusData"] and write_completion == "write_ok"
+    )
+    api_fake, advance_sleep, elapsed_sleep = _bronze_probe_fake_api(
+        run_id,
+        status_request,
+        notification_builder,
+        packet_types,
+        write_completion,
+        notification_mode,
+        use_production_client,
+        real_status_client,
+        fake_ble,
+        real_write,
+    )
+    (device,) = discovery.find_devices(
+        [
+            {
+                "device_id": "private-device-id",
+                "platform": "allpowers_ble",
+                "entity_id": "button.r600_actualizar_estado",
+                "unique_id": "registry_refresh",
+                "config_entry_id": "private-entry",
+                "disabled_by": None,
+            }
+        ],
+        [
+            {
+                "id": "private-device-id",
+                "config_entry_id": "private-entry",
+                "identifiers": [["allpowers_ble", "private-registry-id"]],
+                "model": "R600",
+                "hw_version": "0.3",
+                "sw_version": "0.2",
+            }
+        ],
+        [
+            {
+                "entry_id": "private-entry",
+                "domain": "allpowers_ble",
+                "state": "loaded",
+            }
+        ],
+    )
+    if notification_mode == "refresh_unavailable":
+        device.refresh_button = None
+    environment_data = {
+        "schema_version": 1,
+        "home_assistant": {},
+        "runner_host": {},
+        "integration": {"build_match": "verified"},
+    }
+    plan = {
+        "requested_tier": "bronze",
+        "steps": [
+            {
+                "id": "read_only_probe",
+                "feature": "telemetry",
+                "action": "read_only",
+                "eligibility": "eligible",
+                "required_evidence": ["fresh telemetry", "physical plausibility"],
+            },
+            {
+                "id": "physical_plausibility_observation",
+                "feature": "telemetry",
+                "action": "manual",
+                "eligibility": "eligible",
+                "required_evidence": [
+                    "separate operator observation",
+                    "fresh telemetry context",
+                ],
+            },
+        ],
+        "device": {
+            "model": "R600",
+            "hardware_revision": "0.3",
+            "firmware_revision": "0.2",
+            "build_provenance": {"build_match": "verified"},
+        },
+    }
+    session = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "qualification_status": "inconclusive",
+        "mode": "read_only_preflight",
+        "scenario_id": "read_only_snapshot",
+        "started_at": datetime.now(UTC).isoformat(),
+        "route": {"requested": "active_proxy"},
+        "integration_build": {"build_match": "verified"},
+        "test_plan": plan,
+        "device": {
+            "model": {"value": "R600", "verified": True},
+            "hardware_version": {"value": "0.3", "verified": True},
+            "firmware_version": {"value": "0.2", "verified": True},
+        },
+    }
+    run_dir = storage.write_run(
+        tmp_path / "bronze-runs", "runner", environment_data, session
+    )
+
+    sample_times = []
+
+    def read_sample(*_args: Any) -> dict[str, Any]:
+        sample_times.append(elapsed_sleep[0])
+        return sample
+
+    monkeypatch.setattr(cli, "read_only_sample", read_sample)
+    monkeypatch.setattr(cli, "_has_verified_telemetry", lambda _sample: True)
+    monkeypatch.setattr(cli, "sleep", advance_sleep)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "1")
+
+    result = cli._execute_tier_suite(
+        cast(Any, api_fake),
+        Namespace(route="active_proxy", non_interactive=False),
+        device,
+        environment_data,
+        run_dir,
+        run_id,
+        plan,
+        None,
+    )
+
+    _assert_bronze_probe_publication(
+        run_dir,
+        tmp_path,
+        api_fake,
+        result,
+        expected_probe,
+        notification_mode,
+        rest_sample_age,
+        expected_public_event,
+        use_production_client,
+        elapsed_sleep,
+        sample_times,
+    )

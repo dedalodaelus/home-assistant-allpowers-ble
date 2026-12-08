@@ -30,6 +30,90 @@ from tests._client_logic.support import (
 from tests.hil.support.write_grants import _Connection, _FakeHass
 
 
+def _assert_guided_executor_result(
+    parent: Path,
+    tier_status: int,
+    expected_outcome: str,
+    expected_write_count: int,
+    failure: str | None,
+    fake_ble: Any,
+) -> None:
+    import hashlib
+    import json
+
+    from custom_components.allpowers_ble.protocol import encode_output_control
+
+    execution = json.loads((parent / "tier-execution.json").read_text())
+    result = execution["steps"][0]
+    if expected_outcome == "pass":
+        assert tier_status == 0
+        assert execution["review_state"] == "pending"
+        assert result["human_review"] == "pending"
+        assert execution["device"] == {
+            "model": "S500",
+            "hardware_version": "1",
+            "firmware_version": "1",
+        }
+        assert execution["requested_route"] == "auto"
+        assert execution["verified_routes"] == ["local_adapter"]
+        assert result["observed_routes"] == ["local_adapter"]
+    else:
+        assert tier_status == 2
+    if failure in {"grant_denied", "restore_ambiguous"}:
+        assert execution["steps"][1]["outcome"] == "blocked"
+        assert result["reason"] in execution["steps"][1]["reason"]
+    if failure == "restore_ambiguous":
+        assert "restor" in result["reason"].lower()
+        assert len(fake_ble.writes) == 2
+    if failure == "grant_denied":
+        assert len(fake_ble.writes) == 0
+        assert "denied" in result["reason"].lower()
+    assert result["outcome"] == expected_outcome, result
+    assert len(fake_ble.writes) == expected_write_count
+    expected_packets = [
+        encode_output_control(dc=True, ac=False, light=True),
+        encode_output_control(dc=False, ac=False, light=True),
+    ][:expected_write_count]
+    assert fake_ble.writes == expected_packets
+    if expected_outcome == "pass":
+        evidence = json.loads((parent / "tier-dc_output_cycle.json").read_text())
+        assert evidence["outcome"] == "pass"
+        assert [action["confirmed"] for action in evidence["actions"]] == [True, True]
+        assert all(action["trace_complete"] for action in evidence["actions"])
+        assert all(
+            action["transaction"]["kind"] == "output"
+            and action["transaction"]["session_generation"] == 1
+            for action in evidence["actions"]
+        )
+        trace_artifacts = [
+            item for action in evidence["actions"] for item in action["trace_evidence"]
+        ]
+        assert {item["path"].rsplit("/", 1)[-1] for item in trace_artifacts} == {
+            "trace.json",
+            "events.jsonl",
+            "frames.jsonl",
+        }
+        for item in trace_artifacts:
+            path = parent / item["path"]
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"]
+        metadata = json.loads(
+            (parent / evidence["actions"][0]["trace_path"] / "trace.json").read_text()
+        )
+        assert metadata["observed_route"] == "local_adapter"
+        assert metadata["route_observations"][0]["session_generation"] == 1
+        assert "token" not in json.dumps(evidence).lower()
+    else:
+        evidence_path = parent / "tier-dc_output_cycle.json"
+        if evidence_path.exists():
+            evidence = json.loads(evidence_path.read_text())
+            assert evidence["outcome"] == "inconclusive"
+            if failure == "change_trace_corrupt":
+                assert evidence["actions"][0]["trace_valid"] is False
+                assert evidence["actions"][1]["trace_complete"] is True
+                assert evidence["restored_state"] == "off"
+        assert result["outcome"] != "pass"
+
+
 @pytest.mark.parametrize(
     ("answers", "failure", "expected_outcome", "expected_write_count"),
     [
@@ -52,15 +136,12 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
     expected_write_count: int,
 ) -> None:
     """Drive the CLI executor through real grant handlers and the Fake BLE client."""
-    import hashlib
-    import json
     from contextlib import contextmanager
     from time import monotonic
 
     from scripts.hil import api as hil_api
     from scripts.hil import cli as hil_cli
     from scripts.hil.discovery import Device
-    from custom_components.allpowers_ble.protocol import encode_output_control
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 
     client, fake_ble = _connected_client()
@@ -301,72 +382,6 @@ def test_guided_candidate_executor_uses_backend_grants_and_fake_ble(
         )
     finally:
         loop.close()
-    execution = json.loads((parent / "tier-execution.json").read_text())
-    result = execution["steps"][0]
-    if expected_outcome == "pass":
-        assert tier_status == 0
-        assert execution["review_state"] == "pending"
-        assert result["human_review"] == "pending"
-        assert execution["device"] == {
-            "model": "S500",
-            "hardware_version": "1",
-            "firmware_version": "1",
-        }
-        assert execution["requested_route"] == "auto"
-        assert execution["verified_routes"] == ["local_adapter"]
-        assert result["observed_routes"] == ["local_adapter"]
-    else:
-        assert tier_status == 2
-    if failure in {"grant_denied", "restore_ambiguous"}:
-        assert execution["steps"][1]["outcome"] == "blocked"
-        assert result["reason"] in execution["steps"][1]["reason"]
-    if failure == "restore_ambiguous":
-        assert "restor" in result["reason"].lower()
-        assert len(fake_ble.writes) == 2
-    if failure == "grant_denied":
-        assert len(fake_ble.writes) == 0
-        assert "denied" in result["reason"].lower()
-    assert result["outcome"] == expected_outcome, result
-    assert len(fake_ble.writes) == expected_write_count
-    expected_packets = [
-        encode_output_control(dc=True, ac=False, light=True),
-        encode_output_control(dc=False, ac=False, light=True),
-    ][:expected_write_count]
-    assert fake_ble.writes == expected_packets
-    if expected_outcome == "pass":
-        evidence = json.loads((parent / "tier-dc_output_cycle.json").read_text())
-        assert evidence["outcome"] == "pass"
-        assert [action["confirmed"] for action in evidence["actions"]] == [True, True]
-        assert all(action["trace_complete"] for action in evidence["actions"])
-        assert all(
-            action["transaction"]["kind"] == "output"
-            and action["transaction"]["session_generation"] == 1
-            for action in evidence["actions"]
-        )
-        trace_artifacts = [
-            item for action in evidence["actions"] for item in action["trace_evidence"]
-        ]
-        assert {item["path"].rsplit("/", 1)[-1] for item in trace_artifacts} == {
-            "trace.json",
-            "events.jsonl",
-            "frames.jsonl",
-        }
-        for item in trace_artifacts:
-            path = parent / item["path"]
-            assert hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"]
-        metadata = json.loads(
-            (parent / evidence["actions"][0]["trace_path"] / "trace.json").read_text()
-        )
-        assert metadata["observed_route"] == "local_adapter"
-        assert metadata["route_observations"][0]["session_generation"] == 1
-        assert "token" not in json.dumps(evidence).lower()
-    else:
-        evidence_path = parent / "tier-dc_output_cycle.json"
-        if evidence_path.exists():
-            evidence = json.loads(evidence_path.read_text())
-            assert evidence["outcome"] == "inconclusive"
-            if failure == "change_trace_corrupt":
-                assert evidence["actions"][0]["trace_valid"] is False
-                assert evidence["actions"][1]["trace_complete"] is True
-                assert evidence["restored_state"] == "off"
-        assert result["outcome"] != "pass"
+    _assert_guided_executor_result(
+        parent, tier_status, expected_outcome, expected_write_count, failure, fake_ble
+    )

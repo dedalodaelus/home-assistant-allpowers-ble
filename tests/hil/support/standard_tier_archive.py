@@ -17,51 +17,20 @@ from scripts.hil.trace import _save_private_trace
 from tests.hil.support.archives import _captured_archive
 
 
-def _standard_tier_suite_archive(
-    path: Path,
-    *,
-    route: str = "local_adapter",
-    trace_metadata_route: str | None = None,
-    reconnect_route: str | None = None,
-    run_id: str = "abcdef0123456789",
-    started_at: str = "2026-11-09T12:00:00+00:00",
-) -> Path:
-    """Export schema-realistic Bronze, Silver, Gold, and reconnect fixtures."""
+def _tier_archive_action_builders(
+    route: str,
+    generation: int,
+    trace_metadata_route: str | None,
+    correlate_transaction: Any,
+    source_root: Path,
+    environment: dict[str, Any],
+    execution: dict[str, Any],
+    run_id: str,
+    device: dict[str, Any],
+    parent_private: Path,
+) -> tuple[Any, Any, Any]:
     from scripts.hil.cli import _reviewable_tier_step_artifact
-    from scripts.hil.runner import correlate_transaction
 
-    if reconnect_route is None:
-        reconnect_route = route
-    source_root = path / "source"
-    archive = _captured_archive(
-        source_root,
-        route,
-        "1.1",
-        run_id,
-        bronze_reviewable=True,
-        started_at=started_at,
-    )
-    del archive
-    parent_root = source_root / f"run-{run_id}"
-    parent_private = parent_root / "private"
-    environment = json.loads((parent_private / "environment.json").read_text())
-    device = {
-        "model": "ALLPOWERS R600",
-        "hardware_version": "0.3",
-        "firmware_version": "1.1",
-    }
-    execution: dict[str, Any] = {
-        "schema_version": 1,
-        "run_id": run_id,
-        "requested_tier": "gold",
-        "execution_tier": "gold",
-        "requested_route": route,
-        "device": device,
-        "build_provenance": {},
-        "review_state": "pending",
-        "steps": [],
-    }
-    generation = 7
     action_counter = 0
 
     def feature_frame(feature: str, state: Any) -> bytes:
@@ -344,6 +313,66 @@ def _standard_tier_suite_archive(
                 "evidence_run": f"../../tier_{child_id}/private",
             }
         )
+
+    return feature_frame, add_action, add_feature_step
+
+
+def _standard_tier_suite_archive(
+    path: Path,
+    *,
+    route: str = "local_adapter",
+    trace_metadata_route: str | None = None,
+    reconnect_route: str | None = None,
+    run_id: str = "abcdef0123456789",
+    started_at: str = "2026-11-09T12:00:00+00:00",
+) -> Path:
+    """Export schema-realistic Bronze, Silver, Gold, and reconnect fixtures."""
+    from scripts.hil.runner import correlate_transaction
+
+    if reconnect_route is None:
+        reconnect_route = route
+    source_root = path / "source"
+    archive = _captured_archive(
+        source_root,
+        route,
+        "1.1",
+        run_id,
+        bronze_reviewable=True,
+        started_at=started_at,
+    )
+    del archive
+    parent_root = source_root / f"run-{run_id}"
+    parent_private = parent_root / "private"
+    environment = json.loads((parent_private / "environment.json").read_text())
+    device = {
+        "model": "ALLPOWERS R600",
+        "hardware_version": "0.3",
+        "firmware_version": "1.1",
+    }
+    execution: dict[str, Any] = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "requested_tier": "gold",
+        "execution_tier": "gold",
+        "requested_route": route,
+        "device": device,
+        "build_provenance": {},
+        "review_state": "pending",
+        "steps": [],
+    }
+    generation = 7
+    feature_frame, add_action, add_feature_step = _tier_archive_action_builders(
+        route,
+        generation,
+        trace_metadata_route,
+        correlate_transaction,
+        source_root,
+        environment,
+        execution,
+        run_id,
+        device,
+        parent_private,
+    )
 
     for feature, step_id, scenario_id in (
         ("ac_output", "ac_output_cycle", "output_ac_cycle"),

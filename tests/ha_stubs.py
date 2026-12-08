@@ -673,6 +673,78 @@ def _set_module_attributes(module: ModuleType, **attributes: Any) -> None:
         setattr(module, name, value)
 
 
+def _create_util_stubs() -> tuple[ModuleType, dict[str, ModuleType]]:
+    util = ModuleType("homeassistant.util")
+    _set_module_attributes(util, utcnow=_utcnow)
+
+    util_dt = ModuleType("homeassistant.util.dt")
+    _set_module_attributes(
+        util_dt,
+        UTC=dt.UTC,
+        DEFAULT_TIME_ZONE=dt.UTC,
+        utcnow=_utcnow,
+        as_utc=_as_utc,
+        utc_from_timestamp=_utc_from_timestamp,
+        get_default_time_zone=_get_default_time_zone,
+        set_default_time_zone=_set_default_time_zone,
+    )
+
+    util_location = ModuleType("homeassistant.util.location")
+    util_async = ModuleType("homeassistant.util.async_")
+    _set_module_attributes(
+        util_async,
+        create_eager_task=_create_eager_task,
+        get_scheduled_timer_handles=_get_scheduled_timer_handles,
+    )
+    util_json = ModuleType("homeassistant.util.json")
+    _set_module_attributes(
+        util_json,
+        json_loads=_json_loads,
+        json_loads_object=_json_loads_object,
+        JsonObjectType=dict[str, Any],
+    )
+    util_yaml = ModuleType("homeassistant.util.yaml")
+    _set_module_attributes(util_yaml, load_yaml_dict=_load_yaml_dict)
+    util_logging = ModuleType("homeassistant.util.logging")
+    _set_module_attributes(util_logging, log_exception=_log_exception)
+    util_ulid = ModuleType("homeassistant.util.ulid")
+    util_uuid = ModuleType("homeassistant.util.uuid")
+    util_event_type = ModuleType("homeassistant.util.event_type")
+    _set_module_attributes(util_event_type, EventType=str)
+    util_signal_type = ModuleType("homeassistant.util.signal_type")
+    _set_module_attributes(util_signal_type, SignalType=str)
+    util_unit_system = ModuleType("homeassistant.util.unit_system")
+    _set_module_attributes(util_unit_system, METRIC_SYSTEM=object())
+    _set_module_attributes(
+        util,
+        dt=util_dt,
+        location=util_location,
+        async_=util_async,
+        json=util_json,
+        yaml=util_yaml,
+        logging=util_logging,
+        ulid=util_ulid,
+        uuid=util_uuid,
+        event_type=util_event_type,
+        signal_type=util_signal_type,
+        unit_system=util_unit_system,
+    )
+    return util, {
+        "homeassistant.util": util,
+        "homeassistant.util.dt": util_dt,
+        "homeassistant.util.location": util_location,
+        "homeassistant.util.async_": util_async,
+        "homeassistant.util.json": util_json,
+        "homeassistant.util.yaml": util_yaml,
+        "homeassistant.util.logging": util_logging,
+        "homeassistant.util.ulid": util_ulid,
+        "homeassistant.util.uuid": util_uuid,
+        "homeassistant.util.event_type": util_event_type,
+        "homeassistant.util.signal_type": util_signal_type,
+        "homeassistant.util.unit_system": util_unit_system,
+    }
+
+
 def install() -> None:
     """Install all dependency stubs into ``sys.modules``."""
     bleak = ModuleType("bleak")
@@ -856,67 +928,7 @@ def install() -> None:
         time_tracker_timestamp=_time_tracker_timestamp,
     )
 
-    util = ModuleType("homeassistant.util")
-    _set_module_attributes(util, utcnow=_utcnow)
-
-    util_dt = ModuleType("homeassistant.util.dt")
-    _set_module_attributes(
-        util_dt,
-        UTC=dt.UTC,
-        DEFAULT_TIME_ZONE=dt.UTC,
-        utcnow=_utcnow,
-        as_utc=_as_utc,
-        utc_from_timestamp=_utc_from_timestamp,
-        get_default_time_zone=_get_default_time_zone,
-        set_default_time_zone=_set_default_time_zone,
-    )
-
-    util_location = ModuleType("homeassistant.util.location")
-
-    util_async = ModuleType("homeassistant.util.async_")
-    _set_module_attributes(
-        util_async,
-        create_eager_task=_create_eager_task,
-        get_scheduled_timer_handles=_get_scheduled_timer_handles,
-    )
-
-    util_json = ModuleType("homeassistant.util.json")
-    _set_module_attributes(
-        util_json,
-        json_loads=_json_loads,
-        json_loads_object=_json_loads_object,
-        JsonObjectType=dict[str, Any],
-    )
-
-    util_yaml = ModuleType("homeassistant.util.yaml")
-    _set_module_attributes(util_yaml, load_yaml_dict=_load_yaml_dict)
-
-    util_logging = ModuleType("homeassistant.util.logging")
-    _set_module_attributes(util_logging, log_exception=_log_exception)
-
-    util_ulid = ModuleType("homeassistant.util.ulid")
-    util_uuid = ModuleType("homeassistant.util.uuid")
-    util_event_type = ModuleType("homeassistant.util.event_type")
-    _set_module_attributes(util_event_type, EventType=str)
-    util_signal_type = ModuleType("homeassistant.util.signal_type")
-    _set_module_attributes(util_signal_type, SignalType=str)
-    util_unit_system = ModuleType("homeassistant.util.unit_system")
-    _set_module_attributes(util_unit_system, METRIC_SYSTEM=object())
-
-    _set_module_attributes(
-        util,
-        dt=util_dt,
-        location=util_location,
-        async_=util_async,
-        json=util_json,
-        yaml=util_yaml,
-        logging=util_logging,
-        ulid=util_ulid,
-        uuid=util_uuid,
-        event_type=util_event_type,
-        signal_type=util_signal_type,
-        unit_system=util_unit_system,
-    )
+    util, util_modules = _create_util_stubs()
 
     runner = ModuleType("homeassistant.runner")
     _set_module_attributes(runner, monotonic=time.monotonic)
@@ -976,18 +988,7 @@ def install() -> None:
             "homeassistant.helpers.update_coordinator": update_coordinator,
             "homeassistant.helpers.issue_registry": issue_registry,
             "homeassistant.helpers.event": event,
-            "homeassistant.util": util,
-            "homeassistant.util.dt": util_dt,
-            "homeassistant.util.location": util_location,
-            "homeassistant.util.async_": util_async,
-            "homeassistant.util.json": util_json,
-            "homeassistant.util.yaml": util_yaml,
-            "homeassistant.util.logging": util_logging,
-            "homeassistant.util.ulid": util_ulid,
-            "homeassistant.util.uuid": util_uuid,
-            "homeassistant.util.event_type": util_event_type,
-            "homeassistant.util.signal_type": util_signal_type,
-            "homeassistant.util.unit_system": util_unit_system,
+            **util_modules,
             "homeassistant.runner": runner,
             "voluptuous": voluptuous,
         }

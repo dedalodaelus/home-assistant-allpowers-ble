@@ -74,21 +74,13 @@ def _rows(content: bytes) -> list[dict[str, _core.Any]]:
     return result
 
 
-def _claim_support(
-    claim: str,
-    revision: dict[str, _core.Any],
+def _claim_scope_checks(
     run: dict[str, _core.Any],
-    members: dict[str, bytes],
-) -> tuple[bool, list[str], dict[str, _core.Any]]:
-    refs = run.get("evidence", [])
-    bronze = _core.json.loads(members.get("tier-bronze-read-only.json", b"{}"))
-    session = _core.json.loads(members.get("session.json", b"{}"))
-    session = session.get("data", {})
-    device = session.get("device", {})
-    runtime = session.get("runtime_capabilities", {})
-    manifest = _core.json.loads(members["manifest.json"])
-    build = manifest.get("build_provenance", {})
-    scope_checks = {
+    session: dict[str, _core.Any],
+    runtime: _core.Any,
+    build: dict[str, _core.Any],
+) -> dict[str, bool]:
+    return {
         "verified_observed_route": run.get("route") in _core.validation.VERIFIED_ROUTES,
         "complete_capture": run.get("capture_completeness") == "complete",
         "verified_build": run.get("build_verification") == "verified",
@@ -109,6 +101,23 @@ def _claim_support(
         and runtime.get("pending_transaction") is False,
         "manifest_build_verified": build.get("verification") == "verified",
     }
+
+
+def _claim_support(
+    claim: str,
+    revision: dict[str, _core.Any],
+    run: dict[str, _core.Any],
+    members: dict[str, bytes],
+) -> tuple[bool, list[str], dict[str, _core.Any]]:
+    refs = run.get("evidence", [])
+    bronze = _core.json.loads(members.get("tier-bronze-read-only.json", b"{}"))
+    session = _core.json.loads(members.get("session.json", b"{}"))
+    session = session.get("data", {})
+    device = session.get("device", {})
+    runtime = session.get("runtime_capabilities", {})
+    manifest = _core.json.loads(members["manifest.json"])
+    build = manifest.get("build_provenance", {})
+    scope_checks = _claim_scope_checks(run, session, runtime, build)
     supported_scope = all(scope_checks.values())
     identity = bool(
         isinstance(device, dict)

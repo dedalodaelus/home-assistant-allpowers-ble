@@ -9,62 +9,62 @@ from . import core as _core
 from .claim_support import _evidence_digests
 
 
-def apply_tier_review_changes(
+def _review_capture_path(
+    run_rel: Path, review_tag: str, feature: str, index: int
+) -> str:
+    return (run_rel / f"{review_tag}-{feature}-{index:02d}.jsonl").as_posix()
+
+
+def _write_review_capture(
+    path: str,
+    references: list[dict[str, _core.Any]],
+    feature: str,
+    scope: dict[str, Any],
+    files: dict[Path, bytes],
+    root: Path,
+) -> None:
+    rows = [
+        {
+            **scope,
+            "capability": feature,
+            "operation_id": feature,
+            "requested_state": reference["requested_state"],
+            "direction": "write",
+            "action_stage": reference["action_stage"],
+            "verdict": "ok",
+            "physical_outcome": "pass",
+            "session_generation": reference["session_generation"],
+            "source_trace_sha256": reference["trace_sha256"],
+            "source_frame_sha256": reference["frame_sha256"],
+            "source_frame_seq": reference["frame_seq"],
+            "source_transaction_sha256": reference["transaction_sha256"],
+            "source_step_id": reference["source_step_id"],
+            "source_action_index": reference["source_action_index"],
+        }
+        for reference in references
+    ]
+    rows.sort(key=lambda row: (row["session_generation"], row["source_frame_seq"]))
+    files[root / path] = "".join(
+        _core.json.dumps(row, sort_keys=True) + "\n" for row in rows
+    ).encode()
+
+
+def _apply_feature_reviews(
     accepted_cycles: dict[str, Any],
-    history: list[Any],
-    review_file: Path,
     presence_evidence: dict[str, Any],
-    reviewed_scenarios: list[dict[str, Any]],
-    reviewed_absences: list[dict[str, Any]],
+    common_evidence: list[str],
     updated: dict[str, Any],
     tier: str,
     run_rel: Path,
     root: Path,
     files: dict[Path, bytes],
     scope: dict[str, Any],
-    common_evidence: list[str],
     reviewer: str,
     reviewed_at: str,
     assurance: str,
-    session_evidence: str | None,
-) -> tuple[list[str], list[str], str]:
-    updated["review_history"] = history
+    review_tag: str,
+) -> list[str]:
     applied_capabilities: list[str] = []
-    applied_scenarios: list[str] = []
-    review_tag = _core.Path(review_file).name.removesuffix(".json")
-
-    def capture_path(feature: str, index: int) -> str:
-        return (run_rel / f"{review_tag}-{feature}-{index:02d}.jsonl").as_posix()
-
-    def add_capture(
-        path: str, references: list[dict[str, _core.Any]], feature: str
-    ) -> None:
-        rows = []
-        for reference in references:
-            rows.append(
-                {
-                    **scope,
-                    "capability": feature,
-                    "operation_id": feature,
-                    "requested_state": reference["requested_state"],
-                    "direction": "write",
-                    "action_stage": reference["action_stage"],
-                    "verdict": "ok",
-                    "physical_outcome": "pass",
-                    "session_generation": reference["session_generation"],
-                    "source_trace_sha256": reference["trace_sha256"],
-                    "source_frame_sha256": reference["frame_sha256"],
-                    "source_frame_seq": reference["frame_seq"],
-                    "source_transaction_sha256": reference["transaction_sha256"],
-                    "source_step_id": reference["source_step_id"],
-                    "source_action_index": reference["source_action_index"],
-                }
-            )
-        rows.sort(key=lambda row: (row["session_generation"], row["source_frame_seq"]))
-        files[root / path] = "".join(
-            _core.json.dumps(row, sort_keys=True) + "\n" for row in rows
-        ).encode()
-
     for feature, cycles in accepted_cycles.items():
         updated["feature_presence"][feature] = {
             "status": "present",
@@ -81,11 +81,14 @@ def apply_tier_review_changes(
                 continue
             cycle = cycles[0]
             path = (run_rel / f"{review_tag}-{feature}-restoration.json").as_posix()
-            restoration_capture = capture_path(feature, 1)
-            add_capture(
+            restoration_capture = _review_capture_path(run_rel, review_tag, feature, 1)
+            _write_review_capture(
                 restoration_capture,
                 [cycle["change_frame_evidence"], cycle["restore_frame_evidence"]],
                 feature,
+                scope,
+                files,
+                root,
             )
             artifact = {
                 "artifact_type": "feature_restoration",
@@ -139,8 +142,10 @@ def apply_tier_review_changes(
             )
         ):
             continue
-        final_capture = capture_path(feature, 3)
-        add_capture(final_capture, [final_reference], feature)
+        final_capture = _review_capture_path(run_rel, review_tag, feature, 3)
+        _write_review_capture(
+            final_capture, [final_reference], feature, scope, files, root
+        )
         transitions = []
         evidence = [*common_evidence, final_capture]
         for state_index, state in enumerate(("on", "off"), start=1):
@@ -148,14 +153,17 @@ def apply_tier_review_changes(
             expected_initial = "off" if state == "on" else "on"
             if cycle["initial_state"] != expected_initial:
                 continue
-            capture = capture_path(feature, state_index)
-            add_capture(
+            capture = _review_capture_path(run_rel, review_tag, feature, state_index)
+            _write_review_capture(
                 capture,
                 [
                     cycle["change_frame_evidence"],
                     cycle["restore_frame_evidence"],
                 ],
                 feature,
+                scope,
+                files,
+                root,
             )
             artifact_path = (
                 run_rel / f"{review_tag}-{feature}-{state}-transition.json"
@@ -210,6 +218,47 @@ def apply_tier_review_changes(
             _evidence_digests(evidence, files, root)
         )
         applied_capabilities.append(feature)
+    return applied_capabilities
+
+
+def apply_tier_review_changes(
+    accepted_cycles: dict[str, Any],
+    history: list[Any],
+    review_file: Path,
+    presence_evidence: dict[str, Any],
+    reviewed_scenarios: list[dict[str, Any]],
+    reviewed_absences: list[dict[str, Any]],
+    updated: dict[str, Any],
+    tier: str,
+    run_rel: Path,
+    root: Path,
+    files: dict[Path, bytes],
+    scope: dict[str, Any],
+    common_evidence: list[str],
+    reviewer: str,
+    reviewed_at: str,
+    assurance: str,
+    session_evidence: str | None,
+) -> tuple[list[str], list[str], str]:
+    updated["review_history"] = history
+    applied_scenarios: list[str] = []
+    review_tag = _core.Path(review_file).name.removesuffix(".json")
+
+    applied_capabilities = _apply_feature_reviews(
+        accepted_cycles,
+        presence_evidence,
+        common_evidence,
+        updated,
+        tier,
+        run_rel,
+        root,
+        files,
+        scope,
+        reviewer,
+        reviewed_at,
+        assurance,
+        review_tag,
+    )
 
     for decision in reviewed_scenarios:
         capture = (run_rel / "reconnect-failover-review.jsonl").as_posix()
