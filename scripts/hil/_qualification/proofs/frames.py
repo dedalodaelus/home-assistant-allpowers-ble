@@ -13,6 +13,148 @@ from scripts.hil._qualification.schema import (
 )
 
 
+def _valid_guided_action_capture(
+    row: Any,
+    artifacts: list[Any],
+    execution: dict[str, Any],
+    trace_sha: str,
+    step_id: str,
+    frame_seq: int,
+    transaction_sha: str,
+    scope: dict[str, Any],
+    generation: Any,
+    feature: str,
+    requested_state: Any,
+    action_index: int,
+    action_stage: str | None,
+    final_restoration: bool,
+    kind: str,
+    write_event: Any,
+    submitted: list[Any],
+    confirmed: list[Any],
+) -> bool:
+    source_step = next(
+        (
+            item
+            for item in artifacts
+            if isinstance(item, dict)
+            and isinstance(item.get("content"), dict)
+            and item["content"].get("kind") == "guided_step_evidence"
+            and item["content"].get("step_id") == step_id
+        ),
+        None,
+    )
+    if source_step is None:
+        return False
+    guided = source_step["content"]
+    if not (
+        guided.get("outcome") == "pass"
+        and guided.get("physical_change_outcome") == "correct"
+        and guided.get("physical_restore_outcome") == "correct"
+    ):
+        return False
+    reference_exists = any(
+        isinstance(step, dict)
+        and step.get("step_id") == step_id
+        and step.get("authorization_context") == "production"
+        and step.get("authorization_context_source") == "runtime_production_authorized"
+        and any(
+            isinstance(reference, dict)
+            and reference.get("artifact_id") == source_step.get("artifact_id")
+            and reference.get("source_sha256") == source_step.get("source_sha256")
+            for reference in step.get("machine_evidence", [])
+        )
+        and trace_sha in step.get("machine_evidence_sha256", [])
+        for step in execution.get("steps", [])
+    )
+    actions = source_step["content"].get("actions", [])
+    if not reference_exists or action_index >= len(actions):
+        return False
+    action = actions[action_index]
+    transaction = action.get("transaction") if isinstance(action, dict) else None
+    expected_step = {
+        "ac_output": "ac_output_cycle",
+        "dc_output": "dc_output_cycle",
+        "light_output": "light_output_cycle",
+        "eco_mode": "eco_mode_reversal",
+        "work_mode": "work_mode_reversal",
+        "eco_timeout": "eco_timeout_reversal",
+        "car_charger": "car_charger_reversal",
+    }.get(feature)
+    stage_index = (
+        {"transition": 0, "restoration": 1}.get(action_stage)
+        if isinstance(action_stage, str)
+        else None
+    )
+    expected_guided_state = (
+        ("on" if requested_state else "off")
+        if feature in {"ac_output", "dc_output", "light_output"}
+        and type(requested_state) is bool
+        else requested_state
+    )
+    state_key = "target_state" if action_stage == "transition" else "initial_state"
+    output_reference_valid = True
+    if feature in {"ac_output", "dc_output", "light_output"}:
+        if final_restoration:
+            output_reference_valid = bool(
+                action_stage == "restoration"
+                and action_index == 3
+                and guided.get("final_restore_action_index") == 3
+                and guided.get("final_restore_outcome") == "correct"
+                and guided.get("initial_state") == ("on" if requested_state else "off")
+            )
+        else:
+            output_reference_valid = any(
+                isinstance(cycle, dict)
+                and cycle.get(
+                    "change_action_index"
+                    if action_stage == "transition"
+                    else "restore_action_index"
+                )
+                == action_index
+                and cycle.get(state_key) == ("on" if requested_state else "off")
+                and cycle.get(
+                    "physical_change_outcome"
+                    if action_stage == "transition"
+                    else "physical_restore_outcome"
+                )
+                == "correct"
+                for cycle in guided.get("output_cycles", [])
+            )
+    if not (
+        expected_step == step_id
+        and (
+            output_reference_valid
+            if feature in {"ac_output", "dc_output", "light_output"}
+            else stage_index is None or stage_index == action_index
+        )
+        and (
+            feature in {"ac_output", "dc_output", "light_output"}
+            or guided.get(state_key) == expected_guided_state
+        )
+        and isinstance(action, dict)
+        and trace_sha in action.get("trace_evidence_sha256", [])
+        and action.get("outcome") == "confirmed"
+        and action.get("confirmed") is True
+        and action.get("trace_valid") is True
+        and action.get("trace_complete") is True
+        and action.get("route") == scope.get("route")
+        and action.get("session_generation") == generation
+        and isinstance(transaction, dict)
+        and transaction.get("kind") == kind
+        and transaction.get("session_generation") == generation
+        and transaction.get("transaction_sha256") == transaction_sha
+        and transaction.get("write_seq") == frame_seq
+        and transaction.get("submitted_seq") == submitted[0].get("seq")
+        and transaction.get("confirmed_seq") == confirmed[0].get("seq")
+        and frame_seq
+        < transaction.get("submitted_seq", 0)
+        < transaction.get("confirmed_seq", 0)
+    ):
+        return False
+    return action_stage is None or row.get("action_stage") == action_stage
+
+
 def _valid_public_frame_capture(
     row: Any,
     evidence: Any,
@@ -169,128 +311,26 @@ def _valid_public_frame_capture(
             and len(confirmed) == 1
         ):
             return False
-        source_step = next(
-            (
-                item
-                for item in artifacts
-                if isinstance(item, dict)
-                and isinstance(item.get("content"), dict)
-                and item["content"].get("kind") == "guided_step_evidence"
-                and item["content"].get("step_id") == step_id
-            ),
-            None,
+        return _valid_guided_action_capture(
+            row,
+            artifacts,
+            execution,
+            trace_sha,
+            step_id,
+            frame_seq,
+            transaction_sha,
+            scope,
+            generation,
+            feature,
+            requested_state,
+            action_index,
+            action_stage,
+            final_restoration,
+            kind,
+            write_event,
+            submitted,
+            confirmed,
         )
-        if source_step is None:
-            return False
-        guided = source_step["content"]
-        if not (
-            guided.get("outcome") == "pass"
-            and guided.get("physical_change_outcome") == "correct"
-            and guided.get("physical_restore_outcome") == "correct"
-        ):
-            return False
-        reference_exists = any(
-            isinstance(step, dict)
-            and step.get("step_id") == step_id
-            and step.get("authorization_context") == "production"
-            and step.get("authorization_context_source")
-            == "runtime_production_authorized"
-            and any(
-                isinstance(reference, dict)
-                and reference.get("artifact_id") == source_step.get("artifact_id")
-                and reference.get("source_sha256") == source_step.get("source_sha256")
-                for reference in step.get("machine_evidence", [])
-            )
-            and trace_sha in step.get("machine_evidence_sha256", [])
-            for step in execution.get("steps", [])
-        )
-        actions = source_step["content"].get("actions", [])
-        if not reference_exists or action_index >= len(actions):
-            return False
-        action = actions[action_index]
-        transaction = action.get("transaction") if isinstance(action, dict) else None
-        expected_step = {
-            "ac_output": "ac_output_cycle",
-            "dc_output": "dc_output_cycle",
-            "light_output": "light_output_cycle",
-            "eco_mode": "eco_mode_reversal",
-            "work_mode": "work_mode_reversal",
-            "eco_timeout": "eco_timeout_reversal",
-            "car_charger": "car_charger_reversal",
-        }.get(feature)
-        stage_index = (
-            {"transition": 0, "restoration": 1}.get(action_stage)
-            if isinstance(action_stage, str)
-            else None
-        )
-        expected_guided_state = (
-            ("on" if requested_state else "off")
-            if feature in {"ac_output", "dc_output", "light_output"}
-            and type(requested_state) is bool
-            else requested_state
-        )
-        state_key = "target_state" if action_stage == "transition" else "initial_state"
-        output_reference_valid = True
-        if feature in {"ac_output", "dc_output", "light_output"}:
-            if final_restoration:
-                output_reference_valid = bool(
-                    action_stage == "restoration"
-                    and action_index == 3
-                    and guided.get("final_restore_action_index") == 3
-                    and guided.get("final_restore_outcome") == "correct"
-                    and guided.get("initial_state")
-                    == ("on" if requested_state else "off")
-                )
-            else:
-                output_reference_valid = any(
-                    isinstance(cycle, dict)
-                    and cycle.get(
-                        "change_action_index"
-                        if action_stage == "transition"
-                        else "restore_action_index"
-                    )
-                    == action_index
-                    and cycle.get(state_key) == ("on" if requested_state else "off")
-                    and cycle.get(
-                        "physical_change_outcome"
-                        if action_stage == "transition"
-                        else "physical_restore_outcome"
-                    )
-                    == "correct"
-                    for cycle in guided.get("output_cycles", [])
-                )
-        if not (
-            expected_step == step_id
-            and (
-                output_reference_valid
-                if feature in {"ac_output", "dc_output", "light_output"}
-                else stage_index is None or stage_index == action_index
-            )
-            and (
-                feature in {"ac_output", "dc_output", "light_output"}
-                or guided.get(state_key) == expected_guided_state
-            )
-            and isinstance(action, dict)
-            and trace_sha in action.get("trace_evidence_sha256", [])
-            and action.get("outcome") == "confirmed"
-            and action.get("confirmed") is True
-            and action.get("trace_valid") is True
-            and action.get("trace_complete") is True
-            and action.get("route") == scope.get("route")
-            and action.get("session_generation") == generation
-            and isinstance(transaction, dict)
-            and transaction.get("kind") == kind
-            and transaction.get("session_generation") == generation
-            and transaction.get("transaction_sha256") == transaction_sha
-            and transaction.get("write_seq") == frame_seq
-            and transaction.get("submitted_seq") == submitted[0].get("seq")
-            and transaction.get("confirmed_seq") == confirmed[0].get("seq")
-            and frame_seq
-            < transaction.get("submitted_seq", 0)
-            < transaction.get("confirmed_seq", 0)
-        ):
-            return False
-        return action_stage is None or row.get("action_stage") == action_stage
     except OSError, UnicodeError, ValueError, TypeError, KeyError:
         return False
 

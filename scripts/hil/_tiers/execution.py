@@ -17,6 +17,135 @@ from .exclusions import execute_excluded_step
 from .probe import execute_bronze_read_only_probe
 from .runtime import TierExecutionServices
 
+_STEP_SCENARIOS = {
+    "ac_output_cycle": ("outputs", "output_ac_cycle", "ac_output"),
+    "dc_output_cycle": ("outputs", "output_dc_cycle", "dc_output"),
+    "light_output_cycle": ("outputs", "output_light_cycle", "light_output"),
+    "eco_mode_reversal": ("settings", "settings_eco_mode", "eco_mode"),
+    "work_mode_reversal": ("settings", "settings_work_mode", "work_mode"),
+    "eco_timeout_reversal": ("settings", "settings_eco_timeout", "eco_timeout"),
+    "car_charger_reversal": ("outputs", "output_car_charger_cycle", "car_charger"),
+}
+
+
+def _new_tier_execution(
+    args: argparse.Namespace,
+    device: Device,
+    plan: dict[str, Any],
+    run_id: str,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "run_id": run_id,
+        "requested_tier": plan["requested_tier"],
+        "execution_tier": plan["requested_tier"],
+        "requested_route": args.route,
+        "device": {
+            "model": device.model,
+            "hardware_version": device.hardware,
+            "firmware_version": device.firmware,
+        },
+        "build_provenance": plan.get("device", {}).get("build_provenance", {})
+        if isinstance(plan.get("device"), dict)
+        else {},
+        "review_state": "pending",
+        "steps": [],
+    }
+
+
+def _save_tier_execution(
+    output_dir: Path,
+    execution: dict[str, Any],
+) -> None:
+    import json
+
+    target = output_dir / "tier-execution.json"
+    execution["verified_routes"] = sorted(
+        {
+            route
+            for step in execution["steps"]
+            for route in step.get("observed_routes", [])
+            if route in {"local_adapter", "active_proxy"}
+        }
+    )
+    target.write_text(
+        json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    target.chmod(0o600)
+    present("Guided execution saved to:", target)
+    present(
+        "Requested tier is not an attained qualification; independent review remains pending."
+    )
+
+
+def _blocked_plan_reason(
+    planned: dict[str, Any], args: argparse.Namespace, stop_reason: str | None
+) -> tuple[str, bool] | None:
+    if stop_reason is not None:
+        return (
+            f"not attempted because an earlier step stopped execution: {stop_reason}",
+            False,
+        )
+    action = planned.get("action")
+    if (
+        getattr(args, "onboarding", False)
+        and action in {"write", "manual"}
+        and planned.get("eligibility")
+        not in (
+            {"eligible", "pending_authorization"} if action == "write" else {"eligible"}
+        )
+    ):
+        return (
+            "; ".join(planned.get("reasons", []))
+            or "the refreshed plan does not authorize this step",
+            True,
+        )
+    return None
+
+
+def _reconnect_step_confirmed(
+    rows: list[Any],
+    verified_routes: set[str],
+) -> bool:
+    action_row: dict[str, Any] = next(
+        (row for row in rows if row.get("step_id") == "operator_action"), {}
+    )
+    reconnect_row: dict[str, Any] = next(
+        (row for row in rows if row.get("step_id") == "recovered_session"), {}
+    )
+    before_generation = reconnect_row.get("session_generation_before")
+    after_generation = reconnect_row.get("session_generation_after")
+    return bool(
+        action_row.get("action") == "route interruption and restoration"
+        and action_row.get("operator_confirmed") is True
+        and action_row.get("disconnect_observed") is True
+        and action_row.get("observed_connected") is False
+        and action_row.get("restoration_confirmed") is True
+        and type(before_generation) is int
+        and type(after_generation) is int
+        and after_generation != before_generation
+        and reconnect_row.get("connected") is True
+        and reconnect_row.get("disconnect_observed") is True
+        and reconnect_row.get("status_fresh") is True
+        and reconnect_row.get("fresh_status_telemetry") is True
+        and reconnect_row.get("route_verified") is True
+        and reconnect_row.get("trace_complete") is True
+        and reconnect_row.get("physical_outcome") == "yes"
+        and reconnect_row.get("route") in verified_routes
+    )
+
+
+def _scenario_machine_evidence(
+    child_root: Path, evidence_paths: list[str], child_run_id: str
+) -> list[dict[str, str]]:
+    return [
+        {
+            "path": f"../../tier_{child_run_id}/private/{item}",
+            "sha256": hashlib.sha256((child_root / item).read_bytes()).hexdigest(),
+        }
+        for item in evidence_paths
+    ]
+
 
 def _execute_scenario_step(
     api: HAClient,
@@ -144,35 +273,7 @@ def _execute_scenario_step(
             review_evidence_path.chmod(0o600)
     reconnect_reason = None
     if passed and step_id == "basic_reconnect":
-        action_row: dict[str, Any] = next(
-            (row for row in rows if row.get("step_id") == "operator_action"),
-            {},
-        )
-        reconnect_row: dict[str, Any] = next(
-            (row for row in rows if row.get("step_id") == "recovered_session"),
-            {},
-        )
-        before_generation = reconnect_row.get("session_generation_before")
-        after_generation = reconnect_row.get("session_generation_after")
-        reconnect_confirmed = bool(
-            action_row.get("action") == "route interruption and restoration"
-            and action_row.get("operator_confirmed") is True
-            and action_row.get("disconnect_observed") is True
-            and action_row.get("observed_connected") is False
-            and action_row.get("restoration_confirmed") is True
-            and type(before_generation) is int
-            and type(after_generation) is int
-            and after_generation != before_generation
-            and reconnect_row.get("connected") is True
-            and reconnect_row.get("disconnect_observed") is True
-            and reconnect_row.get("status_fresh") is True
-            and reconnect_row.get("fresh_status_telemetry") is True
-            and reconnect_row.get("route_verified") is True
-            and reconnect_row.get("trace_complete") is True
-            and reconnect_row.get("physical_outcome") == "yes"
-            and reconnect_row.get("route") in verified_routes
-        )
-        if not reconnect_confirmed:
+        if not _reconnect_step_confirmed(rows, verified_routes):
             passed = False
             reconnect_reason = (
                 "mandatory reconnect requires a confirmed route interruption, "
@@ -187,13 +288,9 @@ def _execute_scenario_step(
         if isinstance(failed_reason, str) and failed_reason.strip()
         else "guided scenario did not complete with confirmed evidence"
     )
-    machine_evidence = [
-        {
-            "path": f"../../tier_{child_run_id}/private/{item}",
-            "sha256": hashlib.sha256((child_root / item).read_bytes()).hexdigest(),
-        }
-        for item in evidence_paths
-    ]
+    machine_evidence = _scenario_machine_evidence(
+        child_root, evidence_paths, child_run_id
+    )
     if review_evidence_path is not None:
         machine_evidence.append(
             {
@@ -290,7 +387,6 @@ def run_tier_suite(
     tier_services: TierExecutionServices,
 ) -> int:
     """Dispatch applicable guided steps through the existing scenario runners."""
-    import json
 
     services = tier_services.suite_services_factory()
     runtime_controls = tier_services.scenario_controls(api, device, capabilities)
@@ -298,32 +394,7 @@ def run_tier_suite(
         capabilities.get("features", {}) if isinstance(capabilities, dict) else {}
     )
     declarations = {item.id: item for item in load_scenarios()}
-    step_scenarios = {
-        "ac_output_cycle": ("outputs", "output_ac_cycle", "ac_output"),
-        "dc_output_cycle": ("outputs", "output_dc_cycle", "dc_output"),
-        "light_output_cycle": ("outputs", "output_light_cycle", "light_output"),
-        "eco_mode_reversal": ("settings", "settings_eco_mode", "eco_mode"),
-        "work_mode_reversal": ("settings", "settings_work_mode", "work_mode"),
-        "eco_timeout_reversal": ("settings", "settings_eco_timeout", "eco_timeout"),
-        "car_charger_reversal": ("outputs", "output_car_charger_cycle", "car_charger"),
-    }
-    execution: dict[str, Any] = {
-        "schema_version": 1,
-        "run_id": run_id,
-        "requested_tier": plan["requested_tier"],
-        "execution_tier": plan["requested_tier"],
-        "requested_route": args.route,
-        "device": {
-            "model": device.model,
-            "hardware_version": device.hardware,
-            "firmware_version": device.firmware,
-        },
-        "build_provenance": plan.get("device", {}).get("build_provenance", {})
-        if isinstance(plan.get("device"), dict)
-        else {},
-        "review_state": "pending",
-        "steps": [],
-    }
+    execution = _new_tier_execution(args, device, plan, run_id)
     overall = 0
     recovery_completed = False
     recovery_evidence_run: str | None = None
@@ -332,34 +403,18 @@ def run_tier_suite(
     for planned in plan_steps:
         step_id = planned["id"]
         facts: dict[str, Any] = {}
-        if stop_reason is not None:
+        blocked = _blocked_plan_reason(planned, args, stop_reason)
+        if blocked is not None:
+            reason, hard_failure = blocked
             execution["steps"].append(
                 {
                     "step_id": step_id,
                     "outcome": "blocked",
-                    "reason": f"not attempted because an earlier step stopped execution: {stop_reason}",
+                    "reason": reason,
                 }
             )
-            continue
-        if (
-            getattr(args, "onboarding", False)
-            and planned.get("action") in {"write", "manual"}
-            and planned.get("eligibility")
-            not in (
-                {"eligible", "pending_authorization"}
-                if planned.get("action") == "write"
-                else {"eligible"}
-            )
-        ):
-            execution["steps"].append(
-                {
-                    "step_id": step_id,
-                    "outcome": "blocked",
-                    "reason": "; ".join(planned.get("reasons", []))
-                    or "the refreshed plan does not authorize this step",
-                }
-            )
-            overall = 2
+            if hard_failure:
+                overall = 2
             continue
         if step_id == "read_only_probe":
             probe_result = execute_bronze_read_only_probe(
@@ -434,7 +489,7 @@ def run_tier_suite(
             suite = "recovery"
             feature = "telemetry"
         else:
-            mapping = step_scenarios.get(step_id)
+            mapping = _STEP_SCENARIOS.get(step_id)
             if mapping is None:
                 continue
             suite, scenario_id, feature = mapping
@@ -518,21 +573,5 @@ def run_tier_suite(
                 overall,
             )
         )
-    target = output_dir / "tier-execution.json"
-    execution["verified_routes"] = sorted(
-        {
-            route
-            for step in execution["steps"]
-            for route in step.get("observed_routes", [])
-            if route in {"local_adapter", "active_proxy"}
-        }
-    )
-    target.write_text(
-        json.dumps(execution, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    target.chmod(0o600)
-    present("Guided execution saved to:", target)
-    present(
-        "Requested tier is not an attained qualification; independent review remains pending."
-    )
+    _save_tier_execution(output_dir, execution)
     return overall

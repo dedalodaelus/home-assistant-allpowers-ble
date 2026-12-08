@@ -144,6 +144,12 @@ in a follow-up pull request.
   only to satisfy a count. The checker rejects legacy entries and TOML changes
   to these approved limits; policy changes require a reviewed checker and config
   update.
+- Enforce inclusive AST function and method spans with approved fixed limits
+  of 200 lines in `custom_components/allpowers_ble` and `scripts`, and 300 in
+  `tests`, through `[tool.function-span-budgets]`. The span starts at `def` and
+  ends at the final body line; decorators are excluded. Nested definitions are
+  checked independently and included in the enclosing span. TOML cannot add
+  exceptions or change limits, and unreadable or malformed source fails.
 - Test observable behavior and relevant success and failure paths, including
   malformed input, stale data, timeout, disconnect, cancellation, retry, and
   recovery where applicable. Use realistic protocol fixtures and validated

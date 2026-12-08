@@ -5,15 +5,55 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .discovery import Device
 from .interaction import present
 from .output_restoration import _restore_output_state
+from .scenarios import Scenario
 from .suite_runtime import SuiteServices
 from .storage import run_root
+
+
+def _output_preflight_is_safe(
+    caps: Mapping[str, Any],
+    state: Mapping[str, Any],
+    generation: Any,
+    key: str,
+    desired: str,
+    entity_id: str | None,
+    freshness_key: str,
+    capability_key: str,
+) -> bool:
+    return (
+        caps["verified"] is True
+        and not caps["identity_conflicted"]
+        and caps["connected"] is True
+        and not caps["pending_transaction"]
+        and caps[freshness_key] is True
+        and type(generation) is int
+        and feature_write_authorized(caps, key, capability_key)
+        and not (
+            key == "car_charger"
+            and caps["capabilities"]["car_charger_enabled"] is not True
+        )
+        and state.get("available") is True
+        and entity_id is not None
+        and state.get("state") == ("off" if desired == "on" else "on")
+    )
+
+
+def _select_output_scenario(services: SuiteServices, requested: str) -> Scenario | None:
+    return next(
+        (
+            item
+            for item in services.load_scenarios()
+            if item.id == requested and item.suite == "outputs"
+        ),
+        None,
+    )
 
 
 def _stop_capture(api: HAClient, entry_id: str, capture_id: str) -> bool:
@@ -270,14 +310,7 @@ def _execute_output_suite(
 ) -> int:
     """Run the bounded AC cycle, requiring separate consent for each write."""
     requested_scenario = getattr(args, "scenario_id", None) or "output_ac_cycle"
-    scenario = next(
-        (
-            item
-            for item in services.load_scenarios()
-            if item.id == requested_scenario and item.suite == "outputs"
-        ),
-        None,
-    )
+    scenario = _select_output_scenario(services, requested_scenario)
     if scenario is None:
         raise HAAPIError("Unknown output scenario")
     entry_id = device.config_entry_id
@@ -338,26 +371,22 @@ def _execute_output_suite(
             state = (
                 api.control_state(key, entity_id) if entity_id else {"available": False}
             )
-            if (
-                caps["verified"] is not True
-                or caps["identity_conflicted"]
-                or caps["connected"] is not True
-                or caps["pending_transaction"]
-                or caps[freshness_key] is not True
-                or type(generation) is not int
-                or not feature_write_authorized(caps, key, capability_key)
-                or (
-                    key == "car_charger"
-                    and caps["capabilities"]["car_charger_enabled"] is not True
-                )
-                or not state.get("available")
-                or entity_id is None
-                or state.get("state") != ("off" if desired == "on" else "on")
+            if not _output_preflight_is_safe(
+                caps,
+                state,
+                generation,
+                key,
+                desired,
+                entity_id,
+                freshness_key,
+                capability_key,
             ):
                 row["reason"] = "live capability or expected pre-state check failed"
                 checkpoint()
                 present("Step", index, "blocked by live preflight")
                 break
+            entity_id = cast(str, entity_id)
+            generation = cast(int, generation)
             capture_id = _authorize_and_start_output_trace(
                 api,
                 args,
@@ -457,6 +486,32 @@ def _execute_output_suite(
                 "Step inconclusive; inspect the station and restore it manually if needed"
             )
             break
+    return _finish_output_suite(
+        api,
+        args,
+        device,
+        scenario,
+        output_dir,
+        run_id,
+        steps,
+        entry_id,
+        services,
+        checkpoint,
+    )
+
+
+def _finish_output_suite(
+    api: HAClient,
+    args: argparse.Namespace,
+    device: Device,
+    scenario: Scenario,
+    output_dir: Path,
+    run_id: str,
+    steps: list[dict[str, Any]],
+    entry_id: str,
+    services: SuiteServices,
+    checkpoint: Any,
+) -> int:
     if (
         _restore_output_state(
             api,

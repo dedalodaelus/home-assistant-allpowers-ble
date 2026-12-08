@@ -59,6 +59,78 @@ def _load_validated_matrix(
     )
 
 
+def _imported_run_record(
+    manifest: dict[str, Any],
+    archive_digest: str,
+    run_id: str,
+    firmware: str | None,
+    route: str,
+    captured_at: str | None,
+    integration_version: str,
+    completeness: str,
+    content_sha256: str,
+    source_run_id: str | None,
+    reported_scenario: Any,
+    reported_step_ids: list[str],
+    evidence_paths: list[str],
+    scenario_path: str,
+    scenarios_data: dict[str, Any] | None,
+) -> dict[str, Any]:
+    return {
+        "run_id": run_id,
+        "firmware_version": firmware,
+        "route": route,
+        "captured_at": captured_at,
+        "tool_version": manifest["toolkit_version"],
+        "integration_version": integration_version,
+        "build_verification": manifest["build_provenance"]["verification"],
+        "installed_commit": manifest["build_provenance"].get("installed_commit"),
+        "installed_fingerprint": manifest["build_provenance"].get(
+            "installed_fingerprint"
+        ),
+        "checkout_fingerprint": manifest["build_provenance"].get(
+            "checkout_fingerprint"
+        ),
+        "build_verification_reason": manifest["build_provenance"].get(
+            "verification_reason"
+        ),
+        "capture_completeness": completeness,
+        "qualification_status": "inconclusive",
+        # Use a stable pseudonym so review artifacts can bind the import.
+        "session_id": f"archive-session-{content_sha256[:32]}",
+        "build_fingerprint": manifest["build_provenance"].get("checkout_fingerprint")
+        or "unknown",
+        "feature_presence": {
+            name: {"status": "unknown", "evidence": []} for name in CAPABILITIES
+        },
+        "authorization_context": "unknown",
+        "authorization_context_source": "archive_unverified",
+        "evidence": evidence_paths,
+        "scenarios": {
+            name: {
+                "status": "inconclusive",
+                "evidence": [scenario_path] if scenarios_data else [],
+                "rationale": "Public archive does not establish physical qualification.",
+            }
+            for name in SCENARIOS
+        },
+        "write_capabilities": {
+            name: {
+                "status": "inconclusive",
+                "evidence": [],
+                "rationale": "Public archive does not establish physical qualification.",
+            }
+            for name in CAPABILITIES
+        },
+        "archive_sha256": archive_digest,
+        "content_sha256": content_sha256,
+        "source_run_id": source_run_id,
+        "reported_scenario_id": reported_scenario,
+        "reported_step_ids": reported_step_ids,
+        "capture_summary": manifest["captures"],
+    }
+
+
 def _build_proposal(
     archive_path: Path,
     matrix_path: Path,
@@ -158,59 +230,23 @@ def _build_proposal(
     if not isinstance(captured_at, str):
         captured_at = None
 
-    run = {
-        "run_id": run_id,
-        "firmware_version": firmware,
-        "route": route,
-        "captured_at": captured_at,
-        "tool_version": manifest["toolkit_version"],
-        "integration_version": integration_version,
-        "build_verification": manifest["build_provenance"]["verification"],
-        "installed_commit": manifest["build_provenance"].get("installed_commit"),
-        "installed_fingerprint": manifest["build_provenance"].get(
-            "installed_fingerprint"
-        ),
-        "checkout_fingerprint": manifest["build_provenance"].get(
-            "checkout_fingerprint"
-        ),
-        "build_verification_reason": manifest["build_provenance"].get(
-            "verification_reason"
-        ),
-        "capture_completeness": completeness,
-        "qualification_status": "inconclusive",
-        # Use a stable pseudonym so review artifacts can bind the import.
-        "session_id": f"archive-session-{content_sha256[:32]}",
-        "build_fingerprint": manifest["build_provenance"].get("checkout_fingerprint")
-        or "unknown",
-        "feature_presence": {
-            name: {"status": "unknown", "evidence": []} for name in CAPABILITIES
-        },
-        "authorization_context": "unknown",
-        "authorization_context_source": "archive_unverified",
-        "evidence": evidence_paths,
-        "scenarios": {
-            name: {
-                "status": "inconclusive",
-                "evidence": [scenario_path] if scenarios_data else [],
-                "rationale": "Public archive does not establish physical qualification.",
-            }
-            for name in SCENARIOS
-        },
-        "write_capabilities": {
-            name: {
-                "status": "inconclusive",
-                "evidence": [],
-                "rationale": "Public archive does not establish physical qualification.",
-            }
-            for name in CAPABILITIES
-        },
-        "archive_sha256": archive_digest,
-        "content_sha256": content_sha256,
-        "source_run_id": source_run_id,
-        "reported_scenario_id": reported_scenario,
-        "reported_step_ids": reported_step_ids,
-        "capture_summary": manifest["captures"],
-    }
+    run = _imported_run_record(
+        manifest,
+        archive_digest,
+        run_id,
+        firmware,
+        route,
+        captured_at,
+        integration_version,
+        completeness,
+        content_sha256,
+        source_run_id,
+        reported_scenario,
+        reported_step_ids,
+        evidence_paths,
+        scenario_path,
+        scenarios_data,
+    )
     new_revision, prior, run = _prepare_revision(
         existing,
         revision_id=revision_id,

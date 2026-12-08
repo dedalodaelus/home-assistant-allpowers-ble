@@ -186,6 +186,134 @@ def _validate_tier_artifact_member(value: dict[str, Any]) -> None:
         raise HAAPIError("Duplicate public guided artifact reference")
 
 
+def _validate_bronze_trace_and_freshness(
+    value: dict[str, Any], data: dict[str, bytes], captures: dict[str, Any]
+) -> None:
+    if value.get("protocol_probe") == "verified":
+        decoded_event = None
+        try:
+            public_events = [
+                _load_public_json(line) for line in data["events.jsonl"].splitlines()
+            ]
+            public_frames = [
+                _load_public_json(line) for line in data["frames.jsonl"].splitlines()
+            ]
+        except (KeyError, UnicodeError, ValueError) as exc:
+            raise HAAPIError("Bronze protocol references have no trace") from exc
+        capture_id = value["protocol_capture_id"]
+        status_seq = value["protocol_status_request_seq"]
+        write_ok_seq = value["protocol_status_write_ok_seq"]
+        decoded_seq = value["protocol_decoded_response_seq"]
+        status_event = next(
+            (
+                row
+                for row in public_events
+                if row.get("capture_id") == capture_id and row.get("seq") == status_seq
+            ),
+            None,
+        )
+        decoded_event = next(
+            (
+                row
+                for row in public_events
+                if row.get("capture_id") == capture_id and row.get("seq") == decoded_seq
+            ),
+            None,
+        )
+        write_ok_event = next(
+            (
+                row
+                for row in public_events
+                if row.get("capture_id") == capture_id
+                and row.get("seq") == write_ok_seq
+            ),
+            None,
+        )
+        capture_started_events = [
+            row
+            for row in public_events
+            if row.get("capture_id") == capture_id
+            and row.get("event") == "capture_started"
+        ]
+        capture_stopped_events = [
+            row
+            for row in public_events
+            if row.get("capture_id") == capture_id
+            and row.get("event") == "capture_stopped"
+        ]
+        status_frame = next(
+            (
+                row
+                for row in public_frames
+                if row.get("capture_id") == capture_id and row.get("seq") == status_seq
+            ),
+            None,
+        )
+        capture = next(
+            (
+                row
+                for row in captures.get("by_capture", [])
+                if row.get("capture_id") == capture_id
+            ),
+            None,
+        )
+        if not (
+            isinstance(status_event, dict)
+            and status_event.get("event") == "write_attempt"
+            and isinstance(write_ok_event, dict)
+            and write_ok_event.get("event") == "write_ok"
+            and status_seq < write_ok_seq
+            and status_seq < decoded_seq
+            and isinstance(decoded_event, dict)
+            and decoded_event.get("event") == "status_data_decoded"
+            and status_event.get("session_generation")
+            == decoded_event.get("session_generation")
+            and write_ok_event.get("session_generation")
+            == status_event.get("session_generation")
+            and isinstance(status_frame, dict)
+            and status_frame.get("direction") == "tx"
+            and status_frame.get("command_type") == "status_request"
+            and status_frame.get("frame_validation") == "validated_tx"
+            and isinstance(capture, dict)
+            and capture.get("route") == value.get("protocol_route")
+            and capture.get("complete") is True
+        ):
+            raise HAAPIError("Bronze protocol evidence is not capture-bound")
+        freshness = value.get("status_freshness")
+        if freshness is not None and (
+            len(capture_started_events) != 1
+            or len(capture_stopped_events) != 1
+            or freshness.get("capture_id") != capture_id
+            or freshness.get("session_generation")
+            != decoded_event.get("session_generation")
+            or freshness.get("decoded_response_seq") != decoded_seq
+            or freshness.get("decoded_response_at_utc") != decoded_event.get("utc")
+            or freshness.get("status_measurement")
+            != decoded_event.get("status_measurement")
+            or freshness.get("capture_started_seq")
+            != capture_started_events[0].get("seq")
+            or freshness.get("capture_stopped_seq")
+            != capture_stopped_events[0].get("seq")
+            or capture_started_events[0].get("session_generation")
+            != decoded_event.get("session_generation")
+        ):
+            raise HAAPIError("Bronze status freshness is not capture-bound")
+        samples_fresh = _bronze_samples_fresh(
+            value["samples"],
+            status_evidence=freshness,
+            status_event=decoded_event,
+            allow_missing_source=True,
+        )
+    else:
+        if value.get("status_freshness") is not None:
+            raise HAAPIError("Bronze status freshness has no verified protocol trace")
+        samples_fresh = _bronze_samples_fresh(
+            value["samples"], allow_missing_source=True
+        )
+    if value["fresh_verified_samples"] != samples_fresh:
+        raise HAAPIError("Bronze freshness claim does not match its evidence")
+
+
 def _validate_bronze_member(
     value: dict[str, Any], data: dict[str, bytes], captures: dict[str, Any]
 ) -> None:
@@ -340,126 +468,4 @@ def _validate_bronze_member(
         )
     ):
         raise HAAPIError("Invalid public Bronze evidence")
-    if value.get("protocol_probe") == "verified":
-        decoded_event = None
-        try:
-            public_events = [
-                _load_public_json(line) for line in data["events.jsonl"].splitlines()
-            ]
-            public_frames = [
-                _load_public_json(line) for line in data["frames.jsonl"].splitlines()
-            ]
-        except (KeyError, UnicodeError, ValueError) as exc:
-            raise HAAPIError("Bronze protocol references have no trace") from exc
-        capture_id = value["protocol_capture_id"]
-        status_seq = value["protocol_status_request_seq"]
-        write_ok_seq = value["protocol_status_write_ok_seq"]
-        decoded_seq = value["protocol_decoded_response_seq"]
-        status_event = next(
-            (
-                row
-                for row in public_events
-                if row.get("capture_id") == capture_id and row.get("seq") == status_seq
-            ),
-            None,
-        )
-        decoded_event = next(
-            (
-                row
-                for row in public_events
-                if row.get("capture_id") == capture_id and row.get("seq") == decoded_seq
-            ),
-            None,
-        )
-        write_ok_event = next(
-            (
-                row
-                for row in public_events
-                if row.get("capture_id") == capture_id
-                and row.get("seq") == write_ok_seq
-            ),
-            None,
-        )
-        capture_started_events = [
-            row
-            for row in public_events
-            if row.get("capture_id") == capture_id
-            and row.get("event") == "capture_started"
-        ]
-        capture_stopped_events = [
-            row
-            for row in public_events
-            if row.get("capture_id") == capture_id
-            and row.get("event") == "capture_stopped"
-        ]
-        status_frame = next(
-            (
-                row
-                for row in public_frames
-                if row.get("capture_id") == capture_id and row.get("seq") == status_seq
-            ),
-            None,
-        )
-        capture = next(
-            (
-                row
-                for row in captures.get("by_capture", [])
-                if row.get("capture_id") == capture_id
-            ),
-            None,
-        )
-        if not (
-            isinstance(status_event, dict)
-            and status_event.get("event") == "write_attempt"
-            and isinstance(write_ok_event, dict)
-            and write_ok_event.get("event") == "write_ok"
-            and status_seq < write_ok_seq
-            and status_seq < decoded_seq
-            and isinstance(decoded_event, dict)
-            and decoded_event.get("event") == "status_data_decoded"
-            and status_event.get("session_generation")
-            == decoded_event.get("session_generation")
-            and write_ok_event.get("session_generation")
-            == status_event.get("session_generation")
-            and isinstance(status_frame, dict)
-            and status_frame.get("direction") == "tx"
-            and status_frame.get("command_type") == "status_request"
-            and status_frame.get("frame_validation") == "validated_tx"
-            and isinstance(capture, dict)
-            and capture.get("route") == value.get("protocol_route")
-            and capture.get("complete") is True
-        ):
-            raise HAAPIError("Bronze protocol evidence is not capture-bound")
-        freshness = value.get("status_freshness")
-        if freshness is not None and (
-            len(capture_started_events) != 1
-            or len(capture_stopped_events) != 1
-            or freshness.get("capture_id") != capture_id
-            or freshness.get("session_generation")
-            != decoded_event.get("session_generation")
-            or freshness.get("decoded_response_seq") != decoded_seq
-            or freshness.get("decoded_response_at_utc") != decoded_event.get("utc")
-            or freshness.get("status_measurement")
-            != decoded_event.get("status_measurement")
-            or freshness.get("capture_started_seq")
-            != capture_started_events[0].get("seq")
-            or freshness.get("capture_stopped_seq")
-            != capture_stopped_events[0].get("seq")
-            or capture_started_events[0].get("session_generation")
-            != decoded_event.get("session_generation")
-        ):
-            raise HAAPIError("Bronze status freshness is not capture-bound")
-        samples_fresh = _bronze_samples_fresh(
-            value["samples"],
-            status_evidence=freshness,
-            status_event=decoded_event,
-            allow_missing_source=True,
-        )
-    else:
-        if value.get("status_freshness") is not None:
-            raise HAAPIError("Bronze status freshness has no verified protocol trace")
-        samples_fresh = _bronze_samples_fresh(
-            value["samples"], allow_missing_source=True
-        )
-    if value["fresh_verified_samples"] != samples_fresh:
-        raise HAAPIError("Bronze freshness claim does not match its evidence")
+    _validate_bronze_trace_and_freshness(value, data, captures)

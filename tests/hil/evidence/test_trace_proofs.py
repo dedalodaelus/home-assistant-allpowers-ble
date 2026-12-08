@@ -17,9 +17,9 @@ from tests.hil.support.export_archive_fixtures import (
 )
 
 
-def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
+def _write_trace_export_fixture(
     tmp_path: Path,
-) -> None:
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     run_id = "0123456789abcdef"
     private = write_run(
         tmp_path,
@@ -195,6 +195,14 @@ def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
         ),
         encoding="utf-8",
     )
+
+    return run_id, trace, cleanup_trace
+
+
+def test_validated_private_trace_exports_allowlisted_events_and_frame_metadata(
+    tmp_path: Path,
+) -> None:
+    run_id, trace, cleanup_trace = _write_trace_export_fixture(tmp_path)
 
     archive = export_archive(tmp_path / "trace-run", confirmed=True)
     with zipfile.ZipFile(archive) as evidence:

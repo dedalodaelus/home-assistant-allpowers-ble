@@ -83,6 +83,169 @@ def _validate_tier_review_header(
     return assurance, reviewed_at
 
 
+def _validate_tier_review_transition(
+    item: _core.Any,
+    transition_keys: set[str],
+    reference_keys: set[str],
+) -> None:
+    step_name = item.get("step_id") if isinstance(item, dict) else None
+    feature = (
+        _core._TIER_STEP_FEATURES.get(step_name) if isinstance(step_name, str) else None
+    )
+    output_feature = feature in {"ac_output", "dc_output", "light_output"}
+    initial_state = item.get("initial_state") if isinstance(item, dict) else None
+    target_state = item.get("target_state") if isinstance(item, dict) else None
+    final_restore_state = (
+        item.get("final_restore_state") if isinstance(item, dict) else None
+    )
+    valid_final_state = (
+        isinstance(final_restore_state, str) and final_restore_state in {"on", "off"}
+        if output_feature
+        else (
+            type(final_restore_state) is bool
+            if feature in {"eco_mode", "car_charger"}
+            else (
+                type(final_restore_state) is int and final_restore_state in {0, 1, 2}
+                if feature == "work_mode"
+                else (
+                    type(final_restore_state) is int
+                    and final_restore_state in {1, 2, 4, 6}
+                    if feature == "eco_timeout"
+                    else False
+                )
+            )
+        )
+    )
+    allowed_states = (
+        isinstance(initial_state, str)
+        and initial_state in {"on", "off"}
+        and isinstance(target_state, str)
+        and target_state in {"on", "off"}
+        if output_feature
+        else (
+            type(initial_state) is bool and type(target_state) is bool
+            if feature in {"eco_mode", "car_charger"}
+            else (
+                type(initial_state) is int
+                and initial_state in {0, 1, 2}
+                and type(target_state) is int
+                and target_state in {0, 1, 2}
+                if feature == "work_mode"
+                else (
+                    type(initial_state) is int
+                    and initial_state in {1, 2, 4, 6}
+                    and type(target_state) is int
+                    and target_state in {1, 2, 4, 6}
+                    if feature == "eco_timeout"
+                    else False
+                )
+            )
+        )
+    )
+    if (
+        not isinstance(item, dict)
+        or set(item) != transition_keys
+        or item.get("step_id") not in _core._TIER_STEP_FEATURES
+        or not isinstance(item.get("change_frame_evidence"), dict)
+        or not isinstance(item.get("restore_frame_evidence"), dict)
+        or not isinstance(item.get("final_restore_frame_evidence"), dict)
+        or not allowed_states
+        or not valid_final_state
+        or initial_state == target_state
+        or any(
+            set(item[key]) != reference_keys
+            for key in (
+                "change_frame_evidence",
+                "restore_frame_evidence",
+                "final_restore_frame_evidence",
+            )
+        )
+        or not isinstance(item.get("change_trace_sha256"), list)
+        or not isinstance(item.get("restore_trace_sha256"), list)
+        or not isinstance(item.get("final_restore_trace_sha256"), list)
+        or any(
+            not isinstance(digest, str)
+            or _core.re.fullmatch(r"[a-f0-9]{64}", digest) is None
+            for digest in (
+                item["change_trace_sha256"]
+                + item["restore_trace_sha256"]
+                + item["final_restore_trace_sha256"]
+            )
+        )
+        or any(
+            type(item.get(key)) is not bool
+            for key in (
+                "physical_change_confirmed",
+                "physical_restoration_confirmed",
+                "final_restoration_confirmed",
+                "production_authorization_confirmed",
+            )
+        )
+    ):
+        raise _core.HAAPIError("Tier review transition is malformed")
+    for index, name in enumerate(
+        (
+            "change_frame_evidence",
+            "restore_frame_evidence",
+            "final_restore_frame_evidence",
+        )
+    ):
+        reference = item[name]
+        expected_state = (
+            target_state
+            if index == 0
+            else initial_state
+            if index == 1
+            else final_restore_state
+        )
+        expected_machine_state = (
+            expected_state == "on" if output_feature else expected_state
+        )
+        if (
+            any(
+                not isinstance(reference.get(key), str)
+                or _core.re.fullmatch(r"[a-f0-9]{64}", reference[key]) is None
+                for key in ("trace_sha256", "frame_sha256")
+            )
+            or type(reference.get("frame_seq")) is not int
+            or reference["frame_seq"] < 1
+            or type(reference.get("session_generation")) is not int
+            or reference["session_generation"] < 1
+            or type(reference.get("source_action_index")) is not int
+            or reference.get("source_action_index")
+            not in (
+                ({0, 1, 2, 3} if index < 2 else {3})
+                if output_feature
+                else {index if index < 2 else 1}
+            )
+            or reference.get("action_stage")
+            != ("transition" if index == 0 else "restoration")
+            or reference.get("source_step_id") != item["step_id"]
+            or type(reference.get("requested_state"))
+            is not type(expected_machine_state)
+            or reference.get("requested_state") != expected_machine_state
+            or reference["trace_sha256"]
+            not in item[
+                "change_trace_sha256"
+                if index == 0
+                else "final_restore_trace_sha256"
+                if index == 2
+                else "restore_trace_sha256"
+            ]
+        ):
+            raise _core.HAAPIError("Tier review frame reference is invalid")
+    if (
+        item["change_frame_evidence"]["session_generation"]
+        != item["restore_frame_evidence"]["session_generation"]
+    ):
+        raise _core.HAAPIError("Tier review actions cross a GATT session generation")
+    final_reference = item["final_restore_frame_evidence"]
+    if final_reference["session_generation"] != item["change_frame_evidence"][
+        "session_generation"
+    ] or (not output_feature and final_reference != item["restore_frame_evidence"]):
+        raise _core.HAAPIError("Tier review final restoration reference is invalid")
+
+
 def _tier_review_file(
     path: _core.Path, run: dict[str, _core.Any], tier: str
 ) -> tuple[
@@ -125,168 +288,7 @@ def _tier_review_file(
         "requested_state",
     }
     for item in value["transitions"]:
-        step_name = item.get("step_id") if isinstance(item, dict) else None
-        feature = (
-            _core._TIER_STEP_FEATURES.get(step_name)
-            if isinstance(step_name, str)
-            else None
-        )
-        output_feature = feature in {"ac_output", "dc_output", "light_output"}
-        initial_state = item.get("initial_state") if isinstance(item, dict) else None
-        target_state = item.get("target_state") if isinstance(item, dict) else None
-        final_restore_state = (
-            item.get("final_restore_state") if isinstance(item, dict) else None
-        )
-        valid_final_state = (
-            isinstance(final_restore_state, str)
-            and final_restore_state in {"on", "off"}
-            if output_feature
-            else (
-                type(final_restore_state) is bool
-                if feature in {"eco_mode", "car_charger"}
-                else (
-                    type(final_restore_state) is int
-                    and final_restore_state in {0, 1, 2}
-                    if feature == "work_mode"
-                    else (
-                        type(final_restore_state) is int
-                        and final_restore_state in {1, 2, 4, 6}
-                        if feature == "eco_timeout"
-                        else False
-                    )
-                )
-            )
-        )
-        allowed_states = (
-            isinstance(initial_state, str)
-            and initial_state in {"on", "off"}
-            and isinstance(target_state, str)
-            and target_state in {"on", "off"}
-            if output_feature
-            else (
-                type(initial_state) is bool and type(target_state) is bool
-                if feature in {"eco_mode", "car_charger"}
-                else (
-                    type(initial_state) is int
-                    and initial_state in {0, 1, 2}
-                    and type(target_state) is int
-                    and target_state in {0, 1, 2}
-                    if feature == "work_mode"
-                    else (
-                        type(initial_state) is int
-                        and initial_state in {1, 2, 4, 6}
-                        and type(target_state) is int
-                        and target_state in {1, 2, 4, 6}
-                        if feature == "eco_timeout"
-                        else False
-                    )
-                )
-            )
-        )
-        if (
-            not isinstance(item, dict)
-            or set(item) != transition_keys
-            or item.get("step_id") not in _core._TIER_STEP_FEATURES
-            or not isinstance(item.get("change_frame_evidence"), dict)
-            or not isinstance(item.get("restore_frame_evidence"), dict)
-            or not isinstance(item.get("final_restore_frame_evidence"), dict)
-            or not allowed_states
-            or not valid_final_state
-            or initial_state == target_state
-            or any(
-                set(item[key]) != reference_keys
-                for key in (
-                    "change_frame_evidence",
-                    "restore_frame_evidence",
-                    "final_restore_frame_evidence",
-                )
-            )
-            or not isinstance(item.get("change_trace_sha256"), list)
-            or not isinstance(item.get("restore_trace_sha256"), list)
-            or not isinstance(item.get("final_restore_trace_sha256"), list)
-            or any(
-                not isinstance(digest, str)
-                or _core.re.fullmatch(r"[a-f0-9]{64}", digest) is None
-                for digest in (
-                    item["change_trace_sha256"]
-                    + item["restore_trace_sha256"]
-                    + item["final_restore_trace_sha256"]
-                )
-            )
-            or any(
-                type(item.get(key)) is not bool
-                for key in (
-                    "physical_change_confirmed",
-                    "physical_restoration_confirmed",
-                    "final_restoration_confirmed",
-                    "production_authorization_confirmed",
-                )
-            )
-        ):
-            raise _core.HAAPIError("Tier review transition is malformed")
-        for index, name in enumerate(
-            (
-                "change_frame_evidence",
-                "restore_frame_evidence",
-                "final_restore_frame_evidence",
-            )
-        ):
-            reference = item[name]
-            expected_state = (
-                target_state
-                if index == 0
-                else initial_state
-                if index == 1
-                else final_restore_state
-            )
-            expected_machine_state = (
-                expected_state == "on" if output_feature else expected_state
-            )
-            if (
-                any(
-                    not isinstance(reference.get(key), str)
-                    or _core.re.fullmatch(r"[a-f0-9]{64}", reference[key]) is None
-                    for key in ("trace_sha256", "frame_sha256")
-                )
-                or type(reference.get("frame_seq")) is not int
-                or reference["frame_seq"] < 1
-                or type(reference.get("session_generation")) is not int
-                or reference["session_generation"] < 1
-                or type(reference.get("source_action_index")) is not int
-                or reference.get("source_action_index")
-                not in (
-                    ({0, 1, 2, 3} if index < 2 else {3})
-                    if output_feature
-                    else {index if index < 2 else 1}
-                )
-                or reference.get("action_stage")
-                != ("transition" if index == 0 else "restoration")
-                or reference.get("source_step_id") != item["step_id"]
-                or type(reference.get("requested_state"))
-                is not type(expected_machine_state)
-                or reference.get("requested_state") != expected_machine_state
-                or reference["trace_sha256"]
-                not in item[
-                    "change_trace_sha256"
-                    if index == 0
-                    else "final_restore_trace_sha256"
-                    if index == 2
-                    else "restore_trace_sha256"
-                ]
-            ):
-                raise _core.HAAPIError("Tier review frame reference is invalid")
-        if (
-            item["change_frame_evidence"]["session_generation"]
-            != item["restore_frame_evidence"]["session_generation"]
-        ):
-            raise _core.HAAPIError(
-                "Tier review actions cross a GATT session generation"
-            )
-        final_reference = item["final_restore_frame_evidence"]
-        if final_reference["session_generation"] != item["change_frame_evidence"][
-            "session_generation"
-        ] or (not output_feature and final_reference != item["restore_frame_evidence"]):
-            raise _core.HAAPIError("Tier review final restoration reference is invalid")
+        _validate_tier_review_transition(item, transition_keys, reference_keys)
     scenario_keys = {
         "scenario",
         "source_step_id",

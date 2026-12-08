@@ -44,6 +44,162 @@ def _matrix(path: Path) -> Path:
     return result
 
 
+def _write_bronze_review_artifact(
+    bronze_reviewable: bool,
+    private: Path,
+    trace: dict[str, Any],
+    run_id: str,
+    stamp: str,
+    observed_route: str,
+    generation: int,
+    bronze_protocol_outcome: str,
+    bronze_decoded_packet_types: tuple[str, ...],
+    bronze_write_completion: str,
+    stale_rest_fallback: bool,
+    guided_bronze_execution: bool,
+    capture_bound_probe: bool,
+    status_frame: dict[str, Any],
+    decoded_event: dict[str, Any],
+    write_completion_event: dict[str, Any],
+    status_measurement: dict[str, Any],
+) -> None:
+    if bronze_reviewable:
+        bronze_trace = private / "traces" / "bronze_read_only"
+        bronze_trace.mkdir(parents=True)
+        _save_private_trace(bronze_trace, trace)
+        sample_time = datetime.now(UTC)
+        sample = {
+            "sampled_at_utc": (
+                (
+                    sample_time - timedelta(seconds=1)
+                    if capture_bound_probe
+                    else sample_time
+                ).isoformat()
+            ),
+            "telemetry": {
+                "battery": {
+                    "value": 50,
+                    "verified": True,
+                    "source": "ha_rest_entity_state",
+                    "sample_age_seconds": 815 if stale_rest_fallback else 5,
+                },
+                "telemetry_available": {"value": "on", "verified": True},
+            },
+        }
+        second_sample = {
+            **sample,
+            "sampled_at_utc": (
+                (
+                    sample_time + timedelta(seconds=1)
+                    if capture_bound_probe
+                    else sample_time
+                ).isoformat()
+            ),
+            "telemetry": {
+                key: (
+                    {**record, "sample_age_seconds": 816}
+                    if key == "battery" and stale_rest_fallback
+                    else record
+                )
+                for key, record in cast(Any, sample)["telemetry"].items()
+            },
+        }
+        status_freshness = (
+            {
+                "capture_id": trace["capture_id"],
+                "session_generation": generation,
+                "status_notification_count_before": 0,
+                "status_notification_count_after": 1,
+                "decoded_response_seq": decoded_event["seq"],
+                "decoded_response_at_utc": stamp,
+                "capture_started_seq": 2,
+                "capture_stopped_seq": 7,
+                "status_measurement": status_measurement,
+            }
+            if capture_bound_probe
+            else None
+        )
+        (private / "tier-bronze-read-only.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "step_id": "read_only_probe",
+                    "sample_sha256": [
+                        hashlib.sha256(
+                            json.dumps(item, sort_keys=True).encode()
+                        ).hexdigest()
+                        for item in (sample, second_sample)
+                    ],
+                    "samples": [sample, second_sample],
+                    "fresh_verified_samples": True,
+                    "status_freshness": status_freshness,
+                    "protocol_probe": {
+                        "outcome": bronze_protocol_outcome,
+                        "trace": "traces/bronze_read_only",
+                        "trace_sha256": hashlib.sha256(
+                            (bronze_trace / "trace.json").read_bytes()
+                        ).hexdigest(),
+                        "route": observed_route,
+                        "session_generation": generation,
+                        "status_request_seq": status_frame["seq"],
+                        "status_write_ok_seq": write_completion_event["seq"],
+                        "decoded_response_seq": decoded_event["seq"],
+                        "status_request_hex": "a565b1000106010000000000",
+                    },
+                    "physical_observation": "plausible",
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        if guided_bronze_execution:
+            bronze_path = private / "tier-bronze-read-only.json"
+            bronze_digest = hashlib.sha256(bronze_path.read_bytes()).hexdigest()
+            bronze_artifact = json.loads(bronze_path.read_text(encoding="utf-8"))
+            bronze_outcome = (
+                "pass"
+                if (
+                    bronze_protocol_outcome == "pass"
+                    and bronze_write_completion == "write_ok"
+                    and "StatusData" in bronze_decoded_packet_types
+                    and bronze_artifact.get("fresh_verified_samples") is True
+                    and bronze_artifact.get("physical_observation") == "plausible"
+                )
+                else "inconclusive"
+            )
+            (private / "tier-execution.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "run_id": run_id,
+                        "requested_tier": "bronze",
+                        "execution_tier": "bronze",
+                        "review_state": "pending",
+                        "attained_tier": None,
+                        "steps": [
+                            {
+                                "step_id": step_id,
+                                "outcome": bronze_outcome,
+                                "machine_evidence": [
+                                    {
+                                        "path": bronze_path.name,
+                                        "sha256": bronze_digest,
+                                    }
+                                ],
+                                "human_review": "pending",
+                            }
+                            for step_id in (
+                                "read_only_probe",
+                                "physical_plausibility_observation",
+                            )
+                        ],
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
+
+
 def _captured_archive(
     path: Path,
     route: str | list[str],
@@ -295,138 +451,23 @@ def _captured_archive(
         trace_dir.mkdir(parents=True)
         _save_private_trace(trace_dir, trace)
         if bronze_reviewable:
-            bronze_trace = private / "traces" / "bronze_read_only"
-            bronze_trace.mkdir(parents=True)
-            _save_private_trace(bronze_trace, trace)
-            sample_time = datetime.now(UTC)
-            sample = {
-                "sampled_at_utc": (
-                    (
-                        sample_time - timedelta(seconds=1)
-                        if capture_bound_probe
-                        else sample_time
-                    ).isoformat()
-                ),
-                "telemetry": {
-                    "battery": {
-                        "value": 50,
-                        "verified": True,
-                        "source": "ha_rest_entity_state",
-                        "sample_age_seconds": 815 if stale_rest_fallback else 5,
-                    },
-                    "telemetry_available": {"value": "on", "verified": True},
-                },
-            }
-            second_sample = {
-                **sample,
-                "sampled_at_utc": (
-                    (
-                        sample_time + timedelta(seconds=1)
-                        if capture_bound_probe
-                        else sample_time
-                    ).isoformat()
-                ),
-                "telemetry": {
-                    key: (
-                        {**record, "sample_age_seconds": 816}
-                        if key == "battery" and stale_rest_fallback
-                        else record
-                    )
-                    for key, record in cast(Any, sample)["telemetry"].items()
-                },
-            }
-            status_freshness = (
-                {
-                    "capture_id": trace["capture_id"],
-                    "session_generation": generation,
-                    "status_notification_count_before": 0,
-                    "status_notification_count_after": 1,
-                    "decoded_response_seq": decoded_event["seq"],
-                    "decoded_response_at_utc": stamp,
-                    "capture_started_seq": 2,
-                    "capture_stopped_seq": 7,
-                    "status_measurement": status_measurement,
-                }
-                if capture_bound_probe
-                else None
+            _write_bronze_review_artifact(
+                bronze_reviewable,
+                private,
+                trace,
+                run_id,
+                stamp,
+                observed_route,
+                generation,
+                bronze_protocol_outcome,
+                bronze_decoded_packet_types,
+                bronze_write_completion,
+                stale_rest_fallback,
+                guided_bronze_execution,
+                capture_bound_probe,
+                status_frame,
+                decoded_event,
+                write_completion_event,
+                status_measurement,
             )
-            (private / "tier-bronze-read-only.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "step_id": "read_only_probe",
-                        "sample_sha256": [
-                            hashlib.sha256(
-                                json.dumps(item, sort_keys=True).encode()
-                            ).hexdigest()
-                            for item in (sample, second_sample)
-                        ],
-                        "samples": [sample, second_sample],
-                        "fresh_verified_samples": True,
-                        "status_freshness": status_freshness,
-                        "protocol_probe": {
-                            "outcome": bronze_protocol_outcome,
-                            "trace": "traces/bronze_read_only",
-                            "trace_sha256": hashlib.sha256(
-                                (bronze_trace / "trace.json").read_bytes()
-                            ).hexdigest(),
-                            "route": observed_route,
-                            "session_generation": generation,
-                            "status_request_seq": status_frame["seq"],
-                            "status_write_ok_seq": write_completion_event["seq"],
-                            "decoded_response_seq": decoded_event["seq"],
-                            "status_request_hex": "a565b1000106010000000000",
-                        },
-                        "physical_observation": "plausible",
-                    },
-                    sort_keys=True,
-                ),
-                encoding="utf-8",
-            )
-            if guided_bronze_execution:
-                bronze_path = private / "tier-bronze-read-only.json"
-                bronze_digest = hashlib.sha256(bronze_path.read_bytes()).hexdigest()
-                bronze_artifact = json.loads(bronze_path.read_text(encoding="utf-8"))
-                bronze_outcome = (
-                    "pass"
-                    if (
-                        bronze_protocol_outcome == "pass"
-                        and bronze_write_completion == "write_ok"
-                        and "StatusData" in bronze_decoded_packet_types
-                        and bronze_artifact.get("fresh_verified_samples") is True
-                        and bronze_artifact.get("physical_observation") == "plausible"
-                    )
-                    else "inconclusive"
-                )
-                (private / "tier-execution.json").write_text(
-                    json.dumps(
-                        {
-                            "schema_version": 1,
-                            "run_id": run_id,
-                            "requested_tier": "bronze",
-                            "execution_tier": "bronze",
-                            "review_state": "pending",
-                            "attained_tier": None,
-                            "steps": [
-                                {
-                                    "step_id": step_id,
-                                    "outcome": bronze_outcome,
-                                    "machine_evidence": [
-                                        {
-                                            "path": bronze_path.name,
-                                            "sha256": bronze_digest,
-                                        }
-                                    ],
-                                    "human_review": "pending",
-                                }
-                                for step_id in (
-                                    "read_only_probe",
-                                    "physical_plausibility_observation",
-                                )
-                            ],
-                        },
-                        sort_keys=True,
-                    ),
-                    encoding="utf-8",
-                )
     return export_archive(path / f"run-{run_id}", confirmed=True)

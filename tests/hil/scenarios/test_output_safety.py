@@ -203,38 +203,7 @@ def test_candidate_tier_step_uses_two_grants_and_separate_restore_consent(
         assert "same-session pre-write recheck failed" in result["reason"]
 
 
-@pytest.mark.parametrize(
-    ("answers", "expected_writes", "expected_outcome", "include_followup"),
-    [
-        (["1", "1", "1", "1", "1"], [True, False], "pass", False),
-        (["2"], [], "skipped", False),
-        (["1", "1", "1", "2"], [True], "inconclusive", True),
-    ],
-)
-def test_onboard_dispatches_candidate_through_separate_grant_consents(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    answers: list[str],
-    expected_writes: list[bool],
-    expected_outcome: str,
-    include_followup: bool,
-) -> None:
-    """Exercise tier dispatch through the candidate HIL executor with Fake HA."""
-    from argparse import Namespace
-    from contextlib import contextmanager
-    from dataclasses import replace
-
-    device = discovery.Device(
-        device_id="synthetic-device",
-        model="S500",
-        hardware="1",
-        firmware="1",
-        state_entities={},
-        entry_state="loaded",
-        control_entities={},
-        config_entry_id="synthetic-entry",
-    )
-
+def _guided_candidate_fake_ha(include_followup: bool) -> Any:
     class FakeHA:
         origin = "https://example.test"
 
@@ -327,7 +296,41 @@ def test_onboard_dispatches_candidate_through_separate_grant_consents(
                 "session_generation": 9,
             }
 
-    fake = FakeHA()
+    return FakeHA()
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_writes", "expected_outcome", "include_followup"),
+    [
+        (["1", "1", "1", "1", "1"], [True, False], "pass", False),
+        (["2"], [], "skipped", False),
+        (["1", "1", "1", "2"], [True], "inconclusive", True),
+    ],
+)
+def test_onboard_dispatches_candidate_through_separate_grant_consents(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    answers: list[str],
+    expected_writes: list[bool],
+    expected_outcome: str,
+    include_followup: bool,
+) -> None:
+    """Exercise tier dispatch through the candidate HIL executor with Fake HA."""
+    from argparse import Namespace
+    from dataclasses import replace
+
+    device = discovery.Device(
+        device_id="synthetic-device",
+        model="S500",
+        hardware="1",
+        firmware="1",
+        state_entities={},
+        entry_state="loaded",
+        control_entities={},
+        config_entry_id="synthetic-entry",
+    )
+
+    fake = _guided_candidate_fake_ha(include_followup)
     prompt_answers = iter(answers)
     base_services = cli._suite_services()
     monkeypatch.setattr(

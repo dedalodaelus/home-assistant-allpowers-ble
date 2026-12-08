@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from ...interaction import prompt_text
@@ -28,7 +29,7 @@ def _confirm(message: str) -> bool:
 
 def _trace_operation_reference(
     action: dict[str, Any],
-    traces_by_digest: dict[str, Any],
+    traces_by_digest: Mapping[str, Any],
     *,
     feature: str,
     state: Any,

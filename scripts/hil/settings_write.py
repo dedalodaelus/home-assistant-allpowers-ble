@@ -77,6 +77,75 @@ def _observe_settings_target(
     return observed_caps, post
 
 
+def _settings_write_state_is_safe(
+    caps: Mapping[str, Any],
+    current: Mapping[str, Any],
+    key: str,
+    expected_pre_state: str,
+    generation: int,
+    target: str,
+    services: SuiteServices,
+) -> bool:
+    return (
+        caps.get("verified") is True
+        and caps.get("identity_conflicted") is False
+        and caps.get("connected") is True
+        and caps.get("status_fresh") is True
+        and caps.get("settings_fresh") is True
+        and caps.get("pending_transaction") is False
+        and caps.get("session_generation") == generation
+        and feature_write_authorized(caps, key, "write_settings_controls")
+        and current.get("available") is True
+        and current.get("state") == expected_pre_state
+        and services.control_value_available(key, current, target)
+    )
+
+
+def _finalize_settings_write_row(
+    row: dict[str, Any],
+    *,
+    services: SuiteServices,
+    on_update: Callable[[dict[str, Any]], None],
+    started: float,
+    observed_caps: Mapping[str, Any] | None,
+    post: Mapping[str, Any],
+    generation: int,
+    target: str,
+    expected_pre_state: str,
+    physical_outcome: str | None,
+    route_verified: bool,
+    trace: Mapping[str, Any],
+    action_submitted: bool,
+    transaction: Any,
+) -> dict[str, Any]:
+    row.update(
+        {
+            "physical_outcome": physical_outcome,
+            "ended_utc": services.datetime.now(UTC).isoformat(),
+            "elapsed_seconds": round(services.monotonic() - started, 3),
+        }
+    )
+    row["outcome"] = services.verdict(
+        telemetry_matches=(
+            observed_caps is not None
+            and observed_caps.get("session_generation") == generation
+            and observed_caps.get("settings_fresh") is True
+            and observed_caps.get("pending_transaction") is False
+            and post.get("available") is True
+            and post.get("state") == target
+        ),
+        telemetry_contradictory=post.get("available") is True
+        and post.get("state") not in (target, expected_pre_state),
+        physical_outcome=physical_outcome,
+        route_verified=route_verified,
+        trace_complete=trace.get("complete") is True,
+        action_submitted=action_submitted,
+        transaction_confirmed=transaction is not None,
+    )
+    on_update(row)
+    return row
+
+
 def _execute_settings_write(
     api: HAClient,
     args: argparse.Namespace,
@@ -123,18 +192,8 @@ def _execute_settings_write(
             on_update,
             "settings preflight unavailable; service not attempted",
         )
-    if (
-        caps.get("verified") is not True
-        or caps.get("identity_conflicted") is not False
-        or caps.get("connected") is not True
-        or caps.get("status_fresh") is not True
-        or caps.get("settings_fresh") is not True
-        or caps.get("pending_transaction") is not False
-        or caps.get("session_generation") != generation
-        or not feature_write_authorized(caps, key, "write_settings_controls")
-        or current.get("available") is not True
-        or current.get("state") != expected_pre_state
-        or not services.control_value_available(key, current, target)
+    if not _settings_write_state_is_safe(
+        caps, current, key, expected_pre_state, generation, target, services
     ):
         return _finish_unattempted_settings_write(
             row, services, on_update, "fresh same-session settings preflight failed"
@@ -168,18 +227,14 @@ def _execute_settings_write(
         capture_id = capture["capture_id"]
         write_caps = api.hil_capabilities(entry_id)
         write_state = api.control_state(key, entity_id)
-        if (
-            write_caps.get("verified") is not True
-            or write_caps.get("identity_conflicted") is not False
-            or write_caps.get("connected") is not True
-            or write_caps.get("status_fresh") is not True
-            or write_caps.get("settings_fresh") is not True
-            or write_caps.get("pending_transaction") is not False
-            or write_caps.get("session_generation") != generation
-            or not feature_write_authorized(write_caps, key, "write_settings_controls")
-            or write_state.get("available") is not True
-            or write_state.get("state") != expected_pre_state
-            or not services.control_value_available(key, write_state, target)
+        if not _settings_write_state_is_safe(
+            write_caps,
+            write_state,
+            key,
+            expected_pre_state,
+            generation,
+            target,
+            services,
         ):
             return _finish_unattempted_settings_write(
                 row,
@@ -261,6 +316,50 @@ def _execute_settings_write(
                 )
                 on_update(row)
 
+    return _validate_and_record_settings_outcome(
+        api=api,
+        args=args,
+        output_dir=output_dir,
+        run_id=run_id,
+        scenario=scenario,
+        key=key,
+        target=target,
+        expected_pre_state=expected_pre_state,
+        generation=generation,
+        trace_name=trace_name,
+        row=row,
+        trace=trace,
+        capture_id=capture_id,
+        observed_caps=observed_caps,
+        post=post,
+        action_submitted=action_submitted,
+        started=started,
+        on_update=on_update,
+        services=services,
+    )
+
+
+def _validate_and_record_settings_outcome(
+    api: HAClient,
+    args: argparse.Namespace,
+    output_dir: Path,
+    run_id: str,
+    scenario: Any,
+    key: str,
+    target: str,
+    expected_pre_state: str,
+    generation: int,
+    trace_name: str,
+    row: dict[str, Any],
+    trace: dict[str, Any] | None,
+    capture_id: str | None,
+    observed_caps: Mapping[str, Any] | None,
+    post: dict[str, Any],
+    action_submitted: bool,
+    started: float,
+    on_update: Callable[[dict[str, Any]], None],
+    services: SuiteServices,
+) -> dict[str, Any]:
     if not isinstance(trace, dict):
         return _finish_failed_settings_write(
             row,
@@ -326,29 +425,23 @@ def _execute_settings_write(
             "trace": f"traces/{trace_name}",
             "transaction": transaction,
             "post_state": post.get("state"),
-            "physical_outcome": physical_outcome,
             "route": trace.get("observed_route"),
             "causal_limit": "device transaction IDs are unavailable; convergence is not causal proof",
-            "ended_utc": services.datetime.now(UTC).isoformat(),
-            "elapsed_seconds": round(services.monotonic() - started, 3),
         }
     )
-    row["outcome"] = services.verdict(
-        telemetry_matches=(
-            observed_caps is not None
-            and observed_caps.get("session_generation") == generation
-            and observed_caps.get("settings_fresh") is True
-            and observed_caps.get("pending_transaction") is False
-            and post.get("available") is True
-            and post.get("state") == target
-        ),
-        telemetry_contradictory=post.get("available") is True
-        and post.get("state") not in (target, expected_pre_state),
+    return _finalize_settings_write_row(
+        row,
+        services=services,
+        on_update=on_update,
+        started=started,
+        observed_caps=observed_caps,
+        post=post,
+        generation=generation,
+        target=target,
+        expected_pre_state=expected_pre_state,
         physical_outcome=physical_outcome,
         route_verified=route_verified,
-        trace_complete=trace.get("complete") is True,
+        trace=trace,
         action_submitted=action_submitted,
-        transaction_confirmed=transaction is not None,
+        transaction=transaction,
     )
-    on_update(row)
-    return row

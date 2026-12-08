@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import UTC
 from pathlib import Path
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from .api import HAAPIError, HAClient
@@ -23,6 +24,135 @@ from .recovery_action import (
     _prepare_recovery_action,
     _print_reconnect_instructions,  # noqa: F401 - preserved helper import surface
 )
+
+
+def _capture_recovery_evidence(
+    api: HAClient,
+    args: argparse.Namespace,
+    device: Device,
+    services: SuiteServices,
+    entry_id: str,
+    run_id: str,
+    scenario: Any,
+    observed_session: Mapping[str, Any] | None,
+    guided_reconnect_required: bool,
+    vendor_action: bool,
+    output_dir: Path,
+    observation: dict[str, Any],
+    attempt: int,
+    action_step: dict[str, Any],
+    observed_route: str,
+    recovered: Mapping[str, Any] | None,
+    saw_disconnect: bool,
+    checkpoint: Callable[[], None],
+) -> tuple[dict[str, Any] | None, bool, bool, int | None]:
+    trace: dict[str, Any] | None = None
+    trace_disconnect_observed = False
+    if observed_session is not None:
+        observation.update(
+            {
+                "session_generation_after": observed_session["session_generation"],
+                "connected": True,
+                "status_fresh": True,
+            }
+        )
+        try:
+            start = api.websocket(
+                [
+                    {
+                        "type": "allpowers_ble/hil/start",
+                        "entry_id": entry_id,
+                        "run_id": run_id,
+                        "scenario_id": scenario.id,
+                        "requested_route": args.route,
+                    }
+                ]
+            )[0]
+            if (
+                isinstance(start, dict)
+                and start.get("schema_version") == 2
+                and isinstance(start.get("capture_id"), str)
+            ):
+                capture_id = start["capture_id"]
+                try:
+                    if guided_reconnect_required:
+                        refresh_button = device.refresh_button
+                        if refresh_button is None:
+                            raise HAAPIError(
+                                "A registry-resolved status refresh button is required"
+                            )
+                        api.request_read_only_refresh(refresh_button)
+                    if vendor_action or guided_reconnect_required:
+                        ttl_seconds = start.get("ttl_seconds")
+                        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 120:
+                            raise HAAPIError("Invalid bounded recovery capture TTL")
+                        present(
+                            "Waiting for decoded status telemetry for up to",
+                            ttl_seconds - 1,
+                            "seconds (bounded by the trace TTL).",
+                        )
+                        _wait_for_recovery_status_capture(
+                            api,
+                            services,
+                            entry_id,
+                            capture_id,
+                            observed_session,
+                            guided_reconnect_required,
+                            ttl_seconds,
+                        )
+                    else:
+                        services.sleep(2)
+                finally:
+                    try:
+                        trace = api.websocket(
+                            [
+                                {
+                                    "type": "allpowers_ble/hil/stop",
+                                    "entry_id": entry_id,
+                                    "capture_id": capture_id,
+                                }
+                            ]
+                        )[0]
+                    except HAAPIError:
+                        trace = api.websocket(
+                            [
+                                {
+                                    "type": "allpowers_ble/hil/fetch",
+                                    "entry_id": entry_id,
+                                    "capture_id": capture_id,
+                                }
+                            ]
+                        )[0]
+                services.validate_trace_result(
+                    trace,
+                    run_id=run_id,
+                    scenario_id=scenario.id,
+                    capture_id=capture_id,
+                    requested_route=args.route,
+                    expected_version=2,
+                )
+                trace_disconnect_observed = _record_recovery_trace(
+                    services,
+                    output_dir,
+                    trace,
+                    observation,
+                    attempt,
+                    action_step,
+                    observed_route,
+                    observed_session,
+                    guided_reconnect_required,
+                    recovered,
+                )
+                saw_disconnect = saw_disconnect or trace_disconnect_observed
+        except KeyboardInterrupt:
+            observation["reason"] = "operator interrupted the bounded route capture"
+            checkpoint()
+            present("Route capture interrupted; private checkpoint saved")
+            return None, False, saw_disconnect, 2
+        except HAAPIError, OSError:
+            observation["trace"] = "unavailable"
+
+    return trace, trace_disconnect_observed, saw_disconnect, None
 
 
 def _execute_recovery_suite(
@@ -129,112 +259,31 @@ def _execute_recovery_suite(
         "disconnect_observed": saw_disconnect,
     }
     steps.append(observation)
-    trace: dict[str, Any] | None = None
-    trace_disconnect_observed = False
     observed_session = recovered or stable
-    if observed_session is not None:
-        observation.update(
-            {
-                "session_generation_after": observed_session["session_generation"],
-                "connected": True,
-                "status_fresh": True,
-            }
+    trace, trace_disconnect_observed, saw_disconnect, capture_status = (
+        _capture_recovery_evidence(
+            api,
+            args,
+            device,
+            services,
+            entry_id,
+            run_id,
+            scenario,
+            observed_session,
+            guided_reconnect_required,
+            vendor_action,
+            output_dir,
+            observation,
+            attempt,
+            action_step,
+            observed_route,
+            recovered,
+            saw_disconnect,
+            checkpoint,
         )
-        try:
-            start = api.websocket(
-                [
-                    {
-                        "type": "allpowers_ble/hil/start",
-                        "entry_id": entry_id,
-                        "run_id": run_id,
-                        "scenario_id": scenario.id,
-                        "requested_route": args.route,
-                    }
-                ]
-            )[0]
-            if (
-                isinstance(start, dict)
-                and start.get("schema_version") == 2
-                and isinstance(start.get("capture_id"), str)
-            ):
-                capture_id = start["capture_id"]
-                try:
-                    if guided_reconnect_required:
-                        refresh_button = device.refresh_button
-                        if refresh_button is None:
-                            raise HAAPIError(
-                                "A registry-resolved status refresh button is required"
-                            )
-                        api.request_read_only_refresh(refresh_button)
-                    if vendor_action or guided_reconnect_required:
-                        ttl_seconds = start.get("ttl_seconds")
-                        if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 120:
-                            raise HAAPIError("Invalid bounded recovery capture TTL")
-                        present(
-                            "Waiting for decoded status telemetry for up to",
-                            ttl_seconds - 1,
-                            "seconds (bounded by the trace TTL).",
-                        )
-                        _wait_for_recovery_status_capture(
-                            api,
-                            services,
-                            entry_id,
-                            capture_id,
-                            observed_session,
-                            guided_reconnect_required,
-                            ttl_seconds,
-                        )
-                    else:
-                        services.sleep(2)
-                finally:
-                    try:
-                        trace = api.websocket(
-                            [
-                                {
-                                    "type": "allpowers_ble/hil/stop",
-                                    "entry_id": entry_id,
-                                    "capture_id": capture_id,
-                                }
-                            ]
-                        )[0]
-                    except HAAPIError:
-                        trace = api.websocket(
-                            [
-                                {
-                                    "type": "allpowers_ble/hil/fetch",
-                                    "entry_id": entry_id,
-                                    "capture_id": capture_id,
-                                }
-                            ]
-                        )[0]
-                services.validate_trace_result(
-                    trace,
-                    run_id=run_id,
-                    scenario_id=scenario.id,
-                    capture_id=capture_id,
-                    requested_route=args.route,
-                    expected_version=2,
-                )
-                trace_disconnect_observed = _record_recovery_trace(
-                    services,
-                    output_dir,
-                    trace,
-                    observation,
-                    attempt,
-                    action_step,
-                    observed_route,
-                    observed_session,
-                    guided_reconnect_required,
-                    recovered,
-                )
-                saw_disconnect = saw_disconnect or trace_disconnect_observed
-        except KeyboardInterrupt:
-            observation["reason"] = "operator interrupted the bounded route capture"
-            checkpoint()
-            present("Route capture interrupted; private checkpoint saved")
-            return 2
-        except HAAPIError, OSError:
-            observation["trace"] = "unavailable"
+    )
+    if capture_status is not None:
+        return capture_status
 
     if vendor_action:
         return _finish_vendor_action_observation(

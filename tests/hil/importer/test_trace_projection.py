@@ -730,6 +730,18 @@ def test_schema_v3_validates_normalized_frame_against_imported_artifact_graph(
         requested_state=True,
         action_stage="transition",
     )
+    # This refactor preserves the previous numeric equality semantics. Tightening
+    # evidence generations to exact integers would be a separate policy change.
+    row["session_generation"] = 2.0
+    assert validation._valid_public_frame_capture(
+        row,
+        [bundle_path, execution_path, capture_path],
+        scope=scope,
+        feature="ac_output",
+        requested_state=True,
+        action_stage="transition",
+    )
+    row["session_generation"] = 2
     row["source_transaction_sha256"] = "e" * 64
     assert not validation._valid_public_frame_capture(
         row,

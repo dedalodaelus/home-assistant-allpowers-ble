@@ -200,6 +200,162 @@ def _collect_output_cycle_evidence(
                 recorded_cycles[artifact_feature].append(record)
 
 
+def _record_gold_setting_cycle(
+    content: dict[str, Any],
+    production_authorized: bool,
+    is_setting: bool,
+    tier: str,
+    actions: list[Any],
+    artifact_feature: str,
+    by_source_digest: Mapping[str, Any],
+    route: str,
+    run: dict[str, Any],
+    recorded_cycles: dict[str, Any],
+    recorded_targets: dict[str, Any],
+) -> None:
+    if (
+        production_authorized
+        and (tier == "gold" and is_setting)
+        and content.get("outcome") == "pass"
+        and content.get("physical_change_outcome") == "correct"
+        and content.get("physical_restore_outcome") == "correct"
+        and len(actions) == 2
+    ):
+        change, restore = actions
+        target = content.get("target_state")
+        initial = content.get("initial_state")
+        if (
+            isinstance(change, dict)
+            and isinstance(restore, dict)
+            and change.get("confirmed") is True
+            and restore.get("confirmed") is True
+            and change.get("trace_valid") is True
+            and restore.get("trace_valid") is True
+            and change.get("route") == run.get("route")
+            and restore.get("route") == run.get("route")
+            and type(change.get("session_generation")) is int
+            and change.get("session_generation") == restore.get("session_generation")
+            and target in {"on", "off"}
+            and initial in {"on", "off"}
+            and type(target) is type(initial)
+            and target != initial
+        ):
+            change_reference = _wizard._trace_operation_reference(
+                change,
+                by_source_digest,
+                feature=artifact_feature,
+                state=target,
+                route=route,
+                action_index=0,
+                step_id=content.get("step_id"),
+            )
+            restore_reference = _wizard._trace_operation_reference(
+                restore,
+                by_source_digest,
+                feature=artifact_feature,
+                state=initial,
+                route=route,
+                action_index=1,
+                step_id=content.get("step_id"),
+            )
+            if change_reference and restore_reference:
+                recorded_targets.setdefault(artifact_feature, set()).add(target)
+                cycle = {
+                    "step_id": content.get("step_id"),
+                    "initial_state": initial,
+                    "target_state": target,
+                    "change_frame_evidence": change_reference,
+                    "restore_frame_evidence": restore_reference,
+                    "change_trace_sha256": sorted(
+                        change.get("trace_evidence_sha256", [])
+                    ),
+                    "restore_trace_sha256": sorted(
+                        restore.get("trace_evidence_sha256", [])
+                    ),
+                    "final_restore_frame_evidence": restore_reference,
+                    "final_restore_trace_sha256": sorted(
+                        restore.get("trace_evidence_sha256", [])
+                    ),
+                    "final_restore_state": initial,
+                }
+                if cycle not in recorded_cycles.setdefault(artifact_feature, []):
+                    recorded_cycles[artifact_feature].append(cycle)
+        elif (
+            production_authorized
+            and tier == "gold"
+            and is_setting
+            and isinstance(change, dict)
+            and isinstance(restore, dict)
+            and content.get("outcome") == "pass"
+            and content.get("physical_change_outcome") == "correct"
+            and content.get("physical_restore_outcome") == "correct"
+            and change.get("confirmed") is True
+            and restore.get("confirmed") is True
+            and change.get("trace_valid") is True
+            and restore.get("trace_valid") is True
+            and change.get("route") == run.get("route")
+            and restore.get("route") == run.get("route")
+            and type(change.get("session_generation")) is int
+            and change.get("session_generation") == restore.get("session_generation")
+            and type(target) is type(initial)
+            and target != initial
+            and _wizard._trace_operation_reference(
+                change,
+                by_source_digest,
+                feature=artifact_feature,
+                state=target,
+                route=route,
+                action_index=0,
+                step_id=content.get("step_id"),
+            )
+            and _wizard._trace_operation_reference(
+                restore,
+                by_source_digest,
+                feature=artifact_feature,
+                state=initial,
+                route=route,
+                action_index=1,
+                step_id=content.get("step_id"),
+            )
+        ):
+            change_reference = _wizard._trace_operation_reference(
+                change,
+                by_source_digest,
+                feature=artifact_feature,
+                state=target,
+                route=route,
+                action_index=0,
+                step_id=content.get("step_id"),
+            )
+            restore_reference = _wizard._trace_operation_reference(
+                restore,
+                by_source_digest,
+                feature=artifact_feature,
+                state=initial,
+                route=route,
+                action_index=1,
+                step_id=content.get("step_id"),
+            )
+            cycle = {
+                "step_id": content.get("step_id"),
+                "initial_state": initial,
+                "target_state": target,
+                "change_frame_evidence": change_reference,
+                "restore_frame_evidence": restore_reference,
+                "change_trace_sha256": sorted(change.get("trace_evidence_sha256", [])),
+                "restore_trace_sha256": sorted(
+                    restore.get("trace_evidence_sha256", [])
+                ),
+                "final_restore_frame_evidence": restore_reference,
+                "final_restore_trace_sha256": sorted(
+                    restore.get("trace_evidence_sha256", [])
+                ),
+                "final_restore_state": initial,
+            }
+            if cycle not in recorded_cycles.setdefault(artifact_feature, []):
+                recorded_cycles[artifact_feature].append(cycle)
+
+
 def collect_tier_trace_evidence(
     steps: list[Any],
     by_id: Mapping[Any, Any],
@@ -260,154 +416,16 @@ def collect_tier_trace_evidence(
                     recorded_cycles=recorded_cycles,
                     recorded_targets=recorded_targets,
                 )
-                if (
-                    production_authorized
-                    and (tier == "gold" and is_setting)
-                    and content.get("outcome") == "pass"
-                    and content.get("physical_change_outcome") == "correct"
-                    and content.get("physical_restore_outcome") == "correct"
-                    and len(actions) == 2
-                ):
-                    change, restore = actions
-                    target = content.get("target_state")
-                    initial = content.get("initial_state")
-                    if (
-                        isinstance(change, dict)
-                        and isinstance(restore, dict)
-                        and change.get("confirmed") is True
-                        and restore.get("confirmed") is True
-                        and change.get("trace_valid") is True
-                        and restore.get("trace_valid") is True
-                        and change.get("route") == run.get("route")
-                        and restore.get("route") == run.get("route")
-                        and type(change.get("session_generation")) is int
-                        and change.get("session_generation")
-                        == restore.get("session_generation")
-                        and target in {"on", "off"}
-                        and initial in {"on", "off"}
-                        and type(target) is type(initial)
-                        and target != initial
-                    ):
-                        change_reference = _wizard._trace_operation_reference(
-                            change,
-                            by_source_digest,
-                            feature=artifact_feature,
-                            state=target,
-                            route=route,
-                            action_index=0,
-                            step_id=content.get("step_id"),
-                        )
-                        restore_reference = _wizard._trace_operation_reference(
-                            restore,
-                            by_source_digest,
-                            feature=artifact_feature,
-                            state=initial,
-                            route=route,
-                            action_index=1,
-                            step_id=content.get("step_id"),
-                        )
-                        if change_reference and restore_reference:
-                            recorded_targets.setdefault(artifact_feature, set()).add(
-                                target
-                            )
-                            cycle = {
-                                "step_id": content.get("step_id"),
-                                "initial_state": initial,
-                                "target_state": target,
-                                "change_frame_evidence": change_reference,
-                                "restore_frame_evidence": restore_reference,
-                                "change_trace_sha256": sorted(
-                                    change.get("trace_evidence_sha256", [])
-                                ),
-                                "restore_trace_sha256": sorted(
-                                    restore.get("trace_evidence_sha256", [])
-                                ),
-                                "final_restore_frame_evidence": restore_reference,
-                                "final_restore_trace_sha256": sorted(
-                                    restore.get("trace_evidence_sha256", [])
-                                ),
-                                "final_restore_state": initial,
-                            }
-                            if cycle not in recorded_cycles.setdefault(
-                                artifact_feature, []
-                            ):
-                                recorded_cycles[artifact_feature].append(cycle)
-                    elif (
-                        production_authorized
-                        and tier == "gold"
-                        and is_setting
-                        and isinstance(change, dict)
-                        and isinstance(restore, dict)
-                        and content.get("outcome") == "pass"
-                        and content.get("physical_change_outcome") == "correct"
-                        and content.get("physical_restore_outcome") == "correct"
-                        and change.get("confirmed") is True
-                        and restore.get("confirmed") is True
-                        and change.get("trace_valid") is True
-                        and restore.get("trace_valid") is True
-                        and change.get("route") == run.get("route")
-                        and restore.get("route") == run.get("route")
-                        and type(change.get("session_generation")) is int
-                        and change.get("session_generation")
-                        == restore.get("session_generation")
-                        and type(target) is type(initial)
-                        and target != initial
-                        and _wizard._trace_operation_reference(
-                            change,
-                            by_source_digest,
-                            feature=artifact_feature,
-                            state=target,
-                            route=route,
-                            action_index=0,
-                            step_id=content.get("step_id"),
-                        )
-                        and _wizard._trace_operation_reference(
-                            restore,
-                            by_source_digest,
-                            feature=artifact_feature,
-                            state=initial,
-                            route=route,
-                            action_index=1,
-                            step_id=content.get("step_id"),
-                        )
-                    ):
-                        change_reference = _wizard._trace_operation_reference(
-                            change,
-                            by_source_digest,
-                            feature=artifact_feature,
-                            state=target,
-                            route=route,
-                            action_index=0,
-                            step_id=content.get("step_id"),
-                        )
-                        restore_reference = _wizard._trace_operation_reference(
-                            restore,
-                            by_source_digest,
-                            feature=artifact_feature,
-                            state=initial,
-                            route=route,
-                            action_index=1,
-                            step_id=content.get("step_id"),
-                        )
-                        cycle = {
-                            "step_id": content.get("step_id"),
-                            "initial_state": initial,
-                            "target_state": target,
-                            "change_frame_evidence": change_reference,
-                            "restore_frame_evidence": restore_reference,
-                            "change_trace_sha256": sorted(
-                                change.get("trace_evidence_sha256", [])
-                            ),
-                            "restore_trace_sha256": sorted(
-                                restore.get("trace_evidence_sha256", [])
-                            ),
-                            "final_restore_frame_evidence": restore_reference,
-                            "final_restore_trace_sha256": sorted(
-                                restore.get("trace_evidence_sha256", [])
-                            ),
-                            "final_restore_state": initial,
-                        }
-                        if cycle not in recorded_cycles.setdefault(
-                            artifact_feature, []
-                        ):
-                            recorded_cycles[artifact_feature].append(cycle)
+                _record_gold_setting_cycle(
+                    content,
+                    production_authorized,
+                    is_setting,
+                    tier,
+                    actions,
+                    artifact_feature,
+                    by_source_digest,
+                    route,
+                    run,
+                    recorded_cycles,
+                    recorded_targets,
+                )

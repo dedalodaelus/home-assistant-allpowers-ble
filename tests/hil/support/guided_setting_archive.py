@@ -10,23 +10,11 @@ from tests.hil.support.archives import _captured_archive
 from tests.hil.support.import_archive_fixtures import _rewrite_capture_archive
 
 
-def _guided_setting_review_archive(
-    path: Path,
-    *,
-    observed_route: str = "local_adapter",
-    safe_disabled_car_charger: bool = False,
-) -> Path:
-    """Build a synthetic public archive with one complete settings cycle."""
-    from scripts.hil.evidence import _public_tier_artifact, _public_tier_plan
+def _guided_setting_action_artifacts(
+    observed_route: str, source_run_id: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[dict[str, Any]]]:
+    from scripts.hil.evidence import _public_tier_artifact
 
-    source_run_id = "abcdef0123456789"
-    archive = _captured_archive(
-        path / "source",
-        "local_adapter",
-        "1.1",
-        source_run_id,
-        bronze_reviewable=True,
-    )
     artifacts: list[dict[str, Any]] = []
     refs = []
     all_hashes = []
@@ -159,6 +147,29 @@ def _guided_setting_review_archive(
                 ],
             }
         )
+    return artifacts, refs, all_hashes, action_refs
+
+
+def _guided_setting_review_archive(
+    path: Path,
+    *,
+    observed_route: str = "local_adapter",
+    safe_disabled_car_charger: bool = False,
+) -> Path:
+    """Build a synthetic public archive with one complete settings cycle."""
+    from scripts.hil.evidence import _public_tier_artifact, _public_tier_plan
+
+    source_run_id = "abcdef0123456789"
+    archive = _captured_archive(
+        path / "source",
+        "local_adapter",
+        "1.1",
+        source_run_id,
+        bronze_reviewable=True,
+    )
+    artifacts, refs, all_hashes, action_refs = _guided_setting_action_artifacts(
+        observed_route, source_run_id
+    )
 
     guide = {
         "schema_version": 1,

@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.check_module_sizes import validate_module_sizes
+from scripts.check_module_sizes import (
+    FUNCTION_SPAN_LIMITS,
+    validate_module_sizes,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CHECKER = PROJECT_ROOT / "scripts" / "check_module_sizes.py"
@@ -28,6 +31,7 @@ def make_repository(
     *,
     legacy: str | None = None,
     limits: dict[str, str] | None = None,
+    function_limits: dict[str, str] | None = None,
 ) -> Path:
     """Create a minimal repository with optional TOML policy mutations."""
     configured = {scope: str(limit) for scope, limit in EXPECTED_LIMITS.items()}
@@ -38,10 +42,117 @@ def make_repository(
     ]
     if legacy is not None:
         lines.extend(["", legacy])
+    configured_function_limits = {
+        scope: str(limit) for scope, limit in FUNCTION_SPAN_LIMITS.items()
+    }
+    configured_function_limits.update(function_limits or {})
+    lines.extend(
+        [
+            "",
+            "[tool.function-span-budgets]",
+            *(
+                f'"{scope}" = {limit}'
+                for scope, limit in configured_function_limits.items()
+            ),
+        ]
+    )
     (tmp_path / "pyproject.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     for directory in EXPECTED_LIMITS:
         (tmp_path / directory).mkdir(parents=True)
     return tmp_path
+
+
+@pytest.mark.parametrize(("scope", "limit"), FUNCTION_SPAN_LIMITS.items())
+def test_function_span_boundaries_include_nested_async_methods(
+    tmp_path: Path, scope: str, limit: int
+) -> None:
+    root = make_repository(tmp_path)
+    path = root / scope / "fixture.py"
+    body = "async def outer():\n" + "    pass\n" * (limit - 1)
+    path.write_text(body, encoding="utf-8")
+    assert validate_module_sizes(root) == []
+    path.write_text(body + "    pass\n", encoding="utf-8")
+    assert any(
+        f"{scope}/fixture.py:1: outer spans {limit + 1}" in error
+        for error in validate_module_sizes(root)
+    )
+    result = run_checker(root)
+    assert result.returncode == 1
+    assert (
+        f"{scope}/fixture.py:1: outer spans {limit + 1} physical lines; "
+        f"maximum is {limit}"
+    ) in result.stderr
+
+
+def test_function_span_counts_multiline_signature_body_but_excludes_decorator(
+    tmp_path: Path,
+) -> None:
+    root = make_repository(tmp_path)
+    source = (
+        "@decorator\ndef method(\n    self,\n):\n"
+        '    """Count docstrings, comments, and blank lines."""\n'
+        "    # Internal comment\n\n" + "    pass\n" * 194
+    )
+    path = root / "custom_components/allpowers_ble" / "fixture.py"
+    path.write_text(source, encoding="utf-8")
+    assert validate_module_sizes(root) == []
+    path.write_text(source + "    pass\n", encoding="utf-8")
+    assert any(
+        "custom_components/allpowers_ble/fixture.py:2: method spans 201 physical lines"
+        in error
+        for error in validate_module_sizes(root)
+    )
+
+
+def test_function_span_finds_nested_functions_and_qualified_methods(
+    tmp_path: Path,
+) -> None:
+    root = make_repository(tmp_path)
+    source = (
+        "class A:\n    async def method(self):\n"
+        "        def nested():\n"
+        + "            pass\n" * 200
+        + "        return nested()\n"
+    )
+    path = root / "scripts" / "fixture.py"
+    path.write_text(source, encoding="utf-8")
+    errors = validate_module_sizes(root)
+    assert any("A.method spans 203 physical lines" in error for error in errors)
+    assert any("A.method.nested spans 201 physical lines" in error for error in errors)
+
+
+def test_function_span_rejects_malformed_source(tmp_path: Path) -> None:
+    root = make_repository(tmp_path)
+    malformed = root / "tests" / "broken.py"
+    malformed.write_text("def broken(:\n", encoding="utf-8")
+    try:
+        assert any(
+            "cannot parse Python source tests/broken.py" in error
+            for error in validate_module_sizes(root)
+        )
+    finally:
+        malformed.unlink()
+
+
+@pytest.mark.parametrize("raw_limit", ["201", "199", "true", '"200"', "200.0"])
+def test_toml_cannot_change_function_span_limit(tmp_path: Path, raw_limit: str) -> None:
+    root = make_repository(tmp_path, function_limits={"scripts": raw_limit})
+    assert validate_module_sizes(root) == [
+        "function-span limit for scripts must equal approved fixed limit 200"
+    ]
+
+
+def test_toml_cannot_add_function_span_exception(tmp_path: Path) -> None:
+    root = make_repository(tmp_path)
+    path = root / "pyproject.toml"
+    path.write_text(
+        path.read_text(encoding="utf-8") + '\n"scripts/fixture.py" = 300\n',
+        encoding="utf-8",
+    )
+    assert validate_module_sizes(root) == [
+        "[tool.function-span-budgets] must define exactly "
+        "custom_components/allpowers_ble, scripts, tests"
+    ]
 
 
 def write_source(root: Path, relative: str, lines: int) -> None:
@@ -191,7 +302,7 @@ def test_pre_commit_hook_runs_full_tree_independently_of_filenames() -> None:
     assert hooks == [
         {
             "id": "module-size-budgets",
-            "name": "Python module-size budgets",
+            "name": "Python source-size budgets",
             "entry": "python scripts/check_module_sizes.py",
             "language": "system",
             "pass_filenames": False,
@@ -251,3 +362,28 @@ def test_repository_validation_and_make_validate_enforce_fixed_limits(
     )
     assert result.returncode != 0
     assert "must equal approved fixed limit 600" in result.stdout + result.stderr
+
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("scripts = 601", "scripts = 600"),
+        encoding="utf-8",
+    )
+    source = checkout / "scripts" / "function_span_violation.py"
+    source.write_text("def too_long():\n" + "    pass\n" * 200, encoding="utf-8")
+    for command in (
+        [sys.executable, "scripts/validate_repository.py"],
+        ["make", "validate"],
+    ):
+        result = subprocess.run(
+            command,
+            cwd=checkout,
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        output = result.stdout + result.stderr
+        assert result.returncode != 0
+        assert (
+            "scripts/function_span_violation.py:1: too_long spans 201 physical "
+            "lines; maximum is 200"
+        ) in output

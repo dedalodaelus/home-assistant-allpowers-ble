@@ -33,96 +33,62 @@ def _build_import_proposal(
         return None
 
 
-def _onboard_import_review(
+def _selected_import_run(
+    matrix: dict[str, _common.Any], run_id: str
+) -> dict[str, _common.Any] | None:
+    return next(
+        (
+            run
+            for revision in matrix.get("revisions", [])
+            if isinstance(revision, dict)
+            for run in revision.get("runs", [])
+            if isinstance(run, dict) and run.get("run_id") == run_id
+        ),
+        None,
+    )
+
+
+def _reviewed_bronze_claims_complete(
+    selected_run: dict[str, _common.Any] | None,
+    bronze_claim_assurances: dict[str, str],
+    expected_assurance: str | None,
+    review_completed: bool,
+) -> bool:
+    reviewed_claims = (
+        selected_run.get("bronze_evidence", {})
+        if isinstance(selected_run, dict)
+        else {}
+    )
+    return all(
+        isinstance(reviewed_claims.get(claim), dict)
+        and reviewed_claims[claim].get("status") == "pass"
+        and isinstance(reviewed_claims[claim].get("physical_review"), dict)
+        and reviewed_claims[claim].get("physical_review", {}).get("outcome")
+        == "confirmed_pass"
+        and reviewed_claims[claim].get("physical_review", {}).get("assurance")
+        == (
+            bronze_claim_assurances.get(claim)
+            if review_completed
+            else expected_assurance
+        )
+        for claim in ("identity", "protocol_probe", "fresh_telemetry")
+    )
+
+
+def _prepare_import_handoff(
     archive_path: _common.Path,
     output_dir: _common.Path,
     requested_tier: str,
-    *,
-    repo_root: _common.Path | None = None,
-    matrix_path: _common.Path | None = None,
-    review_completed: bool = False,
-    reviewed_run_id: str | None = None,
+    repo_root: _common.Path,
+    matrix_path: _common.Path,
+    proposal: dict[str, _common.Any],
+    matrix: dict[str, _common.Any],
+    run_id: str,
+    bronze_claim_assurances: dict[str, str],
+    review_completed: bool,
+    qualification: tuple[_common.Any, ...],
+    topic_branch: str,
 ) -> bool:
-    """Import reviewed public evidence, invoke the requested review, and hand off."""
-    if requested_tier == "platinum":
-        _common.present(
-            "Platinum review remains blocked by the continuous-soak evidence contract."
-        )
-        return False
-    repo_root = resolve_root(repo_root)
-    matrix_path = (
-        matrix_path or (repo_root / "tests/hil/qualification_matrix.json")
-    ).resolve()
-    proposal = _build_import_proposal(archive_path, matrix_path, repo_root)
-    if proposal is None:
-        return False
-    expected_assurance = None
-    if review_completed:
-        bronze_claim_assurances = _completed_review_assurances(
-            matrix_path, proposal, reviewed_run_id
-        )
-        if bronze_claim_assurances is None:
-            return False
-    else:
-        expected_assurance = None
-        bronze_claim_assurances = {}
-    run_id = proposal["run_id"]
-    if not review_completed:
-        if not _accept_and_apply_import(
-            archive_path, proposal, repo_root, matrix_path, requested_tier
-        ):
-            return False
-        expected_assurance = _review_imported_run(
-            archive_path, matrix_path, run_id, repo_root, requested_tier
-        )
-        if expected_assurance is None:
-            return False
-
-    imported_paths = _review_evidence_paths(matrix_path, run_id)
-    if imported_paths is None or not _review_checkout_safe(
-        repo_root, matrix_path, imported_paths
-    ):
-        _common.present(
-            "Cannot continue review handoff because unrelated checkout files changed."
-        )
-        _common.present(
-            "Review evidence remains applied to its run; inspect the scoped Git status."
-        )
-        _common.present("  git status --short")
-        return False
-    try:
-        branch_output = _common.run_git_process(
-            ["branch", "--show-current"],
-            cwd=repo_root,
-            text=True,
-            check=True,
-            timeout=3,
-        ).stdout
-        topic_branch = branch_output.strip() if isinstance(branch_output, str) else ""
-    except OSError, _common.subprocess.SubprocessError:
-        topic_branch = ""
-    if topic_branch in {"", "devel", "main"}:
-        _common.present("Cannot prepare a PR handoff from this checkout.")
-        _common.present("  git status --short")
-        return False
-
-    matrix = _load_qualification_matrix(matrix_path, repo_root)
-    if matrix is None:
-        return False
-    qualification = _qualify_imported_run(
-        archive_path,
-        matrix,
-        matrix_path,
-        repo_root,
-        proposal,
-        run_id,
-        requested_tier,
-        expected_assurance,
-        bronze_claim_assurances,
-        review_completed,
-    )
-    if qualification is None:
-        return False
     (
         isolated_summary,
         selected,
@@ -147,40 +113,17 @@ def _onboard_import_review(
         protocol_behavior_verified,
         fresh_samples_verified,
     ) = _public_bronze_summary(archive_path)
-    selected_run = next(
-        (
-            run
-            for revision in matrix.get("revisions", [])
-            if isinstance(revision, dict)
-            for run in revision.get("runs", [])
-            if isinstance(run, dict) and run.get("run_id") == run_id
-        ),
-        None,
-    )
-    reviewed_claims = (
-        selected_run.get("bronze_evidence", {})
-        if isinstance(selected_run, dict)
-        else {}
-    )
-    reviewed_claims_match_assurance = all(
-        isinstance(reviewed_claims.get(claim), dict)
-        and reviewed_claims[claim].get("status") == "pass"
-        and isinstance(reviewed_claims[claim].get("physical_review"), dict)
-        and reviewed_claims[claim].get("physical_review", {}).get("outcome")
-        == "confirmed_pass"
-        and reviewed_claims[claim].get("physical_review", {}).get("assurance")
-        == (
-            bronze_claim_assurances.get(claim)
-            if review_completed
-            else expected_assurance
-        )
-        for claim in ("identity", "protocol_probe", "fresh_telemetry")
-    )
+    selected_run = _selected_import_run(matrix, run_id)
     if not (
         protocol_behavior_verified
         and fresh_samples_verified
         and physical_observation == "plausible"
-        and reviewed_claims_match_assurance
+        and _reviewed_bronze_claims_complete(
+            selected_run,
+            bronze_claim_assurances,
+            expected_assurance,
+            review_completed,
+        )
     ):
         _common.present(
             "Verified public Bronze behavior or applied review claims are incomplete; "
@@ -319,4 +262,118 @@ def _onboard_import_review(
         stage_paths=stage_paths,
         title=title,
         topic_branch=topic_branch,
+    )
+
+
+def _onboard_import_review(
+    archive_path: _common.Path,
+    output_dir: _common.Path,
+    requested_tier: str,
+    *,
+    repo_root: _common.Path | None = None,
+    matrix_path: _common.Path | None = None,
+    review_completed: bool = False,
+    reviewed_run_id: str | None = None,
+) -> bool:
+    """Import reviewed public evidence, invoke the requested review, and hand off."""
+    if requested_tier == "platinum":
+        _common.present(
+            "Platinum review remains blocked by the continuous-soak evidence contract."
+        )
+        return False
+    repo_root = resolve_root(repo_root)
+    matrix_path = (
+        matrix_path or (repo_root / "tests/hil/qualification_matrix.json")
+    ).resolve()
+    proposal = _build_import_proposal(archive_path, matrix_path, repo_root)
+    if proposal is None:
+        return False
+    expected_assurance = None
+    if review_completed:
+        bronze_claim_assurances = _completed_review_assurances(
+            matrix_path, proposal, reviewed_run_id
+        )
+        if bronze_claim_assurances is None:
+            return False
+    else:
+        expected_assurance = None
+        bronze_claim_assurances = {}
+    run_id = proposal["run_id"]
+    if not review_completed:
+        if not _accept_and_apply_import(
+            archive_path, proposal, repo_root, matrix_path, requested_tier
+        ):
+            return False
+        expected_assurance = _review_imported_run(
+            archive_path, matrix_path, run_id, repo_root, requested_tier
+        )
+        if expected_assurance is None:
+            return False
+
+    imported_paths = _review_evidence_paths(matrix_path, run_id)
+    if imported_paths is None or not _review_checkout_safe(
+        repo_root, matrix_path, imported_paths
+    ):
+        _common.present(
+            "Cannot continue review handoff because unrelated checkout files changed."
+        )
+        _common.present(
+            "Review evidence remains applied to its run; inspect the scoped Git status."
+        )
+        _common.present("  git status --short")
+        return False
+    try:
+        branch_output = _common.run_git_process(
+            ["branch", "--show-current"],
+            cwd=repo_root,
+            text=True,
+            check=True,
+            timeout=3,
+        ).stdout
+        topic_branch = branch_output.strip() if isinstance(branch_output, str) else ""
+    except OSError, _common.subprocess.SubprocessError:
+        topic_branch = ""
+    if topic_branch in {"", "devel", "main"}:
+        _common.present("Cannot prepare a PR handoff from this checkout.")
+        _common.present("  git status --short")
+        return False
+
+    matrix = _load_qualification_matrix(matrix_path, repo_root)
+    if matrix is None:
+        return False
+    qualification = _qualify_imported_run(
+        archive_path,
+        matrix,
+        matrix_path,
+        repo_root,
+        proposal,
+        run_id,
+        requested_tier,
+        expected_assurance,
+        bronze_claim_assurances,
+        review_completed,
+    )
+    if qualification is None:
+        return False
+    (
+        isolated_summary,
+        selected,
+        isolated_tier,
+        expected_assurance,
+        attained_assurance,
+        stage_paths,
+    ) = qualification
+    return _prepare_import_handoff(
+        archive_path,
+        output_dir,
+        requested_tier,
+        repo_root,
+        matrix_path,
+        proposal,
+        matrix,
+        run_id,
+        bronze_claim_assurances,
+        review_completed,
+        qualification,
+        topic_branch,
     )

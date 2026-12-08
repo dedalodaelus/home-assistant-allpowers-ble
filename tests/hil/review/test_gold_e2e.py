@@ -157,216 +157,22 @@ def _run_gold_onboard(
     return result, run_root, matrix_path, execution
 
 
-def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
+def _assert_gold_archive_and_staged_review(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+    run_root: Path,
+    matrix_path: Path,
+    matrix: dict[str, Any],
+    execution: dict[str, Any],
+    imported: dict[str, Any],
+    car_charger_contract: dict[str, Any],
+    inspected_features: set[str],
+    fake: SyntheticHILHA,
+    output: str,
+    workspace_matrix: Path,
+    original_workspace_matrix: bytes,
+    recovery_scenario_path: Path,
 ) -> None:
-    """Direct Gold onboarding creates and reviews all tier evidence in one run."""
-    workspace_matrix = Path(__file__).resolve().parents[1] / "qualification_matrix.json"
-    original_workspace_matrix = workspace_matrix.read_bytes()
-    fake = SyntheticHILHA(gold=True)
-    result, run_root, matrix_path, execution = _run_gold_onboard(
-        monkeypatch, tmp_path, fake
-    )
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    output = capsys.readouterr().out
-    assert result == 0, f"result={result}; output tail:\n{output[-3000:]}"
-    assert "Requested tier: Gold" in output
-    assert "POST-REVIEW QUALIFICATION: attained gold" in output
-    inspected_features = {
-        "ac_output",
-        "dc_output",
-        "light_output",
-        "eco_mode",
-        "work_mode",
-        "eco_timeout",
-    }
-    assert set(fake.inventory_inspections) == inspected_features
-    assert len(fake.inventory_inspections) == len(inspected_features)
-    assert all(
-        fake.profile_features[feature].physical_presence.value == "unknown"
-        and fake.profile_features[feature].production_authorized is True
-        for feature in inspected_features
-    )
-    profile_snapshot = fake.hil_capabilities(fake.entry_id)
-    assert all(
-        profile_snapshot["features"][feature]["physical_presence"] == "unknown"
-        and profile_snapshot["features"][feature]["production_authorized"] is True
-        for feature in inspected_features
-    )
-    assert "car_charger" not in fake.inventory_inspections
-    assert fake.profile_features["car_charger"].physical_presence.value == "unknown"
-    inspected_plans = [
-        plan
-        for plan in fake.tier_plans
-        if plan.get("physical_inventory_preflight", {}).get("features")
-    ]
-    assert inspected_plans
-    inspected_plan = inspected_plans[-1]
-    assert (
-        set(inspected_plan["physical_inventory_preflight"]["features"])
-        == inspected_features
-    )
-    for step in inspected_plan["steps"]:
-        if step.get("feature") in inspected_features:
-            assert step["physical_presence"] == "unknown"
-            assert step["inventory_preflight"] == "operator_inspected_present"
-            assert step["eligibility"] == "eligible"
-    assert execution["requested_tier"] == execution["execution_tier"] == "gold"
-    expected = [
-        "read_only_probe",
-        "physical_plausibility_observation",
-        "ac_output_cycle",
-        "dc_output_cycle",
-        "light_output_cycle",
-        "basic_reconnect",
-        "eco_mode_reversal",
-        "work_mode_reversal",
-        "eco_timeout_reversal",
-        "car_charger_reversal",
-        "guarded_recovery",
-        "minimum_output_requirement",
-    ]
-    assert [step["step_id"] for step in execution["steps"]] == expected
-    by_step = {step["step_id"]: step for step in execution["steps"]}
-    assert all(
-        by_step[key]["outcome"] == "pass"
-        for key in (
-            "read_only_probe",
-            "physical_plausibility_observation",
-            "ac_output_cycle",
-            "dc_output_cycle",
-            "light_output_cycle",
-            "basic_reconnect",
-            "eco_mode_reversal",
-            "work_mode_reversal",
-            "eco_timeout_reversal",
-        )
-    )
-    assert by_step["minimum_output_requirement"]["outcome"] == "pending_review"
-    assert by_step["guarded_recovery"]["outcome"] == "shared_evidence"
-    exclusion = by_step["car_charger_reversal"]
-    assert exclusion["outcome"] == "pending_review"
-    assert exclusion["safe_disable_proof"] == {
-        "runtime_option_enabled": False,
-        "normal_control_available": False,
-    }
-    assert fake.setting_states == {
-        "eco_mode": "off",
-        "work_mode": "mute",
-        "eco_timeout": "four_hours",
-    }
-    assert [(key, value) for key, value, _, _ in fake.setting_writes] == [
-        ("eco_mode", "on"),
-        ("eco_mode", "off"),
-        ("work_mode", "standard"),
-        ("work_mode", "mute"),
-        ("eco_timeout", "two_hours"),
-        ("eco_timeout", "four_hours"),
-    ]
-    assert len({generation for _, _, generation, _ in fake.setting_writes}) == 1
-    assert len({capture for _, _, _, capture in fake.setting_writes}) == 6
-    assert fake.consumed_setting_consents == [
-        (key, value) for key, value, _, _ in fake.setting_writes
-    ]
-    assert fake.setting_consents == []
-    assert fake.disconnected_before_restoration is True
-    assert any(not fresh for fresh in fake.settings_fresh_snapshots)
-    assert fake.output_states == {
-        "ac_output": "off",
-        "dc_output": "off",
-        "light": "off",
-    }
-    assert fake.state_changing_calls == [
-        ("call_control", target, value)
-        for target in ("ac_output", "dc_output", "light")
-        for value in ("on", "off", "on", "off")
-    ] + [
-        ("call_control", target, value)
-        for target, values in (
-            ("eco_mode", ("on", "off")),
-            ("work_mode", ("standard", "mute")),
-            ("eco_timeout", ("two_hours", "four_hours")),
-        )
-        for value in values
-    ]
-
-    imported = matrix["revisions"][0]["runs"][0]
-    assert imported["authorization_context"] == "production"
-    assert imported["authorization_context_source"] == "reviewed_production_session"
-    errors, _ = validate_hil_qualification.validate_matrix(
-        matrix, matrix_path=matrix_path, require_pass=False, max_age_days=None
-    )
-    assert errors == []
-    assert imported["scenarios"]["reconnect_failover"]["status"] == "pass"
-    assert imported["feature_presence"]["eco_mode"]["status"] == "present"
-    assert imported["feature_presence"]["work_mode"]["status"] == "present"
-    assert imported["feature_presence"]["eco_timeout"]["status"] == "present"
-    assert imported["feature_presence"]["car_charger"] == {
-        "status": "unknown",
-        "evidence": [],
-    }
-    car_charger_contract = matrix["revisions"][0]["feature_contract"]["car_charger"]
-    assert car_charger_contract["status"] == "excluded"
-    assert car_charger_contract["safely_disabled"] is True
-    assert car_charger_contract["evidence"] == [
-        f"tests/hil/fixtures/r600-hw03/runs/{imported['run_id']}/feature-contract-car_charger.json"
-    ]
-    tier = evaluate_tiers(matrix)["tiers"][0]
-    assert tier["tier"] == "gold"
-    assert tier["assurance"]["bronze"] == "operator_attested"
-    assert tier["assurance"]["silver"] == "operator_attested"
-    assert tier["assurance"]["gold"] == "operator_attested"
-    assert tier["assurance"]["platinum"] == "unknown"
-    assert tier["scope"]["observed_route"] == "active_proxy"
-    gold_review_path = next(
-        (matrix_path.parents[2] / "hil-results" / "tier-reviews").glob("*-gold-*.json")
-    )
-    gold_review = json.loads(gold_review_path.read_text(encoding="utf-8"))
-    assert gold_review["assurance"] == "operator_attested"
-    assert gold_review["reviewer_independent_from_operator"] is False
-    assert {transition["step_id"] for transition in gold_review["transitions"]} >= {
-        "eco_mode_reversal",
-        "work_mode_reversal",
-        "eco_timeout_reversal",
-    }
-    scenario_by_id = {
-        scenario["scenario_id"]: scenario
-        for path in run_root.parent.glob("tier_*/private/scenarios.json")
-        if (scenario := json.loads(path.read_text(encoding="utf-8")))
-    }
-    recovered_session = next(
-        step
-        for step in scenario_by_id["recovery_reconnect"]["steps"]
-        if step["step_id"] == "recovered_session"
-    )
-    assert recovered_session["disconnect_observed"] is True
-    assert recovered_session["session_generation_before"] == 7
-    assert recovered_session["session_generation_after"] == 8
-    assert recovered_session["fresh_status_telemetry"] is True
-    assert recovered_session["route"] == "active_proxy"
-    recovery_scenario_path = next(
-        path
-        for path in run_root.parent.glob("tier_*/private/scenarios.json")
-        if json.loads(path.read_text(encoding="utf-8"))["scenario_id"]
-        == "recovery_reconnect"
-    )
-    for scenario_id in (
-        "settings_eco_mode",
-        "settings_work_mode",
-        "settings_eco_timeout",
-    ):
-        actions = scenario_by_id[scenario_id]["steps"]
-        assert len(actions) == 3
-        for action in actions[1:]:
-            assert action["outcome"] == "pass"
-            assert action["session_generation"] == 8
-            assert action["transaction"]["kind"] == "settings"
-            assert action["transaction"]["session_generation"] == 8
-    assert {generation for _, _, generation, _ in fake.setting_writes} == {
-        recovered_session["session_generation_after"]
-    }
     archive = run_root / "hil-evidence.zip"
     from scripts.hil.evidence import verify_public_archive
 
@@ -603,6 +409,234 @@ def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
     assert "physical absences:" in pr_body
     assert workspace_matrix.read_bytes() == original_workspace_matrix
     assert run_root.is_relative_to(tmp_path)
+
+
+def test_onboard_gold_runs_full_pipeline_and_reviews_gold_in_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Direct Gold onboarding creates and reviews all tier evidence in one run."""
+    workspace_matrix = Path(__file__).resolve().parents[1] / "qualification_matrix.json"
+    original_workspace_matrix = workspace_matrix.read_bytes()
+    fake = SyntheticHILHA(gold=True)
+    result, run_root, matrix_path, execution = _run_gold_onboard(
+        monkeypatch, tmp_path, fake
+    )
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
+    output = capsys.readouterr().out
+    assert result == 0, f"result={result}; output tail:\n{output[-3000:]}"
+    assert "Requested tier: Gold" in output
+    assert "POST-REVIEW QUALIFICATION: attained gold" in output
+    inspected_features = {
+        "ac_output",
+        "dc_output",
+        "light_output",
+        "eco_mode",
+        "work_mode",
+        "eco_timeout",
+    }
+    assert set(fake.inventory_inspections) == inspected_features
+    assert len(fake.inventory_inspections) == len(inspected_features)
+    assert all(
+        fake.profile_features[feature].physical_presence.value == "unknown"
+        and fake.profile_features[feature].production_authorized is True
+        for feature in inspected_features
+    )
+    profile_snapshot = fake.hil_capabilities(fake.entry_id)
+    assert all(
+        profile_snapshot["features"][feature]["physical_presence"] == "unknown"
+        and profile_snapshot["features"][feature]["production_authorized"] is True
+        for feature in inspected_features
+    )
+    assert "car_charger" not in fake.inventory_inspections
+    assert fake.profile_features["car_charger"].physical_presence.value == "unknown"
+    inspected_plans = [
+        plan
+        for plan in fake.tier_plans
+        if plan.get("physical_inventory_preflight", {}).get("features")
+    ]
+    assert inspected_plans
+    inspected_plan = inspected_plans[-1]
+    assert (
+        set(inspected_plan["physical_inventory_preflight"]["features"])
+        == inspected_features
+    )
+    for step in inspected_plan["steps"]:
+        if step.get("feature") in inspected_features:
+            assert step["physical_presence"] == "unknown"
+            assert step["inventory_preflight"] == "operator_inspected_present"
+            assert step["eligibility"] == "eligible"
+    assert execution["requested_tier"] == execution["execution_tier"] == "gold"
+    expected = [
+        "read_only_probe",
+        "physical_plausibility_observation",
+        "ac_output_cycle",
+        "dc_output_cycle",
+        "light_output_cycle",
+        "basic_reconnect",
+        "eco_mode_reversal",
+        "work_mode_reversal",
+        "eco_timeout_reversal",
+        "car_charger_reversal",
+        "guarded_recovery",
+        "minimum_output_requirement",
+    ]
+    assert [step["step_id"] for step in execution["steps"]] == expected
+    by_step = {step["step_id"]: step for step in execution["steps"]}
+    assert all(
+        by_step[key]["outcome"] == "pass"
+        for key in (
+            "read_only_probe",
+            "physical_plausibility_observation",
+            "ac_output_cycle",
+            "dc_output_cycle",
+            "light_output_cycle",
+            "basic_reconnect",
+            "eco_mode_reversal",
+            "work_mode_reversal",
+            "eco_timeout_reversal",
+        )
+    )
+    assert by_step["minimum_output_requirement"]["outcome"] == "pending_review"
+    assert by_step["guarded_recovery"]["outcome"] == "shared_evidence"
+    exclusion = by_step["car_charger_reversal"]
+    assert exclusion["outcome"] == "pending_review"
+    assert exclusion["safe_disable_proof"] == {
+        "runtime_option_enabled": False,
+        "normal_control_available": False,
+    }
+    assert fake.setting_states == {
+        "eco_mode": "off",
+        "work_mode": "mute",
+        "eco_timeout": "four_hours",
+    }
+    assert [(key, value) for key, value, _, _ in fake.setting_writes] == [
+        ("eco_mode", "on"),
+        ("eco_mode", "off"),
+        ("work_mode", "standard"),
+        ("work_mode", "mute"),
+        ("eco_timeout", "two_hours"),
+        ("eco_timeout", "four_hours"),
+    ]
+    assert len({generation for _, _, generation, _ in fake.setting_writes}) == 1
+    assert len({capture for _, _, _, capture in fake.setting_writes}) == 6
+    assert fake.consumed_setting_consents == [
+        (key, value) for key, value, _, _ in fake.setting_writes
+    ]
+    assert fake.setting_consents == []
+    assert fake.disconnected_before_restoration is True
+    assert any(not fresh for fresh in fake.settings_fresh_snapshots)
+    assert fake.output_states == {
+        "ac_output": "off",
+        "dc_output": "off",
+        "light": "off",
+    }
+    assert fake.state_changing_calls == [
+        ("call_control", target, value)
+        for target in ("ac_output", "dc_output", "light")
+        for value in ("on", "off", "on", "off")
+    ] + [
+        ("call_control", target, value)
+        for target, values in (
+            ("eco_mode", ("on", "off")),
+            ("work_mode", ("standard", "mute")),
+            ("eco_timeout", ("two_hours", "four_hours")),
+        )
+        for value in values
+    ]
+
+    imported = matrix["revisions"][0]["runs"][0]
+    assert imported["authorization_context"] == "production"
+    assert imported["authorization_context_source"] == "reviewed_production_session"
+    errors, _ = validate_hil_qualification.validate_matrix(
+        matrix, matrix_path=matrix_path, require_pass=False, max_age_days=None
+    )
+    assert errors == []
+    assert imported["scenarios"]["reconnect_failover"]["status"] == "pass"
+    assert imported["feature_presence"]["eco_mode"]["status"] == "present"
+    assert imported["feature_presence"]["work_mode"]["status"] == "present"
+    assert imported["feature_presence"]["eco_timeout"]["status"] == "present"
+    assert imported["feature_presence"]["car_charger"] == {
+        "status": "unknown",
+        "evidence": [],
+    }
+    car_charger_contract = matrix["revisions"][0]["feature_contract"]["car_charger"]
+    assert car_charger_contract["status"] == "excluded"
+    assert car_charger_contract["safely_disabled"] is True
+    assert car_charger_contract["evidence"] == [
+        f"tests/hil/fixtures/r600-hw03/runs/{imported['run_id']}/feature-contract-car_charger.json"
+    ]
+    tier = evaluate_tiers(matrix)["tiers"][0]
+    assert tier["tier"] == "gold"
+    assert tier["assurance"]["bronze"] == "operator_attested"
+    assert tier["assurance"]["silver"] == "operator_attested"
+    assert tier["assurance"]["gold"] == "operator_attested"
+    assert tier["assurance"]["platinum"] == "unknown"
+    assert tier["scope"]["observed_route"] == "active_proxy"
+    gold_review_path = next(
+        (matrix_path.parents[2] / "hil-results" / "tier-reviews").glob("*-gold-*.json")
+    )
+    gold_review = json.loads(gold_review_path.read_text(encoding="utf-8"))
+    assert gold_review["assurance"] == "operator_attested"
+    assert gold_review["reviewer_independent_from_operator"] is False
+    assert {transition["step_id"] for transition in gold_review["transitions"]} >= {
+        "eco_mode_reversal",
+        "work_mode_reversal",
+        "eco_timeout_reversal",
+    }
+    scenario_by_id = {
+        scenario["scenario_id"]: scenario
+        for path in run_root.parent.glob("tier_*/private/scenarios.json")
+        if (scenario := json.loads(path.read_text(encoding="utf-8")))
+    }
+    recovered_session = next(
+        step
+        for step in scenario_by_id["recovery_reconnect"]["steps"]
+        if step["step_id"] == "recovered_session"
+    )
+    assert recovered_session["disconnect_observed"] is True
+    assert recovered_session["session_generation_before"] == 7
+    assert recovered_session["session_generation_after"] == 8
+    assert recovered_session["fresh_status_telemetry"] is True
+    assert recovered_session["route"] == "active_proxy"
+    recovery_scenario_path = next(
+        path
+        for path in run_root.parent.glob("tier_*/private/scenarios.json")
+        if json.loads(path.read_text(encoding="utf-8"))["scenario_id"]
+        == "recovery_reconnect"
+    )
+    for scenario_id in (
+        "settings_eco_mode",
+        "settings_work_mode",
+        "settings_eco_timeout",
+    ):
+        actions = scenario_by_id[scenario_id]["steps"]
+        assert len(actions) == 3
+        for action in actions[1:]:
+            assert action["outcome"] == "pass"
+            assert action["session_generation"] == 8
+            assert action["transaction"]["kind"] == "settings"
+            assert action["transaction"]["session_generation"] == 8
+    assert {generation for _, _, generation, _ in fake.setting_writes} == {
+        recovered_session["session_generation_after"]
+    }
+    _assert_gold_archive_and_staged_review(
+        monkeypatch,
+        tmp_path,
+        run_root,
+        matrix_path,
+        matrix,
+        execution,
+        imported,
+        car_charger_contract,
+        inspected_features,
+        fake,
+        output,
+        workspace_matrix,
+        original_workspace_matrix,
+        recovery_scenario_path,
+    )
 
 
 def test_onboard_gold_does_not_qualify_without_setting_restoration_trace(
