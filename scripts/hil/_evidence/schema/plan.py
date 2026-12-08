@@ -38,10 +38,7 @@ _EXCLUSION_REASON = "optional control is disabled by policy and its normal HA co
 _INVENTORY_REASON = "operator physical-inventory preflight permits acquisition only; independent review is still required"
 
 
-def _valid_public_tier_plan(value: Any) -> bool:
-    """Validate the public plan's exact representation without projecting it."""
-    if not isinstance(value, dict):
-        return False
+def _valid_plan_envelope(value: dict[str, Any]) -> bool:
     required = {
         "schema_version",
         "requested_tier",
@@ -68,156 +65,181 @@ def _valid_public_tier_plan(value: Any) -> bool:
     ):
         return False
     execution_tier = value.get("execution_tier", value["requested_tier"])
-    if (
-        not isinstance(execution_tier, str)
-        or execution_tier
-        not in {
-            "bronze",
-            "silver",
-            "gold",
-        }
-        or ("execution_tier" in value and execution_tier == value["requested_tier"])
-    ):
-        return False
+    return (
+        isinstance(execution_tier, str)
+        and execution_tier in {"bronze", "silver", "gold"}
+        and not (
+            "execution_tier" in value and execution_tier == value["requested_tier"]
+        )
+    )
 
-    device = value.get("device")
+
+def _valid_plan_device(device: Any) -> bool:
     if (
         not isinstance(device, dict)
         or set(device)
         != {"model", "hardware_revision", "firmware_revision", "verified_route"}
         or not isinstance(device.get("model"), str)
-        or device["model"] != "unknown"
-        and not _is_public_model(device["model"])
-        or device.get("hardware_revision") is not None
-        and not _is_public_version(device["hardware_revision"])
-        or device.get("firmware_revision") is not None
-        and not _is_public_version(device["firmware_revision"])
+        or (device["model"] != "unknown" and not _is_public_model(device["model"]))
         or (
-            device.get("verified_route") is not None
-            and (
-                not isinstance(device["verified_route"], str)
-                or device["verified_route"] not in {"local_adapter", "active_proxy"}
-            )
+            device.get("hardware_revision") is not None
+            and not _is_public_version(device["hardware_revision"])
+        )
+        or (
+            device.get("firmware_revision") is not None
+            and not _is_public_version(device["firmware_revision"])
         )
     ):
         return False
+    route = device.get("verified_route")
+    return route is None or (
+        isinstance(route, str) and route in {"local_adapter", "active_proxy"}
+    )
 
-    inventory_present = "physical_inventory_preflight" in value
-    inventory_features: set[str] = set()
-    if inventory_present:
-        inventory = value["physical_inventory_preflight"]
+
+def _inventory_features(value: dict[str, Any]) -> tuple[bool, set[str] | None]:
+    if "physical_inventory_preflight" not in value:
+        return False, set()
+    inventory = value["physical_inventory_preflight"]
+    if (
+        not isinstance(inventory, dict)
+        or set(inventory) != {"source", "features"}
+        or inventory.get("source") != "operator_physical_inspection"
+        or not isinstance(inventory.get("features"), dict)
+        or set(inventory["features"]) - _INVENTORY_FEATURES
+    ):
+        return True, None
+    features = set()
+    for feature, inspection in inventory["features"].items():
         if (
-            not isinstance(inventory, dict)
-            or set(inventory) != {"source", "features"}
-            or inventory.get("source") != "operator_physical_inspection"
-            or not isinstance(inventory.get("features"), dict)
-            or set(inventory["features"]) - _INVENTORY_FEATURES
+            not isinstance(inspection, dict)
+            or set(inspection) != {"outcome", "basis"}
+            or inspection.get("outcome") != "present"
+            or inspection.get("basis") != "operator_physical_inspection"
         ):
-            return False
-        for feature, inspection in inventory["features"].items():
-            if (
-                not isinstance(inspection, dict)
-                or set(inspection) != {"outcome", "basis"}
-                or inspection.get("outcome") != "present"
-                or inspection.get("basis") != "operator_physical_inspection"
-            ):
-                return False
-            inventory_features.add(feature)
+            return True, None
+        features.add(feature)
+    return True, features
 
-    projected_inventory_features: set[str] = set()
-    for step in value["steps"]:
-        base_fields = {
-            "id",
-            "feature",
-            "eligibility",
-            "action",
-            "physical_presence",
-            "outcome",
-            "reasons",
-            "human_review",
+
+def _valid_public_step_fields(step: Any) -> bool:
+    base_fields = {
+        "id",
+        "feature",
+        "eligibility",
+        "action",
+        "physical_presence",
+        "outcome",
+        "reasons",
+        "human_review",
+    }
+    optional_fields = {"safe_disable_proof", "inventory_preflight"}
+    if (
+        not isinstance(step, dict)
+        or base_fields - set(step)
+        or set(step) - base_fields - optional_fields
+    ):
+        return False
+    return (
+        isinstance(step.get("id"), str)
+        and step["id"] in _PUBLIC_STEP_IDS
+        and isinstance(step.get("feature"), str)
+        and step["feature"] in _PUBLIC_FEATURES
+        and isinstance(step.get("action"), str)
+        and step["action"] in _PUBLIC_ACTIONS
+        and isinstance(step.get("eligibility"), str)
+        and step["eligibility"]
+        in {
+            "eligible",
+            "blocked",
+            "not_applicable",
+            "pending_authorization",
+            "review_required",
         }
-        optional_step_fields = {"safe_disable_proof", "inventory_preflight"}
-        if (
-            not isinstance(step, dict)
-            or base_fields - set(step)
-            or set(step) - base_fields - optional_step_fields
-            or not isinstance(step.get("id"), str)
-            or step["id"] not in _PUBLIC_STEP_IDS
-            or not isinstance(step.get("feature"), str)
-            or step["feature"] not in _PUBLIC_FEATURES
-            or not isinstance(step.get("action"), str)
-            or step["action"] not in _PUBLIC_ACTIONS
-            or not isinstance(step.get("eligibility"), str)
-            or step["eligibility"]
-            not in {
-                "eligible",
-                "blocked",
-                "not_applicable",
-                "pending_authorization",
-                "review_required",
-            }
-            or not isinstance(step.get("physical_presence"), str)
-            or step["physical_presence"] not in {"present", "absent", "unknown"}
-            or step.get("outcome") != "pending"
-            or step.get("human_review") != "pending"
-            or not isinstance(step.get("reasons"), list)
-            or not all(
-                isinstance(reason, str) and reason in _SAFE_REASONS
-                for reason in step["reasons"]
-            )
-        ):
-            return False
+        and isinstance(step.get("physical_presence"), str)
+        and step["physical_presence"] in {"present", "absent", "unknown"}
+        and step.get("outcome") == "pending"
+        and step.get("human_review") == "pending"
+        and isinstance(step.get("reasons"), list)
+        and all(
+            isinstance(reason, str) and reason in _SAFE_REASONS
+            for reason in step["reasons"]
+        )
+    )
 
-        exclusion = step.get("action") == "exclude"
-        if step.get("eligibility") == "review_required" or exclusion:
-            if not (
-                step.get("id") == "car_charger_reversal"
-                and step.get("feature") == "car_charger"
-                and step.get("physical_presence") == "unknown"
-                and step.get("eligibility") == "review_required"
-                and exclusion
-                and step.get("safe_disable_proof")
-                == {"runtime_option_enabled": False, "normal_control_available": False}
-                and _EXCLUSION_REASON in step["reasons"]
-            ):
-                return False
-        elif "safe_disable_proof" in step:
-            return False
 
-        inventory_status = step.get("inventory_preflight")
-        feature = step.get("feature")
-        if inventory_present and inventory_status is None and feature != "output":
-            return False
-        if inventory_status is not None and (
-            not isinstance(inventory_status, str)
-            or inventory_status
-            not in {
-                "operator_inspected_present",
-                "not_required",
-                "unknown",
-            }
-        ):
-            return False
-        if inventory_status == "operator_inspected_present":
-            if (
-                not inventory_present
-                or feature not in _INVENTORY_FEATURES
-                or feature not in inventory_features
-                or step.get("physical_presence") != "unknown"
-                or _INVENTORY_REASON not in step["reasons"]
-            ):
-                return False
-            projected_inventory_features.add(feature)
-        elif inventory_present and feature in inventory_features:
-            return False
-        if (
-            _INVENTORY_REASON in step["reasons"]
-            and inventory_status != "operator_inspected_present"
-        ):
-            return False
-        if "inventory_preflight" in step and (
-            not inventory_present or inventory_status is None
-        ):
-            return False
+def _valid_exclusion_step(step: dict[str, Any]) -> bool:
+    exclusion = step.get("action") == "exclude"
+    if step.get("eligibility") != "review_required" and not exclusion:
+        return "safe_disable_proof" not in step
+    return (
+        step.get("id") == "car_charger_reversal"
+        and step.get("feature") == "car_charger"
+        and step.get("physical_presence") == "unknown"
+        and step.get("eligibility") == "review_required"
+        and exclusion
+        and step.get("safe_disable_proof")
+        == {"runtime_option_enabled": False, "normal_control_available": False}
+        and _EXCLUSION_REASON in step["reasons"]
+    )
 
-    return not inventory_present or projected_inventory_features == inventory_features
+
+def _valid_step_inventory(
+    step: dict[str, Any], inventory_present: bool, inventory_features: set[str]
+) -> tuple[bool, str | None]:
+    status = step.get("inventory_preflight")
+    feature = step.get("feature")
+    if inventory_present and status is None and feature != "output":
+        return False, None
+    if status is not None and (
+        not isinstance(status, str)
+        or status not in {"operator_inspected_present", "not_required", "unknown"}
+    ):
+        return False, None
+    if status == "operator_inspected_present":
+        valid = (
+            inventory_present
+            and feature in _INVENTORY_FEATURES
+            and feature in inventory_features
+            and step.get("physical_presence") == "unknown"
+            and _INVENTORY_REASON in step["reasons"]
+        )
+        return valid, feature if valid else None
+    if inventory_present and feature in inventory_features:
+        return False, None
+    if _INVENTORY_REASON in step["reasons"]:
+        return False, None
+    if "inventory_preflight" in step and (not inventory_present or status is None):
+        return False, None
+    return True, None
+
+
+def _valid_public_steps(
+    steps: list[Any], inventory_present: bool, inventory_features: set[str]
+) -> bool:
+    projected_features: set[str] = set()
+    for step in steps:
+        if not _valid_public_step_fields(step):
+            return False
+        if not _valid_exclusion_step(step):
+            return False
+        valid, feature = _valid_step_inventory(
+            step, inventory_present, inventory_features
+        )
+        if not valid:
+            return False
+        if feature is not None:
+            projected_features.add(feature)
+    return not inventory_present or projected_features == inventory_features
+
+
+def _valid_public_tier_plan(value: Any) -> bool:
+    """Validate the public plan's exact representation without projecting it."""
+    if not isinstance(value, dict) or not _valid_plan_envelope(value):
+        return False
+    if not _valid_plan_device(value.get("device")):
+        return False
+    inventory_present, inventory_features = _inventory_features(value)
+    if inventory_features is None:
+        return False
+    return _valid_public_steps(value["steps"], inventory_present, inventory_features)

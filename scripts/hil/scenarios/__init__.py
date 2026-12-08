@@ -52,6 +52,95 @@ class ScenarioStep(TypedDict):
     expected: str
 
 
+def _validate_step(step: Any, mode: str) -> None:
+    if not isinstance(step, dict) or set(step) != {
+        "id",
+        "instruction",
+        "timeout_seconds",
+        "action",
+        "target",
+        "expected",
+    }:
+        raise ValueError("Invalid scenario step fields")
+    if (
+        not isinstance(step["id"], str)
+        or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", step["id"]) is None
+    ):
+        raise ValueError("Invalid scenario step ID")
+    if not isinstance(step["instruction"], str) or not step["instruction"]:
+        raise ValueError("Invalid scenario instruction")
+    timeout = step["timeout_seconds"]
+    if type(timeout) is not int or not 1 <= timeout <= 86400:
+        raise ValueError("Scenario timeout must be bounded to 1-86400 seconds")
+    if not isinstance(step["action"], str) or step["action"] not in {
+        "observe",
+        "manual",
+        "switch",
+        "select",
+    }:
+        raise ValueError("Unsupported scenario action")
+    target = step["target"]
+    if target is not None and not isinstance(target, str):
+        raise ValueError("Scenario action target is not allowlisted")
+    if target not in ACTION_TARGETS[step["action"]]:
+        raise ValueError("Scenario action target is not allowlisted")
+    if mode != "interactive_write" and step["action"] in {"switch", "select"}:
+        raise ValueError("HA writes require an interactive-write scenario")
+    if not isinstance(step["expected"], str):
+        raise ValueError("Invalid expected observation")
+
+
+def _validate_soak_parameters(suite: str, mode: str, parameters: Any) -> None:
+    expected_parameters = {
+        "duration_seconds",
+        "sample_interval_seconds",
+        "max_gap_seconds",
+        "trace_interval_seconds",
+        "trace_window_seconds",
+        "max_bytes",
+        "minimum_samples",
+    }
+    if (
+        mode != "soak"
+        or not isinstance(parameters, dict)
+        or set(parameters) != expected_parameters
+        or type(parameters.get("duration_seconds")) is not int
+        or (
+            parameters["duration_seconds"] != 86400
+            if suite == "soak-24h"
+            else parameters["duration_seconds"] != 1800
+        )
+        or type(parameters.get("sample_interval_seconds")) is not int
+        or not (
+            60 <= parameters["sample_interval_seconds"] <= 1800
+            if suite == "soak-24h"
+            else 10 <= parameters["sample_interval_seconds"] <= 1800
+        )
+        or type(parameters.get("max_gap_seconds")) is not int
+        or not parameters["sample_interval_seconds"]
+        < parameters["max_gap_seconds"]
+        <= 3600
+        or type(parameters.get("trace_interval_seconds")) is not int
+        or not 300 <= parameters["trace_interval_seconds"] <= 7200
+        or type(parameters.get("trace_window_seconds")) is not int
+        or not 1 <= parameters["trace_window_seconds"] <= 30
+        or type(parameters.get("max_bytes")) is not int
+        or not 1_048_576 <= parameters["max_bytes"] <= 104_857_600
+        or type(parameters.get("minimum_samples")) is not int
+        or parameters["minimum_samples"]
+        != parameters["duration_seconds"] // parameters["sample_interval_seconds"] + 1
+    ):
+        raise ValueError("Invalid bounded soak parameters")
+    if suite == "stability-short" and (
+        parameters["sample_interval_seconds"] != 60
+        or parameters["trace_interval_seconds"] != 300
+        or parameters["minimum_samples"] != 31
+    ):
+        raise ValueError("The short stability observation scope is fixed")
+    if suite == "soak-24h" and parameters["sample_interval_seconds"] != 300:
+        raise ValueError("The 24-hour soak sample interval is fixed")
+
+
 def _validate(raw: Any) -> Scenario:
     required_fields = {
         "id",
@@ -101,44 +190,7 @@ def _validate(raw: Any) -> Scenario:
     if not isinstance(raw["steps"], list) or not raw["steps"]:
         raise ValueError("Scenario must declare at least one step")
     for step in raw["steps"]:
-        if not isinstance(step, dict) or set(step) != {
-            "id",
-            "instruction",
-            "timeout_seconds",
-            "action",
-            "target",
-            "expected",
-        }:
-            raise ValueError("Invalid scenario step fields")
-        if (
-            not isinstance(step["id"], str)
-            or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", step["id"]) is None
-        ):
-            raise ValueError("Invalid scenario step ID")
-        if not isinstance(step["instruction"], str) or not step["instruction"]:
-            raise ValueError("Invalid scenario instruction")
-        timeout = step["timeout_seconds"]
-        if type(timeout) is not int or not 1 <= timeout <= 86400:
-            raise ValueError("Scenario timeout must be bounded to 1-86400 seconds")
-        if not isinstance(step["action"], str) or step["action"] not in {
-            "observe",
-            "manual",
-            "switch",
-            "select",
-        }:
-            raise ValueError("Unsupported scenario action")
-        target = step["target"]
-        if target is not None and not isinstance(target, str):
-            raise ValueError("Scenario action target is not allowlisted")
-        if target not in ACTION_TARGETS[step["action"]]:
-            raise ValueError("Scenario action target is not allowlisted")
-        if raw["mode"] != "interactive_write" and step["action"] in {
-            "switch",
-            "select",
-        }:
-            raise ValueError("HA writes require an interactive-write scenario")
-        if not isinstance(step["expected"], str):
-            raise ValueError("Invalid expected observation")
+        _validate_step(step, raw["mode"])
     evidence = raw["required_evidence"]
     if not isinstance(evidence, list) or not all(
         isinstance(item, str) for item in evidence
@@ -146,55 +198,7 @@ def _validate(raw: Any) -> Scenario:
         raise ValueError("Invalid required evidence")
     parameters = raw.get("parameters", {})
     if raw["suite"] in {"soak-24h", "stability-short"}:
-        expected_parameters = {
-            "duration_seconds",
-            "sample_interval_seconds",
-            "max_gap_seconds",
-            "trace_interval_seconds",
-            "trace_window_seconds",
-            "max_bytes",
-            "minimum_samples",
-        }
-        if (
-            raw["mode"] != "soak"
-            or not isinstance(parameters, dict)
-            or set(parameters) != expected_parameters
-            or type(parameters.get("duration_seconds")) is not int
-            or (
-                parameters["duration_seconds"] != 86400
-                if raw["suite"] == "soak-24h"
-                else parameters["duration_seconds"] != 1800
-            )
-            or type(parameters.get("sample_interval_seconds")) is not int
-            or not (
-                60 <= parameters["sample_interval_seconds"] <= 1800
-                if raw["suite"] == "soak-24h"
-                else 10 <= parameters["sample_interval_seconds"] <= 1800
-            )
-            or type(parameters.get("max_gap_seconds")) is not int
-            or not parameters["sample_interval_seconds"]
-            < parameters["max_gap_seconds"]
-            <= 3600
-            or type(parameters.get("trace_interval_seconds")) is not int
-            or not 300 <= parameters["trace_interval_seconds"] <= 7200
-            or type(parameters.get("trace_window_seconds")) is not int
-            or not 1 <= parameters["trace_window_seconds"] <= 30
-            or type(parameters.get("max_bytes")) is not int
-            or not 1_048_576 <= parameters["max_bytes"] <= 104_857_600
-            or type(parameters.get("minimum_samples")) is not int
-            or parameters["minimum_samples"]
-            != parameters["duration_seconds"] // parameters["sample_interval_seconds"]
-            + 1
-        ):
-            raise ValueError("Invalid bounded soak parameters")
-        if raw["suite"] == "stability-short" and (
-            parameters["sample_interval_seconds"] != 60
-            or parameters["trace_interval_seconds"] != 300
-            or parameters["minimum_samples"] != 31
-        ):
-            raise ValueError("The short stability observation scope is fixed")
-        if raw["suite"] == "soak-24h" and parameters["sample_interval_seconds"] != 300:
-            raise ValueError("The 24-hour soak sample interval is fixed")
+        _validate_soak_parameters(raw["suite"], raw["mode"], parameters)
     elif "parameters" in raw:
         raise ValueError("Only the soak scenario may declare runner parameters")
     return Scenario(

@@ -23,7 +23,7 @@ class AuthenticatedWebSocketSession:
         self._socket: Any = None
         self._next_id = 1
 
-    def __enter__(self) -> "AuthenticatedWebSocketSession":
+    def __enter__(self) -> AuthenticatedWebSocketSession:
         try:
             from websockets.sync.client import connect
         except ImportError as ex:

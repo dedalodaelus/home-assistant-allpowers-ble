@@ -55,6 +55,9 @@ def test_protocol_capture_validation_checks_documented_frames() -> None:
     assert not validator._valid_protocol_frame(
         "a56500b10101000372", "write", "soak_24h"
     )  # unrelated operation
+    assert not validator._valid_protocol_frame(
+        "a56500b10101000372", "unexpected", "rapid_consecutive_writes"
+    )  # unknown direction is not an outbound write
 
 
 @pytest.mark.parametrize(

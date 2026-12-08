@@ -36,42 +36,48 @@ def test_bundled_read_only_scenario_is_valid_and_bounded() -> None:
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "error_message"),
     [
-        {"schema_version": 99},
-        {"suite": "unknown"},
-        {
-            "steps": [
-                {
-                    "id": "unsafe",
-                    "instruction": "write",
-                    "timeout_seconds": 0,
-                    "action": "switch",
-                    "target": "switch.anything",
-                    "expected": "on",
-                }
-            ]
-        },
-        {
-            "steps": [
-                {
-                    "id": "unsafe",
-                    "instruction": "write",
-                    "timeout_seconds": 2,
-                    "action": "call_service",
-                    "target": "script.turn_on",
-                    "expected": "on",
-                }
-            ]
-        },
+        ({"schema_version": 99}, "Unsupported scenario schema version"),
+        ({"suite": "unknown"}, "Invalid scenario suite or mode"),
+        (
+            {
+                "steps": [
+                    {
+                        "id": "unsafe",
+                        "instruction": "write",
+                        "timeout_seconds": 0,
+                        "action": "switch",
+                        "target": "switch.anything",
+                        "expected": "on",
+                    }
+                ]
+            },
+            "Scenario timeout must be bounded to 1-86400 seconds",
+        ),
+        (
+            {
+                "steps": [
+                    {
+                        "id": "unsafe",
+                        "instruction": "write",
+                        "timeout_seconds": 2,
+                        "action": "call_service",
+                        "target": "script.turn_on",
+                        "expected": "on",
+                    }
+                ]
+            },
+            "Unsupported scenario action",
+        ),
     ],
 )
 def test_loader_rejects_unsafe_or_unbounded_declarations(
-    change: dict[str, object],
+    change: dict[str, object], error_message: str
 ) -> None:
     raw = json.loads(Path("scripts/hil/scenarios/read_only.json").read_text())
     raw.update(change)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=error_message):
         _validate(raw)
 
 

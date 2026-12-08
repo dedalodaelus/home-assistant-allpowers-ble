@@ -129,89 +129,9 @@ def _check_v2_routes(
     previous_seq = 0
     previous_elapsed = 0.0
     for item in observations:
-        if not isinstance(item, dict):
-            raise HAAPIError("Malformed route observation")
-        required = {
-            "session_generation",
-            "seq",
-            "utc",
-            "elapsed_ms",
-            "observed_route",
-            "backend_kind",
-            "evidence",
-        }
-        if not required.issubset(item) or set(item) - (
-            required | {"adapter_id", "proxy_id"}
-        ):
-            raise HAAPIError("Malformed route observation fields")
-        gen = item["session_generation"]
-        seq = item["seq"]
-        elapsed = item["elapsed_ms"]
-        utc_value = item["utc"]
-        if not isinstance(utc_value, str):
-            raise HAAPIError("Invalid route observation timestamp")
-        try:
-            when = datetime.fromisoformat(utc_value)
-        except ValueError as ex:
-            raise HAAPIError("Invalid route observation timestamp") from ex
-        if (
-            not _natural_int(gen)
-            or gen < 1
-            or gen in routes
-            or not _natural_int(seq)
-            or seq <= previous_seq
-            or not _finite_number(elapsed)
-            or elapsed < previous_elapsed
-            or (offset := when.utcoffset()) is None
-            or offset.total_seconds() != 0
-        ):
-            raise HAAPIError("Invalid route observation generation or order")
-        route = item["observed_route"]
-        backend = item["backend_kind"]
-        evidence = item["evidence"]
-        if route == "local_adapter":
-            adapter = item.get("adapter_id")
-            if (
-                backend != "bluez"
-                or evidence != "bluez_device_path"
-                or type(adapter) is not str
-                or re.fullmatch(r"hci[0-9]+", adapter) is None
-                or "proxy_id" in item
-            ):
-                raise HAAPIError("Malformed local connected backend proof")
-        elif route == "active_proxy":
-            proxy = item.get("proxy_id")
-            if (
-                backend != "esphome"
-                or evidence != "esphome_scanner_binding"
-                or type(proxy) is not str
-                or not proxy
-                or len(proxy) > 128
-                or not proxy.isprintable()
-                or "adapter_id" in item
-            ):
-                raise HAAPIError("Malformed active proxy connected backend proof")
-        elif route == "unverified":
-            if (
-                backend != "unknown"
-                or evidence
-                not in (
-                    "no_ha_wrapper",
-                    "not_connected",
-                    "missing_tracking",
-                    "local_backend_mismatch",
-                    "bluez_path_mismatch",
-                    "esphome_backend_mismatch",
-                    "esphome_scanner_mismatch",
-                    "unsupported_backend",
-                    "inspection_failed",
-                )
-                or "adapter_id" in item
-                or "proxy_id" in item
-            ):
-                raise HAAPIError("Unverified connected route has forged backend proof")
-        else:
-            raise HAAPIError("Unrecognized connected route")
+        gen, seq, elapsed = _validate_v2_route_observation(
+            item, routes, previous_seq, previous_elapsed
+        )
         routes[gen] = item
         previous_seq = seq
         previous_elapsed = elapsed
@@ -252,6 +172,103 @@ def _check_v2_routes(
             found_observations.add(generation)
     if result["dropped_events"] == 0 and found_observations != set(routes):
         raise HAAPIError("Missing connected backend observation event")
+
+
+def _validate_v2_route_observation(
+    item: Any,
+    routes: dict[int, dict[str, Any]],
+    previous_seq: int,
+    previous_elapsed: float,
+) -> tuple[int, int, float]:
+    if not isinstance(item, dict):
+        raise HAAPIError("Malformed route observation")
+    required = {
+        "session_generation",
+        "seq",
+        "utc",
+        "elapsed_ms",
+        "observed_route",
+        "backend_kind",
+        "evidence",
+    }
+    if not required.issubset(item) or set(item) - (
+        required | {"adapter_id", "proxy_id"}
+    ):
+        raise HAAPIError("Malformed route observation fields")
+    gen = item["session_generation"]
+    seq = item["seq"]
+    elapsed = item["elapsed_ms"]
+    utc_value = item["utc"]
+    if not isinstance(utc_value, str):
+        raise HAAPIError("Invalid route observation timestamp")
+    try:
+        when = datetime.fromisoformat(utc_value)
+    except ValueError as ex:
+        raise HAAPIError("Invalid route observation timestamp") from ex
+    offset = when.utcoffset()
+    if (
+        not _natural_int(gen)
+        or gen < 1
+        or gen in routes
+        or not _natural_int(seq)
+        or seq <= previous_seq
+        or not _finite_number(elapsed)
+        or elapsed < previous_elapsed
+        or offset is None
+        or offset.total_seconds() != 0
+    ):
+        raise HAAPIError("Invalid route observation generation or order")
+    _validate_route_backend_proof(item)
+    return gen, seq, elapsed
+
+
+def _validate_route_backend_proof(item: dict[str, Any]) -> None:
+    route = item["observed_route"]
+    backend = item["backend_kind"]
+    evidence = item["evidence"]
+    if route == "local_adapter":
+        adapter = item.get("adapter_id")
+        if (
+            backend != "bluez"
+            or evidence != "bluez_device_path"
+            or type(adapter) is not str
+            or re.fullmatch(r"hci[0-9]+", adapter) is None
+            or "proxy_id" in item
+        ):
+            raise HAAPIError("Malformed local connected backend proof")
+    elif route == "active_proxy":
+        proxy = item.get("proxy_id")
+        if (
+            backend != "esphome"
+            or evidence != "esphome_scanner_binding"
+            or type(proxy) is not str
+            or not proxy
+            or len(proxy) > 128
+            or not proxy.isprintable()
+            or "adapter_id" in item
+        ):
+            raise HAAPIError("Malformed active proxy connected backend proof")
+    elif route == "unverified":
+        if (
+            backend != "unknown"
+            or evidence
+            not in (
+                "no_ha_wrapper",
+                "not_connected",
+                "missing_tracking",
+                "local_backend_mismatch",
+                "bluez_path_mismatch",
+                "esphome_backend_mismatch",
+                "esphome_scanner_mismatch",
+                "unsupported_backend",
+                "inspection_failed",
+            )
+            or "adapter_id" in item
+            or "proxy_id" in item
+        ):
+            raise HAAPIError("Unverified connected route has forged backend proof")
+    else:
+        raise HAAPIError("Unrecognized connected route")
 
 
 def _validate_trace_result(

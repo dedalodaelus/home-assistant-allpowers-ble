@@ -8,10 +8,12 @@ from pathlib import Path
 import re
 from typing import Any
 from .api import HAAPIError
+
+# Keep shared helpers available to the tier-review modules.
 from .guided import (
     capability_identity_matches_session as capability_identity_matches_session,
-)  # noqa: F401 - shared wizard namespace
-from .importer import _canonical_model as _canonical_model, _reject_symlink_components  # noqa: F401 - shared wizard namespace
+)
+from .importer import _canonical_model as _canonical_model, _reject_symlink_components
 from .interaction import interaction_available, present, prompt_text
 from ._review.core import CLAIMS, _verified_members
 from ._review.claim_support import _claim_support
@@ -115,6 +117,46 @@ def _prompt_claim(claim: str, support: bool, failures: list[str]) -> str:
     return "pass"
 
 
+def _reviewer_assurance(expected_assurance: str | None) -> tuple[str, str, bool]:
+    if expected_assurance is None:
+        present("Assurance: [1] operator_attested  [2] independently_reviewed")
+        mode = (
+            prompt_text(
+                "Choose assurance (default: inconclusive): ",
+                choices=("1", "2"),
+                default="inconclusive",
+            )
+            .strip()
+            .lower()
+        )
+        assurance = {
+            "1": "operator_attested",
+            "operator_attested": "operator_attested",
+            "2": "independently_reviewed",
+            "independently_reviewed": "independently_reviewed",
+        }.get(mode, "unknown")
+    else:
+        assurance = expected_assurance
+        present(f"Assurance selected by onboarding: {assurance}")
+    reviewer = prompt_text("Person attesting (public identifier): ").strip()
+    if re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", reviewer) is None:
+        raise HAAPIError(
+            "Reviewer must be a nonempty public identifier of at most 80 characters"
+        )
+    inspected = _confirm(
+        "Inspected the real-device evidence and can substantiate this assurance? "
+        "[no/yes] (default no): "
+    )
+    if assurance == "independently_reviewed":
+        independent = _confirm(
+            "Explicitly declare that you are a different person from the HIL operator? "
+            "[no/yes] (default no): "
+        )
+        if not independent:
+            assurance = "unknown"
+    return reviewer, assurance, inspected and assurance != "unknown"
+
+
 def interactive_review(
     matrix_path: Path,
     *,
@@ -169,47 +211,7 @@ def interactive_review(
         path for path in run.get("evidence", []) if isinstance(path, str)
     ):
         present(f"  {relative}")
-    if expected_assurance is None:
-        present("Assurance: [1] operator_attested  [2] independently_reviewed")
-        mode = (
-            prompt_text(
-                "Choose assurance (default: inconclusive): ",
-                choices=("1", "2"),
-                default="inconclusive",
-            )
-            .strip()
-            .lower()
-        )
-        assurance = {
-            "1": "operator_attested",
-            "operator_attested": "operator_attested",
-            "2": "independently_reviewed",
-            "independently_reviewed": "independently_reviewed",
-        }.get(mode, "unknown")
-    else:
-        assurance = expected_assurance
-        present(f"Assurance selected by onboarding: {assurance}")
-    reviewer = prompt_text("Person attesting (public identifier): ").strip()
-    if re.fullmatch(r"[A-Za-z0-9_. -]{1,80}", reviewer) is None:
-        raise HAAPIError(
-            "Reviewer must be a nonempty public identifier of at most 80 characters"
-        )
-    inspected = (
-        "yes"
-        if _confirm(
-            "Inspected the real-device evidence and can substantiate this assurance? [no/yes] (default no): "
-        )
-        else "no"
-    )
-    if assurance == "independently_reviewed":
-        independent = _confirm(
-            "Explicitly declare that you are a different person from the HIL operator? [no/yes] (default no): "
-        )
-        if not independent:
-            assurance = "unknown"
-    else:
-        independent = False
-    can_attest = inspected == "yes" and assurance != "unknown"
+    reviewer, assurance, can_attest = _reviewer_assurance(expected_assurance)
     claims: dict[str, str] = {}
     for claim in CLAIMS:
         supported, evidence, checks = _claim_support(claim, revision, run, members)

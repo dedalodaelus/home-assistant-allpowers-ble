@@ -12,7 +12,6 @@ from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import (
     ConfigEntry,
-    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
 )
@@ -55,7 +54,10 @@ from ._config_flow.options import (
     SECTION_CONNECTION_HEALTH as SECTION_CONNECTION_HEALTH,
     SECTION_EXPERIMENTAL_CONTROLS as SECTION_EXPERIMENTAL_CONTROLS,
 )
-from ._config_flow.reconfigure import build_reconfigure_entry_updates
+from ._config_flow.reconfigure import (
+    build_reconfigure_entry_updates,
+    schedule_reconfigure_reload,
+)
 from .repairs import async_unload_block_reason
 
 _LOGGER = logging.getLogger(__name__)
@@ -313,17 +315,9 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
                             title=entry_title,
                             data_updates=data_updates,
                         )
-                        if not reconfigure_entry.update_listeners and (
-                            changed
-                            or reconfigure_entry.state
-                            in (
-                                ConfigEntryState.SETUP_RETRY,
-                                ConfigEntryState.SETUP_ERROR,
-                            )
-                        ):
-                            self.hass.config_entries.async_schedule_reload(
-                                reconfigure_entry.entry_id
-                            )
+                        schedule_reconfigure_reload(
+                            self.hass, reconfigure_entry, changed
+                        )
                         return result
 
         register_flow_candidates(

@@ -82,9 +82,7 @@ def test_decode_device_name(
 def test_decode_device_name_trims_and_strips_controls(
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
-    packet = decode_notification(
-        notification_builder(0x35, "  Sala\n\tR600\x00 ".encode("utf-8"))
-    )
+    packet = decode_notification(notification_builder(0x35, b"  Sala\n\tR600\x00 "))
 
     assert packet == DeviceNameData(name="SalaR600")
 
@@ -93,7 +91,7 @@ def test_decode_device_name_keeps_valid_unicode(
     notification_builder: Callable[[int, bytes], bytes],
 ) -> None:
     packet = decode_notification(
-        notification_builder(0x35, "  Ático estación  ".encode("utf-8"))
+        notification_builder(0x35, "  Ático estación  ".encode())
     )
 
     assert packet == DeviceNameData(name="Ático estación")

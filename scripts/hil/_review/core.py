@@ -8,19 +8,23 @@ import json
 from pathlib import Path
 import re
 import stat
-import tempfile  # noqa: F401 - shared review namespace
+
+# Sibling review modules use these imports through this shared namespace.
+import tempfile
 from typing import Any
 
 from ..api import HAAPIError
-from ..evidence import _bronze_samples_fresh as _bronze_samples_fresh  # noqa: F401
-from ..interaction import present as present  # noqa: F401
+
+# Re-export review helpers for the sibling claim and tier modules.
+from ..evidence import _bronze_samples_fresh as _bronze_samples_fresh
+from ..interaction import present as present
 from ..importer import (
-    _atomic_write as _atomic_write,  # noqa: F401
-    _canonical_model as _canonical_model,  # noqa: F401
+    _atomic_write as _atomic_write,
+    _canonical_model as _canonical_model,
     _canonical_content_sha256,
     _reject_symlink_components,
 )
-from scripts.hil._qualification.context import DEFAULT_ROOT  # noqa: F401
+from scripts.hil._qualification.context import DEFAULT_ROOT
 from scripts import validate_hil_qualification as validation
 
 

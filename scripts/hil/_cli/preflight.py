@@ -466,48 +466,8 @@ def _select_probe(
     listed: _common.Any, args: _common.argparse.Namespace
 ) -> tuple[str, str]:
     """Select only server-issued opaque tokens, never a BLE address."""
-    if not isinstance(listed, dict) or not isinstance(listed.get("flows"), list):
-        raise _common.HAAPIError("Invalid probe list response")
-    flows = listed["flows"]
-    if len(flows) > 64:
-        raise _common.HAAPIError("Too many eligible probe flows")
-    available: list[tuple[str, str, str, int, str, str, int]] = []
-    global_ordinal = 0
-    for flow_ordinal, flow in enumerate(flows, start=1):
-        if (
-            not isinstance(flow, dict)
-            or not isinstance(flow.get("flow_id"), str)
-            or not isinstance(flow.get("candidates"), list)
-            or len(flow["candidates"]) > 32
-        ):
-            raise _common.HAAPIError("Invalid eligible probe flow")
-        source = flow.get("source")
-        safe_source = (
-            source if source in ("bluetooth", "user", "reconfigure") else "other"
-        )
-        step = flow.get("step")
-        safe_step = step if step in ("confirm", "user", "reconfigure") else "unknown"
-        for candidate in flow["candidates"]:
-            if (
-                not isinstance(candidate, dict)
-                or not isinstance(candidate.get("token"), str)
-                or not isinstance(candidate.get("label"), str)
-                or _common.re.fullmatch(r"Candidate [1-9][0-9]*", candidate["label"])
-                is None
-            ):
-                raise _common.HAAPIError("Invalid opaque probe candidate")
-            global_ordinal += 1
-            available.append(
-                (
-                    flow["flow_id"],
-                    candidate["token"],
-                    candidate["label"],
-                    flow_ordinal,
-                    safe_source,
-                    safe_step,
-                    global_ordinal,
-                )
-            )
+
+    available = _probe_candidates(listed)
     if args.flow_id is not None:
         available = [item for item in available if item[0] == args.flow_id]
     if args.candidate is not None:
@@ -556,3 +516,51 @@ def _select_probe(
     if selected is None:
         raise _common.HAAPIError("Invalid probe selection")
     return selected[:2]
+
+
+def _probe_candidates(
+    listed: _common.Any,
+) -> list[tuple[str, str, str, int, str, str, int]]:
+    if not isinstance(listed, dict) or not isinstance(listed.get("flows"), list):
+        raise _common.HAAPIError("Invalid probe list response")
+    flows = listed["flows"]
+    if len(flows) > 64:
+        raise _common.HAAPIError("Too many eligible probe flows")
+    available: list[tuple[str, str, str, int, str, str, int]] = []
+    global_ordinal = 0
+    for flow_ordinal, flow in enumerate(flows, start=1):
+        if (
+            not isinstance(flow, dict)
+            or not isinstance(flow.get("flow_id"), str)
+            or not isinstance(flow.get("candidates"), list)
+            or len(flow["candidates"]) > 32
+        ):
+            raise _common.HAAPIError("Invalid eligible probe flow")
+        source = flow.get("source")
+        safe_source = (
+            source if source in ("bluetooth", "user", "reconfigure") else "other"
+        )
+        step = flow.get("step")
+        safe_step = step if step in ("confirm", "user", "reconfigure") else "unknown"
+        for candidate in flow["candidates"]:
+            if (
+                not isinstance(candidate, dict)
+                or not isinstance(candidate.get("token"), str)
+                or not isinstance(candidate.get("label"), str)
+                or _common.re.fullmatch(r"Candidate [1-9][0-9]*", candidate["label"])
+                is None
+            ):
+                raise _common.HAAPIError("Invalid opaque probe candidate")
+            global_ordinal += 1
+            available.append(
+                (
+                    flow["flow_id"],
+                    candidate["token"],
+                    candidate["label"],
+                    flow_ordinal,
+                    safe_source,
+                    safe_step,
+                    global_ordinal,
+                )
+            )
+    return available

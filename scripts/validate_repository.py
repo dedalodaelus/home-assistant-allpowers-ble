@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if TYPE_CHECKING:
     from scripts.check_module_sizes import (
         validate_module_sizes as validate_module_sizes,
-    )  # noqa: F401
+    )
 DOMAIN = "allpowers_ble"
 INTEGRATION_DIR = ROOT / "custom_components" / DOMAIN
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].+)?$")
@@ -360,7 +360,7 @@ def main() -> int:
         sys.path.insert(0, str(ROOT))
     from scripts.check_module_sizes import (
         validate_module_sizes as validate_module_sizes,
-    )  # noqa: F401
+    )
     from scripts.validate_markdown_contracts import (
         validate_markdown_links_and_headings,
         validate_quality_readiness_contract,

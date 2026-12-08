@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -100,6 +101,75 @@ async def test_probe_success_and_cleanup(
         timeout=0.1,
     )
     assert result.status.battery_percent == 73
+
+
+@pytest.mark.asyncio
+async def test_probe_without_observer_skips_route_provider_and_disconnects(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    fake = ProbeClient([status_frame])
+
+    def fail_route_provider(_client: object) -> object:
+        pytest.fail("observer-free probe inspected BLE route")
+
+    monkeypatch.setattr(client_module, "connected_route", fail_route_provider)
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+
+    result = await client_module.async_probe_device(
+        FakeHass(),  # type: ignore[arg-type]
+        address="aa:bb:cc:dd:ee:ff",
+        advertised_name="ALLPOWERS R600",
+        timeout=0.1,
+    )
+
+    assert result.status.battery_percent == 73
+    assert fake.disconnect_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_probe_with_observer_reports_connected_route(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    fake = ProbeClient([status_frame])
+    route = client_module.ConnectedRoute(evidence="no_ha_wrapper")
+    observer = Mock()
+    observer.new_transaction_id.return_value = "probe-transaction"
+    monkeypatch.setattr(client_module, "connected_route", lambda _client: route)
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+
+    result = await client_module.async_probe_device(
+        FakeHass(),  # type: ignore[arg-type]
+        address="aa:bb:cc:dd:ee:ff",
+        advertised_name="ALLPOWERS R600",
+        timeout=0.1,
+        observer=observer,
+    )
+
+    assert result.status.battery_percent == 73
+    observer.route_connected.assert_called_once_with(1, route)
+    assert fake.disconnect_calls == 1
 
 
 @pytest.mark.asyncio

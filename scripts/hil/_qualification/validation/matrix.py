@@ -56,6 +56,119 @@ def _strict_candidate(run: Any) -> tuple[str, str, datetime] | None:
     return firmware, route, parsed.astimezone(UTC)
 
 
+def _validate_revision_runs(
+    runs: list[Any],
+    revision: dict[str, Any],
+    revision_id: str,
+    protocol_profile_supported: bool,
+    max_age_days: int | None,
+    check_archive_provenance: bool,
+    allow_legacy_bronze_review: bool,
+    allow_legacy_tier_review: bool,
+    root: Path,
+    errors: list[str],
+    seen_runs: set[str],
+) -> tuple[dict[tuple[str, str], list[tuple[datetime, Any]]], set[str]]:
+    strict_candidates: dict[tuple[str, str], list[tuple[datetime, Any]]] = {}
+    reported_firmwares: set[str] = set()
+    for run_index, run in enumerate(runs, 1):
+        run_id = _validate_run(
+            run,
+            f"revision {revision_id} run[{run_index}]",
+            errors,
+            require_pass=False,
+            max_age_days=max_age_days,
+            revision_id=revision_id,
+            revision_model=revision.get("model", ""),
+            hardware_revision=revision.get("hardware_version", ""),
+            protocol_profile_supported=protocol_profile_supported,
+            check_archive_provenance=check_archive_provenance,
+            allow_legacy_bronze_review=allow_legacy_bronze_review,
+            allow_legacy_tier_review=allow_legacy_tier_review,
+            repo_root=root,
+        )
+        if run_id is not None:
+            if run_id in seen_runs:
+                _error(errors, f"duplicate run_id: {run_id}")
+            seen_runs.add(run_id)
+        if isinstance(run, dict):
+            firmware = run.get("firmware_version")
+            if isinstance(firmware, str) and firmware.strip():
+                reported_firmwares.add(firmware)
+        candidate = _strict_candidate(run)
+        if candidate is not None:
+            firmware, route, captured_at = candidate
+            strict_candidates.setdefault((firmware, route), []).append(
+                (captured_at, run)
+            )
+    return strict_candidates, reported_firmwares
+
+
+def _validate_strict_revision_scope(
+    revision: dict[str, Any],
+    revision_id: str,
+    revision_scope: str | None,
+    route_scope: str | None,
+    firmware_scope: str | None,
+    feature_scope: str | None,
+    reported_firmwares: set[str],
+    strict_candidates: dict[tuple[str, str], list[tuple[datetime, Any]]],
+    errors: list[str],
+    max_age_days: int | None,
+    protocol_profile_supported: bool,
+    root: Path,
+) -> None:
+    if revision_scope not in {None, revision_id}:
+        return
+    if route_scope is not None and route_scope not in VERIFIED_ROUTES:
+        _error(errors, f"invalid strict route scope: {route_scope}")
+    if feature_scope is not None:
+        _validate_feature_scope(
+            revision=revision,
+            revision_id=revision_id,
+            feature_scope=feature_scope,
+            firmware_scope=firmware_scope,
+            route_scope=route_scope,
+            reported_firmwares=reported_firmwares,
+            strict_candidates=strict_candidates,
+            errors=errors,
+            max_age_days=max_age_days,
+            protocol_profile_supported=protocol_profile_supported,
+            root=root,
+        )
+    else:
+        _validate_revision_scope(
+            revision=revision,
+            revision_id=revision_id,
+            route_scope=route_scope,
+            reported_firmwares=reported_firmwares,
+            strict_candidates=strict_candidates,
+            errors=errors,
+            max_age_days=max_age_days,
+            protocol_profile_supported=protocol_profile_supported,
+            root=root,
+        )
+
+
+def _validate_matrix_migration(
+    payload: dict[str, Any],
+    revision_scope: str | None,
+    seen_revisions: set[str],
+    errors: list[str],
+) -> None:
+    if revision_scope is not None and revision_scope not in seen_revisions:
+        _error(errors, f"strict revision scope not found: {revision_scope}")
+    migration = payload.get("migration")
+    if migration is not None and (
+        not isinstance(migration, dict)
+        or migration.get("from_schema_version") not in {1, 2}
+    ):
+        _error(
+            errors,
+            "migration metadata, when present, must identify a v1 or v2 source matrix",
+        )
+
+
 def _validate_legacy_v2_history(
     revision_id: str, legacy_v2_runs: list[Any], errors: list[str]
 ) -> None:
@@ -328,87 +441,41 @@ def validate_matrix(
             _error(errors, f"revision {revision_id} legacy_v2_runs must be a list")
             legacy_v2_runs = []
         _validate_legacy_v2_history(revision_id, legacy_v2_runs, errors)
-        strict_candidates: dict[tuple[str, str], list[tuple[datetime, Any]]] = {}
-        reported_firmwares: set[str] = set()
-        for run_index, run in enumerate(runs, 1):
-            run_id = _validate_run(
-                run,
-                f"revision {revision_id} run[{run_index}]",
-                errors,
-                require_pass=False,
-                max_age_days=max_age_days,
-                revision_id=revision_id,
-                revision_model=revision.get("model", ""),
-                hardware_revision=revision.get("hardware_version", ""),
-                protocol_profile_supported=protocol_profile_supported,
-                check_archive_provenance=check_archive_provenance,
-                allow_legacy_bronze_review=allow_legacy_bronze_review,
-                allow_legacy_tier_review=allow_legacy_tier_review,
-                repo_root=root,
-            )
-            if run_id is not None:
-                if run_id in seen_runs:
-                    _error(errors, f"duplicate run_id: {run_id}")
-                seen_runs.add(run_id)
-            # Any explicitly reported firmware is in the qualification scope,
-            # even when its run is incomplete or inconclusive. Eligibility for
-            # a route remains a separate decision below.
-            if isinstance(run, dict):
-                firmware = run.get("firmware_version")
-                if isinstance(firmware, str) and firmware.strip():
-                    reported_firmwares.add(firmware)
-            candidate = _strict_candidate(run)
-            if candidate is not None:
-                firmware, route, captured_at = candidate
-                strict_candidates.setdefault((firmware, route), []).append(
-                    (captured_at, run)
-                )
+        strict_candidates, reported_firmwares = _validate_revision_runs(
+            runs,
+            revision,
+            revision_id,
+            protocol_profile_supported,
+            max_age_days,
+            check_archive_provenance,
+            allow_legacy_bronze_review,
+            allow_legacy_tier_review,
+            root,
+            errors,
+            seen_runs,
+        )
         legacy = revision.get("legacy_results")
         _validate_legacy_v1_history(revision_id, legacy, errors)
         if not isinstance(legacy, list):
             continue
-        if require_pass and revision_scope in {None, revision_id}:
-            if route_scope is not None and route_scope not in VERIFIED_ROUTES:
-                _error(errors, f"invalid strict route scope: {route_scope}")
-            if feature_scope is not None:
-                _validate_feature_scope(
-                    revision=revision,
-                    revision_id=revision_id,
-                    feature_scope=feature_scope,
-                    firmware_scope=firmware_scope,
-                    route_scope=route_scope,
-                    reported_firmwares=reported_firmwares,
-                    strict_candidates=strict_candidates,
-                    errors=errors,
-                    max_age_days=max_age_days,
-                    protocol_profile_supported=protocol_profile_supported,
-                    root=root,
-                )
-            else:
-                _validate_revision_scope(
-                    revision=revision,
-                    revision_id=revision_id,
-                    route_scope=route_scope,
-                    reported_firmwares=reported_firmwares,
-                    strict_candidates=strict_candidates,
-                    errors=errors,
-                    max_age_days=max_age_days,
-                    protocol_profile_supported=protocol_profile_supported,
-                    root=root,
-                )
+        if require_pass:
+            _validate_strict_revision_scope(
+                revision,
+                revision_id,
+                revision_scope,
+                route_scope,
+                firmware_scope,
+                feature_scope,
+                reported_firmwares,
+                strict_candidates,
+                errors,
+                max_age_days,
+                protocol_profile_supported,
+                root,
+            )
         summaries.append(
             f"{revision_id}: {len(runs)} scoped run(s), "
             f"{len(legacy)} v1 and {len(legacy_v2_runs)} v2 unqualified history record(s)"
         )
-    migration = payload.get("migration")
-    if revision_scope is not None and revision_scope not in seen_revisions:
-        _error(errors, f"strict revision scope not found: {revision_scope}")
-    if migration is not None and (
-        not isinstance(migration, dict)
-        or migration.get("from_schema_version") not in {1, 2}
-    ):
-        _error(
-            errors,
-            "migration metadata, when present, must identify a v1 or v2 source matrix",
-        )
+    _validate_matrix_migration(payload, revision_scope, seen_revisions, errors)
     return errors, summaries

@@ -5,19 +5,9 @@ from __future__ import annotations
 from . import core as _core
 
 
-def _tier_review_file(
-    path: _core.Path, run: dict[str, _core.Any], tier: str
-) -> tuple[
-    str,
-    str,
-    str,
-    list[dict[str, _core.Any]],
-    list[dict[str, _core.Any]],
-    list[dict[str, _core.Any]],
-    list[dict[str, _core.Any]],
-]:
-    """Validate the exact run-bound local audit created by the tier wizard."""
-    value = _core._json(path)
+def _validate_tier_review_header(
+    value: dict[str, _core.Any], run: dict[str, _core.Any], tier: str
+) -> tuple[str, _core.datetime]:
     expected = {
         "schema_version",
         "tier",
@@ -90,6 +80,23 @@ def _tier_review_file(
         raise _core.HAAPIError(
             "Tier review timestamp must be timezone-aware and current"
         )
+    return assurance, reviewed_at
+
+
+def _tier_review_file(
+    path: _core.Path, run: dict[str, _core.Any], tier: str
+) -> tuple[
+    str,
+    str,
+    str,
+    list[dict[str, _core.Any]],
+    list[dict[str, _core.Any]],
+    list[dict[str, _core.Any]],
+    list[dict[str, _core.Any]],
+]:
+    """Validate the exact run-bound local audit created by the tier wizard."""
+    value = _core._json(path)
+    assurance, reviewed_at = _validate_tier_review_header(value, run, tier)
     transition_keys = {
         "step_id",
         "initial_state",
@@ -372,37 +379,32 @@ def _reconnect_review_candidate(
         or run.get("build_verification") != "verified"
     ):
         return None
-    by_id = {
-        item.get("artifact_id"): item.get("content", {})
-        for item in artifact_rows
-        if isinstance(item, dict) and isinstance(item.get("artifact_id"), str)
-    }
-    by_source = {
-        item.get("source_sha256"): item.get("content", {})
-        for item in artifact_rows
-        if isinstance(item, dict) and isinstance(item.get("source_sha256"), str)
-    }
-    references = execution_step.get("machine_evidence", [])
-    if not isinstance(references, list):
+    checkpoint_data = _reconnect_checkpoint_data(run, execution_step, artifact_rows)
+    if checkpoint_data is None:
         return None
-    checkpoint = None
-    traces = []
-    for reference in references:
-        if not isinstance(reference, dict):
-            continue
-        content = by_id.get(reference.get("artifact_id"), {})
-        if not isinstance(content, dict):
-            continue
-        if (
-            content.get("kind") == "scenario_checkpoint"
-            and content.get("scenario_id") == "recovery_reconnect"
-        ):
-            checkpoint = content
-        elif content.get("kind") == "gatt_trace_metadata":
-            digest = reference.get("source_sha256")
-            if isinstance(digest, str) and by_source.get(digest) is content:
-                traces.append((digest, content))
-    if not isinstance(checkpoint, dict):
+    generation, traces = checkpoint_data
+    return next(
+        (
+            candidate
+            for digest, trace in traces
+            if (
+                candidate := _verified_reconnect_trace_candidate(
+                    run, digest, trace, generation
+                )
+            )
+            is not None
+        ),
+        None,
+    )
+
+
+def _reconnect_checkpoint_data(
+    run: dict[str, _core.Any],
+    execution_step: dict[str, _core.Any],
+    artifact_rows: list[_core.Any],
+) -> tuple[int, list[tuple[str, dict[str, _core.Any]]]] | None:
+    checkpoint, traces = _collect_reconnect_checkpoint(execution_step, artifact_rows)
+    if checkpoint is None:
         return None
     rows = checkpoint.get("steps", [])
     actions = [
@@ -430,7 +432,66 @@ def _reconnect_review_candidate(
     ):
         observation = observation["observation"]
     generation = observation.get("session_generation_after")
-    if not (
+    if not _reconnect_checkpoint_supported(
+        run, action, recovery, action_observation, observation, generation
+    ):
+        return None
+    return generation, traces
+
+
+def _collect_reconnect_checkpoint(
+    execution_step: dict[str, _core.Any], artifact_rows: list[_core.Any]
+) -> tuple[dict[str, _core.Any] | None, list[tuple[str, dict[str, _core.Any]]]]:
+    by_id: dict[str, _core.Any] = {}
+    by_source: dict[str, _core.Any] = {}
+    for item in artifact_rows:
+        if not isinstance(item, dict):
+            continue
+        artifact_id = item.get("artifact_id")
+        source_digest = item.get("source_sha256")
+        if isinstance(artifact_id, str):
+            by_id[artifact_id] = item.get("content", {})
+        if isinstance(source_digest, str):
+            by_source[source_digest] = item.get("content", {})
+    references = execution_step.get("machine_evidence", [])
+    if not isinstance(references, list):
+        return None, []
+    checkpoint = None
+    traces: list[tuple[str, dict[str, _core.Any]]] = []
+    for reference in references:
+        if not isinstance(reference, dict):
+            continue
+        artifact_id = reference.get("artifact_id")
+        if not isinstance(artifact_id, str):
+            continue
+        content = by_id.get(artifact_id, {})
+        if not isinstance(content, dict):
+            continue
+        if (
+            content.get("kind") == "scenario_checkpoint"
+            and content.get("scenario_id") == "recovery_reconnect"
+        ):
+            checkpoint = content
+        elif content.get("kind") == "gatt_trace_metadata":
+            digest = reference.get("source_sha256")
+            if (
+                isinstance(digest, str)
+                and by_source.get(digest) is content
+                and isinstance(content, dict)
+            ):
+                traces.append((digest, content))
+    return checkpoint if isinstance(checkpoint, dict) else None, traces
+
+
+def _reconnect_checkpoint_supported(
+    run: dict[str, _core.Any],
+    action: dict[str, _core.Any],
+    recovery: dict[str, _core.Any],
+    action_observation: dict[str, _core.Any],
+    observation: dict[str, _core.Any],
+    generation: _core.Any,
+) -> bool:
+    return (
         action.get("outcome") == "pass"
         and action_observation.get("operator_action")
         == "route interruption and restoration"
@@ -450,65 +511,67 @@ def _reconnect_review_candidate(
         and type(observation.get("session_generation_before")) is int
         and type(generation) is int
         and generation != observation.get("session_generation_before")
+    )
+
+
+def _verified_reconnect_trace_candidate(
+    run: dict[str, _core.Any],
+    digest: str,
+    trace: dict[str, _core.Any],
+    generation: int,
+) -> dict[str, _core.Any] | None:
+    trace_events = trace.get("events")
+    trace_frames = trace.get("frames")
+    if (
+        trace.get("complete") is not True
+        or trace.get("dropped_events") != 0
+        or trace.get("dropped_frames") != 0
+        or trace.get("observed_route") != run.get("route")
+        or not isinstance(trace_events, list)
+        or not isinstance(trace_frames, list)
     ):
         return None
-    for digest, trace in traces:
-        if not isinstance(trace, dict):
-            continue
-        trace_events = trace.get("events")
-        trace_frames = trace.get("frames")
-        if (
-            trace.get("complete") is not True
-            or trace.get("dropped_events") != 0
-            or trace.get("dropped_frames") != 0
-            or trace.get("observed_route") != run.get("route")
-            or not isinstance(trace_events, list)
-            or not isinstance(trace_frames, list)
+    decoded = any(
+        isinstance(event, dict)
+        and event.get("event") == "notification_decoded"
+        and event.get("session_generation") == generation
+        and event.get("observed_route") == run.get("route")
+        and "StatusData" in event.get("decoded_packet_types", [])
+        for event in trace_events
+    )
+    if not decoded:
+        return None
+    for frame in trace_frames:
+        if not (
+            isinstance(frame, dict)
+            and frame.get("event") == "write_attempt"
+            and frame.get("direction") == "tx"
+            and frame.get("command_type") == "status_request"
+            and frame.get("frame_validation") == "validated_tx"
+            and frame.get("session_generation") == generation
+            and frame.get("frame_sha256")
+            == _core.hashlib.sha256(bytes.fromhex(_core.STATUS_REQUEST_HEX)).hexdigest()
+            and isinstance(frame.get("transaction_sha256"), str)
+            and _core.re.fullmatch(r"[a-f0-9]{64}", frame["transaction_sha256"])
         ):
             continue
-        decoded = any(
+        write_ok = any(
             isinstance(event, dict)
-            and event.get("event") == "notification_decoded"
+            and event.get("event") == "write_ok"
+            and event.get("seq", 0) > frame.get("seq", 0)
             and event.get("session_generation") == generation
             and event.get("observed_route") == run.get("route")
-            and "StatusData" in event.get("decoded_packet_types", [])
+            and event.get("transaction_sha256") == frame.get("transaction_sha256")
             for event in trace_events
         )
-        if not decoded:
-            continue
-        for frame in trace_frames:
-            if not (
-                isinstance(frame, dict)
-                and frame.get("event") == "write_attempt"
-                and frame.get("direction") == "tx"
-                and frame.get("command_type") == "status_request"
-                and frame.get("frame_validation") == "validated_tx"
-                and frame.get("session_generation") == generation
-                and frame.get("frame_sha256")
-                == _core.hashlib.sha256(
-                    bytes.fromhex(_core.STATUS_REQUEST_HEX)
-                ).hexdigest()
-                and isinstance(frame.get("transaction_sha256"), str)
-                and _core.re.fullmatch(r"[a-f0-9]{64}", frame["transaction_sha256"])
-            ):
-                continue
-            write_ok = any(
-                isinstance(event, dict)
-                and event.get("event") == "write_ok"
-                and event.get("seq", 0) > frame.get("seq", 0)
-                and event.get("session_generation") == generation
-                and event.get("observed_route") == run.get("route")
-                and event.get("transaction_sha256") == frame.get("transaction_sha256")
-                for event in trace_events
-            )
-            if write_ok:
-                return {
-                    "scenario": "reconnect_failover",
-                    "source_step_id": "basic_reconnect",
-                    "trace_sha256": digest,
-                    "frame_sha256": frame["frame_sha256"],
-                    "transaction_sha256": frame["transaction_sha256"],
-                    "frame_seq": frame["seq"],
-                    "session_generation": generation,
-                }
+        if write_ok:
+            return {
+                "scenario": "reconnect_failover",
+                "source_step_id": "basic_reconnect",
+                "trace_sha256": digest,
+                "frame_sha256": frame["frame_sha256"],
+                "transaction_sha256": frame["transaction_sha256"],
+                "frame_seq": frame["seq"],
+                "session_generation": generation,
+            }
     return None

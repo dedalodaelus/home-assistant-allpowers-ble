@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any, cast
 
 import pytest
@@ -161,7 +161,7 @@ def test_sanitize_text_ignores_empty_sensitive_name_entries() -> None:
 
 
 def test_serialize_handles_nested_values() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     value = {
         "mode": WorkMode.FAST,
         "when": now,

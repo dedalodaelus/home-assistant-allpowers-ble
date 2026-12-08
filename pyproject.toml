@@ -44,15 +44,36 @@ select = [
   "E7",
   "E9",
   "B",
+  "C901",
   "F",
+  "PLR0912",
+  "PLR0915",
+  "ASYNC240",
+  "PGH003",
+  "PGH004",
+  "PT011",
+  "RUF100",
+  "SIM115",
+  "UP012",
+  "UP017",
+  "UP035",
+  "UP037",
+  "UP041",
 ]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.allpowers_ble", "tests"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.lint.pylint]
+max-branches = 15
+max-statements = 80
+
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["T201"]
-"tests/*" = ["B018", "DTZ005", "S101"]
+"tests/*" = ["B018", "C901", "DTZ005", "PLR0912", "PLR0915", "S101"]
 
 [tool.mypy]
 python_version = "3.14"

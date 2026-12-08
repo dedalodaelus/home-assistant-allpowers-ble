@@ -189,9 +189,11 @@ async def _run_case(
 
 
 async def main() -> None:
-    source_root = Path(client_module.__file__).resolve().parents[2]
-    script_root = Path(__file__).resolve().parents[2]
-    benchmark_harness = Path(__file__).resolve()
+    # This synchronous CLI preflight runs before the first await; no competing
+    # task can be delayed while these local source paths are resolved.
+    source_root = Path(client_module.__file__).resolve().parents[2]  # noqa: ASYNC240
+    script_root = Path(__file__).resolve().parents[2]  # noqa: ASYNC240
+    benchmark_harness = Path(__file__).resolve()  # noqa: ASYNC240
     if source_root != script_root or not benchmark_harness.is_relative_to(source_root):
         raise RuntimeError(
             "benchmark source selection is inconsistent: "
@@ -211,7 +213,9 @@ async def main() -> None:
                     "BENCHMARK_SOURCE_REVISION", "unlabelled"
                 ),
                 "source_root": str(source_root),
-                "client_module": str(Path(client_module.__file__).resolve()),
+                "client_module": str(
+                    Path(client_module.__file__).resolve()  # noqa: ASYNC240
+                ),
                 "benchmark_harness": str(benchmark_harness),
                 "results": results,
             },

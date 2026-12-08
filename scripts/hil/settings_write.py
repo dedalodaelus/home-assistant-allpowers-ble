@@ -6,12 +6,75 @@ import argparse
 from collections.abc import Mapping
 from datetime import UTC
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .discovery import Device
 from .suite_runtime import SuiteServices
+
+
+def _finish_unattempted_settings_write(
+    row: dict[str, Any],
+    services: SuiteServices,
+    on_update: Callable[[dict[str, Any]], None],
+    reason: str,
+) -> dict[str, Any]:
+    row["reason"] = reason
+    row["ended_utc"] = services.datetime.now(UTC).isoformat()
+    on_update(row)
+    return row
+
+
+def _finish_failed_settings_write(
+    row: dict[str, Any],
+    services: SuiteServices,
+    on_update: Callable[[dict[str, Any]], None],
+    started: float,
+    reason: str,
+) -> dict[str, Any]:
+    row["reason"] = reason
+    row["ended_utc"] = services.datetime.now(UTC).isoformat()
+    row["elapsed_seconds"] = round(services.monotonic() - started, 3)
+    on_update(row)
+    return row
+
+
+def _observe_settings_target(
+    api: HAClient,
+    entry_id: str,
+    key: str,
+    entity_id: str,
+    generation: int,
+    target: str,
+    row: dict[str, Any],
+    services: SuiteServices,
+) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
+    observed_caps: Mapping[str, Any] | None = None
+    post: dict[str, Any] = {"available": False, "state": None, "options": []}
+    deadline = services.monotonic() + 30
+    while services.monotonic() < deadline:
+        try:
+            observed_caps = api.hil_capabilities(entry_id)
+            post = api.control_state(key, entity_id)
+        except HAAPIError:
+            row["reason"] = "settings telemetry unavailable during observation"
+            break
+        if (
+            observed_caps.get("session_generation") != generation
+            or observed_caps.get("connected") is not True
+        ):
+            row["reason"] = "settings session changed during observation"
+            break
+        if (
+            observed_caps.get("settings_fresh") is True
+            and post.get("available") is True
+            and post.get("state") == target
+        ):
+            break
+        services.sleep(min(1, max(0, deadline - services.monotonic())))
+    return observed_caps, post
 
 
 def _execute_settings_write(
@@ -44,18 +107,22 @@ def _execute_settings_write(
     on_update(row)
     entry_id = device.config_entry_id
     if entry_id is None:
-        row["reason"] = "settings entry is unavailable; service not attempted"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        on_update(row)
-        return row
+        return _finish_unattempted_settings_write(
+            row,
+            services,
+            on_update,
+            "settings entry is unavailable; service not attempted",
+        )
     try:
         caps = api.hil_capabilities(entry_id)
         current = api.control_state(key, entity_id)
     except HAAPIError:
-        row["reason"] = "settings preflight unavailable; service not attempted"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        on_update(row)
-        return row
+        return _finish_unattempted_settings_write(
+            row,
+            services,
+            on_update,
+            "settings preflight unavailable; service not attempted",
+        )
     if (
         caps.get("verified") is not True
         or caps.get("identity_conflicted") is not False
@@ -69,10 +136,9 @@ def _execute_settings_write(
         or current.get("state") != expected_pre_state
         or not services.control_value_available(key, current, target)
     ):
-        row["reason"] = "fresh same-session settings preflight failed"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        on_update(row)
-        return row
+        return _finish_unattempted_settings_write(
+            row, services, on_update, "fresh same-session settings preflight failed"
+        )
 
     capture_id: str | None = None
     trace: dict[str, Any] | None = None
@@ -96,10 +162,9 @@ def _execute_settings_write(
             or capture.get("schema_version") != 2
             or not isinstance(capture.get("capture_id"), str)
         ):
-            row["reason"] = "settings trace start was not validated"
-            row["ended_utc"] = services.datetime.now(UTC).isoformat()
-            on_update(row)
-            return row
+            return _finish_unattempted_settings_write(
+                row, services, on_update, "settings trace start was not validated"
+            )
         capture_id = capture["capture_id"]
         write_caps = api.hil_capabilities(entry_id)
         write_state = api.control_state(key, entity_id)
@@ -116,10 +181,12 @@ def _execute_settings_write(
             or write_state.get("state") != expected_pre_state
             or not services.control_value_available(key, write_state, target)
         ):
-            row["reason"] = "settings changed after trace start; service not attempted"
-            row["ended_utc"] = services.datetime.now(UTC).isoformat()
-            on_update(row)
-            return row
+            return _finish_unattempted_settings_write(
+                row,
+                services,
+                on_update,
+                "settings changed after trace start; service not attempted",
+            )
         row["service_attempted"] = True
         on_update(row)
         try:
@@ -128,33 +195,24 @@ def _execute_settings_write(
             row["service_call"] = "acknowledged"
         except HAAPIError:
             row["service_call"] = "unacknowledged; no retry performed"
-        deadline = services.monotonic() + 30
-        while services.monotonic() < deadline:
-            try:
-                observed_caps = api.hil_capabilities(entry_id)
-                post = api.control_state(key, entity_id)
-            except HAAPIError:
-                row["reason"] = "settings telemetry unavailable during observation"
-                break
-            if (
-                observed_caps.get("session_generation") != generation
-                or observed_caps.get("connected") is not True
-            ):
-                row["reason"] = "settings session changed during observation"
-                break
-            if (
-                observed_caps.get("settings_fresh") is True
-                and post.get("available") is True
-                and post.get("state") == target
-            ):
-                break
-            services.sleep(min(1, max(0, deadline - services.monotonic())))
+        observed_caps, post = _observe_settings_target(
+            api,
+            entry_id,
+            key,
+            entity_id,
+            generation,
+            target,
+            row,
+            services,
+        )
     except HAAPIError, EOFError, KeyboardInterrupt:
-        row["reason"] = "settings action could not be traced; no service retry"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        row["elapsed_seconds"] = round(services.monotonic() - started, 3)
-        on_update(row)
-        return row
+        return _finish_failed_settings_write(
+            row,
+            services,
+            on_update,
+            started,
+            "settings action could not be traced; no service retry",
+        )
     finally:
         if capture_id is not None:
             try:
@@ -204,11 +262,13 @@ def _execute_settings_write(
                 on_update(row)
 
     if not isinstance(trace, dict):
-        row["reason"] = "settings trace could not be finalized"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        row["elapsed_seconds"] = round(services.monotonic() - started, 3)
-        on_update(row)
-        return row
+        return _finish_failed_settings_write(
+            row,
+            services,
+            on_update,
+            started,
+            "settings trace could not be finalized",
+        )
     try:
         services.validate_trace_result(
             trace,
@@ -223,11 +283,13 @@ def _execute_settings_write(
         trace_dir.mkdir(mode=0o700, exist_ok=False)
         services.save_private_trace(trace_dir, trace)
     except HAAPIError, OSError:
-        row["reason"] = "settings trace could not be validated or saved; no retry"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        row["elapsed_seconds"] = round(services.monotonic() - started, 3)
-        on_update(row)
-        return row
+        return _finish_failed_settings_write(
+            row,
+            services,
+            on_update,
+            started,
+            "settings trace could not be validated or saved; no retry",
+        )
     transaction = services.correlate_transaction(
         trace, expected_generation=generation, kind="settings"
     )
@@ -248,11 +310,13 @@ def _execute_settings_write(
             default="3",
         ).strip()
     except EOFError, KeyboardInterrupt:
-        row["reason"] = "physical observation interrupted; no service retry"
-        row["ended_utc"] = services.datetime.now(UTC).isoformat()
-        row["elapsed_seconds"] = round(services.monotonic() - started, 3)
-        on_update(row)
-        return row
+        return _finish_failed_settings_write(
+            row,
+            services,
+            on_update,
+            started,
+            "physical observation interrupted; no service retry",
+        )
     physical_outcome = {"1": "yes", "2": "no", "3": "unable_to_observe"}.get(physical)
     route_verified = services.route_matches_request(
         args.route, trace.get("observed_route")

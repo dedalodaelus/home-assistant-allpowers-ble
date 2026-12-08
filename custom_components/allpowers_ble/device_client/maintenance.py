@@ -32,6 +32,114 @@ if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
 
 
+async def _handle_due_settings_keepalive(
+    owner: AllpowersDeviceClient, now: float
+) -> tuple[bool, int | None]:
+    keepalive_deadline = owner._settings_keepalive_deadline(now)
+    if keepalive_deadline is None or keepalive_deadline > now:
+        return False, None
+    session_generation = owner._active_session_generation
+    owner._last_settings_keepalive_attempt_monotonic = now
+    maintenance_poll_id: int | None = None
+    if session_generation is not None:
+        try:
+            await owner.async_send_settings_keepalive(
+                expected_session_generation=session_generation
+            )
+        except StateUnavailableError as ex:
+            _LOGGER.debug(
+                "Automatic settings keepalive for %s needs a fresh "
+                "settings snapshot: %s",
+                owner.address,
+                ex,
+            )
+            support = owner._runtime_model_support()
+            session_current = owner._connected and (
+                owner._active_session_generation == session_generation
+            )
+            keepalive_capable = support.capabilities.write_settings_keepalive
+            recovery_action = settings_keepalive_recovery_action(
+                session_current=session_current,
+                keepalive_capable=keepalive_capable,
+                authorization_pending=(
+                    session_current
+                    and not keepalive_capable
+                    and owner._settings_keepalive_authorization_pending(support)
+                ),
+                now=now,
+                last_keepalive_monotonic=owner._last_settings_keepalive_monotonic,
+                settings_monotonic=owner._settings_monotonic,
+                connected_monotonic=owner._connected_monotonic,
+                keepalive_interval=owner._options.settings_keepalive_interval,
+                has_settings=owner._settings is not None,
+                settings_stale_timeout=owner._options.settings_stale_timeout,
+                has_pending_settings_transaction=(
+                    owner._pending_settings_transaction is not None
+                ),
+                settings_confirmation_blocked=(
+                    owner._settings_blocked_until_version is not None
+                ),
+            )
+            if recovery_action is KeepaliveRecoveryAction.RECONNECT:
+                await owner.async_reconnect(
+                    "Settings confirmation unavailable; renewing BLE session",
+                    expected_session_generation=session_generation,
+                )
+            elif recovery_action is KeepaliveRecoveryAction.REQUEST_STATUS:
+                previous_status_request_at = owner._last_status_request_monotonic
+                try:
+                    maintenance_poll_id = await owner._request_maintenance_status(
+                        expected_session_generation=session_generation
+                    )
+                except (
+                    NotConnectedError,
+                    TimeoutError,
+                    *BLEAK_RETRY_EXCEPTIONS,
+                ) as refresh_ex:
+                    _LOGGER.debug(
+                        "Settings keepalive recovery status request failed for %s: %s",
+                        owner.address,
+                        refresh_ex,
+                    )
+                finally:
+                    if (
+                        owner._connected
+                        and owner._active_session_generation == session_generation
+                    ):
+                        status_request_at = owner._last_status_request_monotonic
+                        cooldown_anchor = owner._loop_time()
+                        if status_request_at is not None and (
+                            status_request_at != previous_status_request_at
+                            or status_request_at == cooldown_anchor
+                        ):
+                            cooldown_anchor = status_request_at
+                        retry_delay = min(
+                            owner._options.status_interval,
+                            _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
+                        )
+                        owner._settings_keepalive_retry_not_before_monotonic = (
+                            cooldown_anchor + retry_delay
+                        )
+        except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS) as ex:
+            if (
+                owner._connected
+                and owner._active_session_generation == session_generation
+            ):
+                retry_delay = min(
+                    owner._options.status_interval,
+                    _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
+                )
+                owner._settings_keepalive_retry_not_before_monotonic = (
+                    owner._loop_time() + retry_delay
+                )
+            _LOGGER.debug(
+                "Automatic settings keepalive failed for %s: %s",
+                owner.address,
+                ex,
+            )
+    return True, maintenance_poll_id
+
+
 async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
     while not owner._stop_event.is_set() and owner._runtime_failure_reason is None:
         if owner._runtime_recovery_in_progress:
@@ -75,125 +183,9 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
             action_taken = True
 
         if not action_taken:
-            keepalive_deadline = owner._settings_keepalive_deadline(now)
-            if keepalive_deadline is not None and keepalive_deadline <= now:
-                session_generation = owner._active_session_generation
-                owner._last_settings_keepalive_attempt_monotonic = now
-                if session_generation is not None:
-                    try:
-                        await owner.async_send_settings_keepalive(
-                            expected_session_generation=session_generation
-                        )
-                    except StateUnavailableError as ex:
-                        _LOGGER.debug(
-                            "Automatic settings keepalive for %s needs a fresh "
-                            "settings snapshot: %s",
-                            owner.address,
-                            ex,
-                        )
-                        support = owner._runtime_model_support()
-                        session_current = owner._connected and (
-                            owner._active_session_generation == session_generation
-                        )
-                        keepalive_capable = (
-                            support.capabilities.write_settings_keepalive
-                        )
-                        recovery_action = settings_keepalive_recovery_action(
-                            session_current=session_current,
-                            keepalive_capable=keepalive_capable,
-                            authorization_pending=(
-                                session_current
-                                and not keepalive_capable
-                                and owner._settings_keepalive_authorization_pending(
-                                    support
-                                )
-                            ),
-                            now=now,
-                            last_keepalive_monotonic=(
-                                owner._last_settings_keepalive_monotonic
-                            ),
-                            settings_monotonic=owner._settings_monotonic,
-                            connected_monotonic=owner._connected_monotonic,
-                            keepalive_interval=owner._options.settings_keepalive_interval,
-                            has_settings=owner._settings is not None,
-                            settings_stale_timeout=owner._options.settings_stale_timeout,
-                            has_pending_settings_transaction=(
-                                owner._pending_settings_transaction is not None
-                            ),
-                            settings_confirmation_blocked=(
-                                owner._settings_blocked_until_version is not None
-                            ),
-                        )
-                        if recovery_action is KeepaliveRecoveryAction.RECONNECT:
-                            await owner.async_reconnect(
-                                "Settings confirmation unavailable; renewing BLE session",
-                                expected_session_generation=session_generation,
-                            )
-                        elif recovery_action is KeepaliveRecoveryAction.REQUEST_STATUS:
-                            previous_status_request_at = (
-                                owner._last_status_request_monotonic
-                            )
-                            try:
-                                maintenance_poll_id = (
-                                    await owner._request_maintenance_status(
-                                        expected_session_generation=session_generation
-                                    )
-                                )
-                            except (
-                                NotConnectedError,
-                                TimeoutError,
-                                *BLEAK_RETRY_EXCEPTIONS,
-                            ) as refresh_ex:
-                                _LOGGER.debug(
-                                    "Settings keepalive recovery status request failed "
-                                    "for %s: %s",
-                                    owner.address,
-                                    refresh_ex,
-                                )
-                            finally:
-                                if (
-                                    owner._connected
-                                    and owner._active_session_generation
-                                    == session_generation
-                                ):
-                                    status_request_at = (
-                                        owner._last_status_request_monotonic
-                                    )
-                                    cooldown_anchor = owner._loop_time()
-                                    if status_request_at is not None and (
-                                        status_request_at != previous_status_request_at
-                                        or status_request_at == cooldown_anchor
-                                    ):
-                                        cooldown_anchor = status_request_at
-                                    retry_delay = min(
-                                        owner._options.status_interval,
-                                        _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
-                                    )
-                                    owner._settings_keepalive_retry_not_before_monotonic = (
-                                        cooldown_anchor + retry_delay
-                                    )
-                    except (
-                        NotConnectedError,
-                        TimeoutError,
-                        *BLEAK_RETRY_EXCEPTIONS,
-                    ) as ex:
-                        if (
-                            owner._connected
-                            and owner._active_session_generation == session_generation
-                        ):
-                            retry_delay = min(
-                                owner._options.status_interval,
-                                _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
-                            )
-                            owner._settings_keepalive_retry_not_before_monotonic = (
-                                owner._loop_time() + retry_delay
-                            )
-                        _LOGGER.debug(
-                            "Automatic settings keepalive failed for %s: %s",
-                            owner.address,
-                            ex,
-                        )
-                action_taken = True
+            action_taken, maintenance_poll_id = await _handle_due_settings_keepalive(
+                owner, now
+            )
 
         if not action_taken and (
             owner._last_status_request_monotonic is None

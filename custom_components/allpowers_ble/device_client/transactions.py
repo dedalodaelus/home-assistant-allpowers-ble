@@ -136,6 +136,57 @@ def _report_pending_observations(
         )
 
 
+def _publish_transaction(
+    owner: AllpowersDeviceClient,
+    transaction: PendingOutputTransaction | PendingSettingsTransaction,
+) -> None:
+    if isinstance(transaction, PendingOutputTransaction):
+        owner._pending_output_transaction = transaction
+    else:
+        owner._pending_settings_transaction = transaction
+
+
+def _clear_failed_transaction(
+    owner: AllpowersDeviceClient,
+    transaction: PendingOutputTransaction | PendingSettingsTransaction,
+) -> None:
+    same_session = transaction.session_generation == owner._active_session_generation
+    if isinstance(transaction, PendingOutputTransaction):
+        failed_output = owner._pending_output_transaction
+        if (
+            failed_output is not None
+            and failed_output.session_generation == transaction.session_generation
+        ):
+            owner._pending_output_transaction = None
+        if same_session:
+            owner._output_blocked_until_version = owner._status_version + 1
+    else:
+        failed_settings = owner._pending_settings_transaction
+        if (
+            failed_settings is not None
+            and failed_settings.session_generation == transaction.session_generation
+        ):
+            owner._pending_settings_transaction = None
+        if same_session:
+            owner._settings_blocked_until_version = owner._settings_version + 1
+
+
+def _submitted_transaction(
+    owner: AllpowersDeviceClient,
+    transaction: PendingOutputTransaction | PendingSettingsTransaction | None,
+) -> PendingOutputTransaction | PendingSettingsTransaction | None:
+    if transaction is None:
+        return None
+    if transaction.phase is TransactionPhase.CONFIRMED:
+        owner._observe_transaction(
+            "transaction_confirmed",
+            transaction,
+            reason="matching_validated_telemetry",
+        )
+        return None
+    return replace(transaction, phase=TransactionPhase.AWAITING_CONFIRMATION)
+
+
 async def _write_transaction_unlocked(
     owner: AllpowersDeviceClient,
     frame: bytes,
@@ -147,10 +198,7 @@ async def _write_transaction_unlocked(
             transaction,
             observation_id=owner._observer.transaction_id(),
         )
-    if isinstance(transaction, PendingOutputTransaction):
-        owner._pending_output_transaction = transaction
-    else:
-        owner._pending_settings_transaction = transaction
+    _publish_transaction(owner, transaction)
     owner._observe_transaction("transaction_accepted", transaction)
     try:
         await owner._write_frame_unlocked(
@@ -164,62 +212,20 @@ async def _write_transaction_unlocked(
         owner._observe_transaction(
             "transaction_failed", transaction, reason="gatt_write_failed"
         )
-        same_session = (
-            transaction.session_generation == owner._active_session_generation
-        )
-        if isinstance(transaction, PendingOutputTransaction):
-            failed_output = owner._pending_output_transaction
-            if (
-                failed_output is not None
-                and failed_output.session_generation == transaction.session_generation
-            ):
-                owner._pending_output_transaction = None
-            if same_session:
-                owner._output_blocked_until_version = owner._status_version + 1
-        else:
-            failed_settings = owner._pending_settings_transaction
-            if (
-                failed_settings is not None
-                and failed_settings.session_generation == transaction.session_generation
-            ):
-                owner._pending_settings_transaction = None
-            if same_session:
-                owner._settings_blocked_until_version = owner._settings_version + 1
+        _clear_failed_transaction(owner, transaction)
         raise
 
     owner._observe_transaction("transaction_submitted", transaction)
     if isinstance(transaction, PendingOutputTransaction):
-        pending_output = owner._pending_output_transaction
-        if pending_output is not None:
-            if pending_output.phase is TransactionPhase.CONFIRMED:
-                owner._observe_transaction(
-                    "transaction_confirmed",
-                    pending_output,
-                    reason="matching_validated_telemetry",
-                )
-            owner._pending_output_transaction = (
-                None
-                if pending_output.phase is TransactionPhase.CONFIRMED
-                else replace(
-                    pending_output, phase=TransactionPhase.AWAITING_CONFIRMATION
-                )
-            )
+        owner._pending_output_transaction = cast(
+            PendingOutputTransaction | None,
+            _submitted_transaction(owner, owner._pending_output_transaction),
+        )
     else:
-        pending_settings = owner._pending_settings_transaction
-        if pending_settings is not None:
-            if pending_settings.phase is TransactionPhase.CONFIRMED:
-                owner._observe_transaction(
-                    "transaction_confirmed",
-                    pending_settings,
-                    reason="matching_validated_telemetry",
-                )
-            owner._pending_settings_transaction = (
-                None
-                if pending_settings.phase is TransactionPhase.CONFIRMED
-                else replace(
-                    pending_settings, phase=TransactionPhase.AWAITING_CONFIRMATION
-                )
-            )
+        owner._pending_settings_transaction = cast(
+            PendingSettingsTransaction | None,
+            _submitted_transaction(owner, owner._pending_settings_transaction),
+        )
 
 
 def _require_snapshot_readiness(

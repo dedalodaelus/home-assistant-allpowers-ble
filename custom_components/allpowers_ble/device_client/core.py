@@ -136,6 +136,11 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._identity_conflict_callback = identity_conflict_callback
         self._options = options
 
+        self._initialize_runtime_state()
+        self._initialize_snapshot_state()
+
+    def _initialize_runtime_state(self) -> None:
+        """Create session ownership, task, and lifecycle synchronization state."""
         self._observer: ObserverSlot | None = None
         self._connected_route: tuple[int, ConnectedRoute] | None = None
         self._disconnect_reason_category: str | None = None
@@ -177,6 +182,8 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._advertisement_generation = 0
         self._retry_after_advertisement_generation = 0
 
+    def _initialize_snapshot_state(self) -> None:
+        """Start all observed device values and pending transactions as unknown."""
         self._connected = False
         self._connected_monotonic: float | None = None
         self._status: StatusData | None = None
@@ -203,7 +210,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._pending_settings_transaction: PendingSettingsTransaction | None = None
         self._output_blocked_until_version: int | None = None
         self._settings_blocked_until_version: int | None = None
-        self._initial_settings_keepalive_pending = options.settings_keepalive
+        self._initial_settings_keepalive_pending = self._options.settings_keepalive
         self._reported_freshness = (False, False)
         self._reconnect_jitter = self._random_factory(self.address).uniform
         self._last_published_rssi: int | None = None

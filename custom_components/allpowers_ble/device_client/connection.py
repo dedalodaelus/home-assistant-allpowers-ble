@@ -22,6 +22,41 @@ if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
 
 
+def _clear_cached_session_state(owner: AllpowersDeviceClient) -> None:
+    """Make cached telemetry and pending writes non-authoritative for new GATT."""
+    owner._status_monotonic = None
+    owner._settings_monotonic = None
+    owner._last_packet_monotonic = None
+    owner._last_status_request_monotonic = None
+    owner._last_settings_keepalive_monotonic = None
+    owner._last_settings_keepalive_attempt_monotonic = None
+    owner._settings_keepalive_retry_not_before_monotonic = None
+    owner._status_version = 0
+    owner._settings_version = 0
+    owner._pending_output_transaction = None
+    owner._pending_settings_transaction = None
+    owner._output_blocked_until_version = None
+    owner._settings_blocked_until_version = None
+    owner._initial_settings_keepalive_pending = owner._options.settings_keepalive
+    owner._reported_freshness = (False, False)
+
+
+def _record_connected_session(
+    owner: AllpowersDeviceClient, session_generation: int
+) -> None:
+    owner._connected = True
+    owner._connected_monotonic = owner._loop_time()
+    owner._last_connected_at = _utcnow()
+    if owner._observer is not None:
+        owner._observer.emit("connection", "connected", session_generation)
+    owner._last_error = None
+    owner._persist_model_identity_if_validated()
+    owner._statistics = replace(
+        owner._statistics,
+        successful_connections=owner._statistics.successful_connections + 1,
+    )
+
+
 async def _connect_once(owner: AllpowersDeviceClient) -> None:
     session_generation = owner._activate_session_generation()
     if owner._observer is not None:
@@ -96,25 +131,7 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             owner._client = client
             client_published = True
             owner._write_characteristic = write_characteristic
-
-            # Cached values cannot authorize writes until this session refreshes them.
-            owner._status_monotonic = None
-            owner._settings_monotonic = None
-            owner._last_packet_monotonic = None
-            owner._last_status_request_monotonic = None
-            owner._last_settings_keepalive_monotonic = None
-            owner._last_settings_keepalive_attempt_monotonic = None
-            owner._settings_keepalive_retry_not_before_monotonic = None
-            owner._status_version = 0
-            owner._settings_version = 0
-            owner._pending_output_transaction = None
-            owner._pending_settings_transaction = None
-            owner._output_blocked_until_version = None
-            owner._settings_blocked_until_version = None
-            owner._initial_settings_keepalive_pending = (
-                owner._options.settings_keepalive
-            )
-            owner._reported_freshness = (False, False)
+            _clear_cached_session_state(owner)
 
             stage = "notification_subscription"
             notification_handler = owner._make_notification_handler(
@@ -124,18 +141,7 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
                 client.start_notify(notify_characteristic, notification_handler)
             )
 
-            now = owner._loop_time()
-            owner._connected = True
-            owner._connected_monotonic = now
-            owner._last_connected_at = _utcnow()
-            if owner._observer is not None:
-                owner._observer.emit("connection", "connected", session_generation)
-            owner._last_error = None
-            owner._persist_model_identity_if_validated()
-            owner._statistics = replace(
-                owner._statistics,
-                successful_connections=owner._statistics.successful_connections + 1,
-            )
+            _record_connected_session(owner, session_generation)
 
             stage = "initial_status_request"
             owner._runtime_setup_deadline = setup_deadline
@@ -216,6 +222,36 @@ async def _cleanup_failed_connection(
                 )
 
 
+async def _disconnect_transport(
+    client: BleakClient, timeout: float
+) -> tuple[bool, BaseException | None]:
+    cancelled = False
+    disconnect_error: BaseException | None = None
+
+    async def disconnect_bounded() -> None:
+        async with asyncio.timeout(timeout):
+            await client.disconnect()
+
+    disconnect_task = asyncio.create_task(disconnect_bounded())
+    while not disconnect_task.done():
+        try:
+            await asyncio.shield(disconnect_task)
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception as ex:
+            disconnect_error = ex
+            break
+    try:
+        disconnect_task.result()
+    except (Exception, asyncio.CancelledError) as ex:
+        disconnect_error = ex
+    if disconnect_error is None and client.is_connected:
+        disconnect_error = RuntimeError(
+            "BLE client remained connected after disconnect returned"
+        )
+    return cancelled, disconnect_error
+
+
 async def _disconnect_client(
     owner: AllpowersDeviceClient,
     *,
@@ -275,30 +311,11 @@ async def _disconnect_client(
             owner._record_disconnected_session(old_generation, cause)
         disconnect_error: BaseException | None = None
         if client is not None and client.is_connected:
-
-            async def disconnect_bounded() -> None:
-                async with asyncio.timeout(owner._write_timeout()):
-                    await client.disconnect()
-
             # Keep the lock through the physical disconnect even if another
             # stop cancels the connection task during teardown.
-            disconnect_task = asyncio.create_task(disconnect_bounded())
-            while not disconnect_task.done():
-                try:
-                    await asyncio.shield(disconnect_task)
-                except asyncio.CancelledError:
-                    cancelled = True
-                except Exception as ex:
-                    disconnect_error = ex
-                    break
-            try:
-                disconnect_task.result()
-            except (Exception, asyncio.CancelledError) as ex:
-                disconnect_error = ex
-            if disconnect_error is None and client.is_connected:
-                disconnect_error = RuntimeError(
-                    "BLE client remained connected after disconnect returned"
-                )
+            cancelled, disconnect_error = await _disconnect_transport(
+                client, owner._write_timeout()
+            )
         if disconnect_error is not None:
             _LOGGER.error(
                 "BLE disconnect failed; retaining transport ownership (%s)",

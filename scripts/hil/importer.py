@@ -15,13 +15,19 @@ from .api import HAAPIError
 from .discovery import safe_version
 from .interaction import present
 from .evidence import PUBLIC_NAMES
+from .importer_validation import (
+    _missing_reasons,
+    _prepare_revision,
+    _resolve_revision,
+    _validate_source_identity,
+    load_validated_matrix as _load_matrix,
+)
 from .archive_import_identity import (
     _canonical_content_sha256,
     _canonical_model,
     _json_file,
     _load_archive,
     _logical_run_id,
-    _revision_id,
     _route_and_completeness,
     _verified_fact,
 )
@@ -42,45 +48,24 @@ SCENARIOS = (
 CAPABILITIES = REQUIRED_WRITE_CAPABILITIES
 
 
+def _load_validated_matrix(
+    matrix_path: Path, repo_root: Path
+) -> tuple[Path, bytes, dict[str, Any]]:
+    return _load_matrix(
+        matrix_path,
+        repo_root,
+        reject_symlink_components=_reject_symlink_components,
+        validate_matrix_fn=validate_matrix,
+    )
+
+
 def _build_proposal(
     archive_path: Path,
     matrix_path: Path,
     *,
     repo_root: Path = DEFAULT_ROOT,
 ) -> dict[str, Any]:
-    matrix_path = matrix_path.absolute()
-    try:
-        matrix_path.relative_to(repo_root.absolute())
-    except ValueError as exc:
-        raise HAAPIError("Qualification matrix must be inside the repository") from exc
-    _reject_symlink_components(matrix_path, repo_root)
-    if not matrix_path.is_file():
-        raise HAAPIError("Qualification matrix not found")
-    try:
-        matrix_bytes = matrix_path.read_bytes()
-        matrix = json.loads(matrix_bytes)
-    except (OSError, ValueError) as exc:
-        raise HAAPIError("Unable to read qualification matrix") from exc
-    if (
-        not isinstance(matrix, dict)
-        or matrix.get("schema_version") != 3
-        or not isinstance(matrix.get("revisions"), list)
-    ):
-        raise HAAPIError("Qualification matrix must use schema v3")
-    matrix_errors, _ = validate_matrix(
-        matrix,
-        matrix_path=matrix_path,
-        repo_root=repo_root,
-        require_pass=False,
-        max_age_days=30,
-        # Keep importer-specific conflict diagnostics; _apply_proposal
-        # validates provenance before writing.
-        check_archive_provenance=False,
-    )
-    if matrix_errors:
-        raise HAAPIError(
-            "Existing qualification matrix is invalid: " + "; ".join(matrix_errors)
-        )
+    matrix_path, matrix_bytes, matrix = _load_validated_matrix(matrix_path, repo_root)
 
     manifest, members, archive_digest = _load_archive(archive_path)
     session = _json_file(members["session.json"], "session.json")["data"]
@@ -103,41 +88,14 @@ def _build_proposal(
         if source_run_id is not None
         else content_sha256
     )
-    revision_id = _revision_id(model, hardware, revision_fallback)
     revisions = matrix["revisions"]
-    existing = next(
-        (
-            revision
-            for revision in revisions
-            if isinstance(revision, dict)
-            and model is not None
-            and hardware is not None
-            and _canonical_model(revision.get("model")) == model
-            and revision.get("hardware_version") == hardware
-        ),
-        None,
+    revision_id, existing = _resolve_revision(
+        revisions,
+        model=model,
+        hardware=hardware,
+        fallback_digest=revision_fallback,
+        content_sha256=content_sha256,
     )
-    if existing is None:
-        existing = next(
-            (
-                revision
-                for revision in revisions
-                if isinstance(revision, dict) and revision.get("id") == revision_id
-            ),
-            None,
-        )
-    if existing is not None:
-        revision_id = existing["id"]
-    elif any(
-        isinstance(revision, dict) and revision.get("id") == revision_id
-        for revision in revisions
-    ):
-        revision_id = f"{revision_id}-{content_sha256[:12]}"
-        if any(
-            isinstance(revision, dict) and revision.get("id") == revision_id
-            for revision in revisions
-        ):
-            revision_id = f"{revision_id}-{content_sha256}"
 
     scope = {
         "revision_id": revision_id,
@@ -146,29 +104,14 @@ def _build_proposal(
         "firmware_version": firmware,
         "route": route,
     }
-    if source_run_id is not None:
-        known_source = next(
-            (
-                (revision, item)
-                for revision in revisions
-                if isinstance(revision, dict)
-                for item in revision.get("runs", [])
-                if isinstance(item, dict) and item.get("source_run_id") == source_run_id
-            ),
-            None,
-        )
-        if known_source is not None:
-            prior_revision, prior_run = known_source
-            if (
-                prior_revision.get("id") != revision_id
-                or prior_run.get("firmware_version") != firmware
-                or prior_run.get("route") != route
-            ):
-                raise HAAPIError(
-                    "Source run identity conflicts with existing firmware or route scope"
-                )
-            if prior_run.get("content_sha256") != content_sha256:
-                raise HAAPIError("Source run identity conflicts with existing contents")
+    _validate_source_identity(
+        revisions,
+        source_run_id=source_run_id,
+        revision_id=revision_id,
+        firmware=firmware,
+        route=route,
+        content_sha256=content_sha256,
+    )
     run_id = _logical_run_id(
         source_run_id=source_run_id,
         content_sha256=content_sha256,
@@ -268,57 +211,15 @@ def _build_proposal(
         "reported_step_ids": reported_step_ids,
         "capture_summary": manifest["captures"],
     }
-    prior = None
-    if existing is None:
-        new_revision = {
-            "id": revision_id,
-            "model": model or "unknown",
-            "hardware_version": hardware or "unknown",
-            "raw_hardware_version": "unavailable",
-            "privacy_review": "pass",
-            "runs": [run],
-            "legacy_results": [],
-        }
-    else:
-        new_revision = json.loads(json.dumps(existing))
-        if not isinstance(new_revision.get("runs"), list):
-            raise HAAPIError("Target revision has invalid runs list")
-        existing_runs = new_revision["runs"]
-        prior = next(
-            (
-                item
-                for item in existing_runs
-                if isinstance(item, dict) and item.get("run_id") == run_id
-            ),
-            None,
-        )
-        if prior is not None:
-            if prior.get("content_sha256") != content_sha256:
-                raise HAAPIError("Source run identity conflicts with existing contents")
-            # Offline Bronze and tier reviews enrich these fields after import.
-            # Compare every source-derived field while preserving review state
-            # for an idempotent re-import of the same verified archive.
-            review_fields = {
-                "archive_sha256",
-                "qualification_status",
-                "authorization_context",
-                "authorization_context_source",
-                "bronze_evidence",
-                "evidence",
-                "feature_presence",
-                "review_history",
-                "scenarios",
-                "write_capabilities",
-            }
-            if any(
-                prior.get(key) != value
-                for key, value in run.items()
-                if key not in review_fields
-            ) or any(key not in run and key not in review_fields for key in prior):
-                raise HAAPIError("Source run identity conflicts with existing contents")
-            run = prior
-        if prior is None:
-            new_revision["runs"].append(run)
+    new_revision, prior, run = _prepare_revision(
+        existing,
+        revision_id=revision_id,
+        model=model,
+        hardware=hardware,
+        run_id=run_id,
+        content_sha256=content_sha256,
+        run=run,
+    )
 
     if existing is None:
         proposed_revisions = [*revisions, new_revision]
@@ -333,21 +234,13 @@ def _build_proposal(
         (repo_root / run_rel_dir / name): content
         for name, content in imported_members.items()
     }
-    missing_reasons = [
-        "the verified ZIP contract records qualification_status=inconclusive",
-        "none of the required physical qualification scenario verdicts is established",
-        "none of the write-capability results is qualified",
-    ]
-    if firmware is None:
-        missing_reasons.append("verified firmware version is unavailable")
-    if route not in {"local_adapter", "active_proxy"}:
-        missing_reasons.append("a single supported route is not verified")
-    if completeness != "complete":
-        missing_reasons.append(f"capture completeness is {completeness}")
-    if run["build_verification"] != "verified":
-        missing_reasons.append(f"installed build is {run['build_verification']}")
-    if not manifest["captures"]["frames"]:
-        missing_reasons.append("public archive contains no frame payloads")
+    missing_reasons = _missing_reasons(
+        manifest,
+        firmware=firmware,
+        route=route,
+        completeness=completeness,
+        run=run,
+    )
 
     return {
         "matrix_path": matrix_path,

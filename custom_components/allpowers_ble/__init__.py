@@ -176,6 +176,119 @@ async def async_migrate_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) 
     return False
 
 
+def _identity_persistence_callbacks(
+    hass: Any,
+    entry: Any,
+    config_data: dict[str, Any],
+    config_title: str,
+) -> tuple[Callable[[str], None], Callable[[bool], None]]:
+    def persist_model_identity(identity: str) -> None:
+        if entry.data != config_data or entry.title != config_title:
+            return
+        if entry.data.get(CONF_DEVICE_IDENTITY) == identity:
+            return
+        config_data[CONF_DEVICE_IDENTITY] = identity
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_DEVICE_IDENTITY: identity},
+        )
+
+    def persist_identity_conflict(conflicted: bool) -> None:
+        if entry.data != config_data or entry.title != config_title:
+            return
+        if entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False) == conflicted:
+            return
+        config_data[CONF_DEVICE_IDENTITY_CONFLICT] = conflicted
+        hass.config_entries.async_update_entry(
+            entry,
+            data={**entry.data, CONF_DEVICE_IDENTITY_CONFLICT: conflicted},
+        )
+
+    return persist_model_identity, persist_identity_conflict
+
+
+def _create_setup_client(
+    hass: HomeAssistant,
+    entry: AllpowersConfigEntry,
+    *,
+    address: str,
+    advertised_name: str,
+    stored_identity: str,
+    identity_conflicted: bool,
+    options: ConnectionOptions,
+    persist_identity: Callable[[str], None],
+    persist_conflict: Callable[[bool], None],
+) -> Any:
+    from .client import AllpowersBLEClient
+
+    return AllpowersBLEClient(
+        hass=hass,
+        address=address,
+        advertised_name=advertised_name,
+        device_identity=stored_identity,
+        identity_conflicted=identity_conflicted,
+        model_identity_callback=persist_identity,
+        identity_conflict_callback=persist_conflict,
+        options=options,
+        config_entry_id=entry.entry_id,
+    )
+
+
+def _create_setup_repairs(
+    hass: HomeAssistant, entry: AllpowersConfigEntry, client: Any, coordinator: Any
+) -> None:
+    initial_snapshot = client.snapshot()
+    repairs = AllpowersRepairsManager(
+        hass,
+        entry_id=entry.entry_id,
+        entry_title=entry.title,
+        initial_snapshot=initial_snapshot,
+    )
+    coordinator.set_repairs_manager(repairs)
+    repairs.evaluate(initial_snapshot, status_is_fresh=initial_snapshot.connected)
+
+
+def _make_advertisement_callback(client: Any) -> Callable[[Any, Any], None]:
+    def advertisement_callback(service_info: Any, change: Any) -> None:
+        del change
+        client.update_advertisement(service_info)
+
+    return advertisement_callback
+
+
+async def _cleanup_failed_setup(
+    hass: HomeAssistant,
+    entry: AllpowersConfigEntry,
+    coordinator: Any,
+    *,
+    forwarding_started: bool,
+    unsubscribe_advertisement: Callable[[], None],
+) -> None:
+    try:
+        if forwarding_started and not await hass.config_entries.async_unload_platforms(
+            entry, PLATFORMS
+        ):
+            _LOGGER.error(
+                "Failed to unload partially initialized platforms for "
+                "config entry %s; restart Home Assistant",
+                entry.entry_id,
+            )
+            async_mark_setup_cleanup_failed(hass, entry)
+    except Exception:
+        async_mark_setup_cleanup_failed(hass, entry)
+        raise
+    finally:
+        try:
+            await coordinator.async_shutdown()
+        except Exception, asyncio.CancelledError:
+            async_mark_setup_cleanup_failed(hass, entry)
+            raise
+        finally:
+            unsubscribe_advertisement()
+            if forwarding_started:
+                del entry.runtime_data
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -> bool:
     """Set up an ALLPOWERS BLE device from a config entry."""
     from homeassistant.components import bluetooth
@@ -183,7 +296,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
     from homeassistant.const import EVENT_HOMEASSISTANT_STOP
     from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 
-    from .client import AllpowersBLEClient
     from .const import CONF_DEVICE_NAME, INITIAL_DATA_TIMEOUT
     from .coordinator import AllpowersCoordinator, AllpowersRuntimeData
     from .device_client.options import ConnectionOptions
@@ -219,41 +331,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
             stored_model_identity
             and not identify_model(stored_model_identity).supported
         )
-
-        def _persist_model_identity(
-            identity: str,
-            *,
-            persisted_data: dict[str, Any] = config_data,
-            persisted_title: str = config_title,
-        ) -> None:
-            if entry.data != persisted_data or entry.title != persisted_title:
-                return
-            if entry.data.get(CONF_DEVICE_IDENTITY) == identity:
-                return
-            persisted_data[CONF_DEVICE_IDENTITY] = identity
-            hass.config_entries.async_update_entry(
-                entry,
-                data={**entry.data, CONF_DEVICE_IDENTITY: identity},
-            )
-
-        def _persist_identity_conflict(
-            conflicted: bool,
-            *,
-            persisted_data: dict[str, Any] = config_data,
-            persisted_title: str = config_title,
-        ) -> None:
-            if entry.data != persisted_data or entry.title != persisted_title:
-                return
-            if entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False) == conflicted:
-                return
-            persisted_data[CONF_DEVICE_IDENTITY_CONFLICT] = conflicted
-            hass.config_entries.async_update_entry(
-                entry,
-                data={**entry.data, CONF_DEVICE_IDENTITY_CONFLICT: conflicted},
-            )
+        persist_identity, persist_conflict = _identity_persistence_callbacks(
+            hass, entry, config_data, config_title
+        )
 
         if rejected_stored_identity:
-            _persist_identity_conflict(True)
+            persist_conflict(True)
 
         initial_device = bluetooth.async_ble_device_from_address(
             hass, address, connectable=True
@@ -263,43 +346,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
                 f"No connectable Bluetooth path found for {address}"
             )
 
-        client = AllpowersBLEClient(
-            hass=hass,
+        client = _create_setup_client(
+            hass,
+            entry,
             address=address,
             advertised_name=str(stored_name or entry.title),
-            device_identity=stored_identity,
+            stored_identity=stored_identity,
             identity_conflicted=bool(
                 entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False)
                 or rejected_stored_identity
             ),
-            model_identity_callback=_persist_model_identity,
-            identity_conflict_callback=_persist_identity_conflict,
             options=options,
-            config_entry_id=entry.entry_id,
+            persist_identity=persist_identity,
+            persist_conflict=persist_conflict,
         )
         coordinator = AllpowersCoordinator(hass, entry, client)
-        initial_snapshot = client.snapshot()
-        repairs = AllpowersRepairsManager(
-            hass,
-            entry_id=entry.entry_id,
-            entry_title=entry.title,
-            initial_snapshot=initial_snapshot,
-        )
-        coordinator.set_repairs_manager(repairs)
-        repairs.evaluate(initial_snapshot, status_is_fresh=initial_snapshot.connected)
-
-        def _advertisement_callback(
-            service_info: Any,
-            change: Any,
-            *,
-            active_client: AllpowersBLEClient = client,
-        ) -> None:
-            del change
-            active_client.update_advertisement(service_info)
+        _create_setup_repairs(hass, entry, client, coordinator)
 
         advertisement_unsubscribe = bluetooth.async_register_callback(
             hass,
-            _advertisement_callback,
+            _make_advertisement_callback(client),
             BluetoothCallbackMatcher(address=address),
             bluetooth.BluetoothScanningMode.PASSIVE,
         )
@@ -359,32 +425,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
             return True
         finally:
             if not setup_complete:
-                try:
-                    if (
-                        forwarding_started
-                        and not await hass.config_entries.async_unload_platforms(
-                            entry, PLATFORMS
-                        )
-                    ):
-                        _LOGGER.error(
-                            "Failed to unload partially initialized platforms for "
-                            "config entry %s; restart Home Assistant",
-                            entry.entry_id,
-                        )
-                        async_mark_setup_cleanup_failed(hass, entry)
-                except Exception:
-                    async_mark_setup_cleanup_failed(hass, entry)
-                    raise
-                finally:
-                    try:
-                        await coordinator.async_shutdown()
-                    except Exception, asyncio.CancelledError:
-                        async_mark_setup_cleanup_failed(hass, entry)
-                        raise
-                    finally:
-                        _unsubscribe_advertisement()
-                        if forwarding_started:
-                            del entry.runtime_data
+                await _cleanup_failed_setup(
+                    hass,
+                    entry,
+                    coordinator,
+                    forwarding_started=forwarding_started,
+                    unsubscribe_advertisement=_unsubscribe_advertisement,
+                )
 
 
 async def _async_update_listener(

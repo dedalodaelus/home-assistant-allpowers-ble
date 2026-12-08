@@ -16,7 +16,8 @@ import stat
 import subprocess
 import sys
 from time import monotonic, sleep
-from typing import Any, Callable
+from typing import Any
+from collections.abc import Callable
 
 from scripts.git import run_git_process
 

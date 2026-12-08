@@ -7,8 +7,7 @@ from __future__ import annotations
 from scripts.validate_repository import *
 
 
-def validate_markdown_links_and_headings(errors: list[str]) -> None:
-    """Validate required documentation headings and local links/fragments."""
+def _validate_required_headings(errors: list[str]) -> None:
     for relative, required_headings in REQUIRED_MARKDOWN_HEADINGS.items():
         path = ROOT / relative
         if not path.is_file():
@@ -19,11 +18,15 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
         except OSError as ex:
             errors.append(f"failed reading markdown file {relative}: {ex}")
             continue
-
         lines = set(markdown.splitlines())
         for heading in sorted(required_headings):
             if heading not in lines:
                 errors.append(f"{relative} missing required heading: {heading}")
+
+
+def validate_markdown_links_and_headings(errors: list[str]) -> None:
+    """Validate required documentation headings and local links/fragments."""
+    _validate_required_headings(errors)
 
     checked_files: dict[Path, set[str]] = {}
     markdown_files = [ROOT / relative for relative in REQUIRED_MARKDOWN_HEADINGS]
@@ -85,6 +88,54 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                     )
 
 
+def _validate_quality_row(row_number: int, raw_row: str, errors: list[str]) -> None:
+    cells = [cell.strip() for cell in raw_row.strip("|").split("|")]
+    if len(cells) != len(QUALITY_TABLE_COLUMNS):
+        errors.append(
+            f"docs/quality.md readiness row has wrong column count: row {row_number}"
+        )
+        return
+    row = dict(zip(QUALITY_TABLE_COLUMNS, cells, strict=True))
+    criterion = row["Criterion"]
+    measure = row["How it is measured"]
+    evidence = row["Evidence"]
+    status = row["Status"]
+    blocking = row["Blocking issues"]
+    if not criterion.startswith("IQS-"):
+        errors.append(
+            "docs/quality.md readiness rows must use IQS-* criterion ids: "
+            f"{criterion!r}"
+        )
+    if not measure or measure == "-":
+        errors.append(
+            "docs/quality.md readiness rows must define a measurable check: "
+            f"{criterion!r}"
+        )
+    if "](" not in evidence:
+        errors.append(
+            f"docs/quality.md readiness rows must include evidence links: {criterion!r}"
+        )
+    if status not in QUALITY_ALLOWED_STATUSES:
+        errors.append(
+            "docs/quality.md readiness status must be one of "
+            f"{sorted(QUALITY_ALLOWED_STATUSES)}; got {status!r} in {criterion!r}"
+        )
+    if status == "Blocked":
+        if QUALITY_ISSUE_REFERENCE.search(blocking) is None and "](" not in blocking:
+            errors.append(
+                "blocked readiness rows must reference an issue or evidence: "
+                f"{criterion!r}"
+            )
+    elif blocking not in {"", "-", "None", "Not applicable by scope"} and (
+        QUALITY_ISSUE_REFERENCE.search(blocking) is None and "](" not in blocking
+    ):
+        errors.append(
+            "non-blocked readiness rows may only use issue/evidence references "
+            "or explicit empty values: "
+            f"{criterion!r}"
+        )
+
+
 def validate_quality_readiness_contract(errors: list[str]) -> None:
     """Validate measurable quality readiness criteria and blocker references."""
     path = ROOT / "docs" / "quality.md"
@@ -126,57 +177,4 @@ def validate_quality_readiness_contract(errors: list[str]) -> None:
         return
 
     for row_number, raw_row in enumerate(table_lines[2:], start=1):
-        cells = [cell.strip() for cell in raw_row.strip("|").split("|")]
-        if len(cells) != len(QUALITY_TABLE_COLUMNS):
-            errors.append(
-                "docs/quality.md readiness row has wrong column count: "
-                f"row {row_number}"
-            )
-            continue
-
-        row = dict(zip(QUALITY_TABLE_COLUMNS, cells, strict=True))
-        criterion = row["Criterion"]
-        measure = row["How it is measured"]
-        evidence = row["Evidence"]
-        status = row["Status"]
-        blocking = row["Blocking issues"]
-
-        if not criterion.startswith("IQS-"):
-            errors.append(
-                "docs/quality.md readiness rows must use IQS-* criterion ids: "
-                f"{criterion!r}"
-            )
-        if not measure or measure == "-":
-            errors.append(
-                "docs/quality.md readiness rows must define a measurable check: "
-                f"{criterion!r}"
-            )
-        if "](" not in evidence:
-            errors.append(
-                "docs/quality.md readiness rows must include evidence links: "
-                f"{criterion!r}"
-            )
-        if status not in QUALITY_ALLOWED_STATUSES:
-            errors.append(
-                "docs/quality.md readiness status must be one of "
-                f"{sorted(QUALITY_ALLOWED_STATUSES)}; got {status!r} in {criterion!r}"
-            )
-        if status == "Blocked":
-            if (
-                QUALITY_ISSUE_REFERENCE.search(blocking) is None
-                and "](" not in blocking
-            ):
-                errors.append(
-                    "blocked readiness rows must reference an issue or evidence: "
-                    f"{criterion!r}"
-                )
-        elif blocking not in {"", "-", "None", "Not applicable by scope"}:
-            if (
-                QUALITY_ISSUE_REFERENCE.search(blocking) is None
-                and "](" not in blocking
-            ):
-                errors.append(
-                    "non-blocked readiness rows may only use issue/evidence references "
-                    "or explicit empty values: "
-                    f"{criterion!r}"
-                )
+        _validate_quality_row(row_number, raw_row, errors)

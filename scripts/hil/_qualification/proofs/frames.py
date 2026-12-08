@@ -308,39 +308,45 @@ def _valid_protocol_frame(
         return False
     if len(frame) < 8 or frame[:2] != PROTOCOL_HEADER:
         return False
-
     if direction == "write" and frame == STATUS_REQUEST:
         return operation in {"stale_timeout_recovery", "reconnect_failover"}
+
     if _xor(frame) != 0:
         return False
-
     if direction == "notify":
-        if frame[5] > 128 or len(frame) != 8 + frame[5]:
-            return False
-        command, payload = frame[6], frame[7:-1]
-        if command == 0x01:
-            valid = len(payload) >= 8 and payload[1] <= 100
-        elif command == 0x03:
-            valid = len(payload) >= 6
-        elif command == 0x35:
-            try:
-                payload.rstrip(b"\x00").decode("utf-8")
-                valid = True
-            except UnicodeDecodeError:
-                valid = False
-        else:
-            return False
-        return valid and operation in {
-            "golden_vector_replay",
-            "reconnect_failover",
-            "stale_timeout_recovery",
-            "soak_24h",
-            "upgrade_reload",
-            "vendor_app_contention",
-        }
-
+        return _valid_notification_frame(frame, operation)
     if direction != "write":
         return False
+    return _valid_write_frame(frame, operation, requested_state)
+
+
+def _valid_notification_frame(frame: bytes, operation: str) -> bool:
+    if frame[5] > 128 or len(frame) != 8 + frame[5]:
+        return False
+    command, payload = frame[6], frame[7:-1]
+    if command == 0x01:
+        valid = len(payload) >= 8 and payload[1] <= 100
+    elif command == 0x03:
+        valid = len(payload) >= 6
+    elif command == 0x35:
+        try:
+            payload.rstrip(b"\x00").decode("utf-8")
+            valid = True
+        except UnicodeDecodeError:
+            valid = False
+    else:
+        return False
+    return valid and operation in {
+        "golden_vector_replay",
+        "reconnect_failover",
+        "stale_timeout_recovery",
+        "soak_24h",
+        "upgrade_reload",
+        "vendor_app_contention",
+    }
+
+
+def _valid_write_frame(frame: bytes, operation: str, requested_state: Any) -> bool:
     # The observed status request is a special outbound envelope, distinct
     # from notification frames and the normal command-write envelope.
     if frame[2:5] != bytes((0x00, 0xB1, 0x01)):

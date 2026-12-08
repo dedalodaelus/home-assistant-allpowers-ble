@@ -66,6 +66,13 @@ def _file_identity(metadata: os.stat_result) -> tuple[int, ...]:
     )
 
 
+def _validate_scan_limits(files: dict[Path, tuple[int, ...]]) -> None:
+    if not files:
+        raise OSError("empty integration")
+    if sum(identity[3] for identity in files.values()) > MAX_BUILD_TOTAL_BYTES:
+        raise OSError("integration exceeds total size limit")
+
+
 def _scan_build_tree(
     root: Path,
 ) -> tuple[
@@ -118,10 +125,7 @@ def _scan_build_tree(
                         raise OSError("too many integration files")
         directories[current] = tuple(sorted(snapshot))
         pending.extend(reversed(sorted(child_directories)))
-    if not files:
-        raise OSError("empty integration")
-    if sum(identity[3] for identity in files.values()) > MAX_BUILD_TOTAL_BYTES:
-        raise OSError("integration exceeds total size limit")
+    _validate_scan_limits(files)
     return files, directories
 
 

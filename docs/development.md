@@ -201,6 +201,7 @@ PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests
 Static-analysis policy:
 
 - Ruff enforces correctness and bug-risk findings (`E4`, `E7`, `E9`, `F`, `B`).
+- The Ruff rule expansion is measured and tracked in the subsection below.
 - Mypy runs with `follow_imports = normal` and no global `ignore_missing_imports`.
 - Missing-import allowances must remain explicit and limited to external libraries.
 - Pylint remains error-focused to keep only non-redundant runtime-safety checks.
@@ -208,6 +209,94 @@ Static-analysis policy:
 
 Any new ignore must document why the check is noisy, why the scope is minimal, and
 why moving the exception to test-only code is not possible.
+
+### Ruff rule expansion baseline and decisions
+
+The read-only candidate baseline was measured after fetching `origin/devel`,
+before lint fixes, at revision
+`93016c04d92a246fa8b0c252c46918c55f226a93`. It used Python 3.14.10 and the
+pinned Ruff 0.17.6 from `requirements_test.txt`. The effective configuration
+was `target-version = "py314"`, `line-length = 88`, and
+`select = ["E4", "E7", "E9", "B", "F"]`, with the existing per-file ignores
+for `scripts/*` and `tests/*`. The baseline command
+`ruff check --output-format json custom_components scripts tests` produced no
+diagnostics. For a like-for-like timing comparison, the same command was run
+seven times against an archive of that `origin/devel` revision and seven times
+against the candidate tree: median 0.0159 seconds at baseline and 0.0136 seconds
+with the selected rules. The first process startup was slower in both samples;
+the 2.3 ms median difference is below the observed cache/startup variation, so
+no additional lint time was measurable. Candidate families were measured
+independently with `ruff check --extend-select FAMILY --output-format json
+custom_components scripts tests`; no autofixes were used during inventory.
+Single-family runs took 0.014–0.139 seconds in this Dev Container, depending on
+family and cache state.
+
+| Candidate | Integration | Scripts | Tests | Decision |
+| --- | ---: | ---: | ---: | --- |
+| `I001` | 37 | 86 | 192 | Defer. The 315 findings touch 280 files; sorting changes import order in compatibility facades and test bootstraps. Handle this as a dedicated reviewed import-order phase. |
+| `UP` | 4 | 16 | 18 | Enable `UP012`, `UP017`, `UP035`, `UP037`, and `UP041` (28 findings). Defer `UP040`, `UP042`, and `UP043` pending review of runtime type aliases, stub fidelity, and default type arguments. Defer `UP046`/`UP047` because PEP 695 can change generic variance and typing introspection. |
+| `ASYNC` | 9 | 4 | 49 | Enable `ASYNC240` with a four-line exception in the benchmark's synchronous CLI preflight, before its first `await`. Defer `ASYNC109`: it flags timeout parameters across runtime APIs and tests, where moving timeout ownership can change cancellation and operation boundaries. |
+| `PGH003`, `PGH004` | 0 | 0 | 0 | Enable both qualified-suppression checks for future comments; there were no baseline findings. |
+| `RUF100` | 0 | 60 | 0 | Enable and remove the 60 unused suppression directives; explicit re-export aliases and active `E402` suppressions remain intact. |
+| `PT` | 0 | 0 | 90 | Enable `PT011` (2 broad `ValueError` assertions, now message-checked). Defer `PT018` (69 composite assertions) for a separate assertion-by-assertion review; defer `PT006`, `PT007`, and `PT022` as style-only or fixture-lifecycle changes. |
+| `SIM` | 5 | 18 | 25 | Enable `SIM115` (19 test file reads now use `Path.read_text`). Defer the remaining 29 simplifications for individual readability review. |
+| `C4` | 2 | 2 | 8 | Defer; the 12 comprehension simplifications are style/performance choices without a demonstrated defect. |
+| `PIE` | 2 | 2 | 5 | Defer; the 9 findings are local expression simplifications and do not justify unrelated churn. |
+| `RET` | 0 | 3 | 2 | Defer; the 5 return simplifications have no demonstrated behavior or clarity benefit. |
+| `PERF` | 0 | 20 | 2 | Defer `PERF401`; list-comprehension rewrites are not justified by measured performance needs. |
+| `TRY` | 88 | 674 | 190 | Defer; 952 findings are dominated by `TRY003` (881), which would churn user-facing and validation error messages. |
+| `S` | 16 | 12 | 198 | Defer blanket security-family adoption; 226 findings include expected test assertions and controlled CLI subprocesses. Review individual security rules against actual input boundaries in a later pass. |
+| `PTH` | 0 | 11 | 20 | Defer; 31 path API style findings do not establish unsafe path handling. |
+| `N` | 0 | 0 | 6 | Defer; naming conventions are not a reliability concern for these test-only findings. |
+| `D` | 88 | 51 | 1,083 | Reject blanket adoption; 1,222 docstring/style findings are disproportionate to this repository's current documentation policy. |
+| `C901` | 3 | 47 | 8 | Measure at complexity 20; stage blocking enforcement after focused remediation. |
+| `PLR0912` | 8 | 59 | 7 | Measure at 15 branches; stage blocking enforcement after focused remediation. |
+| `PLR0915` | 4 | 31 | 29 | Measure at 80 statements; stage blocking enforcement after focused remediation. |
+
+The structural baseline command was
+`ruff check --extend-select C901,PLR0912,PLR0915 --config
+lint.mccabe.max-complexity=20 --config lint.pylint.max-branches=15 --config
+lint.pylint.max-statements=80 --output-format json custom_components scripts
+tests`. It used Ruff 0.17.6 with the exact proposed 20/15/80 settings. It found
+152 diagnostics across 70 integration/scripts functions (15 integration, 137
+scripts) plus 44 diagnostics across 33 test functions that remain advisory
+under the proposed policy. Notable measured functions include
+`custom_components.allpowers_ble.async_setup_entry` (26 complexity, 18
+branches, 108 statements), `scripts.hil.live_commands.execute_live_command`
+(62, 64, 213), and `scripts.hil.soak._execute_soak_suite` (57, 60, 237).
+The original inventory would have made the existing Ruff CI command fail, so
+the measured thresholds were adopted only after the integration and scripts
+scope reached zero diagnostics. Refactors were organized by cohesive subsystem
+and retained authorization, read-only, restoration, cancellation, and evidence
+assertions. Tests remain advisory for these three rules through exact
+test-only ignores. Issue #476 owns the detailed release structural report; this
+baseline records the evidence used to select the #478 gates.
+
+Issue #478 remediation snapshot (2026-12-08): the complete
+`custom_components/allpowers_ble` and `scripts` trees report zero `C901`,
+`PLR0912`, and `PLR0915` diagnostics at 20/15/80. These rules are selected by
+the normal Ruff command. Tests remain advisory through exact `tests/*` ignores.
+The full local CI unit suite passed 2,147 tests with 100% line and branch
+coverage; real Home Assistant lifecycle tests passed 107 tests, merge-gate
+tests passed 121 tests, and config-flow coverage passed all 59 tests at 100%.
+The simulated transaction-safety gate passed 41 synthetic cases; HIL
+metadata validation and the isolated standalone CLI help checks passed. These
+synthetic tests and repository checks do not establish physical BLE behavior.
+The first unit-suite attempt inherited an SSH signing key from the local Git
+configuration, which is absent in this container; the completed run isolated
+Git's system and global configuration for its temporary repository fixtures.
+Agent commits continue to require a verified signature.
+Structural fixtures in `tests/test_ruff_policy.py` exercise all three globally
+selected rules at 20/15/80, verify compliant boundaries, verify integration
+and scripts violations, and confirm test-scope advisory behavior. Exact
+thresholds and test-only ignores are defined in `pyproject.toml`.
+
+The previously adopted rule families remain enforced by the existing
+`ruff check` command, which covers all three owned source trees. Controlled
+stdin fixtures in `tests/test_ruff_policy.py` exercise the configured rules and
+their thresholds and scope. Existing `F401` remains active. No workflow,
+dependency, formatter, or existing lint rule was removed. Static lint does not
+establish BLE safety or physical behavior.
 
 ## CI dependency graph
 

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 
 def _utcnow() -> datetime:
     """Return a timezone-aware timestamp for human-readable diagnostics."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
