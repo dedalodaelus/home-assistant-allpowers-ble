@@ -15,36 +15,31 @@ from scripts.check_module_sizes import validate_module_sizes
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CHECKER = PROJECT_ROOT / "scripts" / "check_module_sizes.py"
+LEGACY_SECTION = "[tool.module-size-budgets.legacy]"
+EXPECTED_LIMITS = {
+    "custom_components/allpowers_ble": 600,
+    "scripts": 600,
+    "tests": 1000,
+}
 
 
 def make_repository(
     tmp_path: Path,
     *,
-    runtime_limit: int = 2,
-    scripts_limit: int = 2,
-    tests_limit: int = 2,
-    legacy: dict[str, int] | None = None,
+    legacy: str | None = None,
+    limits: dict[str, str] | None = None,
 ) -> Path:
-    """Create a minimal repository tree with the real TOML configuration shape."""
-    legacy_lines = "\n".join(
-        f'"{path}" = {budget}' for path, budget in (legacy or {}).items()
-    )
-    (tmp_path / "pyproject.toml").write_text(
-        "\n".join(
-            [
-                "[tool.module-size-budgets]",
-                f'"custom_components/allpowers_ble" = {runtime_limit}',
-                f'"scripts" = {scripts_limit}',
-                f'"tests" = {tests_limit}',
-                "",
-                "[tool.module-size-budgets.legacy]",
-                legacy_lines,
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    for directory in ("custom_components/allpowers_ble", "scripts", "tests"):
+    """Create a minimal repository with optional TOML policy mutations."""
+    configured = {scope: str(limit) for scope, limit in EXPECTED_LIMITS.items()}
+    configured.update(limits or {})
+    lines = [
+        "[tool.module-size-budgets]",
+        *(f'"{scope}" = {value}' for scope, value in configured.items()),
+    ]
+    if legacy is not None:
+        lines.extend(["", legacy])
+    (tmp_path / "pyproject.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for directory in EXPECTED_LIMITS:
         (tmp_path / directory).mkdir(parents=True)
     return tmp_path
 
@@ -55,180 +50,135 @@ def write_source(root: Path, relative: str, lines: int) -> None:
     path.write_text("\n".join("pass" for _ in range(lines)), encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("relative", "limit"),
-    [
-        ("custom_components/allpowers_ble/a.py", 2),
-        ("scripts/a.py", 2),
-        ("tests/a.py", 2),
-    ],
-)
-def test_default_limit_accepts_below_and_at_boundary(
-    tmp_path: Path, relative: str, limit: int
-) -> None:
-    root = make_repository(tmp_path)
-    write_source(root, relative, limit - 1)
-    assert validate_module_sizes(root) == []
-    write_source(root, relative, limit)
-    assert validate_module_sizes(root) == []
-
-
-@pytest.mark.parametrize(
-    "relative",
-    [
-        "custom_components/allpowers_ble/a.py",
-        "scripts/a.py",
-        "tests/a.py",
-    ],
-)
-def test_default_limit_rejects_one_line_over(tmp_path: Path, relative: str) -> None:
-    root = make_repository(tmp_path)
-    write_source(root, relative, 3)
-    assert (
-        "3 physical lines exceeds default maximum 2" in validate_module_sizes(root)[0]
+def run_checker(root: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(CHECKER), "--root", str(root)],
+        check=False,
+        capture_output=True,
+        text=True,
     )
+
+
+@pytest.mark.parametrize("legacy", [None, LEGACY_SECTION])
+def test_absent_or_empty_legacy_table_passes(
+    tmp_path: Path, legacy: str | None
+) -> None:
+    assert validate_module_sizes(make_repository(tmp_path, legacy=legacy)) == []
+    result = run_checker(tmp_path)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(
     ("relative", "limit"),
-    [
-        ("custom_components/allpowers_ble/a.py", 3),
-        ("scripts/a.py", 2),
-        ("tests/a.py", 4),
-    ],
+    [(f"{scope}/fixture.py", limit) for scope, limit in EXPECTED_LIMITS.items()],
 )
-def test_each_scope_uses_its_own_configured_limit(
+def test_fixed_limits_accept_boundary_and_reject_one_over(
     tmp_path: Path, relative: str, limit: int
 ) -> None:
-    root = make_repository(
-        tmp_path,
-        runtime_limit=3,
-        scripts_limit=2,
-        tests_limit=4,
-    )
+    root = make_repository(tmp_path)
     write_source(root, relative, limit)
     assert validate_module_sizes(root) == []
     write_source(root, relative, limit + 1)
-    assert f"exceeds default maximum {limit}" in validate_module_sizes(root)[0]
+    assert validate_module_sizes(root) == [
+        f"{relative}: {limit + 1} physical lines exceeds fixed maximum {limit}; "
+        "refactor the module"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("scope", "raw_limit"),
+    [
+        (scope, str(limit + step))
+        for scope, limit in EXPECTED_LIMITS.items()
+        for step in (-1, 1)
+    ]
+    + [("scripts", "true"), ("scripts", '"600"'), ("scripts", "600.0")],
+)
+def test_toml_cannot_change_approved_limits(
+    tmp_path: Path, scope: str, raw_limit: str
+) -> None:
+    root = make_repository(tmp_path, limits={scope: raw_limit})
+    assert validate_module_sizes(root) == [
+        f"module-size limit for {scope} must equal approved fixed limit "
+        f"{EXPECTED_LIMITS[scope]}"
+    ]
 
 
 def test_line_count_includes_blank_and_comment_lines_with_trailing_newline(
     tmp_path: Path,
 ) -> None:
-    root = make_repository(tmp_path, scripts_limit=2)
+    root = make_repository(tmp_path)
     (root / "scripts" / "physical.py").write_text(
-        "pass\n\n# comment\n", encoding="utf-8"
+        "\n".join(["pass"] * 599 + ["", "# comment"]) + "\n",
+        encoding="utf-8",
     )
     assert validate_module_sizes(root) == [
-        "scripts/physical.py: 3 physical lines exceeds default maximum 2; "
-        "refactor or request a reviewed exact-path exception"
+        "scripts/physical.py: 601 physical lines exceeds fixed maximum 600; "
+        "refactor the module"
     ]
 
 
-def test_new_oversize_file_fails_recursively_with_path_and_count(
-    tmp_path: Path,
-) -> None:
+def test_nested_oversized_module_is_rejected(tmp_path: Path) -> None:
     root = make_repository(tmp_path)
-    write_source(root, "scripts/nested/new.py", 3)
-    errors = validate_module_sizes(root)
-    assert errors == [
-        "scripts/nested/new.py: 3 physical lines exceeds default maximum 2; "
-        "refactor or request a reviewed exact-path exception"
-    ]
-
-
-def test_legacy_budget_accepts_exact_ceiling_and_rejects_growth(tmp_path: Path) -> None:
-    relative = "scripts/legacy.py"
-    root = make_repository(tmp_path, legacy={relative: 4})
-    write_source(root, relative, 4)
-    assert validate_module_sizes(root) == []
-    write_source(root, relative, 5)
-    assert "exceeds legacy maximum 4" in validate_module_sizes(root)[0]
-
-
-def test_legacy_budget_must_shrink_with_file_and_be_removed_at_default(
-    tmp_path: Path,
-) -> None:
-    relative = "scripts/legacy.py"
-    root = make_repository(tmp_path, legacy={relative: 4})
-    write_source(root, relative, 3)
-    assert "lower the declared budget to 3" in validate_module_sizes(root)[0]
-    write_source(root, relative, 2)
-    assert "remove its obsolete legacy budget 4" in validate_module_sizes(root)[0]
+    write_source(root, "scripts/nested/large.py", 601)
+    assert (
+        "scripts/nested/large.py: 601 physical lines" in validate_module_sizes(root)[0]
+    )
 
 
 @pytest.mark.parametrize(
-    "legacy",
+    ("legacy", "limits", "source", "diagnostic"),
     [
-        {"scripts/*.py": 4},
-        {"scripts/../outside.py": 4},
-        {"README.py": 4},
-        {"scripts/bad.py": 0},
+        (
+            f'{LEGACY_SECTION}\n"scripts/large.py" = 601',
+            None,
+            ("scripts/large.py", 601),
+            "exceptions are prohibited",
+        ),
+        ("legacy = 1", None, None, f"{LEGACY_SECTION} must be a table"),
+        (None, {"scripts": "601"}, None, "approved fixed limit 600"),
+        (None, None, ("scripts/large.py", 601), "exceeds fixed maximum 600"),
     ],
 )
-def test_invalid_or_broad_legacy_path_is_rejected(
-    tmp_path: Path, legacy: dict[str, int]
+def test_real_command_rejects_exception_malformed_table_limit_change_and_oversize(
+    tmp_path: Path,
+    legacy: str | None,
+    limits: dict[str, str] | None,
+    source: tuple[str, int] | None,
+    diagnostic: str,
 ) -> None:
-    root = make_repository(tmp_path, legacy=legacy)
-    errors = validate_module_sizes(root)
-    assert errors
-    if "*" in next(iter(legacy)):
-        assert "normalized exact Python path" in errors[0]
-
-
-def test_unused_legacy_exception_is_rejected(tmp_path: Path) -> None:
-    root = make_repository(tmp_path, legacy={"scripts/missing.py": 4})
-    assert "is unused; remove it" in validate_module_sizes(root)[0]
-
-
-@pytest.mark.parametrize("raw_limit", ["0", "-1", "true", '"2"'])
-def test_default_limit_must_be_a_positive_integer(
-    tmp_path: Path, raw_limit: str
-) -> None:
-    root = make_repository(tmp_path)
-    config = (root / "pyproject.toml").read_text(encoding="utf-8")
-    (root / "pyproject.toml").write_text(
-        config.replace(
-            '"custom_components/allpowers_ble" = 2',
-            f'"custom_components/allpowers_ble" = {raw_limit}',
-        ),
-        encoding="utf-8",
-    )
-    assert "must be a positive integer" in validate_module_sizes(root)[0]
+    root = make_repository(tmp_path, legacy=legacy, limits=limits)
+    if source is not None:
+        write_source(root, *source)
+    result = run_checker(root)
+    assert result.returncode == 1
+    assert diagnostic in result.stderr
 
 
 def test_non_python_and_out_of_scope_files_are_not_scanned(tmp_path: Path) -> None:
     root = make_repository(tmp_path)
-    write_source(root, "custom_components/other_integration/large.py", 20)
-    write_source(root, "docs/large.py", 20)
+    write_source(root, "custom_components/other_integration/large.py", 601)
+    write_source(root, "docs/large.py", 1001)
+    write_source(root, "scripts/large.txt", 1001)
     assert validate_module_sizes(root) == []
 
 
 def test_generated_directories_are_not_scanned(tmp_path: Path) -> None:
     root = make_repository(tmp_path)
-    write_source(root, "scripts/__pycache__/cache.py", 3)
-    write_source(root, "tests/.venv/lib/noise.py", 3)
-    write_source(root, "scripts/.venv-hil/lib/python3.14/site-packages/noise.py", 3)
-    write_source(root, "scripts/env/lib/python3.14/site-packages/noise.py", 3)
-    write_source(root, "tests/.pytest-tmp-unit/noise.py", 3)
-    write_source(root, "tests/.pytest_cache-unit/noise.py", 3)
-    (root / "scripts" / "data.txt").write_text("x\n" * 10, encoding="utf-8")
-    assert validate_module_sizes(root) == []
-
-
-def test_oversized_source_next_to_generated_directories_still_fails(
-    tmp_path: Path,
-) -> None:
-    root = make_repository(tmp_path)
-    write_source(root, "scripts/env/lib/noise.py", 3)
-    write_source(root, "scripts/vendor/large.py", 3)
+    write_source(root, "scripts/__pycache__/cache.py", 601)
+    write_source(root, "tests/.venv/lib/noise.py", 1001)
+    write_source(root, "scripts/.venv-hil/lib/noise.py", 601)
+    write_source(root, "scripts/env/lib/noise.py", 601)
+    write_source(root, "tests/.pytest-tmp-unit/noise.py", 1001)
+    write_source(root, "tests/.pytest_cache-unit/noise.py", 1001)
+    write_source(root, "scripts/vendor/large.py", 601)
     assert validate_module_sizes(root) == [
-        "scripts/vendor/large.py: 3 physical lines exceeds default maximum 2; "
-        "refactor or request a reviewed exact-path exception"
+        "scripts/vendor/large.py: 601 physical lines exceeds fixed maximum 600; "
+        "refactor the module"
     ]
 
 
-def test_pre_commit_hook_runs_the_full_tree_independently_of_filenames() -> None:
+def test_pre_commit_hook_runs_full_tree_independently_of_filenames() -> None:
     config = yaml.safe_load(
         (PROJECT_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     )
@@ -250,20 +200,7 @@ def test_pre_commit_hook_runs_the_full_tree_independently_of_filenames() -> None
     ]
 
 
-def test_real_command_fails_for_injected_oversize_module(tmp_path: Path) -> None:
-    root = make_repository(tmp_path)
-    write_source(root, "tests/nested/too_large.py", 3)
-    result = subprocess.run(
-        [sys.executable, str(CHECKER), "--root", str(root)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 1
-    assert "tests/nested/too_large.py: 3 physical lines" in result.stderr
-
-
-def test_repository_validator_commands_leave_a_clean_checkout(
+def test_repository_validation_and_make_validate_enforce_fixed_limits(
     tmp_path: Path,
 ) -> None:
     checkout = tmp_path / "checkout"
@@ -298,3 +235,19 @@ def test_repository_validator_commands_leave_a_clean_checkout(
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert not list(checkout.rglob("__pycache__"))
+
+    config = checkout / "pyproject.toml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("scripts = 600", "scripts = 601"),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["make", "validate"],
+        cwd=checkout,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "must equal approved fixed limit 600" in result.stdout + result.stderr

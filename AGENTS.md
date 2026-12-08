@@ -141,10 +141,9 @@ in a follow-up pull request.
   for `custom_components/allpowers_ble` (600), `scripts` (600), and `tests`
   (1,000). The check counts `str.splitlines()` and runs over the full source
   tree through pre-commit and repository validation. Do not split cohesive code
-  only to satisfy a count. A justified exception must use a visible exact-path
-  legacy entry and receive maintainer review; never add wildcard or directory
-  exemptions. Keep a legacy ceiling equal to the current count, lower it when
-  the file shrinks, and remove it once the file meets the default.
+  only to satisfy a count. The checker rejects legacy entries and TOML changes
+  to these approved limits; policy changes require a reviewed checker and config
+  update.
 - Test observable behavior and relevant success and failure paths, including
   malformed input, stale data, timeout, disconnect, cancellation, retry, and
   recovery where applicable. Use realistic protocol fixtures and validated

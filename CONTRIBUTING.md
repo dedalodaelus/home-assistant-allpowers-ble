@@ -416,14 +416,11 @@ lines, and ignores generated caches, local virtual environments, and build
 outputs. The check is also part of `pre-commit run --all-files`,
 `python scripts/validate_repository.py`, `make validate`, `make all`, and CI.
 
-These limits are review prompts, not a requirement to split cohesive code. If
-an existing module needs to remain larger, add its exact normalized path and
-current line count under `[tool.module-size-budgets.legacy]` in `pyproject.toml`.
-Explain in the PR why the module is cohesive and why splitting would be worse;
-the maintainer reviews every new exception or increase. The checker never edits
-budgets. When a legacy module shrinks, lower its ceiling to the new count in the
-same change; remove the entry when the module is at or below its default limit.
-Wildcard, directory-wide, and silent baseline exemptions are not allowed.
+These fixed limits are review prompts, not a requirement to split cohesive
+code. The checker rejects every non-empty legacy table and any TOML change to
+the approved 600/600/1,000 values. A future policy change requires a separately
+reviewed update to both the checker and configuration; do not add TOML-only
+exceptions or budget increases.
 
 Build and inspect the HACS asset:
 
