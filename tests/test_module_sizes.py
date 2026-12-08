@@ -123,11 +123,15 @@ def test_function_span_finds_nested_functions_and_qualified_methods(
 
 def test_function_span_rejects_malformed_source(tmp_path: Path) -> None:
     root = make_repository(tmp_path)
-    (root / "tests" / "broken.py").write_text("def broken(:\n", encoding="utf-8")
-    assert any(
-        "cannot parse Python source tests/broken.py" in error
-        for error in validate_module_sizes(root)
-    )
+    malformed = root / "tests" / "broken.py"
+    malformed.write_text("def broken(:\n", encoding="utf-8")
+    try:
+        assert any(
+            "cannot parse Python source tests/broken.py" in error
+            for error in validate_module_sizes(root)
+        )
+    finally:
+        malformed.unlink()
 
 
 @pytest.mark.parametrize("raw_limit", ["201", "199", "true", '"200"', "200.0"])
