@@ -426,6 +426,38 @@ The workflow file must reach default `main` before push events or manual
 dispatches can invoke it. First deployment and live trigger/check behavior remain
 unverified until that reviewed deployment occurs.
 
+## Installed release archive smoke
+
+After building a release candidate and writing its checksum, exercise the
+candidate ZIP as an installed integration with the selected real-HA test stack:
+
+```bash
+python scripts/build_release.py --clean
+VERSION="$(python -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/allpowers_ble/manifest.json").read_text(encoding="utf-8"))["version"])')"
+python scripts/validate_release_metadata.py \
+  --tag "$VERSION" \
+  --zip-path dist/allpowers_ble.zip \
+  --checksum-path dist/allpowers_ble.zip.sha256 \
+  --write-checksum \
+  --verify-checksum
+python scripts/smoke_release_archive.py \
+  --archive dist/allpowers_ble.zip \
+  --checksum dist/allpowers_ble.zip.sha256
+```
+
+The smoke runs the intact candidate, a disposable archive missing
+`device_client/core.py`, and a run where the source tree is deliberately placed
+ahead of the extracted package; both negative cases must fail for their expected
+reason. It runs the intact candidate again after those checks. The command
+reports measured elapsed time for the complete sequence and removes temporary
+archives, pytest caches, and HA configuration directories at exit. Setup,
+telemetry, entity creation, and unload use a controlled fake BLE client with the
+installed Home Assistant runtime. This validates the packaged software path; it
+does not prove physical BLE delivery, convergence, or device compatibility.
+The full sequence took 18.69 seconds in a Python 3.14.10 Dev Container with the
+selected HA 2026.11.3 stack; CI reports its own elapsed time because runner load
+varies.
+
 ## Manual Home Assistant development
 
 For interactive work, copy or symlink `custom_components/allpowers_ble` into a test
