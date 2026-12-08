@@ -31,6 +31,7 @@ REQUIRED_REPOSITORY_FILES = {
     ".github/workflows/promote-devel.yml",
     ".github/workflows/sync-main-to-devel.yml",
     "scripts/merge_gate.py",
+    "scripts/check_architecture.py",
     "tests/_merge_gate/__init__.py",
     "tests/_merge_gate/test_release_policy.py",
     "tests/_merge_gate/test_workflow_evidence.py",
@@ -227,6 +228,13 @@ def validate_required_files(errors: list[str]) -> None:
         )
 
 
+def validate_architecture(errors: list[str], root: Path = ROOT) -> None:
+    """Append import-boundary violations from the reusable package checker."""
+    from scripts.check_architecture import check_architecture
+
+    errors.extend(violation.format() for violation in check_architecture(root))
+
+
 def validate_json_contracts(errors: list[str]) -> None:
     """Validate manifest, HACS metadata, and translation parity."""
     try:
@@ -372,6 +380,7 @@ def main() -> int:
 
     errors.extend(validate_module_sizes(ROOT))
     validate_required_files(errors)
+    validate_architecture(errors)
     validate_json_contracts(errors)
     validate_brand(errors)
     validate_text_files(errors)

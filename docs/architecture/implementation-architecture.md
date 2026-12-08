@@ -191,6 +191,65 @@ explicitly. `route_attribution.py` stays in the HA adapter because it inspects
 HA Bluetooth wrappers after connect. The package initializers stay minimal so
 imports do not eagerly load the whole integration or create runtime cycles.
 
+### Enforced dependency boundaries
+
+`scripts/check_architecture.py` parses imports in the protected packages and
+runs through `scripts/validate_repository.py`. It checks imports in every
+function and conditional branch, resolves relative imports, and distinguishes
+imports guarded by `TYPE_CHECKING`. Type-only imports still have to satisfy
+the package's dependency contract; they are excluded only from runtime-cycle
+detection. The checker reports the source line, imported module and boundary
+rule, and includes the path through owned modules for indirect violations.
+
+The enforced contracts are:
+
+- `protocol/` depends only on the Python standard library and its own package.
+  It does not import Home Assistant, BLE transports, `device_client/`,
+  `hil/`, or integration modules.
+- `device_client/` depends on its own package, `protocol/`, the standard
+  library, Bleak and `bleak_retry_connector`. It does not import Home
+  Assistant, HIL, or integration-root adapters.
+- `device_client/__init__.py` may import only standard-library, protocol, and
+  device-client value APIs. It cannot re-export the live client, GATT, BLE
+  transport, Home Assistant, HIL, or integration-root adapters.
+- `device_client/decisions/` uses standard-library code, protocol value APIs,
+  sibling pure decisions and `device_client/model_support.py`. It does not
+  import the live client, runtime orchestration, GATT, HIL, or Home Assistant.
+  The type-only `SettingsData` protocol reference is permitted.
+- The shared device-client value modules `constants.py`, `model_support.py`,
+  `models.py`, and `observer.py` have their own small dependency contracts.
+  In particular, `model_support.py` remains standard-library-only, and model
+  and observer APIs cannot acquire live client or GATT dependencies transitively.
+- `hil/core.py` and `hil/client.py` use standard-library code,
+  `protocol/`, and the device-client `constants`, `models`, `observer`,
+  and pure `model_support` APIs. They do not import the live client, GATT,
+  Home Assistant, or HA-facing HIL adapters. HIL adapters may depend on these
+  reusable modules, while `device_client/` never depends on HIL.
+- `hil/__init__.py` may import only standard-library, protocol, reusable HIL,
+  and device-client value APIs. It cannot load the live client, GATT, Home
+  Assistant, or HA-facing HIL adapters during package initialization.
+
+These rules cover the `device_client` and `hil` package initializers because
+Python executes them before loading their child modules. The outer integration
+`allpowers_ble/__init__.py` remains outside this protected graph because it is
+the Home Assistant adapter entry point.
+
+When every imported name in a `from package import ...` statement resolves to
+an owned submodule, the graph records those submodule edges rather than a
+redundant edge to their parent package. If any alias is unresolved as a
+submodule (including a wildcard), the package edge is retained alongside the
+resolved child edges so package re-exports cannot hide adapter dependencies.
+Package self-edges remain suppressed while initializer re-export edges to
+children are preserved. The device-client models contract also permits imports
+from the protocol subtree, including its public package and protocol modules.
+
+Runtime cycles are rejected within this protected graph. The existing
+type-only references from device-client operation modules to
+`AllpowersDeviceClient` remain valid and do not form runtime edges. This
+static check covers Python import statements, not dynamic imports constructed
+at runtime; the isolated core and HIL import/functional tests remain necessary
+to verify those runtime paths.
+
 The package boundary is ready to copy with `protocol/` into a separate Python
 distribution when that work is approved. `client.py` remains the Home Assistant
 adapter and keeps the established client-facing imports. Its route provider,
