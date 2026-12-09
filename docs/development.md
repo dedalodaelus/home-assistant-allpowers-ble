@@ -316,11 +316,14 @@ own temporary and cache directories after each invocation.
 
 The single-runner layout was selected from repeated hosted-runner comparisons:
 its complete quality job had a 131-second median across three runs, compared
-with 196 seconds for the original layout. A multi-runner arrangement is being
-measured separately because per-job setup and runner costs may offset reduced
-contention. These timings describe observed samples rather than guaranteed
-durations. Parallel unit tests passed with full line and branch coverage. CI
-evidence does not establish physical BLE behavior.
+with 196 seconds for the original layout. A first successful multi-runner trial
+completed in 94 seconds through the aggregate check. Its quality, unit, real-HA,
+and release jobs took 58, 83, 75, and 61 seconds and started together; the
+aggregate `Gate all required checks` completed in 97 seconds. The jobs consumed
+about 277 runner-seconds in total, versus 184 seconds for the prior single-job
+candidate. This is one sample on a different commit, so the wall-time gain and
+additional runner cost need repeated measurements before adoption. CI evidence
+does not establish physical BLE behavior.
 
 The final `Python, tests, and release validation` job is an aggregate check. It
 waits for all CI lanes and fails if any lane is not successful. Its exact name
