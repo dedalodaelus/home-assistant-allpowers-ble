@@ -671,13 +671,17 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     aggregate_job = jobs["quality_aggregate"]
     assert aggregate_job["name"] == "Python, tests, and release validation"
     assert aggregate_job["if"] == "always()"
+    assert aggregate_job["permissions"] == {"contents": "read"}
     assert aggregate_job["needs"] == [
         "quality",
         "unit_tests",
         "real_ha_tests",
         "release_validation",
     ]
-    aggregate = aggregate_job["steps"][0]
+    assert aggregate_job["steps"][0]["name"] == "Check out repository"
+    assert aggregate_job["steps"][1]["name"] == "Set up Python"
+    assert aggregate_job["steps"][1]["with"]["python-version"] == "3.14"
+    aggregate = aggregate_job["steps"][2]
     assert aggregate["name"] == "Require every CI job to succeed"
     assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
     for dependency in aggregate_job["needs"]:
