@@ -662,7 +662,16 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     ci_steps = quality_job["steps"]
     parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
     assert len(parallel) == 3
-    assert all(step.get("name") != "Pre-commit hooks" for step in ci_steps)
+    precommit_step = next(
+        step for step in ci_steps if step.get("name") == "Pre-commit hooks"
+    )
+    assert precommit_step["run"] == "pre-commit run --all-files"
+    assert ci_steps.index(precommit_step) < ci_steps.index(
+        next(step for step in ci_steps if step.get("name") == "Validate repository")
+    )
+    assert ci_steps.index(precommit_step) < ci_steps.index(
+        next(step for step in ci_steps if "parallel" in step)
+    )
     assert all(step.get("name") != "Short validation lane" for step in parallel)
     aggregate_job = jobs["quality_aggregate"]
     assert aggregate_job["name"] == "Python, tests, and release validation"
@@ -719,13 +728,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     ruff_branch = next(
         step for step in parallel if step.get("name") == "Ruff format and lint"
     )
-    precommit_run = ruff_branch["run"].index("pre-commit run --all-files")
-    assert (
-        'git worktree add --quiet --detach "$precommit_worktree" "$GITHUB_SHA"'
-        in ruff_branch["run"]
-    )
-    assert "git status --porcelain --untracked-files=all" in ruff_branch["run"]
-    assert precommit_run < ruff_branch["run"].index("ruff format --check")
+    assert "pre-commit" not in ruff_branch["run"]
     assert "ruff format --check" in ruff_branch["run"]
     assert "ruff check" in ruff_branch["run"]
     unit_steps = jobs["unit_tests"]["steps"]

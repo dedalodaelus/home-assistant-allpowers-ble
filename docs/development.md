@@ -305,17 +305,16 @@ the required aggregate check. Quality checks, the four-worker unit suite, the
 serial real Home Assistant lifecycle suite, the short-validation suite, and
 release validation run as separate GitHub Actions jobs on separate runners.
 Each checks out the same commit and installs the pinned test stack. Pre-commit
-runs once in a detached temporary worktree at the start of the Ruff lane, then
-read-only Ruff checks run on the job checkout. That lane runs alongside Mypy
-and Pylint. The temporary worktree is removed after the lane, and pre-commit
-fails if its fix hooks change any file. The quality and test jobs validate their
-own checkout before continuing. Release validation builds and checks the
-archive on another runner concurrently. The aggregate job waits for all five
-jobs and succeeds only when each succeeds. The short-validation job groups the
-merge gate, simulated HIL transaction-safety check, config-flow coverage gate,
-HIL metadata validation, and standalone HIL CLI smoke check. Pytest runs have
-separate coverage/cache paths and remove their own temporary and cache
-directories after each invocation.
+runs once in the quality job before repository validation and the parallel
+static-analysis lanes. The Ruff lane runs read-only format and lint checks
+alongside Mypy and Pylint. The quality and test jobs validate their own checkout
+before continuing. Release validation builds and checks the archive on another
+runner concurrently. The aggregate job waits for all five jobs and succeeds
+only when each succeeds. The short-validation job groups the merge gate,
+simulated HIL transaction-safety check, config-flow coverage gate, HIL metadata validation,
+and standalone HIL CLI smoke check. Pytest runs have separate coverage/cache
+paths and remove their own temporary and cache directories after each
+invocation.
 
 The isolated pytest comparison is available in the
 [Phase 1 benchmark run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48370798345).
