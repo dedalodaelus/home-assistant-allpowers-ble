@@ -554,6 +554,226 @@ def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
     )
 
 
+def _assert_ci_workflow_contract() -> None:
+    ci_source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    ci = yaml.load(
+        ci_source,
+        Loader=yaml.BaseLoader,
+    )
+    jobs = ci["jobs"]
+    quality_job = jobs["quality"]
+    assert quality_job["name"] == "Quality checks"
+    ci_steps = quality_job["steps"]
+    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
+    assert len(parallel) == 2
+    assert [step["name"] for step in parallel] == [
+        "Mypy",
+        "Pylint errors",
+    ]
+    assert all(step.get("name") != "Short validation lane" for step in parallel)
+    pre_commit = next(
+        step for step in ci_steps if step.get("name") == "Run pre-commit hooks"
+    )
+    clean_checkout = next(
+        step
+        for step in ci_steps
+        if step.get("name") == "Require pre-commit to leave the checkout clean"
+    )
+    repository_validation = next(
+        step for step in ci_steps if step.get("name") == "Validate repository"
+    )
+    candidate_validation = next(
+        step for step in ci_steps if step.get("name") == "Validate HA candidate policy"
+    )
+    assert pre_commit["run"] == "pre-commit run --all-files"
+    for token in (
+        "git status --porcelain --untracked-files=all",
+        "git status --short",
+        "exit 1",
+    ):
+        assert token in clean_checkout["run"]
+    assert (
+        ci_steps.index(pre_commit)
+        < ci_steps.index(clean_checkout)
+        < ci_steps.index(repository_validation)
+        < ci_steps.index(candidate_validation)
+        < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
+    )
+    hook_config = yaml.safe_load(Path(".pre-commit-config.yaml").read_text())
+    local_hooks = hook_config["repos"][-1]["hooks"]
+    assert {hook["id"] for hook in local_hooks} >= {"ruff-check", "ruff-format"}
+    assert all(hook.get("types") == ["python"] for hook in local_hooks[-2:])
+    assert not any("ruff format" in step.get("run", "") for step in parallel)
+    assert not any("ruff check" in step.get("run", "") for step in parallel)
+    assert (
+        sum(
+            step.get("run", "").strip()
+            == "python scripts/validate_repository.py --skip-module-size-check --ha-candidate-checked-separately"
+            for step in ci_steps
+        )
+        == 1
+    )
+    assert "--skip-module-size-check" in repository_validation["run"]
+    assert (
+        sum(
+            "python scripts/validate_ha_candidate.py" in step.get("run", "")
+            for step in ci_steps
+        )
+        == 1
+    )
+    assert ci_source.count("python scripts/validate_repository.py --clean-tree") == 4
+    assert (
+        ci_source.count("python scripts/validate_repository.py --release-archive") == 1
+    )
+    aggregate_job = jobs["quality_aggregate"]
+    assert aggregate_job["name"] == "Python, tests, and release validation"
+    assert aggregate_job["if"] == "always()"
+    assert aggregate_job["permissions"] == {"contents": "read"}
+    assert aggregate_job["needs"] == [
+        "quality",
+        "short_validation",
+        "unit_tests",
+        "real_ha_tests",
+        "release_validation",
+    ]
+    assert aggregate_job["steps"][0]["name"] == "Check out repository"
+    assert aggregate_job["steps"][1]["name"] == "Set up Python"
+    assert aggregate_job["steps"][1]["with"]["python-version"] == "3.14"
+    aggregate = aggregate_job["steps"][2]
+    assert aggregate["name"] == "Require every CI job to succeed"
+    assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
+    for dependency in aggregate_job["needs"]:
+        assert f"{dependency}=${{{{ needs.{dependency}.result }}}}" in aggregate["run"]
+    assert "CI_LAYOUT" not in ci_source
+    assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
+        encoding="utf-8"
+    )
+    short_job = jobs["short_validation"]
+    assert short_job["name"] == "Short validation checks"
+    assert "needs" not in short_job
+    assert short_job["permissions"] == {"contents": "read"}
+    short_steps = short_job["steps"]
+    assert short_steps[0]["name"] == "Check out repository"
+    assert short_steps[1]["name"] == "Set up Python"
+    assert short_steps[1]["with"]["python-version"] == "3.14"
+    assert short_steps[2]["name"] == "Set up uv"
+    assert short_steps[3]["name"] == "Install test dependencies"
+    assert "requirements_test.txt -r requirements_hil.txt" in short_steps[3]["run"]
+    assert "validate_ha_candidate.py" not in "\n".join(
+        step.get("run", "") for step in short_steps
+    )
+    assert all(
+        "--skip-module-size-check" not in step.get("run", "") for step in short_steps
+    )
+    gate_branch = next(
+        step for step in short_steps if step.get("name") == "Short validation lane"
+    )
+    assert "pytest tests/_merge_gate" in gate_branch["run"]
+    assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]
+    assert "cache_dir=.pytest_cache-merge-gate" in gate_branch["run"]
+    assert gate_branch["env"]["USE_REAL_HOMEASSISTANT"] == "0"
+    for command in (
+        "run --suite transaction-safety --simulate",
+        "tests/_config_flow",
+        "validate_hil_qualification.py",
+        "-m scripts.hil --help",
+        "-m scripts.hil doctor --help",
+        "-m scripts.hil onboard --help",
+    ):
+        assert command in gate_branch["run"]
+    assert "Deferred validations after long suites" not in ci_source
+    unit_steps = jobs["unit_tests"]["steps"]
+    assert jobs["unit_tests"]["strategy"]["fail-fast"] == "false"
+    assert jobs["unit_tests"]["strategy"]["matrix"]["include"] == [
+        {"shard": "hil-review", "selection": "tests/hil/review"},
+        {
+            "shard": "remaining",
+            "selection": "--ignore=tests/homeassistant --ignore=tests/hil/review",
+        },
+    ]
+    unit_branch = next(
+        step
+        for step in unit_steps
+        if step.get("name") == "Unit and simulated transport tests"
+    )
+    assert "pytest $UNIT_TEST_SELECTION" in unit_branch["run"]
+    assert '--basetemp=".pytest-tmp-unit-$shard"' in unit_branch["run"]
+    assert "cache_dir=.pytest_cache-unit-$shard" in unit_branch["run"]
+    for token in (
+        "--cov=custom_components/allpowers_ble",
+        "--cov-branch",
+        "--cov-fail-under=0",
+        '--junitxml="$JUNIT_FILE"',
+        "-n 4 --dist=loadfile",
+    ):
+        assert token in unit_branch["run"]
+    upload_shards = next(
+        step for step in unit_steps if step.get("name") == "Upload unit shard results"
+    )
+    assert "${{ github.run_attempt }}" in upload_shards["with"]["name"]
+    assert upload_shards["with"]["include-hidden-files"] == "true"
+    assert "junit-${{ matrix.shard }}.xml" in upload_shards["with"]["path"]
+    aggregate_steps = jobs["quality_aggregate"]["steps"]
+    shard_download = next(
+        step
+        for step in aggregate_steps
+        if step.get("name") == "Download unit shard results"
+    )
+    assert shard_download["with"]["merge-multiple"] == "true"
+    combine_step = next(
+        step
+        for step in aggregate_steps
+        if step.get("name") == "Combine and enforce integration coverage"
+    )
+    assert "coverage==7.18.0" in combine_step["run"]
+    assert "python -m scripts.ci_job_aggregate" in combine_step["run"]
+    assert "--coverage-results-dir .ci-unit-results" in combine_step["run"]
+    assert "--coverage-output coverage.xml" in combine_step["run"]
+    assert "--coverage-baseline" not in combine_step["run"]
+    assert (
+        "coverage.xml"
+        in next(
+            step
+            for step in aggregate_steps
+            if step.get("name") == "Upload coverage report"
+        )["with"]["path"]
+    )
+    unit_test_index = unit_steps.index(unit_branch)
+    assert all(step.get("name") != "Pre-commit hooks" for step in unit_steps)
+    assert (
+        unit_steps.index(
+            next(
+                step
+                for step in unit_steps
+                if step.get("name") == "Validate synchronized Home Assistant test stack"
+            )
+        )
+        < unit_test_index
+    )
+    real_ha_steps = jobs["real_ha_tests"]["steps"]
+    assert all(
+        "--skip-module-size-check" not in step.get("run", "") for step in real_ha_steps
+    )
+    ha_branch = next(
+        step
+        for step in real_ha_steps
+        if step.get("name") == "Real Home Assistant lifecycle harness"
+    )
+    assert "pytest tests/homeassistant" in ha_branch["run"]
+    assert ha_branch["env"]["USE_REAL_HOMEASSISTANT"] == "1"
+    release_job = jobs["release_validation"]
+    assert "needs" not in release_job
+    assert "scripts/build_release.py --clean" in "\n".join(
+        step.get("run", "") for step in release_job["steps"]
+    )
+    release_commands = "\n".join(step.get("run", "") for step in release_job["steps"])
+    assert "python scripts/validate_repository.py --release-archive" in release_commands
+    assert "python scripts/validate_ha_candidate.py" not in release_commands
+    assert ci_steps.index(
+        next(step for step in ci_steps if step.get("name") == "Validate repository")
+    ) < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
+
+
 def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -> None:
     path = Path(".github/workflows/merge-gate.yml")
     source = path.read_text(encoding="utf-8")
@@ -652,107 +872,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert "pull-requests: write" not in source
     assert "actions/github-script" not in source
 
-    ci = yaml.load(
-        Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
-        Loader=yaml.BaseLoader,
-    )
-    jobs = ci["jobs"]
-    quality_job = jobs["quality"]
-    assert quality_job["name"] == "Quality checks"
-    ci_steps = quality_job["steps"]
-    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 4
-    quality_precommit = next(
-        step for step in ci_steps if step.get("name") == "Pre-commit hooks"
-    )
-    assert ci_steps.index(quality_precommit) < ci_steps.index(
-        next(step for step in ci_steps if "parallel" in step)
-    )
-    aggregate_job = jobs["quality_aggregate"]
-    assert aggregate_job["name"] == "Python, tests, and release validation"
-    assert aggregate_job["if"] == "always()"
-    assert aggregate_job["permissions"] == {"contents": "read"}
-    assert aggregate_job["needs"] == [
-        "quality",
-        "unit_tests",
-        "real_ha_tests",
-        "release_validation",
-    ]
-    assert aggregate_job["steps"][0]["name"] == "Check out repository"
-    assert aggregate_job["steps"][1]["name"] == "Set up Python"
-    assert aggregate_job["steps"][1]["with"]["python-version"] == "3.14"
-    aggregate = aggregate_job["steps"][2]
-    assert aggregate["name"] == "Require every CI job to succeed"
-    assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
-    for dependency in aggregate_job["needs"]:
-        assert f"{dependency}=${{{{ needs.{dependency}.result }}}}" in aggregate["run"]
-    assert "CI_LAYOUT" not in source
-    assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
-        encoding="utf-8"
-    )
-    gate_branch = next(
-        step for step in parallel if step.get("name") == "Short validation lane"
-    )
-    assert "pytest tests/_merge_gate" in gate_branch["run"]
-    assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]
-    assert "cache_dir=.pytest_cache-merge-gate" in gate_branch["run"]
-    assert gate_branch["env"]["USE_REAL_HOMEASSISTANT"] == "0"
-    for command in (
-        "run --suite transaction-safety --simulate",
-        "tests/_config_flow",
-        "validate_hil_qualification.py",
-        "-m scripts.hil --help",
-        "-m scripts.hil doctor --help",
-        "-m scripts.hil onboard --help",
-    ):
-        assert command in gate_branch["run"]
-    assert "Deferred validations after long suites" not in source
-    ruff_branch = next(
-        step for step in parallel if step.get("name") == "Ruff format and lint"
-    )
-    assert "ruff format --check" in ruff_branch["run"]
-    assert "ruff check" in ruff_branch["run"]
-    unit_steps = jobs["unit_tests"]["steps"]
-    unit_branch = next(
-        step
-        for step in unit_steps
-        if step.get("name") == "Unit and simulated transport tests"
-    )
-    assert "-n 4 --dist=loadfile" in unit_branch["run"]
-    assert "--cov-branch" in unit_branch["run"]
-    assert (
-        "coverage.xml"
-        in next(
-            step for step in unit_steps if step.get("name") == "Upload coverage report"
-        )["with"]["path"]
-    )
-    unit_test_index = unit_steps.index(unit_branch)
-    assert all(step.get("name") != "Pre-commit hooks" for step in unit_steps)
-    assert (
-        unit_steps.index(
-            next(
-                step for step in unit_steps if step.get("name") == "Validate repository"
-            )
-        )
-        < unit_test_index
-    )
-    real_ha_steps = jobs["real_ha_tests"]["steps"]
-    assert all(step.get("name") != "Pre-commit hooks" for step in real_ha_steps)
-    ha_branch = next(
-        step
-        for step in real_ha_steps
-        if step.get("name") == "Real Home Assistant lifecycle harness"
-    )
-    assert "pytest tests/homeassistant" in ha_branch["run"]
-    assert ha_branch["env"]["USE_REAL_HOMEASSISTANT"] == "1"
-    release_job = jobs["release_validation"]
-    assert "needs" not in release_job
-    assert "scripts/build_release.py --clean" in "\n".join(
-        step.get("run", "") for step in release_job["steps"]
-    )
-    assert ci_steps.index(
-        next(step for step in ci_steps if step.get("name") == "Validate repository")
-    ) < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
+    _assert_ci_workflow_contract()
 
 
 def test_title_edit_does_not_wait_for_old_title_check() -> None:

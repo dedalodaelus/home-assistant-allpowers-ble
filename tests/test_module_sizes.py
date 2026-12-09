@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 import yaml
@@ -16,6 +17,7 @@ from scripts.check_module_sizes import (
     function_span_inventory,
     validate_module_sizes,
 )
+from scripts import validate_repository
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CHECKER = PROJECT_ROOT / "scripts" / "check_module_sizes.py"
@@ -399,3 +401,37 @@ def test_repository_validation_and_make_validate_enforce_fixed_limits(
             "scripts/function_span_violation.py:1: too_long spans 201 physical "
             "lines; maximum is 200"
         ) in output
+
+
+def test_repository_validator_scopes_runner_cache_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(validate_repository, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+
+    assert validate_repository.main(["--clean-tree"]) == 0
+    assert "Repository cache validation passed" in capsys.readouterr().out
+
+    cache = tmp_path / "scripts" / "__pycache__"
+    cache.mkdir(parents=True)
+    assert validate_repository.main(["--clean-tree"]) == 1
+    assert "generated Python cache present" in capsys.readouterr().err
+
+
+def test_repository_validator_requires_and_checks_release_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(validate_repository, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+
+    assert validate_repository.main(["--release-archive"]) == 1
+    assert "release archive is missing" in capsys.readouterr().err
+
+    archive_path = tmp_path / "dist" / "allpowers_ble.zip"
+    archive_path.parent.mkdir()
+    with ZipFile(archive_path, "w") as archive:
+        for name in ("__init__.py", "manifest.json", "strings.json", "brand/icon.png"):
+            archive.writestr(name, "valid")
+
+    assert validate_repository.main(["--release-archive"]) == 0
+    assert "Release archive layout validation passed" in capsys.readouterr().out

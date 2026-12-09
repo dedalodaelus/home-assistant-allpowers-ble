@@ -9,6 +9,7 @@ import pytest
 
 _SUCCESSFUL_RESULTS = (
     "quality=success",
+    "short_validation=success",
     "unit_tests=success",
     "real_ha_tests=success",
     "release_validation=success",
@@ -32,24 +33,36 @@ def test_aggregate_command_accepts_all_successful_dependencies() -> None:
     assert not result.stderr
 
 
+@pytest.mark.parametrize("job", ["short_validation", "release_validation"])
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped", ""])
 def test_aggregate_command_rejects_unsuccessful_or_empty_dependency(
-    outcome: str,
+    job: str, outcome: str
 ) -> None:
-    results = (*_SUCCESSFUL_RESULTS[:-1], f"release_validation={outcome}")
+    results = tuple(
+        f"{job}={outcome}" if result.startswith(f"{job}=") else result
+        for result in _SUCCESSFUL_RESULTS
+    )
 
     result = _run_aggregate(*results)
 
     assert result.returncode == 1
-    assert "release_validation=" in result.stderr
+    assert f"{job}=" in result.stderr
     assert not result.stdout
 
 
-def test_aggregate_command_rejects_missing_dependency_result() -> None:
-    result = _run_aggregate(*_SUCCESSFUL_RESULTS[:-1])
+@pytest.mark.parametrize("missing_job", ["short_validation", "release_validation"])
+def test_aggregate_command_rejects_missing_dependency_result(
+    missing_job: str,
+) -> None:
+    results = tuple(
+        result
+        for result in _SUCCESSFUL_RESULTS
+        if not result.startswith(f"{missing_job}=")
+    )
+    result = _run_aggregate(*results)
 
     assert result.returncode == 1
-    assert "Missing CI job results: release_validation" in result.stderr
+    assert f"Missing CI job results: {missing_job}" in result.stderr
 
 
 def test_aggregate_command_rejects_duplicate_dependency_result() -> None:

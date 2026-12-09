@@ -301,18 +301,41 @@ establish BLE safety or physical behavior.
 ## CI dependency graph
 
 The pull-request CI workflow keeps `Python, tests, and release validation` as
-the required aggregate check. The quality job, four-worker unit suite, and
-serial real Home Assistant lifecycle suite run as separate GitHub Actions jobs
-on separate runners. Each checks out the same commit and installs the same
-pinned test stack. Pre-commit runs once in the quality job, in parallel with
-the isolated test jobs; the quality and test jobs validate their own checkout
-before continuing. Release validation builds and checks the archive on another
-runner concurrently. The aggregate job waits for all four jobs and succeeds
-only when each succeeds. The short validation lane groups the merge gate,
-simulated HIL transaction-safety check,
-config-flow coverage gate, HIL metadata validation, and standalone HIL CLI
-smoke check. Pytest runs have separate coverage/cache paths and remove their
-own temporary and cache directories after each invocation.
+the required aggregate check. Quality checks, the unit suite, the serial real
+Home Assistant lifecycle suite, the short-validation suite, and release
+validation run as separate GitHub Actions jobs on separate runners. Each checks
+out the same commit and installs the pinned test stack. Quality runs
+`pre-commit run --all-files` on the checkout and fails if hooks fail or leave
+tracked or untracked changes. Ruff check and format are covered by those
+pre-commit hooks. It then runs the full repository source validation and HA
+candidate workflow validation once in Quality, followed by parallel Mypy and
+Pylint lanes. Module-size validation runs in pre-commit and is not repeated by
+the full repository validator in this job. Other jobs retain only post-test
+generated-cache checks, while Release checks the built archive layout.
+
+The unit suite is split into HIL review tests and the remaining tests, with four
+xdist workers per shard. A same-revision full-suite comparison verified that
+the two shards produce the same JUnit case identities and skip state. The
+aggregate combines only the two shard coverage databases and enforces 100%
+branch coverage before uploading `coverage.xml`. Release validation builds and
+checks the archive on another runner concurrently. The aggregate waits for all
+five jobs and succeeds only when each succeeds. The short-validation job groups
+the merge gate, simulated HIL transaction-safety check, config-flow coverage
+gate, HIL metadata validation, and standalone HIL CLI smoke check. Pytest runs
+have separate coverage/cache paths and remove their own temporary and cache
+directories after each invocation.
+
+The merge-gate and config-flow suites still run in both Short validation and the
+remaining unit shard. Deduplicating them needs a follow-up that transfers their
+JUnit evidence and, for config-flow, combines its coverage into the global
+coverage gate while retaining its independent 100% gate. Keeping the current
+selection until that evidence path is in place avoids making either required
+gate depend on unverified coverage.
+
+Unit shard artifacts include the GitHub Actions run attempt in their names. Use
+**Re-run all jobs** after a failed workflow; rerunning only failed jobs creates
+a new attempt that cannot download the successful shards from the previous
+attempt.
 
 The isolated pytest comparison is available in the
 [Phase 1 benchmark run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48370798345).
