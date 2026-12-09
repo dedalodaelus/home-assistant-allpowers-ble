@@ -191,6 +191,14 @@ jobs:
             --write-checksum \
             --verify-checksum
 
+      - name: Smoke test installed release archive with real Home Assistant
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python scripts/smoke_release_archive.py
+          --archive dist/allpowers_ble.zip
+          --checksum dist/allpowers_ble.zip.sha256
+
       - name: Validate archive layout
         env:
           PYTHONDONTWRITEBYTECODE: "1"
