@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Python, tests, and release validation
+  quality_checks:
+    name: Quality checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -74,19 +74,17 @@ jobs:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-      # Pre-commit contains autofix hooks and must finish before readers start.
+      # Each runner checks the committed tree before consuming it. Pre-commit
+      # hooks may autofix, so each job validates its own isolated checkout.
       - name: Pre-commit hooks
         run: pre-commit run --all-files
 
-      # Repository validation rejects generated caches, so run it before tests
-      # create Python bytecode in the shared checkout.
       - name: Validate repository
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py
 
-      # GitHub waits for every step in this group before continuing.
-      # The selected six lanes remain below GitHub's ten-step parallel limit.
+      # These short checks share a runner; the long suites use separate jobs.
       - parallel:
           - name: Ruff format and lint
             run: |
@@ -133,33 +131,87 @@ jobs:
               PYTHONPATH: .
             run: pylint --errors-only --recursive=y custom_components scripts tests
 
-          - name: Unit and simulated transport tests
-            env:
-              COVERAGE_FILE: .coverage.unit
-              USE_REAL_HOMEASSISTANT: "0"
-            run: |
-              set -euo pipefail
-              trap 'rm -rf .pytest-tmp-unit .pytest_cache-unit' EXIT
-              pytest --ignore=tests/homeassistant \
-                --basetemp=.pytest-tmp-unit \
-                -o cache_dir=.pytest_cache-unit \
-                --cov=custom_components/allpowers_ble \
-                --cov-branch \
-                --cov-report=term-missing \
-                --cov-report=xml:coverage.xml \
-                -n 4 --dist=loadfile
-              rm -rf .pytest-tmp-unit .pytest_cache-unit
+      - name: Remove generated Python caches
+        run: |
+          find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
+          find . -type f -name '*.pyc' -delete
 
-          - name: Real Home Assistant lifecycle harness
-            env:
-              USE_REAL_HOMEASSISTANT: "1"
-            run: |
-              set -euo pipefail
-              trap 'rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant' EXIT
-              pytest tests/homeassistant \
-                --basetemp=.pytest-tmp-homeassistant \
-                -o cache_dir=.pytest_cache-homeassistant
-              rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant
+      - name: Validate repository contents
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
+
+      - name: Upload structural audit reports
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: structural-quality-${{ github.sha }}
+          path: ${{ runner.temp }}/structural-quality
+          if-no-files-found: error
+          retention-days: 14
+
+  unit_tests:
+    name: Unit and simulated transport tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_hil.txt
+          cache-suffix: py314
+
+      - name: Install test dependencies
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+
+      - name: Validate synchronized Home Assistant test stack
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python scripts/sync_ha_test_deps.py --check
+          python scripts/validate_ha_candidate.py
+          uv pip check --python "$(command -v python)"
+
+      - name: Pre-commit hooks
+        run: pre-commit run --all-files
+
+      - name: Validate repository
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
+
+      - name: Unit and simulated transport tests
+        env:
+          COVERAGE_FILE: .coverage.unit
+          USE_REAL_HOMEASSISTANT: "0"
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .pytest-tmp-unit .pytest_cache-unit' EXIT
+          pytest --ignore=tests/homeassistant \
+            --basetemp=.pytest-tmp-unit \
+            -o cache_dir=.pytest_cache-unit \
+            --cov=custom_components/allpowers_ble \
+            --cov-branch \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            -n 4 --dist=loadfile
+          rm -rf .pytest-tmp-unit .pytest_cache-unit
 
       - name: Remove generated Python caches
         run: |
@@ -179,14 +231,114 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload structural audit reports
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+  real_ha_tests:
+    name: Real Home Assistant lifecycle harness
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          name: structural-quality-${{ github.sha }}
-          path: ${{ runner.temp }}/structural-quality
-          if-no-files-found: error
-          retention-days: 14
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_hil.txt
+          cache-suffix: py314
+
+      - name: Install test dependencies
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+
+      - name: Validate synchronized Home Assistant test stack
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python scripts/sync_ha_test_deps.py --check
+          python scripts/validate_ha_candidate.py
+          uv pip check --python "$(command -v python)"
+
+      - name: Pre-commit hooks
+        run: pre-commit run --all-files
+
+      - name: Validate repository
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
+
+      - name: Real Home Assistant lifecycle harness
+        env:
+          USE_REAL_HOMEASSISTANT: "1"
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant' EXIT
+          pytest tests/homeassistant \
+            --basetemp=.pytest-tmp-homeassistant \
+            -o cache_dir=.pytest_cache-homeassistant
+          rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant
+
+      - name: Remove generated Python caches
+        run: |
+          find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
+          find . -type f -name '*.pyc' -delete
+
+      - name: Validate repository contents
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
+
+  release_validation:
+    name: Release validation
+    needs:
+      - quality_checks
+      - unit_tests
+      - real_ha_tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_hil.txt
+          cache-suffix: py314
+
+      - name: Install test dependencies
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+
+      - name: Validate synchronized Home Assistant test stack
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python scripts/sync_ha_test_deps.py --check
+          python scripts/validate_ha_candidate.py
+          uv pip check --python "$(command -v python)"
 
       - name: Remove generated caches
         run: make clean
@@ -238,3 +390,28 @@ jobs:
             dist/allpowers_ble.zip.sha256
           if-no-files-found: error
           retention-days: 14
+
+  quality:
+    name: Python, tests, and release validation
+    if: always()
+    needs:
+      - quality_checks
+      - unit_tests
+      - real_ha_tests
+      - release_validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every CI job to succeed
+        env:
+          CI_JOB_RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          for result in $CI_JOB_RESULTS; do
+            if [[ "$result" != success ]]; then
+              echo "A required CI job did not succeed: $result"
+              exit 1
+            fi
+          done
+          echo "All CI jobs passed."

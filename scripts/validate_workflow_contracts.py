@@ -179,7 +179,7 @@ def _validate_quality_audit_contract(errors: list[str]) -> None:
     _validate_required_tokens(errors, ci, ci_required, "CI structural audit")
     if "name: Python, tests, and release validation" not in ci:
         errors.append(
-            "structural audit must remain in the existing required Python job"
+            "structural audit must remain inside the required aggregate CI workflow"
         )
 
     workflow = _read_contract_text(

@@ -300,25 +300,25 @@ establish BLE safety or physical behavior.
 
 ## CI dependency graph
 
-The pull-request CI workflow uses six GitHub Actions `steps.parallel` lanes
-after the shared checkout, Python setup, dependency installation, pre-commit,
-and initial repository validation. The short validation lane runs the merge
-gate, simulated HIL transaction-safety check, config-flow coverage gate, HIL
-metadata validation, and standalone HIL CLI smoke check sequentially. The unit
-suite uses pytest-xdist with four workers and `--dist=loadfile`; the real Home
-Assistant lifecycle suite remains serial. The other lanes run Ruff format/lint,
-Mypy, and Pylint. Test suites use separate coverage and pytest cache paths and
-remove their own pytest temporary and cache directories after each invocation.
-The release steps remain sequential because metadata and archive-layout checks
-consume the archive produced by the build step.
+The pull-request CI workflow keeps `Python, tests, and release validation` as
+the required aggregate check. Its quality checks, four-worker unit suite, and
+serial real Home Assistant lifecycle suite run as separate GitHub Actions jobs
+on separate runners. Each checks out the same commit, installs the same pinned
+test stack, and runs pre-commit and repository validation before reading source.
+After those jobs pass, release validation builds and checks the archive; the
+aggregate job then requires every job to succeed. The short validation lane
+groups the merge gate, simulated HIL transaction-safety check, config-flow
+coverage gate, HIL metadata validation, and standalone HIL CLI smoke check.
+Pytest runs have separate coverage/cache paths and remove their own temporary
+and cache directories after each invocation.
 
-This layout was selected from repeated hosted-runner comparisons: its complete
-quality job had a 131-second median across three runs, compared with 196 seconds
-for the original layout. The runs used the same source revision, and all checks
-passed; runner timing varied, so these measurements describe the observed
-sample rather than a guaranteed duration. Parallel unit tests passed with full
-line and branch coverage. This evidence does not establish physical BLE
-behavior.
+The single-runner layout was selected from repeated hosted-runner comparisons:
+its complete quality job had a 131-second median across three runs, compared
+with 196 seconds for the original layout. A multi-runner arrangement is being
+measured separately because per-job setup and runner costs may offset reduced
+contention. These timings describe observed samples rather than guaranteed
+durations. Parallel unit tests passed with full line and branch coverage. CI
+evidence does not establish physical BLE behavior.
 
 The final `Python, tests, and release validation` job is an aggregate check. It
 waits for all CI lanes and fails if any lane is not successful. Its exact name

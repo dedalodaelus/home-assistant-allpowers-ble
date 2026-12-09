@@ -632,15 +632,27 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
         Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
     )
-    ci_steps = ci["jobs"]["quality"]["steps"]
-    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 6
-    quality_job = ci["jobs"]["quality"]
-    assert "env" not in quality_job
+    jobs = ci["jobs"]
+    quality_job = jobs["quality"]
+    assert quality_job["name"] == "Python, tests, and release validation"
+    assert quality_job["if"] == "always()"
+    assert quality_job["needs"] == [
+        "quality_checks",
+        "unit_tests",
+        "real_ha_tests",
+        "release_validation",
+    ]
+    aggregate = quality_job["steps"][0]
+    assert aggregate["name"] == "Require every CI job to succeed"
+    assert "join(needs.*.result" in aggregate["env"]["CI_JOB_RESULTS"]
+    assert '"$result" != success' in aggregate["run"]
     assert "CI_LAYOUT" not in source
     assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
         encoding="utf-8"
     )
+    ci_steps = jobs["quality_checks"]["steps"]
+    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
+    assert len(parallel) == 4
     gate_branch = next(
         step for step in parallel if step.get("name") == "Short validation lane"
     )
@@ -663,13 +675,48 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     )
     assert "ruff format --check" in ruff_branch["run"]
     assert "ruff check" in ruff_branch["run"]
+    unit_steps = jobs["unit_tests"]["steps"]
     unit_branch = next(
         step
-        for step in parallel
+        for step in unit_steps
         if step.get("name") == "Unit and simulated transport tests"
     )
     assert "-n 4 --dist=loadfile" in unit_branch["run"]
     assert "--cov-branch" in unit_branch["run"]
+    assert (
+        "coverage.xml"
+        in next(
+            step for step in unit_steps if step.get("name") == "Upload coverage report"
+        )["with"]["path"]
+    )
+    unit_test_index = unit_steps.index(unit_branch)
+    assert (
+        unit_steps.index(
+            next(step for step in unit_steps if step.get("name") == "Pre-commit hooks")
+        )
+        < unit_test_index
+    )
+    assert (
+        unit_steps.index(
+            next(
+                step for step in unit_steps if step.get("name") == "Validate repository"
+            )
+        )
+        < unit_test_index
+    )
+    real_ha_steps = jobs["real_ha_tests"]["steps"]
+    ha_branch = next(
+        step
+        for step in real_ha_steps
+        if step.get("name") == "Real Home Assistant lifecycle harness"
+    )
+    assert "pytest tests/homeassistant" in ha_branch["run"]
+    assert ha_branch["env"]["USE_REAL_HOMEASSISTANT"] == "1"
+    release_job = jobs["release_validation"]
+    assert release_job["needs"] == ["quality_checks", "unit_tests", "real_ha_tests"]
+    assert "scripts/build_release.py --clean" in "\n".join(
+        step.get("run", "") for step in release_job["steps"]
+    )
     assert ci_steps.index(
         next(step for step in ci_steps if step.get("name") == "Validate repository")
     ) < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
