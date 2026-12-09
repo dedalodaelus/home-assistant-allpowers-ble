@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality_checks:
+  quality:
     name: Quality checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -74,8 +74,7 @@ jobs:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-      # Each runner checks the committed tree before consuming it. Pre-commit
-      # hooks may autofix, so each job validates its own isolated checkout.
+      # Pre-commit runs once here while the isolated test jobs run in parallel.
       - name: Pre-commit hooks
         run: pre-commit run --all-files
 
@@ -188,9 +187,6 @@ jobs:
           python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
 
-      - name: Pre-commit hooks
-        run: pre-commit run --all-files
-
       - name: Validate repository
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -269,9 +265,6 @@ jobs:
           python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
 
-      - name: Pre-commit hooks
-        run: pre-commit run --all-files
-
       - name: Validate repository
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -301,7 +294,7 @@ jobs:
   release_validation:
     name: Release validation
     needs:
-      - quality_checks
+      - quality
       - unit_tests
       - real_ha_tests
     runs-on: ubuntu-latest
@@ -391,11 +384,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  quality:
+  quality_aggregate:
     name: Python, tests, and release validation
     if: always()
     needs:
-      - quality_checks
+      - quality
       - unit_tests
       - real_ha_tests
       - release_validation

@@ -634,15 +634,26 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     )
     jobs = ci["jobs"]
     quality_job = jobs["quality"]
-    assert quality_job["name"] == "Python, tests, and release validation"
-    assert quality_job["if"] == "always()"
-    assert quality_job["needs"] == [
-        "quality_checks",
+    assert quality_job["name"] == "Quality checks"
+    ci_steps = quality_job["steps"]
+    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
+    assert len(parallel) == 4
+    quality_precommit = next(
+        step for step in ci_steps if step.get("name") == "Pre-commit hooks"
+    )
+    assert ci_steps.index(quality_precommit) < ci_steps.index(
+        next(step for step in ci_steps if "parallel" in step)
+    )
+    aggregate_job = jobs["quality_aggregate"]
+    assert aggregate_job["name"] == "Python, tests, and release validation"
+    assert aggregate_job["if"] == "always()"
+    assert aggregate_job["needs"] == [
+        "quality",
         "unit_tests",
         "real_ha_tests",
         "release_validation",
     ]
-    aggregate = quality_job["steps"][0]
+    aggregate = aggregate_job["steps"][0]
     assert aggregate["name"] == "Require every CI job to succeed"
     assert "join(needs.*.result" in aggregate["env"]["CI_JOB_RESULTS"]
     assert '"$result" != success' in aggregate["run"]
@@ -650,9 +661,6 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
         encoding="utf-8"
     )
-    ci_steps = jobs["quality_checks"]["steps"]
-    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 4
     gate_branch = next(
         step for step in parallel if step.get("name") == "Short validation lane"
     )
@@ -690,12 +698,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
         )["with"]["path"]
     )
     unit_test_index = unit_steps.index(unit_branch)
-    assert (
-        unit_steps.index(
-            next(step for step in unit_steps if step.get("name") == "Pre-commit hooks")
-        )
-        < unit_test_index
-    )
+    assert all(step.get("name") != "Pre-commit hooks" for step in unit_steps)
     assert (
         unit_steps.index(
             next(
@@ -705,6 +708,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
         < unit_test_index
     )
     real_ha_steps = jobs["real_ha_tests"]["steps"]
+    assert all(step.get("name") != "Pre-commit hooks" for step in real_ha_steps)
     ha_branch = next(
         step
         for step in real_ha_steps
@@ -713,7 +717,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert "pytest tests/homeassistant" in ha_branch["run"]
     assert ha_branch["env"]["USE_REAL_HOMEASSISTANT"] == "1"
     release_job = jobs["release_validation"]
-    assert release_job["needs"] == ["quality_checks", "unit_tests", "real_ha_tests"]
+    assert release_job["needs"] == ["quality", "unit_tests", "real_ha_tests"]
     assert "scripts/build_release.py --clean" in "\n".join(
         step.get("run", "") for step in release_job["steps"]
     )

@@ -301,16 +301,17 @@ establish BLE safety or physical behavior.
 ## CI dependency graph
 
 The pull-request CI workflow keeps `Python, tests, and release validation` as
-the required aggregate check. Its quality checks, four-worker unit suite, and
+the required aggregate check. The quality job, four-worker unit suite, and
 serial real Home Assistant lifecycle suite run as separate GitHub Actions jobs
-on separate runners. Each checks out the same commit, installs the same pinned
-test stack, and runs pre-commit and repository validation before reading source.
-After those jobs pass, release validation builds and checks the archive; the
-aggregate job then requires every job to succeed. The short validation lane
-groups the merge gate, simulated HIL transaction-safety check, config-flow
-coverage gate, HIL metadata validation, and standalone HIL CLI smoke check.
-Pytest runs have separate coverage/cache paths and remove their own temporary
-and cache directories after each invocation.
+on separate runners. Each checks out the same commit and installs the same
+pinned test stack. Pre-commit runs once in the quality job, in parallel with
+the isolated test jobs; the quality and test jobs validate their own checkout
+before continuing. After those jobs pass, release validation builds and checks
+the archive; the aggregate job then requires every job to succeed. The short
+validation lane groups the merge gate, simulated HIL transaction-safety check,
+config-flow coverage gate, HIL metadata validation, and standalone HIL CLI
+smoke check. Pytest runs have separate coverage/cache paths and remove their
+own temporary and cache directories after each invocation.
 
 The single-runner layout was selected from repeated hosted-runner comparisons:
 its complete quality job had a 131-second median across three runs, compared

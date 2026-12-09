@@ -13,7 +13,7 @@ def test_release_smoke_uses_candidate_and_precedes_candidate_upload() -> None:
         Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
     jobs = workflow["jobs"]
-    quality = jobs["quality"]
+    quality = jobs["quality_aggregate"]
     release = jobs["release_validation"]
     steps: list[dict[str, Any]] = release["steps"]
     assert "release_validation" in quality["needs"]
