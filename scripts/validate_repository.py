@@ -42,6 +42,7 @@ REQUIRED_REPOSITORY_FILES = {
     "tests/_merge_gate/test_run_attempts.py",
     "tests/_merge_gate/test_gate_entrypoint.py",
     ".github/workflows/prepare-ha-upgrade.yml",
+    ".github/workflows/pytest-benchmark.yml",
     ".github/workflows/release.yml",
     ".github/PULL_REQUEST_TEMPLATE/promotion.md",
     "CHANGELOG.md",
