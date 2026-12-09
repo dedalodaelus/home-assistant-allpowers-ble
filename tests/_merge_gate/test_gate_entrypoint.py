@@ -776,7 +776,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert "python -m scripts.ci_job_aggregate" in combine_step["run"]
     assert "--coverage-results-dir .ci-unit-results" in combine_step["run"]
     assert "--coverage-output coverage.xml" in combine_step["run"]
-    assert "--baseline full-baseline" in combine_step["run"]
+    assert "--coverage-baseline full-baseline" in combine_step["run"]
     assert (
         "coverage.xml"
         in next(

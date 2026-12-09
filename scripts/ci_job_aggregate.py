@@ -133,8 +133,12 @@ def combine_unit_coverage(
             coverage = Coverage(data_file=str(data_file), config_file=str(config_file))
             coverage.combine(data_paths=[str(shard_data)], strict=True, keep=True)
             coverage.load()
-            coverage.set_option("report:fail_under", fail_under)
             percentage = coverage.report(file=io.StringIO())
+            if percentage < fail_under:
+                raise CoverageAggregationError(
+                    f"Coverage failure: total of {percentage:.0f} is less than "
+                    f"fail-under={fail_under:g}"
+                )
             coverage.xml_report(outfile=str(output))
     except CoverageException as error:
         raise CoverageAggregationError(str(error)) from error
