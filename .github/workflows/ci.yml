@@ -393,14 +393,9 @@ jobs:
     permissions: {}
     steps:
       - name: Require every CI job to succeed
-        env:
-          CI_JOB_RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          set -euo pipefail
-          for result in $CI_JOB_RESULTS; do
-            if [[ "$result" != success ]]; then
-              echo "A required CI job did not succeed: $result"
-              exit 1
-            fi
-          done
-          echo "All CI jobs passed."
+        run: >-
+          python -m scripts.ci_job_aggregate
+          quality=${{ needs.quality.result }}
+          unit_tests=${{ needs.unit_tests.result }}
+          real_ha_tests=${{ needs.real_ha_tests.result }}
+          release_validation=${{ needs.release_validation.result }}

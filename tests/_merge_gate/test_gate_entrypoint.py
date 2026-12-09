@@ -299,11 +299,35 @@ def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> N
 @pytest.mark.parametrize("conclusion", ["neutral", "skipped"])
 def test_accepted_terminal_conclusions_remain_allowed(conclusion: str) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    api.runs = [{**run, "conclusion": conclusion} for run in api.runs]
+    aggregate = REQUIRED_CHECKS[0]
+    api.runs = [
+        {**run, "conclusion": "success" if run["name"] == aggregate else conclusion}
+        for run in api.runs
+    ]
     for jobs in api.workflow_jobs.values():
-        jobs[0]["conclusion"] = conclusion
+        jobs[0]["conclusion"] = (
+            "success" if jobs[0]["name"] == aggregate else conclusion
+        )
 
     assert _run(api)[-1] == "All required checks completed successfully."
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "neutral", "skipped"])
+def test_non_success_ci_aggregate_blocks_merge(conclusion: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    aggregate = REQUIRED_CHECKS[0]
+    for run in api.runs:
+        if run["name"] == aggregate:
+            run["conclusion"] = conclusion
+    for jobs in api.workflow_jobs.values():
+        if jobs[0]["name"] == aggregate:
+            jobs[0]["conclusion"] = conclusion
+
+    with pytest.raises(
+        GateError,
+        match="Required checks failed:.*Python, tests, and release validation",
+    ):
+        _run(api)
 
 
 def test_green_checks_from_push_event_do_not_satisfy_gate() -> None:
@@ -655,8 +679,9 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     ]
     aggregate = aggregate_job["steps"][0]
     assert aggregate["name"] == "Require every CI job to succeed"
-    assert "join(needs.*.result" in aggregate["env"]["CI_JOB_RESULTS"]
-    assert '"$result" != success' in aggregate["run"]
+    assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
+    for dependency in aggregate_job["needs"]:
+        assert f"{dependency}=${{{{ needs.{dependency}.result }}}}" in aggregate["run"]
     assert "CI_LAYOUT" not in source
     assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
         encoding="utf-8"

@@ -43,6 +43,7 @@ REQUIRED_CHECKS = (
     "Analyze Python",
 )
 ACCEPTED_CONCLUSIONS = {"success", "neutral", "skipped"}
+SUCCESS_ONLY_CHECKS = {"Python, tests, and release validation"}
 POLL_INTERVAL_SECONDS = 15
 TIMEOUT_SECONDS = 30 * 60
 MISSING_CHECKS_GRACE_SECONDS = 10 * 60
@@ -370,7 +371,9 @@ def _classify_required_checks(
             raise GateError(f"Required check {name} has malformed status {status!r}.")
         if status in NONTERMINAL_STATUSES:
             pending.append(f"{name} ({status})")
-        elif check.get("conclusion") not in ACCEPTED_CONCLUSIONS:
+        elif check.get("conclusion") not in (
+            {"success"} if name in SUCCESS_ONLY_CHECKS else ACCEPTED_CONCLUSIONS
+        ):
             failed.append(f"{name} ({check.get('conclusion') or 'unknown'})")
     return missing, pending, failed
 

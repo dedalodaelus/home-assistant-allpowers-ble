@@ -314,16 +314,34 @@ config-flow coverage gate, HIL metadata validation, and standalone HIL CLI
 smoke check. Pytest runs have separate coverage/cache paths and remove their
 own temporary and cache directories after each invocation.
 
-The single-runner layout was selected from repeated hosted-runner comparisons:
-its complete quality job had a 131-second median across three runs, compared
-with 196 seconds for the original layout. A first successful multi-runner trial
-completed in 94 seconds through the aggregate check. Its quality, unit, real-HA,
-and release jobs took 58, 83, 75, and 61 seconds and started together; the
-aggregate `Gate all required checks` completed in 97 seconds. The jobs consumed
-about 277 runner-seconds in total, versus 184 seconds for the prior single-job
-candidate. This is one sample on a different commit, so the wall-time gain and
-additional runner cost need repeated measurements before adoption. CI evidence
-does not establish physical BLE behavior.
+The isolated pytest comparison is available in the
+[Phase 1 benchmark run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48370798345).
+Its three serial and three four-worker unit JUnit reports contain the same 2,205
+testcase identities, with zero failures, errors, or skips. Each of the six
+coverage reports records 5,253/5,253 lines and 1,404/1,404 branches covered.
+This verifies the measured serial/xdist runs selected the same cases and met the
+same full-coverage result; it does not prove equivalence for untested revisions.
+
+Two successful hosted trials of the four-job layout are available:
+[first CI run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48399129618)
+and [second CI run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48400344919),
+with their corresponding strict gates
+[first](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48399129644)
+and [second](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48400344909).
+On the second run, SHA `3a658e559718f99d83feab16b52a67b27d18f2a5`, the workflow
+was created at 20:40:22 UTC and completed at 20:42:13 UTC: 111 seconds elapsed,
+including queue/dispatch and the aggregate job. The four independent jobs
+started together at 20:40:26 and took 80 seconds (quality), 99 seconds (unit),
+70 seconds (real HA), and 53 seconds (release/archive smoke), totaling 302
+runner-seconds. The aggregate job took another 4 seconds, so the five CI jobs
+used about 306 runner-seconds; this excludes the separate strict-gate workflow.
+The strict gate also passed on this SHA. The first run completed its CI workflow
+in 94 seconds, using about 280 runner-seconds including its aggregate. These are
+two observations on different SHAs, not a controlled repeated timing study.
+The four-runner layout is the accepted experimental scope of issue #419, with
+its extra runner usage recorded as a deliberate tradeoff; the timings do not
+establish a stable wall-time improvement or lower compute cost. CI evidence does
+not establish physical BLE behavior.
 
 The final `Python, tests, and release validation` job is an aggregate check. It
 waits for all CI lanes and fails if any lane is not successful. Its exact name
