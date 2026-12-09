@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 import re
@@ -349,10 +350,14 @@ def validate_clean_tree(errors: list[str]) -> None:
             errors.append(f"generated Python cache present: {path.relative_to(ROOT)}")
 
 
-def validate_release_if_present(errors: list[str]) -> None:
+def validate_release_if_present(
+    errors: list[str], *, require_archive: bool = False
+) -> None:
     """Verify the HACS release archive layout when it has been built."""
     archive_path = ROOT / "dist" / "allpowers_ble.zip"
     if not archive_path.is_file():
+        if require_archive:
+            errors.append("release archive is missing: dist/allpowers_ble.zip")
         return
     with ZipFile(archive_path) as archive:
         names = set(archive.namelist())
@@ -365,10 +370,51 @@ def validate_release_if_present(errors: list[str]) -> None:
         errors.append("release archive contains Python cache files")
 
 
-def main() -> int:
-    """Run all validation checks."""
+def main(arguments: list[str] | None = None) -> int:
+    """Run full validation or one existing runner-specific validation."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--clean-tree",
+        action="store_true",
+        help="check only for generated Python caches after a runner job",
+    )
+    scope.add_argument(
+        "--release-archive",
+        action="store_true",
+        help="require and validate the built HACS archive layout",
+    )
+    parser.add_argument(
+        "--skip-module-size-check",
+        action="store_true",
+        help="skip module-size validation when pre-commit already checked it",
+    )
+    parser.add_argument(
+        "--ha-candidate-checked-separately",
+        action="store_true",
+        help="defer HA candidate checks to the adjacent required validator",
+    )
+    options = parser.parse_args(arguments)
     errors: list[str] = []
     sys.dont_write_bytecode = True  # The validator rejects caches created by imports.
+
+    if options.clean_tree:
+        validate_clean_tree(errors)
+        if errors:
+            for error in errors:
+                print(f"- {error}", file=sys.stderr)
+            return 1
+        print("Repository cache validation passed")
+        return 0
+
+    if options.release_archive:
+        validate_release_if_present(errors, require_archive=True)
+        if errors:
+            for error in errors:
+                print(f"- {error}", file=sys.stderr)
+            return 1
+        print("Release archive layout validation passed")
+        return 0
 
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
@@ -384,7 +430,8 @@ def main() -> int:
         validate_static_analysis_contract,
     )
 
-    errors.extend(validate_module_sizes(ROOT))
+    if not options.skip_module_size_check:
+        errors.extend(validate_module_sizes(ROOT))
     validate_required_files(errors)
     validate_architecture(errors)
     validate_json_contracts(errors)
@@ -393,7 +440,9 @@ def main() -> int:
     validate_clean_tree(errors)
     validate_quality_readiness_contract(errors)
     validate_markdown_links_and_headings(errors)
-    validate_branch_workflow_contract(errors)
+    validate_branch_workflow_contract(
+        errors, validate_ha_candidate=not options.ha_candidate_checked_separately
+    )
     validate_static_analysis_contract(errors)
     validate_release_if_present(errors)
 

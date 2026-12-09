@@ -50,7 +50,6 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python scripts/sync_ha_test_deps.py --check
-          python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
 
       - name: Pre-release structural quality audit
@@ -74,19 +73,32 @@ jobs:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Run pre-commit hooks
+        run: pre-commit run --all-files
+
+      - name: Require pre-commit to leave the checkout clean
+        run: |
+          if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+            git status --short
+            echo "Pre-commit changed the checkout; fix the changes before CI can pass."
+            exit 1
+          fi
+
       - name: Validate repository
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
+        run: >-
+          python scripts/validate_repository.py
+          --skip-module-size-check
+          --ha-candidate-checked-separately
+
+      - name: Validate HA candidate policy
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_ha_candidate.py
 
       # Static-analysis lanes share this runner; test suites use separate jobs.
       - parallel:
-          - name: Ruff format and lint
-            run: |
-              python -m scripts.ci_quality_lane \
-                --revision "$GITHUB_SHA" \
-                --worktree "$RUNNER_TEMP/pre-commit-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-
           - name: Mypy
             run: mypy
 
@@ -103,7 +115,7 @@ jobs:
       - name: Validate repository contents
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
+        run: python scripts/validate_repository.py --clean-tree
 
       - name: Upload structural audit reports
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
@@ -149,13 +161,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python scripts/sync_ha_test_deps.py --check
-          python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
-
-      - name: Validate repository
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
 
       - name: Short validation lane
         env:
@@ -197,7 +203,7 @@ jobs:
       - name: Validate repository contents
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
+        run: python scripts/validate_repository.py --clean-tree
 
   unit_tests:
     name: Unit and simulated transport tests (${{ matrix.shard }})
@@ -242,13 +248,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python scripts/sync_ha_test_deps.py --check
-          python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
-
-      - name: Validate repository
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
 
       - name: Unit and simulated transport tests
         env:
@@ -290,7 +290,7 @@ jobs:
       - name: Validate repository contents
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
+        run: python scripts/validate_repository.py --clean-tree
 
   real_ha_tests:
     name: Real Home Assistant lifecycle harness
@@ -327,13 +327,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python scripts/sync_ha_test_deps.py --check
-          python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
-
-      - name: Validate repository
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
 
       - name: Real Home Assistant lifecycle harness
         env:
@@ -354,7 +348,7 @@ jobs:
       - name: Validate repository contents
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
+        run: python scripts/validate_repository.py --clean-tree
 
   release_validation:
     name: Release validation
@@ -391,7 +385,6 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python scripts/sync_ha_test_deps.py --check
-          python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"
 
       - name: Remove generated caches
@@ -433,7 +426,7 @@ jobs:
       - name: Validate archive layout
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python scripts/validate_repository.py
+        run: python scripts/validate_repository.py --release-archive
 
       - name: Upload release candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

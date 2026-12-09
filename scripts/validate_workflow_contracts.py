@@ -15,7 +15,9 @@ def _read_contract_text(errors: list[str], relative: str, label: str) -> str:
         return ""
 
 
-def _validate_dependabot_contract(errors: list[str], dependabot: str) -> None:
+def _validate_dependabot_contract(
+    errors: list[str], dependabot: str, *, validate_ha_candidate: bool = True
+) -> None:
     if not dependabot:
         return
     targets = DEPENDABOT_TARGET_BRANCH.findall(dependabot)
@@ -33,20 +35,21 @@ def _validate_dependabot_contract(errors: list[str], dependabot: str) -> None:
         errors.extend(validate_dependabot_ignores(requirements, dependabot))
     except OSError as ex:
         errors.append(f"failed reading requirements_test.txt: {ex}")
-    try:
-        from scripts.validate_ha_candidate import (
-            validate_candidate,
-            validate_proposal_update,
-        )
+    if validate_ha_candidate:
+        try:
+            from scripts.validate_ha_candidate import (
+                validate_candidate,
+                validate_proposal_update,
+            )
 
-        active = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
-        candidate = (ROOT / "requirements/ha-candidate/requirements.txt").read_text(
-            encoding="utf-8"
-        )
-        errors.extend(validate_candidate(active, candidate))
-        errors.extend(validate_proposal_update(dependabot))
-    except OSError as ex:
-        errors.append(f"failed reading HA candidate requirements: {ex}")
+            active = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
+            candidate = (ROOT / "requirements/ha-candidate/requirements.txt").read_text(
+                encoding="utf-8"
+            )
+            errors.extend(validate_candidate(active, candidate))
+            errors.extend(validate_proposal_update(dependabot))
+        except OSError as ex:
+            errors.append(f"failed reading HA candidate requirements: {ex}")
 
 
 def _validate_release_contract(errors: list[str], workflow: str) -> None:
@@ -297,7 +300,9 @@ def _validate_pytest_benchmark_contract(errors: list[str]) -> None:
             errors.append(f"pytest benchmark action is not immutably pinned: {action}")
 
 
-def validate_branch_workflow_contract(errors: list[str]) -> None:
+def validate_branch_workflow_contract(
+    errors: list[str], *, validate_ha_candidate: bool = True
+) -> None:
     """Enforce repository branch workflow invariants used by CI/release."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
@@ -305,7 +310,9 @@ def validate_branch_workflow_contract(errors: list[str]) -> None:
     dependabot = _read_contract_text(
         errors, ".github/dependabot.yml", ".github/dependabot.yml"
     )
-    _validate_dependabot_contract(errors, dependabot)
+    _validate_dependabot_contract(
+        errors, dependabot, validate_ha_candidate=validate_ha_candidate
+    )
     release = _read_contract_text(
         errors, ".github/workflows/release.yml", ".github/workflows/release.yml"
     )

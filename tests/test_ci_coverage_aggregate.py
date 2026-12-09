@@ -70,6 +70,17 @@ def test_missing_shard_database_or_junit_report_fails_closed(tmp_path: Path) -> 
         validate_unit_shards(results)
 
 
+def test_duplicate_junit_testcase_identity_across_shards_fails_closed(
+    tmp_path: Path,
+) -> None:
+    results = _results_dir(tmp_path / "results")
+    _junit(results / "junit-hil-review.xml", "duplicate-case")
+    _junit(results / "junit-remaining.xml", "duplicate-case")
+
+    with pytest.raises(CoverageAggregationError, match="duplicate testcase identities"):
+        validate_unit_shards(results)
+
+
 def test_combined_shard_coverage_passes_at_one_hundred_percent(
     tmp_path: Path,
 ) -> None:
