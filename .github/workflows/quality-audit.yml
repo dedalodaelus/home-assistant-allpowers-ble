@@ -1,0 +1,109 @@
+name: Release quality audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      audit-ref:
+        description: Same-repository branch, tag, or commit to audit
+        required: true
+        default: devel
+        type: string
+      baseline-ref:
+        description: Same-repository baseline revision to compare (defaults to main)
+        required: true
+        default: main
+        type: string
+
+permissions: {}
+
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out trusted workflow and audit runner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: requirements_test.txt
+          cache-suffix: py314-quality-audit
+
+      - name: Install audit dependencies
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt
+
+      - name: Resolve audited revision
+        id: audit-ref
+        env:
+          REQUESTED_REF: ${{ inputs.audit-ref }}
+        run: |
+          sha="$(python -m scripts.quality_audit resolve-ref --ref "$REQUESTED_REF")"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve comparison baseline
+        id: baseline-ref
+        env:
+          REQUESTED_REF: ${{ inputs.baseline-ref }}
+        run: |
+          sha="$(python -m scripts.quality_audit resolve-ref --ref "$REQUESTED_REF")"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out audited source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.audit-ref.outputs.sha }}
+          path: audit-source
+          persist-credentials: false
+
+      - name: Check out baseline source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.baseline-ref.outputs.sha }}
+          path: baseline-source
+          persist-credentials: false
+
+      - name: Run structural audit
+        env:
+          AUDIT_SHA: ${{ steps.audit-ref.outputs.sha }}
+          BASELINE_SHA: ${{ steps.baseline-ref.outputs.sha }}
+          AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python -m scripts.quality_audit run
+          --source-root "$GITHUB_WORKSPACE/audit-source"
+          --audit-sha "$AUDIT_SHA"
+          --baseline-root "$GITHUB_WORKSPACE/baseline-source"
+          --baseline-sha "$BASELINE_SHA"
+          --evidence-kind manual
+          --output-dir "$AUDIT_OUTPUT"
+
+      - name: Add audit summary
+        env:
+          AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
+          AUDIT_SHA: ${{ steps.audit-ref.outputs.sha }}
+        run: |
+          printf 'Audited revision: `%s`\n\n' "$AUDIT_SHA" >> "$GITHUB_STEP_SUMMARY"
+          cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audit reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: structural-quality-${{ steps.audit-ref.outputs.sha }}
+          path: ${{ runner.temp }}/structural-quality
+          if-no-files-found: error
+          retention-days: 14

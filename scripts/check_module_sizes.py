@@ -157,6 +157,50 @@ def _function_span_errors(relative: str, path: Path) -> list[str]:
     return errors
 
 
+def function_span_inventory(
+    root: Path = ROOT,
+) -> list[tuple[str, str, int, int]]:
+    """Return source function spans with their approved limits for reports."""
+    root = root.resolve()
+    inventory: list[tuple[str, str, int, int]] = []
+    for relative, path in _source_files(root).items():
+        scope = next(
+            scope for scope in FUNCTION_SPAN_LIMITS if relative.startswith(scope + "/")
+        )
+        try:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=relative)
+        except (OSError, UnicodeDecodeError, SyntaxError) as ex:
+            raise ValueError(f"cannot inventory Python source {relative}: {ex}") from ex
+
+        def visit(
+            node: ast.AST,
+            parents: tuple[str, ...],
+            relative_path: str = relative,
+            function_limit: int = FUNCTION_SPAN_LIMITS[scope],
+        ) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    name = ".".join((*parents, child.name))
+                    end = child.end_lineno or child.lineno
+                    inventory.append(
+                        (
+                            relative_path,
+                            name,
+                            end - child.lineno + 1,
+                            function_limit,
+                        )
+                    )
+                    visit(child, (*parents, child.name), relative_path, function_limit)
+                elif isinstance(child, ast.ClassDef):
+                    visit(child, (*parents, child.name), relative_path, function_limit)
+                else:
+                    visit(child, parents, relative_path, function_limit)
+
+        visit(tree, ())
+    return inventory
+
+
 def _configured_function_limits(section: dict[str, Any]) -> list[str]:
     expected_limits = set(FUNCTION_SPAN_LIMITS)
     errors = []

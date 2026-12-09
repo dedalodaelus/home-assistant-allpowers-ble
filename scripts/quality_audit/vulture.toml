@@ -1,0 +1,8 @@
+[tool.vulture]
+exclude = []
+ignore_decorators = []
+ignore_names = []
+min_confidence = 60
+make_whitelist = false
+sort_by_size = true
+verbose = false

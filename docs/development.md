@@ -377,6 +377,73 @@ be needed when `main` and `devel` have diverged or their release metadata does
 not agree; resolve that separately before attempting promotion. Do not use this
 workflow to synchronize the branches.
 
+## Release structural quality audit
+
+The report-only audit runs in the required Python quality job for PRs targeting
+`main`. It analyzes the exact CI-tested merge revision and compares it with the
+PR's `main` base SHA. It does not run on ordinary PRs to `devel` and imposes no
+score or zero-findings release gate.
+
+Analyzer policy is independent of the audited source's configuration. Radon
+runs from an isolated working and home directory with explicit rank, ordering,
+and MI options; Vulture uses the checked-in
+`scripts/quality_audit/vulture.toml` plus explicit command-line thresholds; and
+Pylint uses `/dev/null` with plugins disabled and its audit rules set on the
+command line. The candidate and baseline use the same policy. The report
+records these settings and the Vulture policy file hash. A run is complete only
+when its `audit.json` marker says `completed`; the runner writes that marker
+after all raw reports and the Markdown summary are finished.
+
+Install the development requirements, then run the same audit locally:
+
+```bash
+python -m pip install -r requirements_test.txt -r requirements_hil.txt
+make quality-audit
+```
+
+The local command compares the current checkout with `origin/main`. To select
+another baseline and output directory, run
+`python -m scripts.quality_audit run --baseline-ref <ref> --output-dir <path>`.
+Because the report identifies its inputs by Git commit and tree, the candidate
+worktree and any explicitly supplied `--baseline-root` must be clean of tracked
+and untracked changes, and every analyzed Python source file must be tracked by
+that Git revision (including files otherwise ignored by Git). A dirty or
+untracked source tree fails before analysis and produces no completed report;
+commit or remove the changes first. Baselines selected by `--baseline-ref` are
+checked out into a fresh detached worktree.
+Reports go under `.quality-audit/` by default and record the exact revision,
+Python and analyzer versions, scopes, findings, hotspots, baseline comparison,
+duration, and limitations. CI publishes the Markdown summary and raw reports as
+a downloadable artifact.
+
+Radon reports top-level integration/scripts blocks (classes, functions, and
+methods) at complexity category C and above, maintainability index, and
+advisory test complexity. Nested closures remain embedded in Radon's raw output
+and are not counted as separate blocks. Vulture reports candidates
+from 60% confidence across integration, scripts, and tests. Pylint reports
+duplicate code, unreachable code, too many branches, and too many statements
+across the same trees; its branch and statement thresholds are 15 and 80.
+Analyzer counting differs from Ruff's mandatory integration/scripts policy.
+The report also lists the longest functions and near-limit spans from the
+existing #475 AST inventory, without creating another size policy.
+
+Review findings in the promotion PR and record whether each material concern is
+fixed, deferred, or accepted. False positives from Home Assistant dynamic
+registration, pytest fixtures, callbacks, and CLI entry points need a concise
+rationale. Findings are review evidence, not proof of dead runtime code,
+correctness, or physical BLE behavior. A missing or failed analyzer report is
+an execution failure, not a clean audit.
+
+For an independent run, use **Actions → Release quality audit → Run workflow**.
+It defaults to `devel`, accepts a same-repository branch, tag, or commit, and
+compares it with `main` by default. Prefix ambiguous short refs with `branch:`
+or `tag:`; full `refs/heads/...` and `refs/tags/...` names are also accepted.
+Its summary labels the result as manual evidence; only the automatic promotion
+PR audit is the required merge-revision evidence.
+The workflow must first reach default branch `main` to appear in the Actions UI.
+Manual evidence does not satisfy or replace the required promotion PR audit and
+does not create, modify, or publish repository state.
+
 ### Returning production changes from `main` to `devel`
 
 The separate **Sync main to devel** workflow runs on pushes to `main` and may
