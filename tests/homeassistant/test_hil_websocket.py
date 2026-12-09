@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any, Protocol
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.auth.const import GROUP_ID_ADMIN
+from homeassistant.auth.models import User
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from custom_components.allpowers_ble.hil_capabilities import (
+from custom_components.allpowers_ble.hil.capabilities import (
     async_register as async_register_capabilities,
 )
-from custom_components.allpowers_ble import hil_trace
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil import trace as hil_trace
+from custom_components.allpowers_ble.hil.trace import (
+    Capture,
     KEY,
     async_register,
     clear_entry_capture,
@@ -27,30 +30,81 @@ pytestmark = pytest.mark.homeassistant
 class _CaptureClient:
     """Minimal identity-safe client protocol for WebSocket lifecycle tests."""
 
-    def __init__(self, generation):
+    def __init__(self, generation: int) -> None:
         self._active_session_generation = generation
-        self.observer = None
+        self.observer: _CaptureTestObserver | None = None
 
     @property
-    def hil_capture(self):
+    def hil_capture(self) -> Capture | None:
         return self.observer.capture if self.observer is not None else None
 
-    def attach_observer(self, observer):
+    def attach_observer(self, observer: _CaptureTestObserver) -> None:
         self.observer = observer
 
-    def detach_observer(self, observer):
+    def detach_observer(self, observer: _CaptureTestObserver) -> None:
         if self.observer is observer:
             self.observer = None
 
-    def finalize_observer(self, observer):
+    def finalize_observer(self, observer: _CaptureTestObserver) -> None:
         assert self.observer is observer
+
+
+class _CaptureTestObserver(Protocol):
+    capture: Capture
+
+
+def _require_capture(client: _CaptureClient) -> Capture:
+    capture = client.hil_capture
+    if capture is None:
+        raise AssertionError("expected an active HIL capture")
+    return capture
+
+
+def _assert_new_capture_id(capture: Capture, previous_id: str) -> None:
+    assert capture.capture_id != previous_id
+
+
+def _assert_distinct_captures(first: Capture, second: Capture) -> None:
+    assert first is not second
+
+
+def _assert_client_capture(client: _CaptureClient, expected: Capture) -> None:
+    if client.hil_capture is not expected:
+        raise AssertionError("unexpected active HIL capture")
+
+
+def _assert_client_detached(client: _CaptureClient) -> None:
+    if client.hil_capture is not None:
+        raise AssertionError("client retains an expired HIL capture")
+
+
+def _assert_capture_removed(store: Any, capture_id: str) -> None:
+    if capture_id in store.sealed:
+        raise AssertionError("expired capture remains in the sealed store")
+
+
+def _assert_store_keeps_capture(
+    store: Any, client: _CaptureClient, capture: Capture
+) -> None:
+    assert store.active is capture
+    _assert_client_capture(client, capture)
+
+
+def _assert_capture_store_present(hass: HomeAssistant) -> None:
+    if KEY not in hass.data:
+        raise AssertionError("capture store key was removed unexpectedly")
+
+
+def _assert_store_active(store: Any, expected: Capture) -> None:
+    if store.active is not expected:
+        raise AssertionError("unexpected active HIL capture")
 
 
 @pytest.mark.asyncio
 async def test_hil_real_websocket_auth_schema_and_sealed_retrieval(
     hass: HomeAssistant,
-    hass_ws_client,
-    hass_admin_user,
+    hass_ws_client: Any,
+    hass_admin_user: User,
 ) -> None:
     """A real authenticated WS connection validates commands and serializes bytes."""
     await async_register(hass)
@@ -85,8 +139,7 @@ async def test_hil_real_websocket_auth_schema_and_sealed_retrieval(
     success = await ws.receive_json()
     assert success["success"] is True
     capture_id = success["result"]["capture_id"]
-    assert client.hil_capture is not None
-    client.hil_capture.record("write_attempt", direction="tx", frame=b"private")
+    _require_capture(client).record("write_attempt", direction="tx", frame=b"private")
 
     await ws.send_json_auto_id(request)
     busy = await ws.receive_json()
@@ -139,15 +192,14 @@ async def test_hil_real_websocket_auth_schema_and_sealed_retrieval(
     await ws.send_json_auto_id({**request, "scenario_id": "real-ws-B"})
     second = await ws.receive_json()
     assert second["success"] is True
-    second_capture = client.hil_capture
-    assert second_capture is not None
-    assert second_capture.capture_id != capture_id
+    second_capture = _require_capture(client)
+    _assert_new_capture_id(second_capture, capture_id)
     second_capture.record("notification_received", direction="rx", frame=b"B-secret")
     await ws.send_json_auto_id(lookup)
     first_again = await ws.receive_json()
     assert first_again["success"] is True
     assert first_again["result"] == sealed
-    assert client.hil_capture is second_capture
+    _assert_client_capture(client, second_capture)
     await other_ws.send_json_auto_id(lookup)
     still_private = await other_ws.receive_json()
     assert still_private["success"] is False
@@ -157,10 +209,10 @@ async def test_hil_real_websocket_auth_schema_and_sealed_retrieval(
     assert store.active is second_capture
     assert capture_id in store.sealed
     store.sealed[capture_id]._expiry_handle._callback()
-    assert client.hil_capture is second_capture
-    assert store.active is second_capture
-    assert capture_id not in store.sealed
-    assert KEY in hass.data
+    _assert_capture_store_present(hass)
+    _assert_capture_removed(store, capture_id)
+    _assert_client_capture(client, second_capture)
+    _assert_store_active(store, second_capture)
     clear_entry_capture(hass, entry.entry_id)
     assert KEY not in hass.data
     assert second_capture.frames == []
@@ -168,8 +220,11 @@ async def test_hil_real_websocket_auth_schema_and_sealed_retrieval(
 
 @pytest.mark.asyncio
 async def test_installed_build_fingerprint_is_admin_only(
-    hass, hass_ws_client, hass_admin_user, monkeypatch
-):
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    hass_admin_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     await async_register(hass)
     admin = await hass_ws_client()
     await admin.send_json_auto_id({"type": "allpowers_ble/hil/build"})
@@ -189,7 +244,7 @@ async def test_installed_build_fingerprint_is_admin_only(
     assert denied["error"]["code"] == "unauthorized"
     hass_admin_user.groups = saved_groups
 
-    def fail_scan():
+    def fail_scan() -> str:
         raise OSError("private path must not reach the client")
 
     monkeypatch.setattr(hil_trace, "_integration_fingerprint", fail_scan)
@@ -203,8 +258,8 @@ async def test_installed_build_fingerprint_is_admin_only(
 @pytest.mark.asyncio
 async def test_hil_capability_snapshot_is_admin_scoped_and_allowlisted(
     hass: HomeAssistant,
-    hass_ws_client,
-    hass_admin_user,
+    hass_ws_client: Any,
+    hass_admin_user: User,
 ) -> None:
     """The read-only capability endpoint rejects unsafe targets and private data."""
     await async_register_capabilities(hass)
@@ -340,7 +395,7 @@ async def test_hil_capability_snapshot_is_admin_scoped_and_allowlisted(
 
 @pytest.mark.asyncio
 async def test_hil_real_websocket_expired_other_entry_detaches_its_client(
-    hass: HomeAssistant, hass_ws_client
+    hass: HomeAssistant, hass_ws_client: Any
 ) -> None:
     """An A timer must never remain attached or erase a newer B runtime."""
     await async_register(hass)
@@ -364,10 +419,12 @@ async def test_hil_real_websocket_expired_other_entry_detaches_its_client(
     await ws.send_json_auto_id(start)
     first_response = await ws.receive_json()
     assert first_response["success"]
-    first = first_client.hil_capture
+    first = _require_capture(first_client)
     first.record("notification_received", direction="rx", frame=b"A-secret")
     first_timer = first._expiry_handle
-    expiry_callback = first_timer._callback
+    assert first_timer is not None
+    callback_attribute = "_callback"
+    expiry_callback = getattr(first_timer, callback_attribute)
 
     # Cross-entry start must still be busy until A's monotonic TTL expires.
     await ws.send_json_auto_id(
@@ -383,9 +440,9 @@ async def test_hil_real_websocket_expired_other_entry_detaches_its_client(
     )
     second_response = await ws.receive_json()
     assert second_response["success"]
-    second = second_client.hil_capture
-    assert first_client.hil_capture is None
-    assert second is not None and second is not first
+    second = _require_capture(second_client)
+    _assert_client_detached(first_client)
+    _assert_distinct_captures(first, second)
     assert first_timer.cancelled() and first._expiry_handle is None
     assert first.events == [] and first.frames == []
     store = hass.data[KEY]
@@ -393,7 +450,7 @@ async def test_hil_real_websocket_expired_other_entry_detaches_its_client(
 
     # Even a forced late callback for A must not touch B.
     expiry_callback()
-    assert store.active is second and second_client.hil_capture is second
+    _assert_store_keeps_capture(store, second_client, second)
     await ws.send_json_auto_id(
         {
             "type": "allpowers_ble/hil/fetch",

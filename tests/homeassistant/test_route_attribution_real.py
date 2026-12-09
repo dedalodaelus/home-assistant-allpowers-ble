@@ -1,8 +1,10 @@
-"""Verify HA 2026.10.4's installed Bluetooth patch and real WS route evidence."""
+"""Verify HA 2026.11.3's Bluetooth backend and real WS route evidence."""
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
+from typing import Any
 
 import bleak
 import bleak_retry_connector as brc
@@ -16,12 +18,12 @@ from habluetooth.usage import (
 )
 from habluetooth.wrappers import HaBleakClientWrapper
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble.hil_trace import (
+from custom_components.allpowers_ble.hil.trace import (
     async_register,
     clear_entry_capture,
 )
@@ -37,44 +39,45 @@ pytestmark = pytest.mark.homeassistant
 
 
 class Wrapper(HaBleakClientWrapper):
-    def __init__(self, scanner, backend):
+    def __init__(self, scanner: HaScanner | ESPHomeScanner, backend: Any) -> None:
         self._connected_scanner = scanner
         self._backend = backend
 
 
 class Local(HaScanner):
-    def __init__(self, adapter):
+    def __init__(self, adapter: str) -> None:
         self.adapter = adapter
 
 
 class BlueZ(BleakClientBlueZDBus):
-    def __init__(self, device_path):
+    def __init__(self, device_path: str) -> None:
         self._device_path = device_path
 
     @property
-    def is_connected(self):
+    def is_connected(self) -> bool:
         return True
 
 
 class ProxyScanner(ESPHomeScanner):
-    def __init__(self, source):
+    def __init__(self, source: str) -> None:
         self.source = source
 
 
 class ProxyClient(ESPHomeClient):
-    def __init__(self, scanner, source):
+    def __init__(self, scanner: ESPHomeScanner, source: str) -> None:
         self._scanner = scanner
         self._source = source
         # The upstream destructor accesses these after our synthetic setup.
         self._cancel_connection_state = None
-        self._loop = SimpleNamespace(is_closed=lambda: True)
+        self._loop = asyncio.new_event_loop()
+        self._loop.close()
 
     @property
-    def is_connected(self):
+    def is_connected(self) -> bool:
         return True
 
 
-def test_actual_upstream_types_verify_bluez_and_esphome_connected_paths():
+def test_actual_upstream_types_verify_bluez_and_esphome_connected_paths() -> None:
     local_scanner = Local("hci1")
     local = connected_route(
         Wrapper(local_scanner, BlueZ("/org/bluez/hci1/dev_AA_BB_CC_DD_EE_FF"))
@@ -114,8 +117,8 @@ def test_actual_upstream_types_verify_bluez_and_esphome_connected_paths():
 
 @pytest.mark.asyncio
 async def test_real_habluetooth_catcher_patched_after_client_import_is_used(
-    monkeypatch, status_frame
-):
+    monkeypatch: pytest.MonkeyPatch, status_frame: bytes
+) -> None:
     """Exercise the actual HA class patch, not an invented replacement class."""
     original = (
         bleak.BleakScanner,
@@ -128,7 +131,7 @@ async def test_real_habluetooth_catcher_patched_after_client_import_is_used(
         assert brc.BleakClientWithServiceCache is HaBleakClientWithServiceCache
         selected = []
 
-        async def connect(cls, *args, **kwargs):
+        async def connect(cls: Any, *args: Any, **kwargs: Any) -> FakeClient:
             del args, kwargs
             selected.append(cls)
             fake = FakeClient()
@@ -144,7 +147,7 @@ async def test_real_habluetooth_catcher_patched_after_client_import_is_used(
 
         probe = ProbeClient([status_frame])
 
-        async def probe_connect(cls, *args, **kwargs):
+        async def probe_connect(cls: Any, *args: Any, **kwargs: Any) -> ProbeClient:
             del args, kwargs
             selected.append(cls)
             return probe
@@ -165,18 +168,16 @@ async def test_real_habluetooth_catcher_patched_after_client_import_is_used(
         assert selected == [HaBleakClientWithServiceCache] * 2
         assert len(probe.writes) == 1
     finally:
-        (
-            bleak.BleakScanner,
-            bleak.BleakClient,
-            brc.BleakClient,
-            brc.BleakClientWithServiceCache,
-        ) = original
+        monkeypatch.setattr(bleak, "BleakScanner", original[0])
+        monkeypatch.setattr(bleak, "BleakClient", original[1])
+        monkeypatch.setattr(brc, "BleakClient", original[2])
+        monkeypatch.setattr(brc, "BleakClientWithServiceCache", original[3])
 
 
 @pytest.mark.asyncio
 async def test_real_ha_authenticated_ws_route_snapshot_on_existing_connection(
-    hass: HomeAssistant, hass_ws_client
-):
+    hass: HomeAssistant, hass_ws_client: Any
+) -> None:
     """An admin can inspect a pre-existing connection without another GATT I/O."""
     await async_register(hass)
     client = make_client()

@@ -7,15 +7,25 @@ from collections.abc import Callable
 import json
 import os
 from pathlib import Path
-import re
 import sys
 import time
-from typing import Any, Protocol
-from urllib.parse import urlparse
+from typing import Any
 
 from scripts.github_api import (
     GitHubApiClient as RestGitHubApi,
     GitHubApiError as GateError,
+)
+from scripts.merge_gate_evidence import (
+    NONTERMINAL_STATUSES,
+    REQUIRED_EVIDENCE_IDS as REQUIRED_EVIDENCE_IDS,
+    REQUIRED_WORKFLOWS,
+    WORKFLOW_PATHS as WORKFLOW_PATHS,
+    WORKFLOW_RUN_STATUSES,
+    GitHubApi,
+    _current_workflow_run,
+    _job_for_current_attempt,
+    _mapping,
+    _workflow_run_id,
 )
 from scripts.promotion_metadata import (
     INTEGRATION_MANIFEST,
@@ -32,207 +42,11 @@ REQUIRED_CHECKS = (
     "Review dependency changes",
     "Analyze Python",
 )
-REQUIRED_WORKFLOWS = {
-    "Python, tests, and release validation": "CI",
-    "HACS validation": "HACS",
-    "Home Assistant Hassfest": "Hassfest",
-    "Validate title": "Conventional pull request title",
-    "Review dependency changes": "Dependency review",
-    "Analyze Python": "CodeQL",
-    "HIL qualification (opt-in)": "HIL qualification",
-}
-WORKFLOW_PATHS = {
-    "CI": ".github/workflows/ci.yml",
-    "HACS": ".github/workflows/hacs.yml",
-    "Hassfest": ".github/workflows/hassfest.yml",
-    "Conventional pull request title": ".github/workflows/conventional-commits.yml",
-    "Dependency review": ".github/workflows/dependency-review.yml",
-    "CodeQL": ".github/workflows/codeql.yml",
-    "HIL qualification": ".github/workflows/hil-qualification.yml",
-}
-REQUIRED_EVIDENCE_IDS = {
-    "Python, tests, and release validation": ("ci", "quality"),
-    "HACS validation": ("hacs", "validate"),
-    "Home Assistant Hassfest": ("hassfest", "validate"),
-    "Validate title": ("title", "validate"),
-    "Review dependency changes": ("dependencies", "review"),
-    "Analyze Python": ("codeql", "analyze"),
-    "HIL qualification (opt-in)": ("hil", "qualification"),
-}
 ACCEPTED_CONCLUSIONS = {"success", "neutral", "skipped"}
-NONTERMINAL_STATUSES = frozenset(
-    {"queued", "in_progress", "waiting", "pending", "requested"}
-)
-WORKFLOW_RUN_STATUSES = NONTERMINAL_STATUSES | {"completed"}
+SUCCESS_ONLY_CHECKS = {"Python, tests, and release validation"}
 POLL_INTERVAL_SECONDS = 15
 TIMEOUT_SECONDS = 30 * 60
 MISSING_CHECKS_GRACE_SECONDS = 10 * 60
-
-
-class GitHubApi(Protocol):
-    """Small API surface used by the gate and its focused tests."""
-
-    def pull_request(self, number: int) -> dict[str, Any]: ...
-
-    def pull_request_files(self, number: int) -> list[dict[str, Any]]: ...
-
-    def compare(self, base: str, head: str) -> dict[str, Any]: ...
-
-    def content(
-        self, path: str, ref: str, repository_full_name: str | None = None
-    ) -> str: ...
-
-    def check_runs(self, ref: str) -> list[dict[str, Any]]: ...
-
-    def workflow_run(self, run_id: int) -> dict[str, Any]: ...
-
-    def workflow(self, workflow_id: int) -> dict[str, Any]: ...
-
-    def workflow_run_attempt_jobs(
-        self, run_id: int, attempt: int
-    ) -> list[dict[str, Any]]: ...
-
-
-def _mapping(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _workflow_run_id(details_url: Any, owner: str, repo: str) -> int | None:
-    if not isinstance(details_url, str):
-        return None
-    parsed = urlparse(details_url)
-    expected_prefix = f"/{owner}/{repo}/actions/runs/"
-    if parsed.scheme != "https" or parsed.netloc.lower() != "github.com":
-        return None
-    if not parsed.path.lower().startswith(expected_prefix.lower()):
-        return None
-    suffix = parsed.path[len(expected_prefix) :]
-    match = re.match(r"^(\d+)(?:/|$)", suffix)
-    try:
-        return int(match.group(1)) if match else None
-    except ValueError:
-        return None
-
-
-def _current_workflow_run(
-    api: GitHubApi,
-    run: dict[str, Any],
-    owner: str,
-    repo: str,
-    number: int,
-    base_sha: str,
-    head_sha: str,
-    tested_sha: str,
-    check_name: str,
-    workflow_cache: dict[int, dict[str, Any]],
-) -> dict[str, Any] | None:
-    workflow_name = REQUIRED_WORKFLOWS.get(check_name)
-    evidence_ids = REQUIRED_EVIDENCE_IDS.get(check_name)
-    if workflow_name is None or evidence_ids is None:
-        return None
-    run_id = _workflow_run_id(run.get("details_url"), owner, repo)
-    if run_id is None:
-        return None
-    workflow_run = api.workflow_run(run_id)
-    if not isinstance(workflow_run, dict):
-        raise GateError("GitHub returned a malformed Actions workflow run.")
-    if workflow_run.get("id") != run_id:
-        return None
-    workflow_id = workflow_run.get("workflow_id")
-    if isinstance(workflow_id, bool) or not isinstance(workflow_id, int):
-        return None
-    workflow = workflow_cache.get(workflow_id)
-    if workflow is None:
-        workflow = api.workflow(workflow_id)
-        if not isinstance(workflow, dict):
-            raise GateError("GitHub returned a malformed Actions workflow.")
-        workflow_cache[workflow_id] = workflow
-    expected = (
-        f"evidence w={evidence_ids[0]} j={evidence_ids[1]} pr={number} "
-        f"r={owner}/{repo} b={base_sha} h={head_sha} s={tested_sha}"
-    )
-    if not (
-        workflow_run.get("event") == "pull_request"
-        and workflow_run.get("display_title") == expected
-        and workflow.get("name") == workflow_name
-        and workflow.get("path") == WORKFLOW_PATHS.get(workflow_name)
-        and workflow_run.get("head_sha") == head_sha
-    ):
-        return None
-    attempt = workflow_run.get("run_attempt")
-    run_number = workflow_run.get("run_number")
-    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt <= 0:
-        raise GateError(
-            f"Applicable workflow run {run_id} has missing or invalid run_attempt."
-        )
-    if (
-        isinstance(run_number, bool)
-        or not isinstance(run_number, int)
-        or run_number <= 0
-    ):
-        raise GateError(
-            f"Applicable workflow run {run_id} has missing or invalid run_number."
-        )
-    status = workflow_run.get("status")
-    if not isinstance(status, str) or status not in WORKFLOW_RUN_STATUSES:
-        raise GateError(
-            f"Applicable workflow run {run_id} has unknown status {status!r}."
-        )
-    return workflow_run
-
-
-def _check_run_id_from_url(value: Any) -> int | None:
-    if not isinstance(value, str):
-        return None
-    match = re.search(r"/check-runs/(\d+)$", urlparse(value).path)
-    return int(match.group(1)) if match else None
-
-
-def _job_for_current_attempt(
-    api: GitHubApi,
-    owner: str,
-    repo: str,
-    run_id: int,
-    attempt: int,
-    check_name: str,
-    check_runs: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    jobs = api.workflow_run_attempt_jobs(run_id, attempt)
-    if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
-        raise GateError(
-            f"GitHub returned malformed jobs for workflow run {run_id} attempt {attempt}."
-        )
-    candidates = {
-        check.get("id")
-        for check in check_runs
-        if _workflow_run_id(check.get("details_url"), owner, repo) == run_id
-    }
-    matching = [job for job in jobs if job.get("name") == check_name]
-    if len(matching) > 1:
-        raise GateError(
-            f"Workflow run {run_id} attempt {attempt} has multiple {check_name!r} jobs."
-        )
-    if not matching:
-        return None
-    job = matching[0]
-    job_id = job.get("id")
-    job_run_id = job.get("run_id")
-    check_run_id = _check_run_id_from_url(job.get("check_run_url"))
-    if (
-        isinstance(job_id, bool)
-        or not isinstance(job_id, int)
-        or job_id <= 0
-        or isinstance(job_run_id, bool)
-        or not isinstance(job_run_id, int)
-        or job_run_id != run_id
-        or isinstance(job.get("run_attempt"), bool)
-        or not isinstance(job.get("run_attempt"), int)
-        or job.get("run_attempt") != attempt
-        or check_run_id is None
-        or check_run_id not in candidates
-    ):
-        return None
-    return job
 
 
 def _validate_release_metadata(
@@ -411,6 +225,159 @@ def _check_policy(
     return pr, files, is_sync, is_promotion
 
 
+def _applicable_workflow_runs(
+    runs: list[Any],
+    api: GitHubApi,
+    owner: str,
+    repo: str,
+    number: int,
+    base_sha: str,
+    head_sha: str,
+    tested_sha: str,
+) -> tuple[
+    dict[int, dict[str, Any]],
+    dict[str, dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]],
+]:
+    workflow_cache: dict[int, dict[str, Any]] = {}
+    applicable: dict[str, dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]] = {}
+    for candidate in runs:
+        if not isinstance(candidate, dict):
+            raise GateError("GitHub returned a malformed check-run entry.")
+        check_name = candidate.get("name")
+        if (
+            candidate.get("head_sha") != head_sha
+            or not isinstance(check_name, str)
+            or check_name not in REQUIRED_WORKFLOWS
+        ):
+            continue
+        candidate_id = candidate.get("id")
+        if (
+            isinstance(candidate_id, bool)
+            or not isinstance(candidate_id, int)
+            or candidate_id <= 0
+        ):
+            raise GateError(f"Check {check_name!r} has a missing or invalid ID.")
+        run_id = _workflow_run_id(candidate.get("details_url"), owner, repo)
+        if run_id is None:
+            continue
+        check_runs = applicable.get(check_name)
+        if check_runs is None or run_id not in check_runs:
+            revision = _current_workflow_run(
+                api,
+                candidate,
+                owner,
+                repo,
+                number,
+                base_sha,
+                head_sha,
+                tested_sha,
+                check_name,
+                workflow_cache,
+            )
+            if revision is None:
+                continue
+            check_runs = applicable.setdefault(check_name, {})
+            check_runs[run_id] = (revision, [])
+        check_runs[run_id][1].append(candidate)
+    return workflow_cache, applicable
+
+
+def _select_latest_workflow_checks(
+    applicable: dict[str, dict[int, tuple[dict[str, Any], list[dict[str, Any]]]]],
+    api: GitHubApi,
+    owner: str,
+    repo: str,
+) -> tuple[
+    dict[str, dict[str, Any]], dict[str, tuple[int, int]], dict[str, dict[str, Any]]
+]:
+    latest: dict[str, dict[str, Any]] = {}
+    selected_attempts: dict[str, tuple[int, int]] = {}
+    selected_runs: dict[str, dict[str, Any]] = {}
+    for name, runs_by_id in applicable.items():
+        selected_run_id = max(
+            runs_by_id,
+            key=lambda run_id: (runs_by_id[run_id][0]["run_number"], run_id),
+        )
+        run_metadata, selected_check_runs = runs_by_id[selected_run_id]
+        attempt = run_metadata["run_attempt"]
+        selected_attempts[name] = (selected_run_id, attempt)
+        selected_runs[name] = run_metadata
+        job = _job_for_current_attempt(
+            api,
+            owner,
+            repo,
+            selected_run_id,
+            attempt,
+            name,
+            selected_check_runs,
+        )
+        if job is not None:
+            latest[name] = job
+    return latest, selected_attempts, selected_runs
+
+
+def _changed_attempts(
+    selected_attempts: dict[str, tuple[int, int]],
+    selected_runs: dict[str, dict[str, Any]],
+    api: GitHubApi,
+    head_sha: str,
+) -> list[str]:
+    changed = []
+    for name, (run_id, attempt) in selected_attempts.items():
+        current_run = api.workflow_run(run_id)
+        if not isinstance(current_run, dict):
+            raise GateError("GitHub returned a malformed Actions workflow run.")
+        current_attempt = current_run.get("run_attempt")
+        selected_run = selected_runs[name]
+        if (
+            isinstance(current_attempt, bool)
+            or not isinstance(current_attempt, int)
+            or current_attempt <= 0
+            or current_attempt != attempt
+            or current_run.get("id") != run_id
+            or current_run.get("workflow_id") != selected_run.get("workflow_id")
+            or current_run.get("head_sha") != head_sha
+            or current_run.get("display_title") != selected_run.get("display_title")
+        ):
+            changed.append(
+                f"{name} (workflow run {run_id} attempt/evidence changed "
+                f"from {attempt} to {current_attempt!r})"
+            )
+    return changed
+
+
+def _classify_required_checks(
+    required: list[str],
+    title_was_edited: bool,
+    latest: dict[str, dict[str, Any]],
+    selected_runs: dict[str, dict[str, Any]],
+) -> tuple[list[str], list[str], list[str]]:
+    missing: list[str] = []
+    pending: list[str] = []
+    failed: list[str] = []
+    for name in required:
+        if name == "Validate title" and title_was_edited:
+            continue
+        check = latest.get(name)
+        if check is None:
+            selected = selected_runs.get(name)
+            if selected is not None and selected.get("status") in NONTERMINAL_STATUSES:
+                pending.append(f"{name} (current attempt job not yet available)")
+            else:
+                missing.append(name)
+            continue
+        status = check.get("status")
+        if not isinstance(status, str) or status not in WORKFLOW_RUN_STATUSES:
+            raise GateError(f"Required check {name} has malformed status {status!r}.")
+        if status in NONTERMINAL_STATUSES:
+            pending.append(f"{name} ({status})")
+        elif check.get("conclusion") not in (
+            {"success"} if name in SUCCESS_ONLY_CHECKS else ACCEPTED_CONCLUSIONS
+        ):
+            failed.append(f"{name} ({check.get('conclusion') or 'unknown'})")
+    return missing, pending, failed
+
+
 def run_gate(
     event: dict[str, Any],
     api: GitHubApi,
@@ -453,126 +420,23 @@ def run_gate(
         runs = api.check_runs(head_sha)
         if not isinstance(runs, list):
             raise GateError("GitHub returned a malformed check-run list.")
-        workflow_cache: dict[int, dict[str, Any]] = {}
-        workflow_runs: dict[int, dict[str, Any]] = {}
-        applicable: dict[str, dict[int, list[dict[str, Any]]]] = {}
-        for candidate in runs:
-            if not isinstance(candidate, dict):
-                raise GateError("GitHub returned a malformed check-run entry.")
-            name = candidate.get("name")
-            if (
-                candidate.get("head_sha") != head_sha
-                or not isinstance(name, str)
-                or name not in REQUIRED_WORKFLOWS
-            ):
-                continue
-            candidate_id = candidate.get("id")
-            if (
-                isinstance(candidate_id, bool)
-                or not isinstance(candidate_id, int)
-                or candidate_id <= 0
-            ):
-                raise GateError(f"Check run {name!r} has a missing or invalid ID.")
-            run_id = _workflow_run_id(candidate.get("details_url"), owner, repo)
-            if run_id is None:
-                continue
-            if run_id not in workflow_runs:
-                revision = _current_workflow_run(
-                    api,
-                    candidate,
-                    owner,
-                    repo,
-                    number,
-                    base_sha,
-                    head_sha,
-                    tested_sha,
-                    name,
-                    workflow_cache,
-                )
-                if revision is None:
-                    continue
-                workflow_runs[run_id] = revision
-            applicable.setdefault(name, {}).setdefault(run_id, []).append(candidate)
-
-        latest: dict[str, dict[str, Any]] = {}
-        selected_attempts: dict[str, tuple[int, int]] = {}
-        selected_runs: dict[str, dict[str, Any]] = {}
-        for name, runs_by_id in applicable.items():
-            selected_run_id = max(
-                runs_by_id,
-                key=lambda run_id: (
-                    workflow_runs[run_id]["run_number"],
-                    run_id,
-                ),
-            )
-            run_metadata = workflow_runs[selected_run_id]
-            attempt = run_metadata["run_attempt"]
-            selected_attempts[name] = (selected_run_id, attempt)
-            selected_runs[name] = run_metadata
-            job = _job_for_current_attempt(
-                api,
-                owner,
-                repo,
-                selected_run_id,
-                attempt,
-                name,
-                runs_by_id[selected_run_id],
-            )
-            if job is not None:
-                latest[name] = job
-
-        changed_attempts: list[str] = []
-        for name, (run_id, attempt) in selected_attempts.items():
-            current_run = api.workflow_run(run_id)
-            if not isinstance(current_run, dict):
-                raise GateError("GitHub returned a malformed Actions workflow run.")
-            current_attempt = current_run.get("run_attempt")
-            selected_run = selected_runs[name]
-            if (
-                isinstance(current_attempt, bool)
-                or not isinstance(current_attempt, int)
-                or current_attempt <= 0
-                or current_attempt != attempt
-                or current_run.get("id") != run_id
-                or current_run.get("workflow_id") != selected_run.get("workflow_id")
-                or current_run.get("head_sha") != head_sha
-                or current_run.get("display_title") != selected_run.get("display_title")
-            ):
-                changed_attempts.append(
-                    f"{name} (workflow run {run_id} attempt/evidence changed "
-                    f"from {attempt} to {current_attempt!r})"
-                )
+        _, applicable = _applicable_workflow_runs(
+            runs, api, owner, repo, number, base_sha, head_sha, tested_sha
+        )
+        latest, selected_attempts, selected_runs = _select_latest_workflow_checks(
+            applicable, api, owner, repo
+        )
+        changed_attempts = _changed_attempts(
+            selected_attempts, selected_runs, api, head_sha
+        )
         if changed_attempts:
             log("Pending: " + ", ".join(changed_attempts))
             sleep(POLL_INTERVAL_SECONDS)
             continue
 
-        missing: list[str] = []
-        pending: list[str] = []
-        failed: list[str] = []
-        for name in required:
-            if name == "Validate title" and title_was_edited:
-                continue
-            check = latest.get(name)
-            if check is None:
-                selected = selected_runs.get(name)
-                if (
-                    selected is not None
-                    and selected.get("status") in NONTERMINAL_STATUSES
-                ):
-                    pending.append(f"{name} (current attempt job not yet available)")
-                else:
-                    missing.append(name)
-                continue
-            status = check.get("status")
-            if not isinstance(status, str) or status not in WORKFLOW_RUN_STATUSES:
-                raise GateError(
-                    f"Required check {name} has malformed status {status!r}."
-                )
-            if status in NONTERMINAL_STATUSES:
-                pending.append(f"{name} ({status})")
-            elif check.get("conclusion") not in ACCEPTED_CONCLUSIONS:
-                failed.append(f"{name} ({check.get('conclusion') or 'unknown'})")
+        missing, pending, failed = _classify_required_checks(
+            required, title_was_edited, latest, selected_runs
+        )
 
         log(f"PR #{number} base SHA: {base_sha}")
         log(f"PR #{number} head SHA: {head_sha}")

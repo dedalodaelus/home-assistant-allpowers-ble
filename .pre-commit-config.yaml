@@ -16,6 +16,12 @@ repos:
       - id: trailing-whitespace
   - repo: local
     hooks:
+      - id: module-size-budgets
+        name: Python source-size budgets
+        entry: python scripts/check_module_sizes.py
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: ruff-check
         name: Ruff check
         entry: ruff check --fix

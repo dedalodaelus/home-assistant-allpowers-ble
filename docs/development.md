@@ -8,7 +8,7 @@ The targeted Home Assistant release requires Python 3.14.2 or newer.
 python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r requirements_test.txt
+python -m pip install -r requirements_test.txt -r requirements_hil.txt
 pre-commit install
 ```
 
@@ -22,31 +22,37 @@ from independent routine updates, while tooling outside the block remains
 eligible. Repository validation checks that the ignore list matches the managed
 pins, so adding or removing an HA component dependency requires a reviewed policy
 update too. The block is generated from the selected Home Assistant release's
-`bluetooth`, `esphome`, and `usb` component manifests, plus a separately selected
-pytest fixture. It contains only these components' direct requirements; Home
-Assistant core and transitive dependencies remain resolver-managed.
+`bluetooth`, `esphome`, and `usb` component manifests, plus the official
+`pytest-homeassistant` fixture at the same release version. It contains only
+these components' direct requirements; Home Assistant core and transitive
+dependencies remain resolver-managed.
 
-The current baseline is HA `2026.10.4` and fixture `0.13.375`. The BLE/ESPHome
-and USB pins match the HA manifests (`bleak-esphome==4.0.0`,
-`aioesphomeapi==46.6.0`, and `serialx==1.11.0`). This exact stack resolves and
-passes the real-HA lifecycle and proxy-route tests, so no version-specific
-exceptions are currently needed.
+The selected baseline is HA `2026.11.3` with
+`pytest-homeassistant[bluetooth]==2026.11.3`.
+The official plugin loads automatically and must not be installed alongside
+`pytest-homeassistant-custom-component`. The `-p no:respx` pytest option disables
+respx's separate plugin while keeping the `respx` API available to tests.
+The [HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+specifies the matching release, automatic plugin loading, and the prohibition
+on installing the overlapping legacy plugin.
+The suite installs the `bluetooth` extra because real HA tests import the
+Bluetooth component, whose dependency chain includes the supervisor package.
+The synchronizer also pins HA-owned Bluetooth, ESPHome, and USB component
+requirements from their manifests.
 
-To deliberately select another HA release, first choose and resolve a compatible
-`pytest-homeassistant-custom-component` version. Install both selections, then
+To deliberately select another HA release, resolve it together with the
+official fixture at the same version in a clean Python 3.14 environment. Then
 generate the component pins and resolve the full test requirements:
 
 ```bash
 HA_VERSION=2026.x.y
-FIXTURE_VERSION=x.y.z
 uv pip install --python "$(command -v python)" \
   "homeassistant==$HA_VERSION" \
-  "pytest-homeassistant-custom-component==$FIXTURE_VERSION"
+  "pytest-homeassistant[bluetooth]==$HA_VERSION"
 python scripts/sync_ha_test_deps.py \
   --sync \
-  --ha-version "$HA_VERSION" \
-  --fixture-version "$FIXTURE_VERSION"
-uv pip install --python "$(command -v python)" -r requirements_test.txt
+  --ha-version "$HA_VERSION"
+uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 uv pip check --python "$(command -v python)"
 python scripts/sync_ha_test_deps.py --check
 USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant
@@ -56,10 +62,9 @@ Review the generated diff against those exact installed manifests, then run the
 ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
 versions: CI installs those pins, then `--check` confirms the installed versions
 and every managed direct requirement match the installed HA manifests before
-running `uv pip check`. Version values are not duplicated in the workflow or
-check command. Never infer fixture compatibility
-from recency alone: upgrade mode requires an explicit `--fixture-version`, and
-the resolved install plus real-HA suite validates that choice. If an HA manifest
+running `uv pip check`. The synchronizer derives the fixture pin from the HA
+version, requires its `bluetooth` extra, and rejects mismatched pins or an
+installed legacy fixture. If an HA manifest
 pin cannot support required tests, stop and document a minimal HA-version-specific
 exception with a resolved install and relevant real-HA coverage before changing
 the synchronizer. Other pip dependencies, including independent test and
@@ -73,8 +78,8 @@ open an informational PR against `devel` for **Home Assistant only**. The
 notifications. This file is advisory: `requirements_test.txt` remains the
 selected environment baseline. CI rejects a proposal whose candidate pin differs
 from the selected baseline, so an informational PR cannot be merged as an
-upgrade. Review the release and choose a compatible
-`pytest-homeassistant-custom-component` version before selecting anything.
+upgrade. Review the release and select it together with its matching official fixture
+through the coordinated upgrade workflow.
 
 Dependabot reads its authoritative configuration from default branch `main`.
 The matching `devel` configuration keeps local policy validation and development
@@ -85,9 +90,10 @@ entry continues to ignore every HA-managed stack pin, leaving independent tools
 and security updates enabled.
 
 To prepare a coordinated upgrade, use **Actions → Prepare coordinated Home
-Assistant upgrade → Run workflow** on `main`, entering both the explicit HA and
-fixture versions. The workflow checks out trusted `devel` code, creates an
-isolated Python 3.14 environment, resolves the requested HA and fixture normally,
+Assistant upgrade → Run workflow** on `main`, entering the explicit HA version.
+The workflow derives the official fixture version from that selection, checks
+out trusted `devel` code, creates an isolated Python 3.14 environment, resolves
+the matching HA and fixture normally,
 reuses `scripts/sync_ha_test_deps.py`, synchronizes the managed pins and advisory
 baseline, then runs `uv pip check`, the drift and repository checks, pre-commit,
 fake HA/BLE tests, and real HA lifecycle tests. Resolver or test failures stop
@@ -130,7 +136,7 @@ USE_REAL_HOMEASSISTANT=0 pytest \
   --cov-report=xml
 
 # Dedicated config-flow gate (must stay at 100% line+branch coverage)
-USE_REAL_HOMEASSISTANT=0 pytest tests/test_config_flow.py \
+USE_REAL_HOMEASSISTANT=0 pytest tests/_config_flow \
   --cov=custom_components.allpowers_ble.config_flow \
   --cov-branch \
   --cov-report=term-missing \
@@ -188,13 +194,14 @@ For step-by-step real hardware execution and evidence capture, follow
 ```bash
 ruff format --check custom_components scripts tests
 ruff check custom_components scripts tests
-mypy custom_components/allpowers_ble
-pylint --errors-only custom_components/allpowers_ble
+mypy
+PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests
 ```
 
 Static-analysis policy:
 
 - Ruff enforces correctness and bug-risk findings (`E4`, `E7`, `E9`, `F`, `B`).
+- The Ruff rule expansion is measured and tracked in the subsection below.
 - Mypy runs with `follow_imports = normal` and no global `ignore_missing_imports`.
 - Missing-import allowances must remain explicit and limited to external libraries.
 - Pylint remains error-focused to keep only non-redundant runtime-safety checks.
@@ -203,16 +210,161 @@ Static-analysis policy:
 Any new ignore must document why the check is noisy, why the scope is minimal, and
 why moving the exception to test-only code is not possible.
 
+### Ruff rule expansion baseline and decisions
+
+The read-only candidate baseline was measured after fetching `origin/devel`,
+before lint fixes, at revision
+`93016c04d92a246fa8b0c252c46918c55f226a93`. It used Python 3.14.10 and the
+pinned Ruff 0.17.6 from `requirements_test.txt`. The effective configuration
+was `target-version = "py314"`, `line-length = 88`, and
+`select = ["E4", "E7", "E9", "B", "F"]`, with the existing per-file ignores
+for `scripts/*` and `tests/*`. The baseline command
+`ruff check --output-format json custom_components scripts tests` produced no
+diagnostics. For a like-for-like timing comparison, the same command was run
+seven times against an archive of that `origin/devel` revision and seven times
+against the candidate tree: median 0.0159 seconds at baseline and 0.0136 seconds
+with the selected rules. The first process startup was slower in both samples;
+the 2.3 ms median difference is below the observed cache/startup variation, so
+no additional lint time was measurable. Candidate families were measured
+independently with `ruff check --extend-select FAMILY --output-format json
+custom_components scripts tests`; no autofixes were used during inventory.
+Single-family runs took 0.014–0.139 seconds in this Dev Container, depending on
+family and cache state.
+
+| Candidate | Integration | Scripts | Tests | Decision |
+| --- | ---: | ---: | ---: | --- |
+| `I001` | 37 | 86 | 192 | Defer. The 315 findings touch 280 files; sorting changes import order in compatibility facades and test bootstraps. Handle this as a dedicated reviewed import-order phase. |
+| `UP` | 4 | 16 | 18 | Enable `UP012`, `UP017`, `UP035`, `UP037`, and `UP041` (28 findings). Defer `UP040`, `UP042`, and `UP043` pending review of runtime type aliases, stub fidelity, and default type arguments. Defer `UP046`/`UP047` because PEP 695 can change generic variance and typing introspection. |
+| `ASYNC` | 9 | 4 | 49 | Enable `ASYNC240` with a four-line exception in the benchmark's synchronous CLI preflight, before its first `await`. Defer `ASYNC109`: it flags timeout parameters across runtime APIs and tests, where moving timeout ownership can change cancellation and operation boundaries. |
+| `PGH003`, `PGH004` | 0 | 0 | 0 | Enable both qualified-suppression checks for future comments; there were no baseline findings. |
+| `RUF100` | 0 | 60 | 0 | Enable and remove the 60 unused suppression directives; explicit re-export aliases and active `E402` suppressions remain intact. |
+| `PT` | 0 | 0 | 90 | Enable `PT011` (2 broad `ValueError` assertions, now message-checked). Defer `PT018` (69 composite assertions) for a separate assertion-by-assertion review; defer `PT006`, `PT007`, and `PT022` as style-only or fixture-lifecycle changes. |
+| `SIM` | 5 | 18 | 25 | Enable `SIM115` (19 test file reads now use `Path.read_text`). Defer the remaining 29 simplifications for individual readability review. |
+| `C4` | 2 | 2 | 8 | Defer; the 12 comprehension simplifications are style/performance choices without a demonstrated defect. |
+| `PIE` | 2 | 2 | 5 | Defer; the 9 findings are local expression simplifications and do not justify unrelated churn. |
+| `RET` | 0 | 3 | 2 | Defer; the 5 return simplifications have no demonstrated behavior or clarity benefit. |
+| `PERF` | 0 | 20 | 2 | Defer `PERF401`; list-comprehension rewrites are not justified by measured performance needs. |
+| `TRY` | 88 | 674 | 190 | Defer; 952 findings are dominated by `TRY003` (881), which would churn user-facing and validation error messages. |
+| `S` | 16 | 12 | 198 | Defer blanket security-family adoption; 226 findings include expected test assertions and controlled CLI subprocesses. Review individual security rules against actual input boundaries in a later pass. |
+| `PTH` | 0 | 11 | 20 | Defer; 31 path API style findings do not establish unsafe path handling. |
+| `N` | 0 | 0 | 6 | Defer; naming conventions are not a reliability concern for these test-only findings. |
+| `D` | 88 | 51 | 1,083 | Reject blanket adoption; 1,222 docstring/style findings are disproportionate to this repository's current documentation policy. |
+| `C901` | 3 | 47 | 8 | Measure at complexity 20; stage blocking enforcement after focused remediation. |
+| `PLR0912` | 8 | 59 | 7 | Measure at 15 branches; stage blocking enforcement after focused remediation. |
+| `PLR0915` | 4 | 31 | 29 | Measure at 80 statements; stage blocking enforcement after focused remediation. |
+
+The structural baseline command was
+`ruff check --extend-select C901,PLR0912,PLR0915 --config
+lint.mccabe.max-complexity=20 --config lint.pylint.max-branches=15 --config
+lint.pylint.max-statements=80 --output-format json custom_components scripts
+tests`. It used Ruff 0.17.6 with the exact proposed 20/15/80 settings. It found
+152 diagnostics across 70 integration/scripts functions (15 integration, 137
+scripts) plus 44 diagnostics across 33 test functions that remain advisory
+under the proposed policy. Notable measured functions include
+`custom_components.allpowers_ble.async_setup_entry` (26 complexity, 18
+branches, 108 statements), `scripts.hil.live_commands.execute_live_command`
+(62, 64, 213), and `scripts.hil.soak._execute_soak_suite` (57, 60, 237).
+The original inventory would have made the existing Ruff CI command fail, so
+the measured thresholds were adopted only after the integration and scripts
+scope reached zero diagnostics. Refactors were organized by cohesive subsystem
+and retained authorization, read-only, restoration, cancellation, and evidence
+assertions. Tests remain advisory for these three rules through exact
+test-only ignores. Issue #476 owns the detailed release structural report; this
+baseline records the evidence used to select the #478 gates.
+
+Issue #478 remediation snapshot (2026-12-08): the complete
+`custom_components/allpowers_ble` and `scripts` trees report zero `C901`,
+`PLR0912`, and `PLR0915` diagnostics at 20/15/80. These rules are selected by
+the normal Ruff command. Tests remain advisory through exact `tests/*` ignores.
+The full local CI unit suite passed 2,147 tests with 100% line and branch
+coverage; real Home Assistant lifecycle tests passed 107 tests, merge-gate
+tests passed 121 tests, and config-flow coverage passed all 59 tests at 100%.
+The simulated transaction-safety gate passed 41 synthetic cases; HIL
+metadata validation and the isolated standalone CLI help checks passed. These
+synthetic tests and repository checks do not establish physical BLE behavior.
+The first unit-suite attempt inherited an SSH signing key from the local Git
+configuration, which is absent in this container; the completed run isolated
+Git's system and global configuration for its temporary repository fixtures.
+Agent commits continue to require a verified signature.
+Structural fixtures in `tests/test_ruff_policy.py` exercise all three globally
+selected rules at 20/15/80, verify compliant boundaries, verify integration
+and scripts violations, and confirm test-scope advisory behavior. Exact
+thresholds and test-only ignores are defined in `pyproject.toml`.
+
+The previously adopted rule families remain enforced by the existing
+`ruff check` command, which covers all three owned source trees. Controlled
+stdin fixtures in `tests/test_ruff_policy.py` exercise the configured rules and
+their thresholds and scope. Existing `F401` remains active. No workflow,
+dependency, formatter, or existing lint rule was removed. Static lint does not
+establish BLE safety or physical behavior.
+
 ## CI dependency graph
 
-The pull-request CI workflow uses GitHub Actions `steps.parallel` to run
-independent checks concurrently after the shared checkout, Python setup, and
-dependency installation. Pre-commit runs first because some of its hooks can
-autofix files; Ruff format/lint, Mypy, Pylint, the unit/config-flow/real Home
-Assistant test suites, and repository/HIL validation then run in the parallel
-group. Test suites use separate coverage and pytest cache paths so they do not
-overwrite one another. The release steps remain sequential because metadata
-and archive-layout checks consume the archive produced by the build step.
+The pull-request CI workflow keeps `Python, tests, and release validation` as
+the required aggregate check. Quality checks, the unit suite, the serial real
+Home Assistant lifecycle suite, the short-validation suite, and release
+validation run as separate GitHub Actions jobs on separate runners. Each checks
+out the same commit and installs the pinned test stack. Quality runs
+`pre-commit run --all-files` on the checkout and fails if hooks fail or leave
+tracked or untracked changes. Ruff check and format are covered by those
+pre-commit hooks. It then runs the full repository source validation and HA
+candidate workflow validation once in Quality, followed by parallel Mypy and
+Pylint lanes. Module-size validation runs in pre-commit and is not repeated by
+the full repository validator in this job. Other jobs retain only post-test
+generated-cache checks, while Release checks the built archive layout.
+
+The unit suite is split into HIL review tests and the remaining tests, with four
+xdist workers per shard. A same-revision full-suite comparison verified that
+the two shards produce the same JUnit case identities and skip state. The
+aggregate combines only the two shard coverage databases and enforces 100%
+branch coverage before uploading `coverage.xml`. Release validation builds and
+checks the archive on another runner concurrently. The aggregate waits for all
+five jobs and succeeds only when each succeeds. The short-validation job groups
+the merge gate, simulated HIL transaction-safety check, config-flow coverage
+gate, HIL metadata validation, and standalone HIL CLI smoke check. Pytest runs
+have separate coverage/cache paths and remove their own temporary and cache
+directories after each invocation.
+
+The merge-gate and config-flow suites still run in both Short validation and the
+remaining unit shard. Deduplicating them needs a follow-up that transfers their
+JUnit evidence and, for config-flow, combines its coverage into the global
+coverage gate while retaining its independent 100% gate. Keeping the current
+selection until that evidence path is in place avoids making either required
+gate depend on unverified coverage.
+
+Unit shard artifacts include the GitHub Actions run attempt in their names. Use
+**Re-run all jobs** after a failed workflow; rerunning only failed jobs creates
+a new attempt that cannot download the successful shards from the previous
+attempt.
+
+The isolated pytest comparison is available in the
+[Phase 1 benchmark run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48370798345).
+Its three serial and three four-worker unit JUnit reports contain the same 2,205
+testcase identities, with zero failures, errors, or skips. Each of the six
+coverage reports records 5,253/5,253 lines and 1,404/1,404 branches covered.
+This verifies the measured serial/xdist runs selected the same cases and met the
+same full-coverage result; it does not prove equivalence for untested revisions.
+
+Two successful hosted trials of the four-job layout are available:
+[first CI run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48399129618)
+and [second CI run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48400344919),
+with their corresponding strict gates
+[first](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48399129644)
+and [second](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48400344909).
+On the second run, SHA `3a658e559718f99d83feab16b52a67b27d18f2a5`, the workflow
+was created at 20:40:22 UTC and completed at 20:42:13 UTC: 111 seconds elapsed,
+including queue/dispatch and the aggregate job. The four independent jobs
+started together at 20:40:26 and took 80 seconds (quality), 99 seconds (unit),
+70 seconds (real HA), and 53 seconds (release/archive smoke), totaling 302
+runner-seconds. The aggregate job took another 4 seconds, so the five CI jobs
+used about 306 runner-seconds; this excludes the separate strict-gate workflow.
+The strict gate also passed on this SHA. The first run completed its CI workflow
+in 94 seconds, using about 280 runner-seconds including its aggregate. These are
+two observations on different SHAs, not a controlled repeated timing study.
+The four-runner layout is the accepted experimental scope of issue #419, with
+its extra runner usage recorded as a deliberate tradeoff; the timings do not
+establish a stable wall-time improvement or lower compute cost. CI evidence does
+not establish physical BLE behavior.
 
 The final `Python, tests, and release validation` job is an aggregate check. It
 waits for all CI lanes and fails if any lane is not successful. Its exact name
@@ -282,6 +434,73 @@ be needed when `main` and `devel` have diverged or their release metadata does
 not agree; resolve that separately before attempting promotion. Do not use this
 workflow to synchronize the branches.
 
+## Release structural quality audit
+
+The report-only audit runs in the required Python quality job for PRs targeting
+`main`. It analyzes the exact CI-tested merge revision and compares it with the
+PR's `main` base SHA. It does not run on ordinary PRs to `devel` and imposes no
+score or zero-findings release gate.
+
+Analyzer policy is independent of the audited source's configuration. Radon
+runs from an isolated working and home directory with explicit rank, ordering,
+and MI options; Vulture uses the checked-in
+`scripts/quality_audit/vulture.toml` plus explicit command-line thresholds; and
+Pylint uses `/dev/null` with plugins disabled and its audit rules set on the
+command line. The candidate and baseline use the same policy. The report
+records these settings and the Vulture policy file hash. A run is complete only
+when its `audit.json` marker says `completed`; the runner writes that marker
+after all raw reports and the Markdown summary are finished.
+
+Install the development requirements, then run the same audit locally:
+
+```bash
+python -m pip install -r requirements_test.txt -r requirements_hil.txt
+make quality-audit
+```
+
+The local command compares the current checkout with `origin/main`. To select
+another baseline and output directory, run
+`python -m scripts.quality_audit run --baseline-ref <ref> --output-dir <path>`.
+Because the report identifies its inputs by Git commit and tree, the candidate
+worktree and any explicitly supplied `--baseline-root` must be clean of tracked
+and untracked changes, and every analyzed Python source file must be tracked by
+that Git revision (including files otherwise ignored by Git). A dirty or
+untracked source tree fails before analysis and produces no completed report;
+commit or remove the changes first. Baselines selected by `--baseline-ref` are
+checked out into a fresh detached worktree.
+Reports go under `.quality-audit/` by default and record the exact revision,
+Python and analyzer versions, scopes, findings, hotspots, baseline comparison,
+duration, and limitations. CI publishes the Markdown summary and raw reports as
+a downloadable artifact.
+
+Radon reports top-level integration/scripts blocks (classes, functions, and
+methods) at complexity category C and above, maintainability index, and
+advisory test complexity. Nested closures remain embedded in Radon's raw output
+and are not counted as separate blocks. Vulture reports candidates
+from 60% confidence across integration, scripts, and tests. Pylint reports
+duplicate code, unreachable code, too many branches, and too many statements
+across the same trees; its branch and statement thresholds are 15 and 80.
+Analyzer counting differs from Ruff's mandatory integration/scripts policy.
+The report also lists the longest functions and near-limit spans from the
+existing #475 AST inventory, without creating another size policy.
+
+Review findings in the promotion PR and record whether each material concern is
+fixed, deferred, or accepted. False positives from Home Assistant dynamic
+registration, pytest fixtures, callbacks, and CLI entry points need a concise
+rationale. Findings are review evidence, not proof of dead runtime code,
+correctness, or physical BLE behavior. A missing or failed analyzer report is
+an execution failure, not a clean audit.
+
+For an independent run, use **Actions → Release quality audit → Run workflow**.
+It defaults to `devel`, accepts a same-repository branch, tag, or commit, and
+compares it with `main` by default. Prefix ambiguous short refs with `branch:`
+or `tag:`; full `refs/heads/...` and `refs/tags/...` names are also accepted.
+Its summary labels the result as manual evidence; only the automatic promotion
+PR audit is the required merge-revision evidence.
+The workflow must first reach default branch `main` to appear in the Actions UI.
+Manual evidence does not satisfy or replace the required promotion PR audit and
+does not create, modify, or publish repository state.
+
 ### Returning production changes from `main` to `devel`
 
 The separate **Sync main to devel** workflow runs on pushes to `main` and may
@@ -330,6 +549,38 @@ current-base revalidation.
 The workflow file must reach default `main` before push events or manual
 dispatches can invoke it. First deployment and live trigger/check behavior remain
 unverified until that reviewed deployment occurs.
+
+## Installed release archive smoke
+
+After building a release candidate and writing its checksum, exercise the
+candidate ZIP as an installed integration with the selected real-HA test stack:
+
+```bash
+python scripts/build_release.py --clean
+VERSION="$(python -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/allpowers_ble/manifest.json").read_text(encoding="utf-8"))["version"])')"
+python scripts/validate_release_metadata.py \
+  --tag "$VERSION" \
+  --zip-path dist/allpowers_ble.zip \
+  --checksum-path dist/allpowers_ble.zip.sha256 \
+  --write-checksum \
+  --verify-checksum
+python scripts/smoke_release_archive.py \
+  --archive dist/allpowers_ble.zip \
+  --checksum dist/allpowers_ble.zip.sha256
+```
+
+The smoke runs the intact candidate, a disposable archive missing
+`device_client/core.py`, and a run where the source tree is deliberately placed
+ahead of the extracted package; both negative cases must fail for their expected
+reason. It runs the intact candidate again after those checks. The command
+reports measured elapsed time for the complete sequence and removes temporary
+archives, pytest caches, and HA configuration directories at exit. Setup,
+telemetry, entity creation, and unload use a controlled fake BLE client with the
+installed Home Assistant runtime. This validates the packaged software path; it
+does not prove physical BLE delivery, convergence, or device compatibility.
+The full sequence took 17.61 seconds in a Python 3.14.10 Dev Container with the
+selected HA 2026.11.3 stack; CI reports its own elapsed time because runner load
+varies.
 
 ## Manual Home Assistant development
 

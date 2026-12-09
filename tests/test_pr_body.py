@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +13,7 @@ from scripts.pr_body import render_pr_body, render_pr_body_file
 
 
 @pytest.fixture(autouse=True)
-def configure_event_loop():
+def configure_event_loop() -> Iterator[None]:
     """Template tests do not need the HA plugin's event-loop fixture."""
     yield
 
@@ -60,7 +62,7 @@ DATA = {
 }
 
 
-def test_render_pr_body_preserves_all_headings_and_checklists():
+def test_render_pr_body_preserves_all_headings_and_checklists() -> None:
     rendered = render_pr_body(TEMPLATE, DATA)
 
     for heading in (
@@ -83,11 +85,11 @@ def test_render_pr_body_preserves_all_headings_and_checklists():
     assert "\n\n\n" not in rendered
 
 
-def test_render_pr_body_is_deterministic():
+def test_render_pr_body_is_deterministic() -> None:
     assert render_pr_body(TEMPLATE, DATA) == render_pr_body(TEMPLATE, DATA)
 
 
-def test_repository_template_headings_and_checklist_are_complete():
+def test_repository_template_headings_and_checklist_are_complete() -> None:
     from scripts.pr_body import DEFAULT_TEMPLATE
 
     template = DEFAULT_TEMPLATE.read_text(encoding="utf-8")
@@ -109,7 +111,7 @@ def test_repository_template_headings_and_checklist_are_complete():
     "key",
     ["title", "issue", "summary", "safety_impact", "validation", "hardware_results"],
 )
-def test_render_requires_complete_concrete_facts(key):
+def test_render_requires_complete_concrete_facts(key: str) -> None:
     data = dict(DATA)
     data[key] = " "
 
@@ -117,28 +119,28 @@ def test_render_requires_complete_concrete_facts(key):
         render_pr_body(TEMPLATE, data)
 
 
-def test_render_rejects_non_boolean_checklist_values():
+def test_render_rejects_non_boolean_checklist_values() -> None:
     data = {**DATA, "checked": {"Conventional title": "yes"}}
 
     with pytest.raises(ValueError, match="checked"):
         render_pr_body(TEMPLATE, data)
 
 
-def test_render_rejects_unknown_checklist_label():
+def test_render_rejects_unknown_checklist_label() -> None:
     data = {**DATA, "checked": {"not a template item": True}}
 
     with pytest.raises(ValueError, match="Unknown PR template checkbox"):
         render_pr_body(TEMPLATE, data)
 
 
-def test_render_rejects_missing_template_marker():
+def test_render_rejects_missing_template_marker() -> None:
     template = TEMPLATE.replace("<!-- pr-body:validation -->", "<!-- validation -->")
 
     with pytest.raises(ValueError, match="missing body markers: validation"):
         render_pr_body(template, DATA)
 
 
-def test_render_rejects_duplicate_template_marker():
+def test_render_rejects_duplicate_template_marker() -> None:
     template = TEMPLATE.replace(
         "<!-- pr-body:title -->", "<!-- pr-body:title -->\n<!-- pr-body:title -->"
     )
@@ -147,14 +149,14 @@ def test_render_rejects_duplicate_template_marker():
         render_pr_body(template, DATA)
 
 
-def test_render_rejects_unknown_template_marker():
+def test_render_rejects_unknown_template_marker() -> None:
     template = TEMPLATE.replace("<!-- pr-body:title -->", "<!-- pr-body:heading -->")
 
     with pytest.raises(ValueError, match="Unknown PR body template marker: heading"):
         render_pr_body(template, DATA)
 
 
-def test_file_generator_writes_utf8_markdown(tmp_path):
+def test_file_generator_writes_utf8_markdown(tmp_path: Path) -> None:
     data_path = tmp_path / "facts.json"
     output_path = tmp_path / "nested" / "pr.md"
     data_path.write_text(json.dumps(DATA), encoding="utf-8")
@@ -166,13 +168,15 @@ def test_file_generator_writes_utf8_markdown(tmp_path):
     assert "Add a reviewed Bronze record" in output_path.read_text(encoding="utf-8")
 
 
-def _template(tmp_path):
+def _template(tmp_path: Path) -> Path:
     path = tmp_path / "template.md"
     path.write_text(TEMPLATE, encoding="utf-8")
     return path
 
 
-def test_cli_reports_success_and_failure(tmp_path, capsys):
+def test_cli_reports_success_and_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     data_path = tmp_path / "facts.json"
     output_path = tmp_path / "pr.md"
     template_path = _template(tmp_path)
@@ -199,7 +203,9 @@ def test_cli_reports_success_and_failure(tmp_path, capsys):
     assert "Unable to generate PR body" in capsys.readouterr().err
 
 
-def test_cli_rejects_non_object_data(tmp_path, capsys):
+def test_cli_rejects_non_object_data(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     data_path = tmp_path / "facts.json"
     data_path.write_text("[]", encoding="utf-8")
 

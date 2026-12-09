@@ -9,6 +9,7 @@ Run with the repository's test environment and a checkout selected by PYTHONPATH
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import gc
 import json
 import os
@@ -17,15 +18,21 @@ import sys
 import tracemalloc
 from time import perf_counter_ns
 from pathlib import Path
+from typing import cast
+
+from bleak.backends.characteristic import BleakGATTCharacteristic
+from bleak import BleakClient
+from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import (
+    AllpowersBLEClient,
     PendingOutputTransaction,
     TransactionPhase,
 )
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol.codec import append_xor_checksum
-from tests.ha_stubs import FakeCharacteristic
-from tests.test_client_runtime import connect_fake, make_client
+from custom_components.allpowers_ble.protocol.models import SettingsData, WorkMode
 
 REPEATS = 7
 ITERATIONS = 10_000
@@ -35,27 +42,72 @@ FRAME = append_xor_checksum(
 )
 
 
-def _new_client():
-    client = make_client()
+class _Characteristic:
+    """Only the GATT properties read by the measured write path."""
+
+    properties = ["write-without-response"]
+
+
+class _Transport:
+    """Minimal connected transport for the isolated hot-path benchmark."""
+
+    is_connected = True
+
+    async def write_gatt_char(
+        self,
+        characteristic: BleakGATTCharacteristic,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        del characteristic, data, response
+
+
+def _new_client() -> tuple[AllpowersBLEClient, _Transport]:
+    # These measured paths store Home Assistant but never call it.
+    hass = cast(HomeAssistant, object())
+    client = AllpowersBLEClient(
+        hass=hass,
+        address="aa:bb:cc:dd:ee:ff",
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
     client._loop = asyncio.get_running_loop()
-    transport = connect_fake(client)
+    transport = _Transport()
+    client._client = cast(BleakClient, transport)
+    client._write_characteristic = cast(BleakGATTCharacteristic, _Characteristic())
+    client._connected = True
+    client._active_session_generation = 1
+    client._disconnect_event.clear()
+    client._settings = SettingsData(
+        eco_enabled=True,
+        work_mode=WorkMode.STANDARD,
+        car_charger_enabled=False,
+        eco_timeout_hours=4,
+        hardware_version="0.3",
+        firmware_version="3.4",
+        raw_flags=0xA3,
+        raw_hardware_version=0x03,
+        raw_firmware_version=0x34,
+    )
     return client, transport
 
 
-def _notification_decode(client) -> None:
-    characteristic = FakeCharacteristic()
+def _notification_decode(client: AllpowersBLEClient) -> None:
+    characteristic = cast(BleakGATTCharacteristic, _Characteristic())
     data = bytearray(FRAME)
     for _ in range(ITERATIONS):
         client._notification_handler(characteristic, data)
 
 
-async def _gatt_write(client) -> None:
+async def _gatt_write(client: AllpowersBLEClient) -> None:
     for _ in range(ITERATIONS):
         await client._write_frame_unlocked(FRAME)
 
 
-def _transaction_confirmation(client) -> None:
-    characteristic = FakeCharacteristic()
+def _transaction_confirmation(client: AllpowersBLEClient) -> None:
+    characteristic = cast(BleakGATTCharacteristic, _Characteristic())
     data = bytearray(FRAME)
     client._notification_handler(characteristic, data)
     status = client._status
@@ -76,25 +128,32 @@ def _transaction_confirmation(client) -> None:
         client._notification_handler(characteristic, data)
 
 
-async def _run_case(name: str, fn) -> dict[str, object]:
+async def _run_case(
+    name: str,
+    fn: Callable[[AllpowersBLEClient], None | Awaitable[None]],
+) -> dict[str, object]:
     elapsed: list[float] = []
     for _ in range(REPEATS):
         gc.collect()
         client, _ = _new_client()
         if name == "transaction_confirmation":
-            client._notification_handler(FakeCharacteristic(), bytearray(FRAME))
+            client._notification_handler(
+                cast(BleakGATTCharacteristic, _Characteristic()), bytearray(FRAME)
+            )
         started = perf_counter_ns()
         result = fn(client)
-        if asyncio.iscoroutine(result):
+        if result is not None:
             await result
         elapsed.append((perf_counter_ns() - started) / ITERATIONS)
 
     gc.collect()
     client, _ = _new_client()
     if name == "transaction_confirmation":
-        client._notification_handler(FakeCharacteristic(), bytearray(FRAME))
+        client._notification_handler(
+            cast(BleakGATTCharacteristic, _Characteristic()), bytearray(FRAME)
+        )
     result = fn(client)
-    if asyncio.iscoroutine(result):
+    if result is not None:
         await result
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -103,11 +162,13 @@ async def _run_case(name: str, fn) -> dict[str, object]:
     tracemalloc.start()
     memory_client, _ = _new_client()
     if name == "transaction_confirmation":
-        memory_client._notification_handler(FakeCharacteristic(), bytearray(FRAME))
+        memory_client._notification_handler(
+            cast(BleakGATTCharacteristic, _Characteristic()), bytearray(FRAME)
+        )
     baseline, _ = tracemalloc.get_traced_memory()
     tracemalloc.reset_peak()
     result = fn(memory_client)
-    if asyncio.iscoroutine(result):
+    if result is not None:
         await result
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -128,13 +189,15 @@ async def _run_case(name: str, fn) -> dict[str, object]:
 
 
 async def main() -> None:
-    source_root = Path(client_module.__file__).resolve().parents[2]
-    script_root = Path(__file__).resolve().parents[2]
-    runtime_tests = Path(make_client.__code__.co_filename).resolve()
-    if source_root != script_root or not runtime_tests.is_relative_to(source_root):
+    # This synchronous CLI preflight runs before the first await; no competing
+    # task can be delayed while these local source paths are resolved.
+    source_root = Path(client_module.__file__).resolve().parents[2]  # noqa: ASYNC240
+    script_root = Path(__file__).resolve().parents[2]  # noqa: ASYNC240
+    benchmark_harness = Path(__file__).resolve()  # noqa: ASYNC240
+    if source_root != script_root or not benchmark_harness.is_relative_to(source_root):
         raise RuntimeError(
             "benchmark source selection is inconsistent: "
-            f"script={script_root}, client={source_root}, tests={runtime_tests}"
+            f"script={script_root}, client={source_root}, harness={benchmark_harness}"
         )
     cases = (
         ("notification_decode", _notification_decode),
@@ -150,8 +213,10 @@ async def main() -> None:
                     "BENCHMARK_SOURCE_REVISION", "unlabelled"
                 ),
                 "source_root": str(source_root),
-                "client_module": str(Path(client_module.__file__).resolve()),
-                "runtime_test_module": str(runtime_tests),
+                "client_module": str(
+                    Path(client_module.__file__).resolve()  # noqa: ASYNC240
+                ),
+                "benchmark_harness": str(benchmark_harness),
                 "results": results,
             },
             indent=2,

@@ -61,7 +61,7 @@ intervals or watchdogs shorter than freshness windows.
 
 ## Evidence
 
-- [`options.py`](../../../custom_components/allpowers_ble/options.py)
+- [`device_client/options.py`](../../../custom_components/allpowers_ble/device_client/options.py)
 - [`config_flow.py`](../../../custom_components/allpowers_ble/config_flow.py)
 - [`__init__.py`](../../../custom_components/allpowers_ble/__init__.py)
 - [`client.py`](../../../custom_components/allpowers_ble/client.py)

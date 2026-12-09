@@ -2,12 +2,204 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 
 _OUTPUTS = ("ac_output", "dc_output", "light_output")
 _SETTINGS = ("eco_mode", "work_mode", "eco_timeout", "car_charger")
 _CONTROL = {"light_output": "light"}
+
+
+def _step_preflight(
+    step_id: str,
+    feature: str,
+    action: str,
+    snapshot: dict[str, Any],
+    capability_flags: dict[str, Any],
+    feature_map: dict[str, Any],
+    controls: dict[str, Any],
+    inventory_preflight: dict[str, Any],
+    observed_route: str | None,
+) -> tuple[str, str, dict[str, Any], bool, bool, str, list[str]]:
+    facts = feature_map.get(feature, {})
+    facts = facts if isinstance(facts, dict) else {}
+    presence = facts.get("physical_presence", "unknown")
+    inspection = inventory_preflight.get(feature)
+    inspected_present = bool(
+        presence == "unknown"
+        and facts.get("production_authorized") is True
+        and snapshot.get("verified") is True
+        and snapshot.get("identity_conflicted") is False
+        and isinstance(snapshot.get("model"), str)
+        and snapshot.get("model") != "unknown"
+        and isinstance(snapshot.get("hardware_revision"), str)
+        and isinstance(inspection, dict)
+        and inspection.get("outcome") == "present"
+        and inspection.get("basis") == "operator_physical_inspection"
+    )
+    eligibility_presence = "present" if inspected_present else presence
+    control_key = _CONTROL.get(feature, feature)
+    control = controls.get(control_key, {})
+    control = control if isinstance(control, dict) else {}
+    reasons: list[str] = []
+    absent = presence == "absent"
+    status = "not_applicable" if absent else "eligible"
+    if absent:
+        reasons.append("runtime profile substantiates physical absence")
+        action = "not_applicable"
+    if presence == "absent":
+        pass
+    elif feature == "telemetry":
+        if capability_flags.get("read_telemetry") is not True:
+            status = "blocked"
+            reasons.append("read-only telemetry capability is unavailable")
+        if (
+            snapshot.get("identity_conflicted") is not False
+            or snapshot.get("connected") is not True
+            or snapshot.get("status_fresh") is not True
+            or snapshot.get("pending_transaction") is not False
+            or facts.get("runtime_ready") is False
+        ):
+            status = "blocked"
+            reasons.append("fresh connected telemetry preflight is not ready")
+    elif eligibility_presence != "present":
+        status = "blocked"
+        reasons.append("physical presence is unknown or unreviewed")
+    elif inspected_present:
+        reasons.append(
+            "operator physical-inventory preflight permits acquisition only; independent review is still required"
+        )
+    if action == "write":
+        if facts.get("production_authorized") is not True:
+            status = "blocked"
+            if facts.get("candidate_hil_eligible") is True:
+                reasons.append("candidate needs a fresh, single-use backend HIL grant")
+            else:
+                reasons.append(
+                    "no production write authorization or reviewed HIL candidate"
+                )
+        if control.get("available") is not True:
+            status = "blocked"
+            reasons.append("control state is unavailable")
+        candidate_preflight = bool(
+            facts.get("candidate_hil_eligible") is True
+            and control.get("candidate_eligible") is True
+        )
+        if control.get("eligible") is not True and not candidate_preflight:
+            status = "blocked"
+            reasons.append("fresh same-session capability preflight is not ready")
+    route_required = action == "write" or step_id in {
+        "basic_reconnect",
+        "guarded_recovery",
+    }
+    if route_required and observed_route not in {"local_adapter", "active_proxy"}:
+        if status == "eligible":
+            status = "blocked"
+        reasons.append("connected GATT route has not been verified")
+    return presence, status, control, absent, inspected_present, action, reasons
+
+
+def _safely_disabled_car_charger(
+    feature: str,
+    snapshot: dict[str, Any],
+    capability_flags: dict[str, Any],
+    feature_map: dict[str, Any],
+    controls: dict[str, Any],
+) -> bool:
+    facts = feature_map.get(feature, {})
+    facts = facts if isinstance(facts, dict) else {}
+    control_key = _CONTROL.get(feature, feature)
+    control = controls.get(control_key, {})
+    control = control if isinstance(control, dict) else {}
+    return bool(
+        feature == "car_charger"
+        and snapshot.get("schema_version") == 2
+        and snapshot.get("verified") is True
+        and snapshot.get("identity_conflicted") is False
+        and snapshot.get("connected") is True
+        and snapshot.get("settings_fresh") is True
+        and snapshot.get("pending_transaction") is False
+        and type(snapshot.get("session_generation")) is int
+        and snapshot["session_generation"] >= 1
+        and capability_flags.get("car_charger_enabled") is False
+        and control.get("available") is False
+        and control.get("availability_verified") is True
+        and facts.get("runtime_ready") is True
+        and facts.get("physical_presence") == "unknown"
+    )
+
+
+def _build_plan_step(
+    step_id: str,
+    feature: str,
+    action: str,
+    evidence: list[str],
+    *,
+    snapshot: dict[str, Any],
+    capability_flags: dict[str, Any],
+    feature_map: dict[str, Any],
+    controls: dict[str, Any],
+    inventory_preflight: dict[str, Any],
+    observed_route: str | None,
+) -> dict[str, Any]:
+    (
+        presence,
+        status,
+        control,
+        absent,
+        inspected_present,
+        action,
+        reasons,
+    ) = _step_preflight(
+        step_id,
+        feature,
+        action,
+        snapshot,
+        capability_flags,
+        feature_map,
+        controls,
+        inventory_preflight,
+        observed_route,
+    )
+    safely_disabled = _safely_disabled_car_charger(
+        feature, snapshot, capability_flags, feature_map, controls
+    )
+    if safely_disabled:
+        status = "review_required"
+        action = "exclude"
+        reasons.append(
+            "optional control is disabled by policy and its normal HA control is unavailable; explicit review is required"
+        )
+    return {
+        "id": step_id,
+        "feature": feature,
+        "physical_presence": (
+            presence if presence in {"present", "absent", "unknown"} else "unknown"
+        ),
+        "inventory_preflight": (
+            "operator_inspected_present"
+            if inspected_present
+            else "unknown"
+            if presence == "unknown"
+            else "not_required"
+        ),
+        "action": action,
+        "original_state": None if absent else control.get("state"),
+        "target_state": "temporary alternate value, then restore original"
+        if action == "write"
+        else None,
+        "eligibility": status,
+        "outcome": "pending",
+        "reasons": sorted(set(reasons)),
+        "required_evidence": evidence,
+        "human_review": "pending",
+        "safe_disable_proof": (
+            {"runtime_option_enabled": False, "normal_control_available": False}
+            if safely_disabled
+            else None
+        ),
+    }
 
 
 def capability_identity_matches_session(
@@ -54,7 +246,7 @@ def capability_identity_matches_session(
 
 def build_tier_plan(
     tier: str,
-    capabilities: dict[str, Any] | None,
+    capabilities: Mapping[str, Any] | None,
     controls: dict[str, Any] | None,
     *,
     observed_route: str | None,
@@ -84,141 +276,19 @@ def build_tier_plan(
     steps: list[dict[str, Any]] = []
 
     def add(step_id: str, feature: str, action: str, evidence: list[str]) -> None:
-        facts = feature_map.get(feature, {})
-        facts = facts if isinstance(facts, dict) else {}
-        presence = facts.get("physical_presence", "unknown")
-        inspection = inventory_preflight.get(feature)
-        inspected_present = bool(
-            presence == "unknown"
-            and facts.get("production_authorized") is True
-            and snapshot.get("verified") is True
-            and snapshot.get("identity_conflicted") is False
-            and isinstance(snapshot.get("model"), str)
-            and snapshot.get("model") != "unknown"
-            and isinstance(snapshot.get("hardware_revision"), str)
-            and isinstance(inspection, dict)
-            and inspection.get("outcome") == "present"
-            and inspection.get("basis") == "operator_physical_inspection"
-        )
-        eligibility_presence = "present" if inspected_present else presence
-        control_key = _CONTROL.get(feature, feature)
-        control = controls.get(control_key, {})
-        control = control if isinstance(control, dict) else {}
-        reasons: list[str] = []
-        absent = presence == "absent"
-        status = "not_applicable" if absent else "eligible"
-        if absent:
-            reasons.append("runtime profile substantiates physical absence")
-            action = "not_applicable"
-        if presence == "absent":
-            pass
-        elif feature == "telemetry":
-            if capability_flags.get("read_telemetry") is not True:
-                status = "blocked"
-                reasons.append("read-only telemetry capability is unavailable")
-            if (
-                snapshot.get("identity_conflicted") is not False
-                or snapshot.get("connected") is not True
-                or snapshot.get("status_fresh") is not True
-                or snapshot.get("pending_transaction") is not False
-                or facts.get("runtime_ready") is False
-            ):
-                status = "blocked"
-                reasons.append("fresh connected telemetry preflight is not ready")
-        elif eligibility_presence != "present":
-            status = "blocked"
-            reasons.append("physical presence is unknown or unreviewed")
-        elif inspected_present:
-            reasons.append(
-                "operator physical-inventory preflight permits acquisition only; independent review is still required"
-            )
-        if action == "write":
-            if facts.get("production_authorized") is not True:
-                status = "blocked"
-                if facts.get("candidate_hil_eligible") is True:
-                    reasons.append(
-                        "candidate needs a fresh, single-use backend HIL grant"
-                    )
-                else:
-                    reasons.append(
-                        "no production write authorization or reviewed HIL candidate"
-                    )
-            if control.get("available") is not True:
-                status = "blocked"
-                reasons.append("control state is unavailable")
-            candidate_preflight = bool(
-                facts.get("candidate_hil_eligible") is True
-                and control.get("candidate_eligible") is True
-            )
-            if control.get("eligible") is not True and not candidate_preflight:
-                status = "blocked"
-                reasons.append("fresh same-session capability preflight is not ready")
-        route_required = action == "write" or step_id in {
-            "basic_reconnect",
-            "guarded_recovery",
-        }
-        if route_required and observed_route not in {"local_adapter", "active_proxy"}:
-            if status == "eligible":
-                status = "blocked"
-            reasons.append("connected GATT route has not been verified")
-        original = control.get("state")
-        safely_disabled = bool(
-            feature == "car_charger"
-            and snapshot.get("schema_version") == 2
-            and snapshot.get("verified") is True
-            and snapshot.get("identity_conflicted") is False
-            and snapshot.get("connected") is True
-            and snapshot.get("settings_fresh") is True
-            and snapshot.get("pending_transaction") is False
-            and type(snapshot.get("session_generation")) is int
-            and snapshot["session_generation"] >= 1
-            and capability_flags.get("car_charger_enabled") is False
-            and control.get("available") is False
-            and control.get("availability_verified") is True
-            and facts.get("runtime_ready") is True
-            and facts.get("physical_presence") == "unknown"
-        )
-        if safely_disabled:
-            status = "review_required"
-            action = "exclude"
-            reasons.append(
-                "optional control is disabled by policy and its normal HA control is unavailable; explicit review is required"
-            )
         steps.append(
-            {
-                "id": step_id,
-                "feature": feature,
-                "physical_presence": presence
-                if presence in {"present", "absent", "unknown"}
-                else "unknown",
-                "inventory_preflight": (
-                    "operator_inspected_present"
-                    if inspected_present
-                    else "unknown"
-                    if presence == "unknown"
-                    else "not_required"
-                ),
-                "action": action,
-                "original_state": None if absent else original,
-                "target_state": (
-                    "temporary alternate value, then restore original"
-                    if action == "write"
-                    else None
-                ),
-                "eligibility": status,
-                "outcome": "pending",
-                "reasons": sorted(set(reasons)),
-                "required_evidence": evidence,
-                "human_review": "pending",
-                "safe_disable_proof": (
-                    {
-                        "runtime_option_enabled": False,
-                        "normal_control_available": False,
-                    }
-                    if safely_disabled
-                    else None
-                ),
-            }
+            _build_plan_step(
+                step_id,
+                feature,
+                action,
+                evidence,
+                snapshot=snapshot,
+                capability_flags=capability_flags,
+                feature_map=feature_map,
+                controls=controls,
+                inventory_preflight=inventory_preflight,
+                observed_route=observed_route,
+            )
         )
 
     add(
@@ -273,12 +343,10 @@ def build_tier_plan(
             ["checkpoint", "verified route", "physical confirmation"],
         )
     if tier in {"silver", "gold"}:
-        output_facts = [
-            feature_map.get(feature)
-            if isinstance(feature_map.get(feature), dict)
-            else {}
-            for feature in _OUTPUTS
-        ]
+        output_facts: list[dict[str, Any]] = []
+        for feature in _OUTPUTS:
+            facts = feature_map.get(feature)
+            output_facts.append(facts if isinstance(facts, dict) else {})
         output_presence = [
             facts.get("physical_presence", "unknown") for facts in output_facts
         ]

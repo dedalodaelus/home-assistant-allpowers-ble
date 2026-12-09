@@ -14,7 +14,7 @@ from custom_components.allpowers_ble.const import (
     CONF_STATUS_INTERVAL,
     CONF_WATCHDOG_TIMEOUT,
 )
-from custom_components.allpowers_ble.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 
 def test_defaults_are_valid_and_serializable() -> None:

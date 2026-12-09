@@ -6,7 +6,7 @@ import json
 from http.client import IncompleteRead
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urlparse
 from unittest.mock import patch
 
@@ -255,7 +255,7 @@ def test_interrupted_post_uses_real_rest_client_and_reconciles_once(
             self.value = value
             self.interrupted = interrupted
 
-        def __enter__(self) -> JsonResponse:
+        def __enter__(self) -> Self:
             return self
 
         def __exit__(self, *_args: object) -> None:
@@ -510,12 +510,14 @@ def test_prepare_sync_fails_closed_when_ancestry_is_unknown(
 ) -> None:
     original_run_git = sync_main_to_devel.run_git
 
-    def intercept_ancestry(args: list[str], **kwargs: object) -> Any:
+    def intercept_ancestry(
+        args: list[str], *, cwd: str | Path | None = None, timeout: float = 10
+    ) -> Any:
         if args and args[0] == "merge-base":
             if isinstance(outcome, Exception):
                 raise outcome
             return outcome
-        return original_run_git(args, **kwargs)
+        return original_run_git(args, cwd=cwd, timeout=timeout)
 
     monkeypatch.setattr(sync_main_to_devel, "run_git", intercept_ancestry)
     api = FakeRestApi()

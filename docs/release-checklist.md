@@ -60,6 +60,24 @@
   Resolve branch synchronization and release manifest differences through a
   separate reviewed bootstrap before dispatching it.
 
+### Internal stabilization promotion without publication
+
+For the 1.3.3 structural stabilization cycle, the reviewed `devel` to `main`
+promotion may be merged while 1.3.2 remains the latest public release. The
+promotion PR carries accepted code; it does not authorize a release. Release
+Please may open or update a publication PR from the commits on `main`, but any
+intermediate 1.3.3 PR must remain unmerged. Do not create a 1.3.3 tag or
+release. The next intended public release is 1.4.0, whose reviewed Release
+Please PR owns the version/changelog update and publication tag. Keep the
+promotion, return-sync and release-publication workflows separate; do not
+bypass branch protection or edit release metadata manually.
+
+After the promotion workflow is available on default `main`, verify its
+maintainer-authorized dispatch and the structural audit's manual dispatch on
+`main`. Record the exact workflow run and result in their existing issue
+acceptance evidence. A successful dispatch verifies workflow operation; it is
+not a release and does not satisfy physical HIL criteria.
+
 ## Code and metadata
 
 - `manifest.json` version is valid SemVer.

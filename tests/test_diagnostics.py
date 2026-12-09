@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
+from typing import Any, cast
 
 import pytest
 
-from homeassistant.helpers.device_registry import DeviceEntry
-from homeassistant.config_entries import ConfigEntryState
+from tests.ha_stubs import ConfigEntryState, DeviceEntry
 
 from custom_components.allpowers_ble import diagnostics
 from custom_components.allpowers_ble.protocol import WorkMode
@@ -34,7 +34,9 @@ async def test_config_entry_diagnostics_redact_address_and_serialize_state() -> 
         )
     )
 
-    payload = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    payload = await cast(Any, diagnostics.async_get_config_entry_diagnostics)(
+        hass, entry
+    )
 
     assert payload["entry"]["data"]["address"] == "**REDACTED**"
     assert payload["entry"]["data"]["registry_id"] == "**REDACTED**"
@@ -64,7 +66,9 @@ async def test_device_diagnostics_include_registry_metadata() -> None:
     entry, _, _, hass = configured_entry()
     device = DeviceEntry(name="Garage", model="R600", manufacturer="ALLPOWERS")
 
-    payload = await diagnostics.async_get_device_diagnostics(hass, entry, device)
+    payload = await cast(Any, diagnostics.async_get_device_diagnostics)(
+        hass, entry, device
+    )
 
     assert payload["device_registry"]["name"] == "**REDACTED_NAME**"
     assert payload["device_registry"]["model"] == "R600"
@@ -73,12 +77,16 @@ async def test_device_diagnostics_include_registry_metadata() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failed_unload", [False, True])
-async def test_diagnostics_expose_core_state_and_restart_requirement(failed_unload):
+async def test_diagnostics_expose_core_state_and_restart_requirement(
+    failed_unload: bool,
+) -> None:
     entry, _, _, hass = configured_entry()
     entry.state = (
         ConfigEntryState.FAILED_UNLOAD if failed_unload else ConfigEntryState.LOADED
     )
-    payload = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    payload = await cast(Any, diagnostics.async_get_config_entry_diagnostics)(
+        hass, entry
+    )
     assert payload["entry"]["state"] == entry.state.value
     assert payload["entry"]["restart_required"] is failed_unload
 
@@ -88,7 +96,9 @@ async def test_diagnostics_report_conflicted_identity_as_read_only() -> None:
     entry, _, _, hass = configured_entry()
     entry.data["device_identity_conflict"] = True
 
-    payload = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    payload = await cast(Any, diagnostics.async_get_config_entry_diagnostics)(
+        hass, entry
+    )
 
     assert payload["model_support"]["classification"] == "identity_conflict"
     assert not payload["model_support"]["capabilities"]["write_output_controls"]
@@ -151,7 +161,7 @@ def test_sanitize_text_ignores_empty_sensitive_name_entries() -> None:
 
 
 def test_serialize_handles_nested_values() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     value = {
         "mode": WorkMode.FAST,
         "when": now,

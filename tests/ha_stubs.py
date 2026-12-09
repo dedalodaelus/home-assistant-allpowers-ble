@@ -11,7 +11,7 @@ import json
 from types import ModuleType
 import sys
 import time
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Protocol, TypeVar
 
 
 class FakeBleakError(Exception):
@@ -244,6 +244,8 @@ class ConfigEntry(Generic[T]):
 class _FlowBase:
     """Config-flow helpers returning Home Assistant-like result dictionaries."""
 
+    hass: HomeAssistant
+
     def __init_subclass__(cls, *, domain: str | None = None, **kwargs: Any) -> None:
         del domain
         super().__init_subclass__(**kwargs)
@@ -372,8 +374,12 @@ class ConfigEntryNotReady(RuntimeError):
     pass
 
 
+class _ConfigEntriesManager(Protocol):
+    def async_update_entry(self, entry: ConfigEntry[Any], **updates: Any) -> None: ...
+
+
 class HomeAssistant:
-    pass
+    config_entries: _ConfigEntriesManager
 
 
 def callback(func: T) -> T:
@@ -463,7 +469,7 @@ def _empty_registry_entries(registry: Any, entry_id: str) -> list[Any]:
     return []
 
 
-def _select_selector(config: dict[str, Any]):
+def _select_selector(config: dict[str, Any]) -> Any:
     import voluptuous as vol
 
     return vol.In(config["options"])
@@ -661,204 +667,292 @@ def _issue_async_delete_issue(hass: Any, domain: str, issue_id: str) -> None:
     _ISSUES.issues.pop((domain, issue_id), None)
 
 
+def _set_module_attributes(module: ModuleType, **attributes: Any) -> None:
+    """Install the dynamic attributes exposed by a synthetic dependency module."""
+    for name, value in attributes.items():
+        setattr(module, name, value)
+
+
+def _create_util_stubs() -> tuple[ModuleType, dict[str, ModuleType]]:
+    util = ModuleType("homeassistant.util")
+    _set_module_attributes(util, utcnow=_utcnow)
+
+    util_dt = ModuleType("homeassistant.util.dt")
+    _set_module_attributes(
+        util_dt,
+        UTC=dt.UTC,
+        DEFAULT_TIME_ZONE=dt.UTC,
+        utcnow=_utcnow,
+        as_utc=_as_utc,
+        utc_from_timestamp=_utc_from_timestamp,
+        get_default_time_zone=_get_default_time_zone,
+        set_default_time_zone=_set_default_time_zone,
+    )
+
+    util_location = ModuleType("homeassistant.util.location")
+    util_async = ModuleType("homeassistant.util.async_")
+    _set_module_attributes(
+        util_async,
+        create_eager_task=_create_eager_task,
+        get_scheduled_timer_handles=_get_scheduled_timer_handles,
+    )
+    util_json = ModuleType("homeassistant.util.json")
+    _set_module_attributes(
+        util_json,
+        json_loads=_json_loads,
+        json_loads_object=_json_loads_object,
+        JsonObjectType=dict[str, Any],
+    )
+    util_yaml = ModuleType("homeassistant.util.yaml")
+    _set_module_attributes(util_yaml, load_yaml_dict=_load_yaml_dict)
+    util_logging = ModuleType("homeassistant.util.logging")
+    _set_module_attributes(util_logging, log_exception=_log_exception)
+    util_ulid = ModuleType("homeassistant.util.ulid")
+    util_uuid = ModuleType("homeassistant.util.uuid")
+    util_event_type = ModuleType("homeassistant.util.event_type")
+    _set_module_attributes(util_event_type, EventType=str)
+    util_signal_type = ModuleType("homeassistant.util.signal_type")
+    _set_module_attributes(util_signal_type, SignalType=str)
+    util_unit_system = ModuleType("homeassistant.util.unit_system")
+    _set_module_attributes(util_unit_system, METRIC_SYSTEM=object())
+    _set_module_attributes(
+        util,
+        dt=util_dt,
+        location=util_location,
+        async_=util_async,
+        json=util_json,
+        yaml=util_yaml,
+        logging=util_logging,
+        ulid=util_ulid,
+        uuid=util_uuid,
+        event_type=util_event_type,
+        signal_type=util_signal_type,
+        unit_system=util_unit_system,
+    )
+    return util, {
+        "homeassistant.util": util,
+        "homeassistant.util.dt": util_dt,
+        "homeassistant.util.location": util_location,
+        "homeassistant.util.async_": util_async,
+        "homeassistant.util.json": util_json,
+        "homeassistant.util.yaml": util_yaml,
+        "homeassistant.util.logging": util_logging,
+        "homeassistant.util.ulid": util_ulid,
+        "homeassistant.util.uuid": util_uuid,
+        "homeassistant.util.event_type": util_event_type,
+        "homeassistant.util.signal_type": util_signal_type,
+        "homeassistant.util.unit_system": util_unit_system,
+    }
+
+
 def install() -> None:
     """Install all dependency stubs into ``sys.modules``."""
     bleak = ModuleType("bleak")
-    bleak.BleakClient = FakeClient
+    _set_module_attributes(bleak, BleakClient=FakeClient)
     bleak_exc = ModuleType("bleak.exc")
-    bleak_exc.BleakError = FakeBleakError
+    _set_module_attributes(bleak_exc, BleakError=FakeBleakError)
     backends = ModuleType("bleak.backends")
     characteristic = ModuleType("bleak.backends.characteristic")
-    characteristic.BleakGATTCharacteristic = FakeCharacteristic
+    _set_module_attributes(characteristic, BleakGATTCharacteristic=FakeCharacteristic)
     device = ModuleType("bleak.backends.device")
-    device.BLEDevice = FakeDevice
+    _set_module_attributes(device, BLEDevice=FakeDevice)
 
     connector = ModuleType("bleak_retry_connector")
-    connector.BLEAK_RETRY_EXCEPTIONS = (FakeBleakError,)
-    connector.BleakClientWithServiceCache = FakeClient
-    connector.establish_connection = _establish_connection
+    _set_module_attributes(
+        connector,
+        BLEAK_RETRY_EXCEPTIONS=(FakeBleakError,),
+        BleakClientWithServiceCache=FakeClient,
+        establish_connection=_establish_connection,
+    )
 
     homeassistant = ModuleType("homeassistant")
     components = ModuleType("homeassistant.components")
 
     bluetooth = ModuleType("homeassistant.components.bluetooth")
-    bluetooth.BluetoothServiceInfoBleak = BluetoothServiceInfoBleak
-    bluetooth.BluetoothScanningMode = BluetoothScanningMode
-    bluetooth.async_ble_device_from_address = _async_ble_device_from_address
-    bluetooth.async_discovered_service_info = _async_discovered_service_info
-    bluetooth.async_register_callback = _async_register_callback
-    bluetooth.async_request_active_scan = _async_request_active_scan
-    components.bluetooth = bluetooth
+    _set_module_attributes(
+        bluetooth,
+        BluetoothServiceInfoBleak=BluetoothServiceInfoBleak,
+        BluetoothScanningMode=BluetoothScanningMode,
+        async_ble_device_from_address=_async_ble_device_from_address,
+        async_discovered_service_info=_async_discovered_service_info,
+        async_register_callback=_async_register_callback,
+        async_request_active_scan=_async_request_active_scan,
+    )
+    _set_module_attributes(components, bluetooth=bluetooth)
 
     websocket_api = ModuleType("homeassistant.components.websocket_api")
-    websocket_api.websocket_command = lambda schema: lambda fn: fn
-    websocket_api.async_response = lambda fn: fn
-    websocket_api.async_register_command = lambda hass, fn: None
-    components.websocket_api = websocket_api
+    _set_module_attributes(
+        websocket_api,
+        websocket_command=lambda schema: lambda fn: fn,
+        async_response=lambda fn: fn,
+        async_register_command=lambda hass, fn: None,
+    )
+    _set_module_attributes(components, websocket_api=websocket_api)
 
     bluetooth_match = ModuleType("homeassistant.components.bluetooth.match")
-    bluetooth_match.ADDRESS = "address"
-    bluetooth_match.BluetoothCallbackMatcher = BluetoothCallbackMatcher
+    _set_module_attributes(
+        bluetooth_match,
+        ADDRESS="address",
+        BluetoothCallbackMatcher=BluetoothCallbackMatcher,
+    )
 
     diagnostics = ModuleType("homeassistant.components.diagnostics")
-    diagnostics.async_redact_data = _async_redact_data
+    _set_module_attributes(diagnostics, async_redact_data=_async_redact_data)
 
     sensor = ModuleType("homeassistant.components.sensor")
-    sensor.SensorDeviceClass = SensorDeviceClass
-    sensor.SensorEntity = SensorEntity
-    sensor.SensorEntityDescription = SensorEntityDescription
-    sensor.SensorStateClass = SensorStateClass
+    _set_module_attributes(
+        sensor,
+        SensorDeviceClass=SensorDeviceClass,
+        SensorEntity=SensorEntity,
+        SensorEntityDescription=SensorEntityDescription,
+        SensorStateClass=SensorStateClass,
+    )
 
     binary_sensor = ModuleType("homeassistant.components.binary_sensor")
-    binary_sensor.BinarySensorDeviceClass = BinarySensorDeviceClass
-    binary_sensor.BinarySensorEntity = BinarySensorEntity
-    binary_sensor.BinarySensorEntityDescription = BinarySensorEntityDescription
+    _set_module_attributes(
+        binary_sensor,
+        BinarySensorDeviceClass=BinarySensorDeviceClass,
+        BinarySensorEntity=BinarySensorEntity,
+        BinarySensorEntityDescription=BinarySensorEntityDescription,
+    )
 
     switch = ModuleType("homeassistant.components.switch")
-    switch.SwitchEntity = SwitchEntity
-    switch.SwitchEntityDescription = SwitchEntityDescription
+    _set_module_attributes(
+        switch,
+        SwitchEntity=SwitchEntity,
+        SwitchEntityDescription=SwitchEntityDescription,
+    )
 
     button = ModuleType("homeassistant.components.button")
-    button.ButtonDeviceClass = ButtonDeviceClass
-    button.ButtonEntity = ButtonEntity
+    _set_module_attributes(
+        button,
+        ButtonDeviceClass=ButtonDeviceClass,
+        ButtonEntity=ButtonEntity,
+    )
 
     select = ModuleType("homeassistant.components.select")
-    select.SelectEntity = SelectEntity
+    _set_module_attributes(select, SelectEntity=SelectEntity)
 
     number = ModuleType("homeassistant.components.number")
-    number.NumberEntity = NumberEntity
-    number.NumberMode = NumberMode
+    _set_module_attributes(number, NumberEntity=NumberEntity, NumberMode=NumberMode)
 
     config_entries = ModuleType("homeassistant.config_entries")
-    config_entries.ConfigEntry = ConfigEntry
-    config_entries.ConfigEntryState = ConfigEntryState
-    config_entries.ConfigFlow = ConfigFlow
-    config_entries.ConfigFlowResult = ConfigFlowResult
-    config_entries.OptionsFlow = OptionsFlow
+    _set_module_attributes(
+        config_entries,
+        ConfigEntry=ConfigEntry,
+        ConfigEntryState=ConfigEntryState,
+        ConfigFlow=ConfigFlow,
+        ConfigFlowResult=ConfigFlowResult,
+        OptionsFlow=OptionsFlow,
+    )
 
     data_entry_flow = ModuleType("homeassistant.data_entry_flow")
-    data_entry_flow.section = section
+    _set_module_attributes(data_entry_flow, section=section)
 
     const = ModuleType("homeassistant.const")
-    const.CONF_ADDRESS = "address"
-    const.EVENT_HOMEASSISTANT_STOP = "homeassistant_stop"
-    const.PERCENTAGE = "%"
-    const.SIGNAL_STRENGTH_DECIBELS_MILLIWATT = "dBm"
-    const.EntityCategory = EntityCategory
-    const.Platform = Platform
-    const.UnitOfPower = UnitOfPower
-    const.UnitOfTime = UnitOfTime
+    _set_module_attributes(
+        const,
+        CONF_ADDRESS="address",
+        EVENT_HOMEASSISTANT_STOP="homeassistant_stop",
+        PERCENTAGE="%",
+        SIGNAL_STRENGTH_DECIBELS_MILLIWATT="dBm",
+        EntityCategory=EntityCategory,
+        Platform=Platform,
+        UnitOfPower=UnitOfPower,
+        UnitOfTime=UnitOfTime,
+    )
 
     core = ModuleType("homeassistant.core")
-    core.HomeAssistant = HomeAssistant
-    core.callback = callback
+    _set_module_attributes(core, HomeAssistant=HomeAssistant, callback=callback)
 
     exceptions = ModuleType("homeassistant.exceptions")
-    exceptions.ConfigEntryNotReady = ConfigEntryNotReady
-    exceptions.HomeAssistantError = HomeAssistantError
+    _set_module_attributes(
+        exceptions,
+        ConfigEntryNotReady=ConfigEntryNotReady,
+        HomeAssistantError=HomeAssistantError,
+    )
 
     helpers = ModuleType("homeassistant.helpers")
     config_validation = ModuleType("homeassistant.helpers.config_validation")
-    config_validation.config_entry_only_config_schema = _config_entry_only_config_schema
+    _set_module_attributes(
+        config_validation,
+        config_entry_only_config_schema=_config_entry_only_config_schema,
+    )
     entity_platform = ModuleType("homeassistant.helpers.entity_platform")
-    entity_platform.AddConfigEntryEntitiesCallback = Callable[..., None]
+    _set_module_attributes(
+        entity_platform, AddConfigEntryEntitiesCallback=Callable[..., None]
+    )
 
     device_registry = ModuleType("homeassistant.helpers.device_registry")
-    device_registry.CONNECTION_BLUETOOTH = "bluetooth"
-    device_registry.DeviceEntry = DeviceEntry
-    device_registry.DeviceInfo = DeviceInfo
-    device_registry.async_get = _empty_registry
-    device_registry.async_entries_for_config_entry = _empty_registry_entries
+    _set_module_attributes(
+        device_registry,
+        CONNECTION_BLUETOOTH="bluetooth",
+        DeviceEntry=DeviceEntry,
+        DeviceInfo=DeviceInfo,
+        async_get=_empty_registry,
+        async_entries_for_config_entry=_empty_registry_entries,
+    )
 
     entity_registry = ModuleType("homeassistant.helpers.entity_registry")
-    entity_registry.async_get = _empty_registry
-    entity_registry.async_entries_for_config_entry = _empty_registry_entries
+    _set_module_attributes(
+        entity_registry,
+        async_get=_empty_registry,
+        async_entries_for_config_entry=_empty_registry_entries,
+    )
 
     selector = ModuleType("homeassistant.helpers.selector")
-    selector.SelectSelector = _select_selector
-    selector.SelectSelectorConfig = dict
+    _set_module_attributes(
+        selector, SelectSelector=_select_selector, SelectSelectorConfig=dict
+    )
 
     update_coordinator = ModuleType("homeassistant.helpers.update_coordinator")
-    update_coordinator.CoordinatorEntity = CoordinatorEntity
-    update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
+    _set_module_attributes(
+        update_coordinator,
+        CoordinatorEntity=CoordinatorEntity,
+        DataUpdateCoordinator=DataUpdateCoordinator,
+    )
 
     issue_registry = ModuleType("homeassistant.helpers.issue_registry")
-    issue_registry.IssueSeverity = IssueSeverity
-    issue_registry.async_get = _issue_async_get
-    issue_registry.async_create_issue = _issue_async_create_issue
-    issue_registry.async_delete_issue = _issue_async_delete_issue
+    _set_module_attributes(
+        issue_registry,
+        IssueSeverity=IssueSeverity,
+        async_get=_issue_async_get,
+        async_create_issue=_issue_async_create_issue,
+        async_delete_issue=_issue_async_delete_issue,
+    )
 
     event = ModuleType("homeassistant.helpers.event")
-    event.time_tracker_utcnow = _utcnow
-    event.time_tracker_timestamp = _time_tracker_timestamp
+    _set_module_attributes(
+        event,
+        time_tracker_utcnow=_utcnow,
+        time_tracker_timestamp=_time_tracker_timestamp,
+    )
 
-    util = ModuleType("homeassistant.util")
-    util.utcnow = _utcnow
-
-    util_dt = ModuleType("homeassistant.util.dt")
-    util_dt.UTC = dt.UTC
-    util_dt.DEFAULT_TIME_ZONE = dt.UTC
-    util_dt.utcnow = _utcnow
-    util_dt.as_utc = _as_utc
-    util_dt.utc_from_timestamp = _utc_from_timestamp
-    util_dt.get_default_time_zone = _get_default_time_zone
-    util_dt.set_default_time_zone = _set_default_time_zone
-
-    util_location = ModuleType("homeassistant.util.location")
-
-    util_async = ModuleType("homeassistant.util.async_")
-    util_async.create_eager_task = _create_eager_task
-    util_async.get_scheduled_timer_handles = _get_scheduled_timer_handles
-
-    util_json = ModuleType("homeassistant.util.json")
-    util_json.json_loads = _json_loads
-    util_json.json_loads_object = _json_loads_object
-    util_json.JsonObjectType = dict[str, Any]
-
-    util_yaml = ModuleType("homeassistant.util.yaml")
-    util_yaml.load_yaml_dict = _load_yaml_dict
-
-    util_logging = ModuleType("homeassistant.util.logging")
-    util_logging.log_exception = _log_exception
-
-    util_ulid = ModuleType("homeassistant.util.ulid")
-    util_uuid = ModuleType("homeassistant.util.uuid")
-    util_event_type = ModuleType("homeassistant.util.event_type")
-    util_event_type.EventType = str
-    util_signal_type = ModuleType("homeassistant.util.signal_type")
-    util_signal_type.SignalType = str
-    util_unit_system = ModuleType("homeassistant.util.unit_system")
-    util_unit_system.METRIC_SYSTEM = object()
-
-    util.dt = util_dt
-    util.location = util_location
-    util.async_ = util_async
-    util.json = util_json
-    util.yaml = util_yaml
-    util.logging = util_logging
-    util.ulid = util_ulid
-    util.uuid = util_uuid
-    util.event_type = util_event_type
-    util.signal_type = util_signal_type
-    util.unit_system = util_unit_system
+    util, util_modules = _create_util_stubs()
 
     runner = ModuleType("homeassistant.runner")
-    runner.monotonic = time.monotonic
+    _set_module_attributes(runner, monotonic=time.monotonic)
 
-    homeassistant.components = components
-    homeassistant.util = util
-    homeassistant.helpers = helpers
-    helpers.config_validation = config_validation
-    homeassistant.runner = runner
+    _set_module_attributes(
+        homeassistant,
+        components=components,
+        util=util,
+        helpers=helpers,
+        runner=runner,
+    )
+    _set_module_attributes(helpers, config_validation=config_validation)
 
     voluptuous = ModuleType("voluptuous")
-    voluptuous.Schema = _Schema
-    voluptuous.Required = _Required
-    voluptuous.Optional = _Required
-    voluptuous.All = lambda *validators: validators
-    voluptuous.Coerce = lambda target: target
-    voluptuous.Range = _Range
-    voluptuous.In = _In
+    _set_module_attributes(
+        voluptuous,
+        Schema=_Schema,
+        Required=_Required,
+        Optional=_Required,
+        All=lambda *validators: validators,
+        Coerce=lambda target: target,
+        Range=_Range,
+        In=_In,
+    )
 
     sys.modules.update(
         {
@@ -894,18 +988,7 @@ def install() -> None:
             "homeassistant.helpers.update_coordinator": update_coordinator,
             "homeassistant.helpers.issue_registry": issue_registry,
             "homeassistant.helpers.event": event,
-            "homeassistant.util": util,
-            "homeassistant.util.dt": util_dt,
-            "homeassistant.util.location": util_location,
-            "homeassistant.util.async_": util_async,
-            "homeassistant.util.json": util_json,
-            "homeassistant.util.yaml": util_yaml,
-            "homeassistant.util.logging": util_logging,
-            "homeassistant.util.ulid": util_ulid,
-            "homeassistant.util.uuid": util_uuid,
-            "homeassistant.util.event_type": util_event_type,
-            "homeassistant.util.signal_type": util_signal_type,
-            "homeassistant.util.unit_system": util_unit_system,
+            **util_modules,
             "homeassistant.runner": runner,
             "voluptuous": voluptuous,
         }

@@ -4,7 +4,7 @@ Re-measured 2026-11-06 against the pinned `devel` base `369b8012bfd70f215aad2d3b
 
 Each process reports the median of seven latency samples, each sample performing 10,000 operations. Two independent processes were run per revision in alternating base/head order to reduce order effects. The table reports the mean of those two process medians and the full range across all 14 samples. Client construction and setup are outside the timed section. The notification case processes a valid status frame. The write case exercises `_write_frame_unlocked` with a fake transport. The transaction case processes matching status telemetry against an awaiting output transaction. No physical Bluetooth connection is opened.
 
-The benchmark prints the source revision label, imported `client.py` path, runtime test helper path, and source root. It exits with an error unless both imported paths and the script itself resolve inside the same source root. The recorded output confirmed `/tmp/allpowers-bench-devel/...` for the base and `/tmp/allpowers-bench-sandbox2/...` for the PR head; neither run imported the other revision.
+The benchmark prints the source revision label, imported `client.py` path, benchmark harness path, and source root. It exits with an error unless both imported paths resolve inside the same source root. The recorded output confirmed `/tmp/allpowers-bench-devel/...` for the base and `/tmp/allpowers-bench-sandbox2/...` for the PR head; neither run imported the other revision.
 
 Latency was measured with `perf_counter_ns` and without allocation tracing. Separately, `tracemalloc` records peak live traced memory during one 10,000-operation run and retained traced bytes after two event-loop turns and garbage collection. Peak live memory is a transient-allocation high-water mark, not a total-allocation counter. The harness retains event-loop cancellation bookkeeping for the fake asynchronous write path.
 
@@ -18,7 +18,7 @@ All latency ranges overlap. The PR-head medians are about 0.28 µs faster for de
 
 ## Reproduction
 
-Run from the repository root with `requirements_test.txt` installed in `.venv`. The exact source snapshots are extracted to separate directories; the same updated benchmark harness is copied into each. Its source-path assertions verify that the imported integration code and test helpers come from the selected snapshot.
+Run from the repository root with `requirements_test.txt` and `requirements_hil.txt` installed in `.venv`. The exact source snapshots are extracted to separate directories; the same updated benchmark harness is copied into each. Its source-path assertions verify that the imported integration code and benchmark harness come from the selected snapshot.
 
 ```bash
 BASE=369b8012bfd70f215aad2d3b2a6dda3805e6d17c

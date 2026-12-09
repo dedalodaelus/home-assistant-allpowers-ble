@@ -19,63 +19,63 @@ from .storage import write_run, write_scenario_progress
 _ROOT = Path(__file__).resolve().parents[2]
 _REGRESSION_CASES = (
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_notification_during_write",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_rejects_unconfirmed_dependent_write",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_sequential_output_commands_use_confirmed_snapshot",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_keepalive_rejects_pending_settings",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_automatic_keepalive_does_not_replay_pending_settings",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_failed_write_requires_new_telemetry",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_contradiction_during_write_revokes_convergence",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_pre_send_notification_is_not_confirmation",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_stale_status_notification_does_not_clear_pending_output_transaction",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_consecutive_output_commands_handle_delayed_and_duplicate_confirmations",
     ),
     (
-        "tests/test_client_logic.py",
+        "tests/_client_logic/test_transactions.py",
         "test_transaction_expiration_during_write_keeps_group_ambiguous",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_transactions.py",
         "test_transaction_evidence_distinguishes_submit_and_confirm",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_transactions.py",
         "test_late_matching_status_cannot_resurrect_timed_out_transaction",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_client_trace.py",
         "test_real_disconnect_records_one_terminal_pending_transaction",
     ),
     (
-        "tests/test_hil_capture.py",
+        "tests/hil/capture/test_transactions.py",
         "test_new_run_inherits_pending_transaction_without_replaying_tx",
     ),
 )

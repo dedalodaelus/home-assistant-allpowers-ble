@@ -1,6 +1,7 @@
 [tool.pytest.ini_options]
-addopts = "-ra --strict-config --strict-markers"
+addopts = "-ra --strict-config --strict-markers -p no:respx"
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
@@ -22,6 +23,16 @@ precision = 1
 show_missing = true
 skip_covered = false
 
+[tool.module-size-budgets]
+"custom_components/allpowers_ble" = 600
+scripts = 600
+tests = 1000
+
+[tool.function-span-budgets]
+"custom_components/allpowers_ble" = 200
+scripts = 200
+tests = 300
+
 [tool.ruff]
 line-length = 88
 src = ["custom_components", "scripts", "tests"]
@@ -38,18 +49,40 @@ select = [
   "E7",
   "E9",
   "B",
+  "C901",
   "F",
+  "PLR0912",
+  "PLR0915",
+  "ASYNC240",
+  "PGH003",
+  "PGH004",
+  "PT011",
+  "RUF100",
+  "SIM115",
+  "UP012",
+  "UP017",
+  "UP035",
+  "UP037",
+  "UP041",
 ]
 
 [tool.ruff.lint.isort]
 known-first-party = ["custom_components.allpowers_ble", "tests"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 20
+
+[tool.ruff.lint.pylint]
+max-branches = 15
+max-statements = 80
+
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["T201"]
-"tests/*" = ["B018", "DTZ005", "S101"]
+"tests/*" = ["B018", "C901", "DTZ005", "PLR0912", "PLR0915", "S101"]
 
 [tool.mypy]
 python_version = "3.14"
+explicit_package_bases = true
 follow_imports = "normal"
 check_untyped_defs = true
 disallow_incomplete_defs = true
@@ -61,8 +94,11 @@ warn_redundant_casts = true
 warn_unreachable = true
 warn_unused_configs = true
 warn_unused_ignores = true
-files = ["custom_components/allpowers_ble"]
-exclude = ["tests", "scripts"]
+files = [
+  "custom_components/allpowers_ble",
+  "scripts",
+  "tests",
+]
 
 [[tool.mypy.overrides]]
 module = ["bleak", "bleak.*", "bleak_retry_connector", "bleak_retry_connector.*"]
@@ -77,9 +113,22 @@ module = [
 ]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = [
+  "tests.homeassistant.test_device_registry_metadata",
+  "tests.homeassistant.test_route_attribution_real",
+  "tests.homeassistant.test_reconfigure_translation",
+  "tests.homeassistant.test_repairs",
+  "tests.homeassistant.test_hil_websocket",
+  "tests.homeassistant.test_hil_write",
+  "tests.homeassistant._lifecycle.test_lifecycle_setup",
+  "tests.homeassistant._lifecycle.test_lifecycle_client_recovery",
+  "tests.homeassistant._lifecycle.support",
+]
+disable_error_code = ["import-untyped"]
+
 [tool.pylint.main]
 py-version = "3.14"
-ignore-paths = ["tests", "scripts"]
 jobs = 0
 load-plugins = []
 

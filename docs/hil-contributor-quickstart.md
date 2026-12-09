@@ -60,8 +60,8 @@ do not put a token in a command or shell history.
 Install the `custom_components/allpowers_ble/` files from this checkout into
 Home Assistant's configuration directory at
 `custom_components/allpowers_ble/`, then restart Home Assistant. A released
-HACS installation may differ from this development checkout. The manifest
-version (including `0.3.0`) alone does not prove that installed files match.
+Marketplace installation may differ from this development checkout. The
+manifest version (including `0.3.0`) alone does not prove that installed files match.
 The read-only doctor reports build verification; `onboard` also checks the
 installed integration fingerprint against the checkout before qualification.
 If the fingerprints do not match, stop and install the matching files before

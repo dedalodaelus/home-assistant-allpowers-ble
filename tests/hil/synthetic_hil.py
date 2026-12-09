@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from custom_components.allpowers_ble.model_support import (
+from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
     identify_model,
     model_feature_capability,
@@ -38,6 +38,7 @@ class SyntheticHILHA:
             for feature in ModelFeature
         }
         self.calls: list[tuple[Any, ...]] = []
+        self.interaction_events: list[Any] = []
         self.state_changing_calls: list[tuple[Any, ...]] = []
         self.capture_id = "synthetic-capture"
         self.entry_id = "synthetic-entry"
@@ -45,6 +46,7 @@ class SyntheticHILHA:
         self.refresh_seen = False
         self.capture_refresh_seen = False
         self.capture_output_calls: list[tuple[str, str]] = []
+        self.capture_setting_write: tuple[str, str] | None = None
         self.fetch_count = 0
         self.fetch_snapshots: list[dict[str, Any]] = []
         self.stop_count = 0
@@ -85,9 +87,16 @@ class SyntheticHILHA:
 
     def config(self) -> dict[str, str]:
         self.calls.append(("read", "config"))
-        return {"version": "2026.10.4", "time_zone": "UTC"}
+        return {"version": "2026.11.3", "time_zone": "UTC"}
 
-    def discovery(self):
+    def discovery(
+        self,
+    ) -> tuple[
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        dict[str, str],
+        list[dict[str, str]],
+    ]:
         self.calls.append(("read", "registry"))
         device_id = "synthetic-device"
         entry_id = "synthetic-entry"

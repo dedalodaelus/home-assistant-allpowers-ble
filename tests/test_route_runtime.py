@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble.hil_client import HilClientTracer
-from custom_components.allpowers_ble.hil_trace import Capture
+from custom_components.allpowers_ble.hil.client import HilClientTracer
+from custom_components.allpowers_ble.hil.core import Capture
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 from tests.ha_stubs import FakeBleakError, FakeClient, FakeDevice
 from tests.helpers import FakeHass
@@ -30,17 +32,20 @@ def _trace() -> tuple[Capture, HilClientTracer]:
 
 @pytest.mark.asyncio
 async def test_runtime_and_probe_use_late_patched_client_class(
-    monkeypatch, status_frame
-):
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
     """Both actual connection calls use the class patched after module import."""
     patched_cls = type("LatePatchedClass", (), {})
     monkeypatch.setattr(client_module.brc, "BleakClientWithServiceCache", patched_cls)
 
     fake = FakeClient()
     fake.services = Services()
-    seen = []
+    seen: list[type[object]] = []
 
-    async def runtime_connect(cls, *args, **kwargs):
+    async def runtime_connect(
+        cls: type[object], *args: Any, **kwargs: Any
+    ) -> FakeClient:
         del args, kwargs
         seen.append(cls)
         return fake
@@ -54,7 +59,9 @@ async def test_runtime_and_probe_use_late_patched_client_class(
 
     probe = ProbeClient([status_frame])
 
-    async def probe_connect(cls, *args, **kwargs):
+    async def probe_connect(
+        cls: type[object], *args: Any, **kwargs: Any
+    ) -> ProbeClient:
         del args, kwargs
         seen.append(cls)
         return probe
@@ -79,8 +86,8 @@ async def test_runtime_and_probe_use_late_patched_client_class(
 
 @pytest.mark.asyncio
 async def test_route_on_success_reconnect_updates_generation_not_prior_rows(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Local→proxy is mixed; the first generation's frames remain local."""
     client = make_client()
     capture, tracer = _trace()
@@ -89,7 +96,7 @@ async def test_route_on_success_reconnect_updates_generation_not_prior_rows(
     choices = iter((LOCAL, PROXY))
     monkeypatch.setattr(client_module, "connected_route", lambda _: next(choices))
 
-    async def connect(*args, **kwargs):
+    async def connect(*args: Any, **kwargs: Any) -> FakeClient:
         del args, kwargs
         c = FakeClient()
         c.services = Services()
@@ -126,8 +133,8 @@ async def test_route_on_success_reconnect_updates_generation_not_prior_rows(
 
 @pytest.mark.asyncio
 async def test_failed_attempt_not_connected_route_and_unknown_generation_veto(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A failed local attempt has no proof; unknown connected generation vetoes."""
     client = make_client()
     capture, tracer = _trace()
@@ -135,7 +142,7 @@ async def test_failed_attempt_not_connected_route_and_unknown_generation_veto(
     monkeypatch.setattr(client, "_fresh_ble_device", FakeDevice)
     attempts = 0
 
-    async def connect(*args, **kwargs):
+    async def connect(*args: Any, **kwargs: Any) -> FakeClient:
         nonlocal attempts
         del args, kwargs
         attempts += 1
@@ -164,17 +171,17 @@ async def test_failed_attempt_not_connected_route_and_unknown_generation_veto(
 
 @pytest.mark.asyncio
 async def test_capture_started_mid_connection_reuses_snapshot_without_ble_io(
-    monkeypatch,
-):
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Attaching a capture only observes the existing session, no reconnect/TX."""
     client = make_client()
     monkeypatch.setattr(client, "_fresh_ble_device", FakeDevice)
     monkeypatch.setattr(client_module, "connected_route", lambda _: PROXY)
     fake = FakeClient()
     fake.services = Services()
-    calls = []
+    calls: list[str] = []
 
-    async def connect(*args, **kwargs):
+    async def connect(*args: Any, **kwargs: Any) -> FakeClient:
         del args, kwargs
         calls.append("establish")
         return fake
@@ -198,7 +205,9 @@ async def test_capture_started_mid_connection_reuses_snapshot_without_ble_io(
     await client._disconnect_client()
 
 
-def test_route_capture_sealed_and_summary_cannot_be_promoted_by_failed_attempt():
+def test_route_capture_sealed_and_summary_cannot_be_promoted_by_failed_attempt() -> (
+    None
+):
     """Explicitly avoid using the requested route as connected-route proof."""
     capture, tracer = _trace()
     assert capture.summary_route([]) == "unverified"
@@ -219,9 +228,9 @@ def test_route_capture_sealed_and_summary_cannot_be_promoted_by_failed_attempt()
     capture.erase()
 
 
-def test_route_observation_full_buffer_cannot_fabricate_complete_capture():
+def test_route_observation_full_buffer_cannot_fabricate_complete_capture() -> None:
     """Truncated route evidence fails closed; private proxy identifier is erased."""
-    from custom_components.allpowers_ble.hil_trace import MAX_EVENTS
+    from custom_components.allpowers_ble.hil.core import MAX_EVENTS
 
     capture, tracer = _trace()
     for _ in range(MAX_EVENTS):
@@ -235,9 +244,11 @@ def test_route_observation_full_buffer_cannot_fabricate_complete_capture():
     assert not capture.route_observations
 
 
-def test_connected_route_history_is_bounded_and_detects_private_source_changes():
+def test_connected_route_history_is_bounded_and_detects_private_source_changes() -> (
+    None
+):
     """Do not grow metadata unbounded or silently replace a connected source."""
-    from custom_components.allpowers_ble.hil_trace import MAX_EVENTS
+    from custom_components.allpowers_ble.hil.core import MAX_EVENTS
 
     capture, tracer = _trace()
     tracer.route_connected(1, LOCAL)

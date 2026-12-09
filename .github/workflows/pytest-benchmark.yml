@@ -1,0 +1,535 @@
+name: Pytest parallelism benchmark
+
+on:
+  push:
+    branches:
+      - ci/issue-419-pytest-benchmark
+    paths:
+      - .github/workflows/pytest-benchmark.yml
+
+permissions: {}
+
+concurrency:
+  group: pytest-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Isolated pytest benchmarks (opt-in)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_hil.txt
+          cache-suffix: py314-pytest-benchmark
+
+      - name: Install test dependencies and optional xdist
+        run: |
+          uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+          uv pip install --python "$(command -v python)" pytest-xdist==3.8.0
+          python scripts/sync_ha_test_deps.py --check
+          python scripts/validate_ha_candidate.py
+          uv pip check --python "$(command -v python)"
+          mkdir -p "$RUNNER_TEMP/pytest-benchmark"
+
+      - name: Record runner and test environment
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+        run: |
+          {
+            printf 'revision=%s\n' "$(git rev-parse HEAD)"
+            printf 'runner_os=%s\nrunner_arch=%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+            printf 'runner_image=%s %s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            printf 'python='
+            python --version
+            printf 'pytest='
+            pytest --version
+            printf 'pytest_xdist='
+            uv pip show pytest-xdist | sed -n 's/^Version: / /p'
+            uv pip freeze > "$BENCH_DIR/dependencies.txt"
+            printf 'cpu_count='
+            nproc
+            grep -E 'MemTotal|MemAvailable' /proc/meminfo
+            for quota in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max; do
+              if [[ -r "$quota" ]]; then
+                printf '%s=' "$quota"
+                cat "$quota"
+              fi
+            done
+            printf 'uv_cache_policy=enabled; cache restore details are in the setup-uv action log\n'
+          } | tee "$BENCH_DIR/environment.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Unit n0 round 1
+        id: unit_n0_r1
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n0_r1/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n0_r1/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r1.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r1.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n0_r1.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n0_r1.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 0
+
+      - name: Unit n2 round 1
+        id: unit_n2_r1
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n2_r1/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n2_r1/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r1.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r1.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n2_r1.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n2_r1.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 2 --dist=loadfile
+
+      - name: Unit n4 round 1
+        id: unit_n4_r1
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n4_r1/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n4_r1/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r1.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r1.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n4_r1.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n4_r1.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 4 --dist=loadfile
+
+      - name: Real HA n0 round 1
+        id: ha_n0_r1
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n0_r1/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n0_r1/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n0_r1.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n0_r1.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 0
+
+      - name: Real HA n2 round 1
+        id: ha_n2_r1
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n2_r1/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n2_r1/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n2_r1.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n2_r1.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 2 --dist=loadfile
+
+      - name: Real HA n4 round 1
+        id: ha_n4_r1
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n4_r1/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n4_r1/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n4_r1.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n4_r1.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 4 --dist=loadfile
+
+      - name: Unit n2 round 2
+        id: unit_n2_r2
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n2_r2/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n2_r2/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r2.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r2.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n2_r2.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n2_r2.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 2 --dist=loadfile
+
+      - name: Unit n4 round 2
+        id: unit_n4_r2
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n4_r2/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n4_r2/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r2.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r2.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n4_r2.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n4_r2.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 4 --dist=loadfile
+
+      - name: Unit n0 round 2
+        id: unit_n0_r2
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n0_r2/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n0_r2/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r2.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r2.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n0_r2.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n0_r2.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 0
+
+      - name: Real HA n2 round 2
+        id: ha_n2_r2
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n2_r2/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n2_r2/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n2_r2.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n2_r2.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 2 --dist=loadfile
+
+      - name: Real HA n4 round 2
+        id: ha_n4_r2
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n4_r2/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n4_r2/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n4_r2.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n4_r2.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 4 --dist=loadfile
+
+      - name: Real HA n0 round 2
+        id: ha_n0_r2
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n0_r2/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n0_r2/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n0_r2.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n0_r2.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 0
+
+      - name: Unit n4 round 3
+        id: unit_n4_r3
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n4_r3/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n4_r3/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r3.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r3.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n4_r3.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n4_r3.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 4 --dist=loadfile
+
+      - name: Unit n0 round 3
+        id: unit_n0_r3
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n0_r3/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n0_r3/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r3.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r3.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n0_r3.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n0_r3.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 0
+
+      - name: Unit n2 round 3
+        id: unit_n2_r3
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/unit_n2_r3/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/unit_n2_r3/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r3.junit.xml
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r3.coverage
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/unit_n2_r3.time" \
+            pytest --ignore=tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
+              --cov-report=xml:"$BENCH_DIR/unit_n2_r3.coverage.xml" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 2 --dist=loadfile
+
+      - name: Real HA n4 round 3
+        id: ha_n4_r3
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n4_r3/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n4_r3/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n4_r3.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n4_r3.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 4 --dist=loadfile
+
+      - name: Real HA n0 round 3
+        id: ha_n0_r3
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n0_r3/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n0_r3/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n0_r3.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n0_r3.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 0
+
+      - name: Real HA n2 round 3
+        id: ha_n2_r3
+        continue-on-error: true
+        env:
+          BENCH_DIR: ${{ runner.temp }}/pytest-benchmark
+          BASE_TEMP: ${{ runner.temp }}/pytest-benchmark/ha_n2_r3/basetemp
+          CACHE_DIR: ${{ runner.temp }}/pytest-benchmark/ha_n2_r3/cache
+          JUNIT_FILE: ${{ runner.temp }}/pytest-benchmark/ha_n2_r3.junit.xml
+          USE_REAL_HOMEASSISTANT: "1"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
+          trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
+          /usr/bin/time -v -o "$BENCH_DIR/ha_n2_r3.time" \
+            pytest tests/homeassistant \
+            --basetemp="$BASE_TEMP" \
+            -o "cache_dir=$CACHE_DIR" \
+            --durations=0 \
+            --junitxml="$JUNIT_FILE" \
+            -n 2 --dist=loadfile
+
+      - name: Require every benchmark run to pass
+        if: always()
+        env:
+          OUTCOMES: >-
+            ${{ steps.unit_n0_r1.outcome }} ${{ steps.unit_n2_r1.outcome }}
+            ${{ steps.unit_n4_r1.outcome }} ${{ steps.ha_n0_r1.outcome }}
+            ${{ steps.ha_n2_r1.outcome }} ${{ steps.ha_n4_r1.outcome }}
+            ${{ steps.unit_n2_r2.outcome }} ${{ steps.unit_n4_r2.outcome }}
+            ${{ steps.unit_n0_r2.outcome }} ${{ steps.ha_n2_r2.outcome }}
+            ${{ steps.ha_n4_r2.outcome }} ${{ steps.ha_n0_r2.outcome }}
+            ${{ steps.unit_n4_r3.outcome }} ${{ steps.unit_n0_r3.outcome }}
+            ${{ steps.unit_n2_r3.outcome }} ${{ steps.ha_n4_r3.outcome }}
+            ${{ steps.ha_n0_r3.outcome }} ${{ steps.ha_n2_r3.outcome }}
+        run: |
+          failed=0
+          for outcome in $OUTCOMES; do
+            if [[ "$outcome" != success ]]; then
+              failed=1
+            fi
+          done
+          if [[ "$failed" == 1 ]]; then
+            echo "At least one benchmark run failed; these measurements are not an acceptable candidate."
+            exit 1
+          fi
+
+      - name: Upload benchmark reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pytest-benchmark-${{ github.sha }}
+          path: ${{ runner.temp }}/pytest-benchmark/
+          if-no-files-found: warn
+          retention-days: 14

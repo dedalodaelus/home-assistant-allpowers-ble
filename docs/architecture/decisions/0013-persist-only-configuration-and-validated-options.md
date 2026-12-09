@@ -69,8 +69,8 @@ unsafe.
 
 - [`__init__.py`](../../../custom_components/allpowers_ble/__init__.py)
 - [`const.py`](../../../custom_components/allpowers_ble/const.py)
-- [`models.py`](../../../custom_components/allpowers_ble/models.py)
-- [`options.py`](../../../custom_components/allpowers_ble/options.py)
+- [`device_client/models.py`](../../../custom_components/allpowers_ble/device_client/models.py)
+- [`device_client/options.py`](../../../custom_components/allpowers_ble/device_client/options.py)
 - [Existing architecture summary](../implementation-architecture.md#persistence)
 
 ## Fitness functions

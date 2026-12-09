@@ -1,4 +1,4 @@
-.PHONY: all clean coverage format lint release test validate
+.PHONY: all clean coverage format lint quality-audit release test validate
 
 all: lint coverage
 	$(MAKE) clean
@@ -11,8 +11,11 @@ format:
 lint:
 	ruff format --check custom_components scripts tests
 	ruff check custom_components scripts tests
-	mypy custom_components/allpowers_ble
-	pylint --errors-only custom_components/allpowers_ble
+	mypy
+	PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests
+
+quality-audit:
+	PYTHONDONTWRITEBYTECODE=1 python -m scripts.quality_audit run --baseline-ref origin/main
 
 test:
 	USE_REAL_HOMEASSISTANT=0 pytest --ignore=tests/homeassistant
