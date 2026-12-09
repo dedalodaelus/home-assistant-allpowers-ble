@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from scripts.quality_audit.analyzers import run_analyzers
+from scripts.quality_audit.analyzers import ANALYSIS_POLICY, run_analyzers
 from scripts.quality_audit.report import write_reports
 from scripts.quality_audit.source import (
     SOURCE_ROOTS,
@@ -165,25 +165,32 @@ def _run_audit(args: argparse.Namespace) -> int:
 
     started = time.monotonic()
     try:
-        candidate = run_analyzers(source_root)
-        baseline = run_analyzers(baseline_root) if baseline_root is not None else None
-        duration = time.monotonic() - started
-        write_reports(
-            output,
-            source_root,
-            candidate_sha,
-            candidate_tree,
-            source_inventory_sha256(source_root),
-            worktree_is_clean(source_root),
-            args.evidence_kind,
-            candidate,
-            baseline_sha,
-            baseline_tree,
-            source_inventory_sha256(baseline_root) if baseline_root else None,
-            worktree_is_clean(baseline_root) if baseline_root else None,
-            baseline,
-            duration,
-        )
+        with tempfile.TemporaryDirectory(prefix="quality-audit-policy-") as name:
+            policy_root = Path(name)
+            candidate = run_analyzers(source_root, policy_root)
+            baseline = (
+                run_analyzers(baseline_root, policy_root)
+                if baseline_root is not None
+                else None
+            )
+            duration = time.monotonic() - started
+            write_reports(
+                output,
+                source_root,
+                candidate_sha,
+                candidate_tree,
+                source_inventory_sha256(source_root),
+                worktree_is_clean(source_root),
+                args.evidence_kind,
+                candidate,
+                baseline_sha,
+                baseline_tree,
+                source_inventory_sha256(baseline_root) if baseline_root else None,
+                worktree_is_clean(baseline_root) if baseline_root else None,
+                baseline,
+                duration,
+                ANALYSIS_POLICY,
+            )
     finally:
         if temporary_worktree is not None:
             parent = temporary_worktree.parent

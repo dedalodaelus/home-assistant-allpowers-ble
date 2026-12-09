@@ -384,6 +384,16 @@ The report-only audit runs in the required Python quality job for PRs targeting
 PR's `main` base SHA. It does not run on ordinary PRs to `devel` and imposes no
 score or zero-findings release gate.
 
+Analyzer policy is independent of the audited source's configuration. Radon
+runs from an isolated working and home directory with explicit rank, ordering,
+and MI options; Vulture uses the checked-in
+`scripts/quality_audit/vulture.toml` plus explicit command-line thresholds; and
+Pylint uses `/dev/null` with plugins disabled and its audit rules set on the
+command line. The candidate and baseline use the same policy. The report
+records these settings and the Vulture policy file hash. A run is complete only
+when its `audit.json` marker says `completed`; the runner writes that marker
+after all raw reports and the Markdown summary are finished.
+
 Install the development requirements, then run the same audit locally:
 
 ```bash
@@ -399,8 +409,10 @@ Python and analyzer versions, scopes, findings, hotspots, baseline comparison,
 duration, and limitations. CI publishes the Markdown summary and raw reports as
 a downloadable artifact.
 
-Radon reports integration/scripts functions at complexity category C and above,
-maintainability index, and advisory test complexity. Vulture reports candidates
+Radon reports top-level integration/scripts blocks (classes, functions, and
+methods) at complexity category C and above, maintainability index, and
+advisory test complexity. Nested closures remain embedded in Radon's raw output
+and are not counted as separate blocks. Vulture reports candidates
 from 60% confidence across integration, scripts, and tests. Pylint reports
 duplicate code, unreachable code, too many branches, and too many statements
 across the same trees; its branch and statement thresholds are 15 and 80.

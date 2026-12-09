@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
 import io
 import json
 from importlib.metadata import PackageNotFoundError, version
@@ -33,6 +34,19 @@ def _json(path: Path, content: Any) -> None:
     path.write_text(
         json.dumps(content, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+
+
+def _atomic_text(path: Path, content: str) -> None:
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _atomic_json(path: Path, content: Any) -> None:
+    _atomic_text(path, json.dumps(content, indent=2, sort_keys=True) + "\n")
 
 
 def _complexity_blocks(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -284,9 +298,15 @@ def write_reports(
     baseline_worktree_clean: bool | None,
     baseline: dict[str, Any] | None,
     duration: float,
+    analysis_policy: dict[str, Any],
 ) -> None:
     """Write analyzer outputs, metadata, and the release review summary."""
     output.mkdir(parents=True, exist_ok=True)
+    audit_path = output / "audit.json"
+    audit_path.unlink(missing_ok=True)
+    (output / ".audit.json.tmp").unlink(missing_ok=True)
+    (output / "summary.md").unlink(missing_ok=True)
+    (output / ".summary.md.tmp").unlink(missing_ok=True)
     _write_raw(output, "candidate", candidate)
     if baseline is not None:
         _write_raw(output, "baseline", baseline)
@@ -297,6 +317,10 @@ def write_reports(
         "candidate_tree": candidate_tree,
         "candidate_source_inventory_sha256": candidate_source_sha256,
         "candidate_worktree_clean": candidate_worktree_clean,
+        "analysis_policy": analysis_policy,
+        "vulture_config_sha256": hashlib.sha256(
+            Path(__file__).with_name("vulture.toml").read_bytes()
+        ).hexdigest(),
         "evidence_kind": evidence_kind,
         "baseline_sha": baseline_sha,
         "baseline_tree": baseline_tree,
@@ -347,15 +371,17 @@ def write_reports(
             "No BLE behavior or physical-device behavior is evaluated by this audit.",
         ],
     }
-    _json(output / "audit.json", metadata)
     _write_summary(output / "summary.md", metadata, candidate_root, candidate, baseline)
+    _atomic_json(audit_path, metadata)
 
 
 def _finding_counts(report: dict[str, Any]) -> dict[str, Any]:
     cc = _complexity_blocks(report["radon"]["integration_scripts"])
     tests = _complexity_blocks(report["radon"]["tests"])
     return {
-        "radon_integration_scripts_c_and_above": dict(sorted(_cc_by_rank(cc).items())),
+        "radon_integration_scripts_c_and_above_blocks": dict(
+            sorted(_cc_by_rank(cc).items())
+        ),
         "radon_tests_by_rank": dict(sorted(_cc_by_rank(tests).items())),
         "vulture": len(report["vulture"]["findings"]),
         "pylint": dict(
@@ -406,19 +432,23 @@ def _write_summary(
         + ", ".join(f"`{item}`" for item in metadata["excluded_directories"])
         + ".",
         f"- Duration: {metadata['duration_seconds']} seconds.",
-        f"- Execution status: completed; candidate analyzer exit codes are `{metadata['analyzer_exit_codes']['candidate']}`. "
+        "- Completion marker: `audit.json` with `status: completed`; a missing marker means incomplete.",
+        f"- Candidate analyzer exit codes: `{metadata['analyzer_exit_codes']['candidate']}`. "
         "Finding-specific exit codes are accepted only with valid finding output; findings are advisory.",
+        f"- Analysis policy: `{json.dumps(metadata['analysis_policy'], sort_keys=True)}`.",
+        f"- Vulture policy SHA-256: `{metadata['vulture_config_sha256']}`.",
         "",
         "## Radon complexity and maintainability",
         "",
         "Radon rank bands: A 1–5, B 6–10, C 11–20, D 21–30, E 31–40, F 41+. "
-        "Integration/scripts output includes C and above, ordered by complexity; test ranks are advisory.",
+        "Integration/scripts output includes C and above, ordered by complexity; test ranks are advisory. "
+        "Counts include top-level classes, functions, and methods; nested closures remain in raw JSON and are not counted as separate blocks.",
         "",
-        f"Integration/scripts C-and-above functions: {len(cc)} "
+        f"Integration/scripts C-and-above Radon blocks (classes, functions and methods): {len(cc)} "
         f"({dict(sorted(_cc_by_rank(cc).items()))}).",
         *(_format_complexities(cc)),
         "",
-        f"Test complexity functions (advisory): {len(test_cc)} "
+        f"Test Radon blocks (advisory): {len(test_cc)} "
         f"({dict(sorted(_cc_by_rank(test_cc).items()))}).",
         *(_format_complexities(test_cc)),
         "",
@@ -473,4 +503,4 @@ def _write_summary(
             "",
         ]
     )
-    output.write_text("\n".join(lines), encoding="utf-8")
+    _atomic_text(output, "\n".join(lines))

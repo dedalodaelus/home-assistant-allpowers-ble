@@ -34,6 +34,7 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/merge_gate.py",
     "scripts/check_architecture.py",
     "scripts/quality_audit/__main__.py",
+    "scripts/quality_audit/vulture.toml",
     "tests/test_quality_audit.py",
     "tests/_merge_gate/__init__.py",
     "tests/_merge_gate/test_release_policy.py",

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 
 import pytest
 
 from scripts.quality_audit.analyzers import (
+    ANALYSIS_POLICY,
+    VULTURE_CONFIG,
     _json_output,
+    _radon_mapping,
     parse_pylint_output,
     parse_vulture_output,
     run_analyzers,
@@ -33,11 +37,29 @@ def _source_tree(root: Path) -> None:
         '["C901", "PLR0912", "PLR0915"]\n',
         encoding="utf-8",
     )
-    (root / "pyproject.toml").write_text(
-        '[tool.ruff.lint.per-file-ignores]\n"tests/*" = '
-        '["C901", "PLR0912", "PLR0915"]\n',
-        encoding="utf-8",
+
+
+def _policy_root(root: Path) -> Path:
+    policy_root = root / "trusted-policy"
+    policy_root.mkdir()
+    return policy_root
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull},
     )
+    return result.stdout.strip()
+
+
+def _git_commit(root: Path, message: str) -> str:
+    _git(root, "add", ".")
+    _git(root, "-c", "commit.gpgsign=false", "commit", "-m", message)
+    return _git(root, "rev-parse", "HEAD")
 
 
 def _analyzer_fixtures(root: Path) -> None:
@@ -78,12 +100,12 @@ def _analyzer_fixtures(root: Path) -> None:
 
 
 def test_real_analyzers_report_complexity_dead_code_duplication_and_unreachable(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _source_tree(tmp_path)
     _analyzer_fixtures(tmp_path)
 
-    report = run_analyzers(tmp_path)
+    report = run_analyzers(tmp_path, _policy_root(tmp_path))
 
     cc_blocks = [
         block
@@ -115,6 +137,7 @@ def test_real_analyzers_report_complexity_dead_code_duplication_and_unreachable(
         True,
         report,
         1.25,
+        ANALYSIS_POLICY,
     )
     metadata = json.loads((output / "audit.json").read_text(encoding="utf-8"))
     summary = (output / "summary.md").read_text(encoding="utf-8")
@@ -124,15 +147,215 @@ def test_real_analyzers_report_complexity_dead_code_duplication_and_unreachable(
     assert metadata["analyzer_commands"]["candidate"]["vulture"][0] == "vulture"
     assert metadata["analyzer_exit_codes"]["candidate"]["vulture"] == 3
     assert metadata["analyzer_exit_codes"]["candidate"]["pylint"] == 12
+    assert metadata["analysis_policy"] == ANALYSIS_POLICY
+    assert metadata["vulture_config_sha256"]
     assert "tests/*` ignores `C901`, `PLR0912`, `PLR0915`" in summary
+    assert "top-level classes, functions, and methods" in summary
+    assert "nested closures remain in raw JSON" in summary
     assert "tests/test_ruff_policy.py" not in summary
     assert (output / "candidate-pylint.json").is_file()
     assert (output / "baseline-radon-maintainability.json").is_file()
 
+    def fail_summary(*_args: object) -> None:
+        raise RuntimeError("summary write failed")
 
-def test_vulture_findings_exit_status_is_completed_report_data() -> None:
+    monkeypatch.setattr("scripts.quality_audit.report._write_summary", fail_summary)
+    incomplete = tmp_path / "incomplete-audit"
+    with pytest.raises(RuntimeError, match="summary write failed"):
+        write_reports(
+            incomplete,
+            tmp_path,
+            "a" * 40,
+            "b" * 40,
+            "c" * 64,
+            False,
+            "manual",
+            report,
+            None,
+            None,
+            None,
+            None,
+            None,
+            1.25,
+            ANALYSIS_POLICY,
+        )
+    assert not (incomplete / "audit.json").exists()
+    assert (incomplete / "candidate-vulture.txt").is_file()
+
+
+def test_candidate_analyzer_configs_cannot_change_report_policy(tmp_path: Path) -> None:
+    roots = (tmp_path / "candidate", tmp_path / "baseline")
+    code = (
+        "def assertion_heavy(value):\n"
+        + "\n".join(f"    assert value != {index}" for index in range(12))
+        + "\n    return value\n\n"
+        + "def baseline_unused():\n    return 17\n"
+    )
+    reports = []
+    for root, cc_max, no_assert, ignored_names in (
+        (roots[0], "A", "true", '["baseline_unused", "new_unused"]'),
+        (roots[1], "F", "false", "[]"),
+    ):
+        _source_tree(root)
+        (root / "custom_components/allpowers_ble/policy_fixture.py").write_text(
+            code, encoding="utf-8"
+        )
+        (root / "pyproject.toml").write_text(
+            "[tool.radon]\n"
+            f'cc_max = "{cc_max}"\n'
+            f"no_assert = {no_assert}\n\n"
+            "[tool.vulture]\n"
+            f"ignore_names = {ignored_names}\n",
+            encoding="utf-8",
+        )
+        reports.append(run_analyzers(root, _policy_root(root)))
+
+    candidate, baseline = reports
+    assert (
+        candidate["radon"]["integration_scripts"]
+        == baseline["radon"]["integration_scripts"]
+    )
+    assert candidate["vulture"]["findings"] == baseline["vulture"]["findings"]
+    assert any(
+        item["message"] == "unused function 'baseline_unused'"
+        for item in candidate["vulture"]["findings"]
+    )
+    assert any(
+        block["name"] == "assertion_heavy" and block["rank"] == "C"
+        for blocks in candidate["radon"]["integration_scripts"].values()
+        for block in blocks
+    )
+    assert VULTURE_CONFIG.is_file()
+
+
+def test_radon_error_record_is_rejected_with_its_source_path(tmp_path: Path) -> None:
+    source = tmp_path / "custom_components/allpowers_ble/broken.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("def broken(:\n", encoding="utf-8")
+    result = {str(source): {"error": "invalid syntax"}}
+
+    with pytest.raises(
+        RuntimeError, match="custom_components/allpowers_ble/broken.py.*invalid syntax"
+    ):
+        _radon_mapping(
+            "Radon maintainability",
+            json.dumps(result),
+            {"custom_components/allpowers_ble/broken.py"},
+            tmp_path,
+            complete=True,
+            result_kind="maintainability",
+        )
+
+
+def test_cli_comparison_uses_two_revisions_and_keeps_findings_advisory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    subprocess.run(
+        ["git", "init", "--initial-branch=devel", str(repo)],
+        check=True,
+        capture_output=True,
+    )
+    _git(repo, "config", "user.name", "Quality audit test")
+    _git(repo, "config", "user.email", "quality-audit@example.invalid")
+    _source_tree(repo)
+    fixture = repo / "custom_components/allpowers_ble/revisions.py"
+    fixture.write_text(
+        "def assertion_heavy(value):\n"
+        + "\n".join(f"    assert value != {index}" for index in range(12))
+        + "\n    return value\n\n"
+        + "def baseline_unused():\n    return 17\n",
+        encoding="utf-8",
+    )
+    (repo / "pyproject.toml").write_text(
+        '[tool.radon]\ncc_max = "A"\nno_assert = true\n\n'
+        '[tool.vulture]\nignore_names = ["*unused*"]\n',
+        encoding="utf-8",
+    )
+    baseline_sha = _git_commit(repo, "baseline")
+    (repo / "pyproject.toml").write_text(
+        '[tool.radon]\ncc_max = "F"\nno_assert = false\n\n'
+        "[tool.vulture]\nignore_names = []\n",
+        encoding="utf-8",
+    )
+    with fixture.open("a", encoding="utf-8") as source:
+        source.write("\ndef new_unused():\n    return 23\n")
+    candidate_sha = _git_commit(repo, "candidate with one finding")
+    output = tmp_path / "comparison-report"
+
+    result = main(
+        [
+            "run",
+            "--source-root",
+            str(repo),
+            "--audit-sha",
+            candidate_sha,
+            "--baseline-ref",
+            baseline_sha,
+            "--evidence-kind",
+            "manual",
+            "--output-dir",
+            str(output),
+        ]
+    )
+
+    assert result == 0
+    capsys.readouterr()
+    metadata = json.loads((output / "audit.json").read_text(encoding="utf-8"))
+    assert metadata["status"] == "completed"
+    assert metadata["candidate_sha"] == candidate_sha
+    assert metadata["baseline_sha"] == baseline_sha
+    assert metadata["candidate_tree"] == _git(repo, "rev-parse", "HEAD^{tree}")
+    assert metadata["baseline_tree"] == _git(
+        repo, "rev-parse", f"{baseline_sha}^{{tree}}"
+    )
+    assert metadata["analyzer_exit_codes"]["candidate"]["vulture"] == 3
+    candidate_vulture = (output / "candidate-vulture.txt").read_text(encoding="utf-8")
+    baseline_vulture = (output / "baseline-vulture.txt").read_text(encoding="utf-8")
+    assert "new_unused" in candidate_vulture
+    assert "new_unused" not in baseline_vulture
+    summary = (output / "summary.md").read_text(encoding="utf-8")
+    assert "1 added, 0 removed by path/message" in summary
+
+
+def test_cli_radon_error_has_nonzero_status_and_no_completion_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "broken-repo"
+    subprocess.run(
+        ["git", "init", "--initial-branch=devel", str(repo)],
+        check=True,
+        capture_output=True,
+    )
+    _git(repo, "config", "user.name", "Quality audit test")
+    _git(repo, "config", "user.email", "quality-audit@example.invalid")
+    _source_tree(repo)
+    broken = repo / "custom_components/allpowers_ble/broken.py"
+    broken.write_text("def broken(:\n", encoding="utf-8")
+    commit = _git_commit(repo, "malformed source")
+    output = tmp_path / "failed-report"
+
+    result = main(
+        [
+            "run",
+            "--source-root",
+            str(repo),
+            "--audit-sha",
+            commit,
+            "--output-dir",
+            str(output),
+        ]
+    )
+
+    assert result == 1
+    assert "Radon" in capsys.readouterr().err
+    assert not (output / "audit.json").exists()
+
+
+def test_vulture_findings_exit_status_is_completed_report_data(tmp_path: Path) -> None:
     output = "sample.py:4: unused function 'candidate' (80% confidence, 2 lines)"
-    assert parse_vulture_output(output, 3) == [
+    (tmp_path / "sample.py").write_text("pass\n", encoding="utf-8")
+    assert parse_vulture_output(output, 3, tmp_path) == [
         {
             "path": "sample.py",
             "line": 4,
@@ -140,13 +363,15 @@ def test_vulture_findings_exit_status_is_completed_report_data() -> None:
             "confidence": 80,
         }
     ]
-    assert parse_vulture_output("", 0) == []
+    assert parse_vulture_output("", 0, tmp_path) == []
 
 
 @pytest.mark.parametrize("exit_code", [1, 2])
-def test_vulture_invalid_input_or_arguments_fail_closed(exit_code: int) -> None:
+def test_vulture_invalid_input_or_arguments_fail_closed(
+    tmp_path: Path, exit_code: int
+) -> None:
     with pytest.raises(RuntimeError, match="execution failed"):
-        parse_vulture_output("", exit_code)
+        parse_vulture_output("", exit_code, tmp_path)
 
 
 def test_pylint_findings_exit_status_is_reported_but_execution_errors_fail() -> None:
