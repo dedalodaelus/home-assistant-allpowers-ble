@@ -28,6 +28,7 @@ REQUIRED_FILES = {
 }
 REQUIRED_LAYOUT = {"__init__.py", "manifest.json", "strings.json"}
 MISSING_MODULE = "device_client/core.py"
+MISSING_MODULE_IMPORT = "custom_components.allpowers_ble.device_client.core"
 
 
 def parse_args() -> argparse.Namespace:
@@ -228,11 +229,16 @@ def _report_expected_failure(
     expected_marker: str,
 ) -> float:
     code, output, elapsed = result
-    if code == 0 or expected_marker not in output:
+    failure_summary = "1 failed" in output
+    if code != 1 or not failure_summary or expected_marker not in output:
         raise RuntimeError(
-            f"{label} regression did not fail as expected; exit={code}\n{output}"
+            f"{label} regression did not produce the expected single test failure; "
+            f"exit={code}\n{output}"
         )
-    print(f"{label}: expected failure confirmed ({elapsed:.2f}s)")
+    matched_cause = next(
+        line.strip() for line in output.splitlines() if expected_marker in line
+    )
+    print(f"{label}: expected failure confirmed ({elapsed:.2f}s): {matched_cause}")
     return elapsed
 
 
@@ -262,7 +268,7 @@ def main() -> int:
             broken_archive, temp_root=temp_root, allow_missing_module=True
         )
         missing_elapsed = _report_expected_failure(
-            "missing-module archive", missing, "ModuleNotFoundError"
+            "missing-module archive", missing, MISSING_MODULE_IMPORT
         )
         fallback = run_smoke(
             broken_archive,

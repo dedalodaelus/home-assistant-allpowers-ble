@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 import pytest_socket
 from pytest_homeassistant.common import MockConfigEntry  # type: ignore[import-untyped]
+from homeassistant.const import PERCENTAGE
+from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
 
 
 MODULES = (
@@ -189,14 +191,31 @@ async def test_installed_archive_setup_entity_and_unload(
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    battery_states = [
-        state for state in hass.states.async_all("sensor") if state.state == "73"
-    ]
-    assert battery_states, "packaged setup did not publish the synthetic battery state"
-
     client = entry.runtime_data.client
+    assert callable(client.callback), (
+        "setup did not register the client update callback"
+    )
+
+    registry = async_get_entity_registry(hass)
+    battery_unique_id = f"{ADDRESS}_battery"
+    battery_entity_id = registry.async_get_entity_id(
+        "sensor", DOMAIN, battery_unique_id
+    )
+    assert battery_entity_id is not None, "battery entity is absent from the registry"
+    battery_registry_entry = registry.async_get(battery_entity_id)
+    assert battery_registry_entry is not None
+    assert battery_registry_entry.config_entry_id == entry.entry_id
+    battery_state = hass.states.get(battery_entity_id)
+    assert battery_state is not None, "battery entity has no active state"
+    assert battery_state.state == "73"
+    assert battery_state.attributes.get("unit_of_measurement") == PERCENTAGE
+
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert client.stopped
     assert client.callback is None
+    unloaded_battery_state = hass.states.get(battery_entity_id)
+    assert (
+        unloaded_battery_state is None or unloaded_battery_state.state == "unavailable"
+    )
     _assert_extracted_origins(package_dir)

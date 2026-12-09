@@ -454,7 +454,7 @@ archives, pytest caches, and HA configuration directories at exit. Setup,
 telemetry, entity creation, and unload use a controlled fake BLE client with the
 installed Home Assistant runtime. This validates the packaged software path; it
 does not prove physical BLE delivery, convergence, or device compatibility.
-The full sequence took 18.69 seconds in a Python 3.14.10 Dev Container with the
+The full sequence took 17.61 seconds in a Python 3.14.10 Dev Container with the
 selected HA 2026.11.3 stack; CI reports its own elapsed time because runner load
 varies.
 
