@@ -74,10 +74,6 @@ jobs:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-      # Run hooks serially before parallel lanes inspect this checkout.
-      - name: Pre-commit hooks
-        run: pre-commit run --all-files
-
       - name: Validate repository
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -87,8 +83,9 @@ jobs:
       - parallel:
           - name: Ruff format and lint
             run: |
-              ruff format --check custom_components scripts tests
-              ruff check custom_components scripts tests
+              python -m scripts.ci_quality_lane \
+                --revision "$GITHUB_SHA" \
+                --worktree "$RUNNER_TEMP/pre-commit-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 
           - name: Mypy
             run: mypy
@@ -203,9 +200,19 @@ jobs:
         run: python scripts/validate_repository.py
 
   unit_tests:
-    name: Unit and simulated transport tests
+    name: Unit and simulated transport tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: hil-review
+            selection: tests/hil/review
+          - shard: remaining
+            selection: --ignore=tests/homeassistant --ignore=tests/hil/review
+          - shard: full-baseline
+            selection: --ignore=tests/homeassistant
     permissions:
       contents: read
     steps:
@@ -247,20 +254,35 @@ jobs:
 
       - name: Unit and simulated transport tests
         env:
-          COVERAGE_FILE: .coverage.unit
+          COVERAGE_FILE: .coverage.${{ matrix.shard }}
+          JUNIT_FILE: junit-${{ matrix.shard }}.xml
+          UNIT_SHARD: ${{ matrix.shard }}
+          UNIT_TEST_SELECTION: ${{ matrix.selection }}
           USE_REAL_HOMEASSISTANT: "0"
         run: |
           set -euo pipefail
-          trap 'rm -rf .pytest-tmp-unit .pytest_cache-unit' EXIT
-          pytest --ignore=tests/homeassistant \
-            --basetemp=.pytest-tmp-unit \
-            -o cache_dir=.pytest_cache-unit \
+          shard="$UNIT_SHARD"
+          trap 'rm -rf ".pytest-tmp-unit-$shard" ".pytest_cache-unit-$shard"' EXIT
+          pytest $UNIT_TEST_SELECTION \
+            --basetemp=".pytest-tmp-unit-$shard" \
+            -o "cache_dir=.pytest_cache-unit-$shard" \
             --cov=custom_components/allpowers_ble \
             --cov-branch \
+            --cov-fail-under=0 \
             --cov-report=term-missing \
-            --cov-report=xml:coverage.xml \
+            --junitxml="$JUNIT_FILE" \
             -n 4 --dist=loadfile
-          rm -rf .pytest-tmp-unit .pytest_cache-unit
+
+      - name: Upload unit shard results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: |
+            .coverage.${{ matrix.shard }}
+            junit-${{ matrix.shard }}.xml
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Remove generated Python caches
         run: |
@@ -271,14 +293,6 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: coverage-${{ github.sha }}
-          path: coverage.xml
-          if-no-files-found: error
-          retention-days: 14
 
   real_ha_tests:
     name: Real Home Assistant lifecycle harness
@@ -443,7 +457,7 @@ jobs:
       - real_ha_tests
       - release_validation
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -463,3 +477,31 @@ jobs:
           unit_tests=${{ needs.unit_tests.result }}
           real_ha_tests=${{ needs.real_ha_tests.result }}
           release_validation=${{ needs.release_validation.result }}
+
+      - name: Download unit shard results
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: .ci-unit-results
+          merge-multiple: true
+
+      - name: Combine and enforce integration coverage
+        run: |
+          python -m pip install "coverage==7.18.0"
+          python -m scripts.ci_job_aggregate \
+            quality=${{ needs.quality.result }} \
+            short_validation=${{ needs.short_validation.result }} \
+            unit_tests=${{ needs.unit_tests.result }} \
+            real_ha_tests=${{ needs.real_ha_tests.result }} \
+            release_validation=${{ needs.release_validation.result }} \
+            --coverage-results-dir .ci-unit-results \
+            --coverage-output coverage.xml \
+            --coverage-baseline full-baseline
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-${{ github.sha }}
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14

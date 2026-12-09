@@ -301,20 +301,24 @@ establish BLE safety or physical behavior.
 ## CI dependency graph
 
 The pull-request CI workflow keeps `Python, tests, and release validation` as
-the required aggregate check. Quality checks, the four-worker unit suite, the
-serial real Home Assistant lifecycle suite, the short-validation suite, and
-release validation run as separate GitHub Actions jobs on separate runners.
-Each checks out the same commit and installs the pinned test stack. Pre-commit
-runs once in the quality job before repository validation and the parallel
-static-analysis lanes. The Ruff lane runs read-only format and lint checks
-alongside Mypy and Pylint. The quality and test jobs validate their own checkout
-before continuing. Release validation builds and checks the archive on another
+the required aggregate check. Quality checks, the unit suite, the serial real
+Home Assistant lifecycle suite, the short-validation suite, and release
+validation run as separate GitHub Actions jobs on separate runners. Each checks
+out the same commit and installs the pinned test stack. Quality has three
+parallel lanes: an isolated pre-commit run followed by read-only Ruff checks,
+Mypy, and Pylint. A mutating or failing hook cannot change the checkout used by
+the parallel static checks or let the Quality job pass. The unit suite is
+temporarily split into the HIL review tests and the remaining tests, with four
+xdist workers per shard; a full-suite reference shard verifies that the JUnit
+case identities and skip state match. The aggregate combines only the two
+shard coverage databases and enforces 100% branch coverage before uploading the
+coverage report. Release validation builds and checks the archive on another
 runner concurrently. The aggregate job waits for all five jobs and succeeds
 only when each succeeds. The short-validation job groups the merge gate,
-simulated HIL transaction-safety check, config-flow coverage gate, HIL metadata validation,
-and standalone HIL CLI smoke check. Pytest runs have separate coverage/cache
-paths and remove their own temporary and cache directories after each
-invocation.
+simulated HIL transaction-safety check, config-flow coverage gate, HIL metadata
+validation, and standalone HIL CLI smoke check. Pytest runs have separate
+coverage/cache paths and remove their own temporary and cache directories after
+each invocation.
 
 The isolated pytest comparison is available in the
 [Phase 1 benchmark run](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48370798345).

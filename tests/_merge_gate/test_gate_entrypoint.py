@@ -662,16 +662,12 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     ci_steps = quality_job["steps"]
     parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
     assert len(parallel) == 3
-    precommit_step = next(
-        step for step in ci_steps if step.get("name") == "Pre-commit hooks"
-    )
-    assert precommit_step["run"] == "pre-commit run --all-files"
-    assert ci_steps.index(precommit_step) < ci_steps.index(
-        next(step for step in ci_steps if step.get("name") == "Validate repository")
-    )
-    assert ci_steps.index(precommit_step) < ci_steps.index(
-        next(step for step in ci_steps if "parallel" in step)
-    )
+    assert all(step.get("name") != "Pre-commit hooks" for step in ci_steps)
+    assert [step["name"] for step in parallel] == [
+        "Ruff format and lint",
+        "Mypy",
+        "Pylint errors",
+    ]
     assert all(step.get("name") != "Short validation lane" for step in parallel)
     aggregate_job = jobs["quality_aggregate"]
     assert aggregate_job["name"] == "Python, tests, and release validation"
@@ -728,21 +724,65 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     ruff_branch = next(
         step for step in parallel if step.get("name") == "Ruff format and lint"
     )
-    assert "pre-commit" not in ruff_branch["run"]
-    assert "ruff format --check" in ruff_branch["run"]
-    assert "ruff check" in ruff_branch["run"]
+    assert "python -m scripts.ci_quality_lane" in ruff_branch["run"]
+    quality_lane = Path("scripts/ci_quality_lane.py").read_text(encoding="utf-8")
+    assert quality_lane.index(
+        '"pre-commit", "run", "--all-files"'
+    ) < quality_lane.index('["ruff", "format", "--check"')
     unit_steps = jobs["unit_tests"]["steps"]
+    assert jobs["unit_tests"]["strategy"]["fail-fast"] == "false"
+    assert jobs["unit_tests"]["strategy"]["matrix"]["include"] == [
+        {"shard": "hil-review", "selection": "tests/hil/review"},
+        {
+            "shard": "remaining",
+            "selection": "--ignore=tests/homeassistant --ignore=tests/hil/review",
+        },
+        {"shard": "full-baseline", "selection": "--ignore=tests/homeassistant"},
+    ]
     unit_branch = next(
         step
         for step in unit_steps
         if step.get("name") == "Unit and simulated transport tests"
     )
-    assert "-n 4 --dist=loadfile" in unit_branch["run"]
-    assert "--cov-branch" in unit_branch["run"]
+    assert "pytest $UNIT_TEST_SELECTION" in unit_branch["run"]
+    assert '--basetemp=".pytest-tmp-unit-$shard"' in unit_branch["run"]
+    assert "cache_dir=.pytest_cache-unit-$shard" in unit_branch["run"]
+    for token in (
+        "--cov=custom_components/allpowers_ble",
+        "--cov-branch",
+        "--cov-fail-under=0",
+        '--junitxml="$JUNIT_FILE"',
+        "-n 4 --dist=loadfile",
+    ):
+        assert token in unit_branch["run"]
+    upload_shards = next(
+        step for step in unit_steps if step.get("name") == "Upload unit shard results"
+    )
+    assert upload_shards["with"]["include-hidden-files"] == "true"
+    assert "junit-${{ matrix.shard }}.xml" in upload_shards["with"]["path"]
+    aggregate_steps = jobs["quality_aggregate"]["steps"]
+    shard_download = next(
+        step
+        for step in aggregate_steps
+        if step.get("name") == "Download unit shard results"
+    )
+    assert shard_download["with"]["merge-multiple"] == "true"
+    combine_step = next(
+        step
+        for step in aggregate_steps
+        if step.get("name") == "Combine and enforce integration coverage"
+    )
+    assert "coverage==7.18.0" in combine_step["run"]
+    assert "python -m scripts.ci_job_aggregate" in combine_step["run"]
+    assert "--coverage-results-dir .ci-unit-results" in combine_step["run"]
+    assert "--coverage-output coverage.xml" in combine_step["run"]
+    assert "--baseline full-baseline" in combine_step["run"]
     assert (
         "coverage.xml"
         in next(
-            step for step in unit_steps if step.get("name") == "Upload coverage report"
+            step
+            for step in aggregate_steps
+            if step.get("name") == "Upload coverage report"
         )["with"]["path"]
     )
     unit_test_index = unit_steps.index(unit_branch)
