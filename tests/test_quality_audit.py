@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 import pytest
@@ -234,17 +235,21 @@ def test_radon_error_record_is_rejected_with_its_source_path(tmp_path: Path) -> 
     source.write_text("def broken(:\n", encoding="utf-8")
     result = {str(source): {"error": "invalid syntax"}}
 
-    with pytest.raises(
-        RuntimeError, match="custom_components/allpowers_ble/broken.py.*invalid syntax"
-    ):
-        _radon_mapping(
-            "Radon maintainability",
-            json.dumps(result),
-            {"custom_components/allpowers_ble/broken.py"},
-            tmp_path,
-            complete=True,
-            result_kind="maintainability",
-        )
+    try:
+        with pytest.raises(
+            RuntimeError,
+            match="custom_components/allpowers_ble/broken.py.*invalid syntax",
+        ):
+            _radon_mapping(
+                "Radon maintainability",
+                json.dumps(result),
+                {"custom_components/allpowers_ble/broken.py"},
+                tmp_path,
+                complete=True,
+                result_kind="maintainability",
+            )
+    finally:
+        source.unlink()
 
 
 def test_cli_comparison_uses_two_revisions_and_keeps_findings_advisory(
@@ -335,17 +340,20 @@ def test_cli_radon_error_has_nonzero_status_and_no_completion_marker(
     commit = _git_commit(repo, "malformed source")
     output = tmp_path / "failed-report"
 
-    result = main(
-        [
-            "run",
-            "--source-root",
-            str(repo),
-            "--audit-sha",
-            commit,
-            "--output-dir",
-            str(output),
-        ]
-    )
+    try:
+        result = main(
+            [
+                "run",
+                "--source-root",
+                str(repo),
+                "--audit-sha",
+                commit,
+                "--output-dir",
+                str(output),
+            ]
+        )
+    finally:
+        shutil.rmtree(repo)
 
     assert result == 1
     assert "Radon" in capsys.readouterr().err
