@@ -89,14 +89,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r1.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n0_r1.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n0_r1.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -114,14 +115,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r1.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n2_r1.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n2_r1.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -139,14 +141,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r1.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n4_r1.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n4_r1.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -163,6 +166,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n0_r1.time" \
             pytest tests/homeassistant \
@@ -183,6 +187,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n2_r1.time" \
             pytest tests/homeassistant \
@@ -203,6 +208,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n4_r1.time" \
             pytest tests/homeassistant \
@@ -224,14 +230,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r2.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n2_r2.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n2_r2.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -249,14 +256,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r2.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n4_r2.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n4_r2.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -274,14 +282,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r2.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n0_r2.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n0_r2.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -298,6 +307,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n2_r2.time" \
             pytest tests/homeassistant \
@@ -318,6 +328,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n4_r2.time" \
             pytest tests/homeassistant \
@@ -338,6 +349,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n0_r2.time" \
             pytest tests/homeassistant \
@@ -359,14 +371,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n4_r3.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n4_r3.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n4_r3.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -384,14 +397,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n0_r3.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n0_r3.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n0_r3.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -409,14 +423,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
           COVERAGE_FILE: ${{ runner.temp }}/pytest-benchmark/unit_n2_r3.coverage
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/unit_n2_r3.time" \
             pytest --ignore=tests/homeassistant \
             --basetemp="$BASE_TEMP" \
             -o "cache_dir=$CACHE_DIR" \
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
+              --cov=custom_components/allpowers_ble \
+              --cov-branch \
+              --cov-report=term-missing \
               --cov-report=xml:"$BENCH_DIR/unit_n2_r3.coverage.xml" \
             --durations=0 \
             --junitxml="$JUNIT_FILE" \
@@ -433,6 +448,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n4_r3.time" \
             pytest tests/homeassistant \
@@ -453,6 +469,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n0_r3.time" \
             pytest tests/homeassistant \
@@ -473,6 +490,7 @@ jobs:
           USE_REAL_HOMEASSISTANT: "1"
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          mkdir -p "$(dirname "$BASE_TEMP")"
           trap 'rm -rf "$BASE_TEMP" "$CACHE_DIR"' EXIT
           /usr/bin/time -v -o "$BENCH_DIR/ha_n2_r3.time" \
             pytest tests/homeassistant \
