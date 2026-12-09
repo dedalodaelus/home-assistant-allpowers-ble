@@ -634,19 +634,15 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     )
     ci_steps = ci["jobs"]["quality"]["steps"]
     parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 10
+    assert len(parallel) == 6
     quality_job = ci["jobs"]["quality"]
-    assert "CI_LAYOUT" in quality_job["env"]
-    assert "'long-only'" in quality_job["env"]["CI_LAYOUT"]
-    assert "'short-grouped'" in quality_job["env"]["CI_LAYOUT"]
-    assert "github.run_attempt == 1" in quality_job["env"]["CI_LAYOUT"]
-    for attempt in (2, 4, 6):
-        assert f"github.run_attempt == {attempt}" in quality_job["env"]["CI_LAYOUT"]
+    assert "env" not in quality_job
+    assert "CI_LAYOUT" not in source
     assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
         encoding="utf-8"
     )
     gate_branch = next(
-        step for step in parallel if step.get("name") == "Merge gate behavior tests"
+        step for step in parallel if step.get("name") == "Short validation lane"
     )
     assert "pytest tests/_merge_gate" in gate_branch["run"]
     assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]
@@ -661,14 +657,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
         "-m scripts.hil onboard --help",
     ):
         assert command in gate_branch["run"]
-    deferred = next(
-        step
-        for step in ci_steps
-        if step.get("name") == "Deferred validations after long suites"
-    )
-    assert "mypy" in deferred["run"]
-    assert "pylint --errors-only" in deferred["run"]
-    assert "pytest tests/_merge_gate" in deferred["run"]
+    assert "Deferred validations after long suites" not in source
     ruff_branch = next(
         step for step in parallel if step.get("name") == "Ruff format and lint"
     )
@@ -679,7 +668,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
         for step in parallel
         if step.get("name") == "Unit and simulated transport tests"
     )
-    assert "pytest_args+=(-n 4 --dist=loadfile)" in unit_branch["run"]
+    assert "-n 4 --dist=loadfile" in unit_branch["run"]
     assert "--cov-branch" in unit_branch["run"]
     assert ci_steps.index(
         next(step for step in ci_steps if step.get("name") == "Validate repository")

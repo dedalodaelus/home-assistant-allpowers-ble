@@ -300,14 +300,25 @@ establish BLE safety or physical behavior.
 
 ## CI dependency graph
 
-The pull-request CI workflow uses GitHub Actions `steps.parallel` to run
-independent checks concurrently after the shared checkout, Python setup, and
-dependency installation. Pre-commit runs first because some of its hooks can
-autofix files; Ruff format/lint, Mypy, Pylint, the unit/config-flow/real Home
-Assistant test suites, and repository/HIL validation then run in the parallel
-group. Test suites use separate coverage and pytest cache paths so they do not
-overwrite one another. The release steps remain sequential because metadata
-and archive-layout checks consume the archive produced by the build step.
+The pull-request CI workflow uses six GitHub Actions `steps.parallel` lanes
+after the shared checkout, Python setup, dependency installation, pre-commit,
+and initial repository validation. The short validation lane runs the merge
+gate, simulated HIL transaction-safety check, config-flow coverage gate, HIL
+metadata validation, and standalone HIL CLI smoke check sequentially. The unit
+suite uses pytest-xdist with four workers and `--dist=loadfile`; the real Home
+Assistant lifecycle suite remains serial. The other lanes run Ruff format/lint,
+Mypy, and Pylint. Test suites use separate coverage and pytest cache paths and
+remove their own pytest temporary and cache directories after each invocation.
+The release steps remain sequential because metadata and archive-layout checks
+consume the archive produced by the build step.
+
+This layout was selected from repeated hosted-runner comparisons: its complete
+quality job had a 131-second median across three runs, compared with 196 seconds
+for the original layout. The runs used the same source revision, and all checks
+passed; runner timing varied, so these measurements describe the observed
+sample rather than a guaranteed duration. Parallel unit tests passed with full
+line and branch coverage. This evidence does not establish physical BLE
+behavior.
 
 The final `Python, tests, and release validation` job is an aggregate check. It
 waits for all CI lanes and fails if any lane is not successful. Its exact name
