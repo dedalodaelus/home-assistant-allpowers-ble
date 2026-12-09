@@ -17,7 +17,7 @@ def test_release_smoke_uses_candidate_and_precedes_candidate_upload() -> None:
     release = jobs["release_validation"]
     steps: list[dict[str, Any]] = release["steps"]
     assert "release_validation" in quality["needs"]
-    assert release["needs"] == ["quality_checks", "unit_tests", "real_ha_tests"]
+    assert "needs" not in release
     names = [step.get("name") for step in steps]
     smoke_index = names.index(
         "Smoke test installed release archive with real Home Assistant"

@@ -293,10 +293,6 @@ jobs:
 
   release_validation:
     name: Release validation
-    needs:
-      - quality
-      - unit_tests
-      - real_ha_tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

@@ -717,7 +717,7 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert "pytest tests/homeassistant" in ha_branch["run"]
     assert ha_branch["env"]["USE_REAL_HOMEASSISTANT"] == "1"
     release_job = jobs["release_validation"]
-    assert release_job["needs"] == ["quality", "unit_tests", "real_ha_tests"]
+    assert "needs" not in release_job
     assert "scripts/build_release.py --clean" in "\n".join(
         step.get("run", "") for step in release_job["steps"]
     )

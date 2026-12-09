@@ -306,9 +306,10 @@ serial real Home Assistant lifecycle suite run as separate GitHub Actions jobs
 on separate runners. Each checks out the same commit and installs the same
 pinned test stack. Pre-commit runs once in the quality job, in parallel with
 the isolated test jobs; the quality and test jobs validate their own checkout
-before continuing. After those jobs pass, release validation builds and checks
-the archive; the aggregate job then requires every job to succeed. The short
-validation lane groups the merge gate, simulated HIL transaction-safety check,
+before continuing. Release validation builds and checks the archive on another
+runner concurrently. The aggregate job waits for all four jobs and succeeds
+only when each succeeds. The short validation lane groups the merge gate,
+simulated HIL transaction-safety check,
 config-flow coverage gate, HIL metadata validation, and standalone HIL CLI
 smoke check. Pytest runs have separate coverage/cache paths and remove their
 own temporary and cache directories after each invocation.
