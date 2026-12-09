@@ -70,10 +70,9 @@ def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
     return cases
 
 
-def validate_unit_shards(results_dir: Path, baseline: str | None = None) -> None:
-    """Require shard artifacts and optionally compare their JUnit union."""
-    expected = (*UNIT_SHARDS, *((baseline,) if baseline else ()))
-    for shard in expected:
+def validate_unit_shards(results_dir: Path) -> None:
+    """Require shard artifacts and validate their JUnit union."""
+    for shard in UNIT_SHARDS:
         for artifact in (
             results_dir / f".coverage.{shard}",
             results_dir / f"junit-{shard}.xml",
@@ -83,11 +82,9 @@ def validate_unit_shards(results_dir: Path, baseline: str | None = None) -> None
                     f"Missing unit shard artifact: {artifact}"
                 )
 
-    shard_cases: Counter[tuple[str, str, bool]] = Counter()
     shard_identities: Counter[tuple[str, str]] = Counter()
     for shard in UNIT_SHARDS:
         cases = _junit_cases(results_dir / f"junit-{shard}.xml")
-        shard_cases.update(cases)
         shard_identities.update(
             {identity[:2]: count for identity, count in cases.items()}
         )
@@ -98,16 +95,6 @@ def validate_unit_shards(results_dir: Path, baseline: str | None = None) -> None
         raise CoverageAggregationError(
             f"Unit shards contain duplicate testcase identities: {duplicates[0]}"
         )
-
-    if baseline:
-        baseline_cases = _junit_cases(results_dir / f"junit-{baseline}.xml")
-        if shard_cases != baseline_cases:
-            missing = list((baseline_cases - shard_cases).elements())
-            unexpected = list((shard_cases - baseline_cases).elements())
-            raise CoverageAggregationError(
-                "Unit shard testcases differ from the unsplit baseline: "
-                f"missing={missing[:1]}, unexpected={unexpected[:1]}"
-            )
 
 
 def combine_unit_coverage(
@@ -150,7 +137,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--coverage-results-dir", type=Path)
     parser.add_argument("--coverage-output", type=Path)
-    parser.add_argument("--coverage-baseline")
     parser.add_argument("--coverage-config", type=Path, default=Path("pyproject.toml"))
     parser.add_argument("job_results", nargs="*")
     options = parser.parse_args(sys.argv[1:] if arguments is None else arguments)
@@ -159,17 +145,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if options.coverage_results_dir is not None:
             if options.coverage_output is None:
                 raise ValueError("--coverage-output is required with coverage results")
-            validate_unit_shards(
-                options.coverage_results_dir, baseline=options.coverage_baseline
-            )
+            validate_unit_shards(options.coverage_results_dir)
             combine_unit_coverage(
                 options.coverage_results_dir,
                 options.coverage_output,
                 config_file=options.coverage_config,
             )
-        elif (
-            options.coverage_output is not None or options.coverage_baseline is not None
-        ):
+        elif options.coverage_output is not None:
             raise ValueError("--coverage-results-dir is required for coverage options")
     except (CoverageAggregationError, OSError, ValueError) as error:
         print(error, file=sys.stderr)

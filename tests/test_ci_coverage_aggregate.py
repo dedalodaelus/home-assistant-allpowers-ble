@@ -23,25 +23,11 @@ def _junit(path: Path, name: str, *, skipped: bool = False) -> None:
     )
 
 
-def _results_dir(path: Path, *, baseline: bool = False) -> Path:
+def _results_dir(path: Path) -> Path:
     path.mkdir()
-    shards = (
-        ("hil-review", "remaining", "full-baseline")
-        if baseline
-        else (
-            "hil-review",
-            "remaining",
-        )
-    )
-    for shard in shards:
+    for shard in ("hil-review", "remaining"):
         (path / f".coverage.{shard}").write_bytes(b"coverage data")
         _junit(path / f"junit-{shard}.xml", shard)
-    if baseline:
-        (path / "junit-full-baseline.xml").write_text(
-            "<testsuites><testsuite><testcase classname='sample' name='hil-review'/>"
-            "<testcase classname='sample' name='remaining'/></testsuite></testsuites>",
-            encoding="utf-8",
-        )
     return path
 
 
@@ -82,22 +68,6 @@ def test_missing_shard_database_or_junit_report_fails_closed(tmp_path: Path) -> 
 
     with pytest.raises(CoverageAggregationError, match="Missing unit shard artifact"):
         validate_unit_shards(results)
-
-
-def test_shard_testcases_must_match_unsplit_baseline(tmp_path: Path) -> None:
-    results = _results_dir(tmp_path / "results", baseline=True)
-    _junit(results / "junit-full-baseline.xml", "baseline-case")
-
-    with pytest.raises(
-        CoverageAggregationError, match="differ from the unsplit baseline"
-    ):
-        validate_unit_shards(results, baseline="full-baseline")
-
-
-def test_shard_testcases_match_unsplit_baseline(tmp_path: Path) -> None:
-    results = _results_dir(tmp_path / "results", baseline=True)
-
-    validate_unit_shards(results, baseline="full-baseline")
 
 
 def test_combined_shard_coverage_passes_at_one_hundred_percent(

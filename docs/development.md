@@ -307,11 +307,11 @@ validation run as separate GitHub Actions jobs on separate runners. Each checks
 out the same commit and installs the pinned test stack. Quality has three
 parallel lanes: an isolated pre-commit run followed by read-only Ruff checks,
 Mypy, and Pylint. A mutating or failing hook cannot change the checkout used by
-the parallel static checks or let the Quality job pass. The unit suite is
-temporarily split into the HIL review tests and the remaining tests, with four
-xdist workers per shard; a full-suite reference shard verifies that the JUnit
-case identities and skip state match. The aggregate combines only the two
-shard coverage databases and enforces 100% branch coverage before uploading the
+the parallel static checks or let the Quality job pass. The unit suite is split
+into the HIL review tests and the remaining tests, with four xdist workers per
+shard. A same-revision full-suite comparison verified that the two shards
+produce the same JUnit case identities and skip state. The aggregate combines
+only the two shard coverage databases and enforces 100% branch coverage before uploading the
 coverage report. Release validation builds and checks the archive on another
 runner concurrently. The aggregate job waits for all five jobs and succeeds
 only when each succeeds. The short-validation job groups the merge gate,
