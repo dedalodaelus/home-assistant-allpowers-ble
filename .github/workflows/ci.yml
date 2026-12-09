@@ -19,6 +19,8 @@ jobs:
     name: Python, tests, and release validation
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CI_LAYOUT: ${{ github.head_ref == 'ci/issue-419-pytest-benchmark' && github.run_attempt == 1 && 'long-only' || github.head_ref == 'ci/issue-419-pytest-benchmark' && (github.run_attempt == 2 || github.run_attempt == 4 || github.run_attempt == 6) && 'short-grouped' || 'baseline' }}
     permissions:
       contents: read
     steps:
@@ -89,22 +91,57 @@ jobs:
       # Keep this group at or below GitHub's ten-step parallel limit.
       - parallel:
           - name: Ruff format and lint
+            if: env.CI_LAYOUT != 'long-only'
             run: |
               ruff format --check custom_components scripts tests
               ruff check custom_components scripts tests
 
           - name: Merge gate behavior tests
+            if: env.CI_LAYOUT != 'long-only'
             env:
               USE_REAL_HOMEASSISTANT: "0"
-            run: >-
-              pytest tests/_merge_gate
-              --basetemp=.pytest-tmp-merge-gate
-              -o cache_dir=.pytest_cache-merge-gate
+            run: |
+              set -euo pipefail
+              trap 'rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
+              if [[ "$CI_LAYOUT" == "baseline" ]]; then
+                pytest tests/_merge_gate \
+                  --basetemp=.pytest-tmp-merge-gate \
+                  -o cache_dir=.pytest_cache-merge-gate
+                rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate
+                exit 0
+              fi
+
+              pytest tests/_merge_gate \
+                --basetemp=.pytest-tmp-merge-gate \
+                -o cache_dir=.pytest_cache-merge-gate
+              rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate
+              python -m scripts.hil run --suite transaction-safety --simulate \
+                --output-root .pytest-tmp-transaction-safety --non-interactive
+              COVERAGE_FILE=.coverage.config-flow pytest tests/_config_flow \
+                --basetemp=.pytest-tmp-config-flow \
+                -o cache_dir=.pytest_cache-config-flow \
+                --cov=custom_components.allpowers_ble.config_flow \
+                --cov=custom_components.allpowers_ble._config_flow.options \
+                --cov=custom_components.allpowers_ble._config_flow.reconfigure \
+                --cov-branch \
+                --cov-report=term-missing \
+                --cov-report=xml:coverage-config-flow.xml \
+                --cov-fail-under=100
+              rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow
+              python scripts/validate_hil_qualification.py
+              hil_venv="$RUNNER_TEMP/hil-cli-smoke"
+              uv venv --python "$(command -v python)" "$hil_venv"
+              uv pip install --python "$hil_venv/bin/python" -r requirements_hil.txt
+              "$hil_venv/bin/python" -m scripts.hil --help
+              "$hil_venv/bin/python" -m scripts.hil doctor --help
+              "$hil_venv/bin/python" -m scripts.hil onboard --help
 
           - name: Mypy
+            if: env.CI_LAYOUT != 'long-only'
             run: mypy
 
           - name: Pylint errors
+            if: env.CI_LAYOUT != 'long-only'
             env:
               PYTHONPATH: .
             run: pylint --errors-only --recursive=y custom_components scripts tests
@@ -113,16 +150,26 @@ jobs:
             env:
               COVERAGE_FILE: .coverage.unit
               USE_REAL_HOMEASSISTANT: "0"
-            run: >-
-              pytest --ignore=tests/homeassistant
-              --basetemp=.pytest-tmp-unit
-              -o cache_dir=.pytest_cache-unit
-              --cov=custom_components/allpowers_ble
-              --cov-branch
-              --cov-report=term-missing
-              --cov-report=xml:coverage.xml
+            run: |
+              set -euo pipefail
+              trap 'rm -rf .pytest-tmp-unit .pytest_cache-unit' EXIT
+              pytest_args=(
+                --ignore=tests/homeassistant
+                --basetemp=.pytest-tmp-unit
+                -o cache_dir=.pytest_cache-unit
+                --cov=custom_components/allpowers_ble
+                --cov-branch
+                --cov-report=term-missing
+                --cov-report=xml:coverage.xml
+              )
+              if [[ "$CI_LAYOUT" != "baseline" ]]; then
+                pytest_args+=(-n 4 --dist=loadfile)
+              fi
+              pytest "${pytest_args[@]}"
+              rm -rf .pytest-tmp-unit .pytest_cache-unit
 
           - name: HIL transaction-safety completeness gate
+            if: env.CI_LAYOUT == 'baseline'
             env:
               USE_REAL_HOMEASSISTANT: "0"
               PYTHONDONTWRITEBYTECODE: "1"
@@ -131,33 +178,41 @@ jobs:
               --output-root .pytest-tmp-transaction-safety --non-interactive
 
           - name: Config flow coverage gate
+            if: env.CI_LAYOUT == 'baseline'
             env:
               COVERAGE_FILE: .coverage.config-flow
               USE_REAL_HOMEASSISTANT: "0"
-            run: >-
-              pytest tests/_config_flow
-              --basetemp=.pytest-tmp-config-flow
-              -o cache_dir=.pytest_cache-config-flow
-              --cov=custom_components.allpowers_ble.config_flow
-              --cov=custom_components.allpowers_ble._config_flow.options
-              --cov=custom_components.allpowers_ble._config_flow.reconfigure
-              --cov-branch
-              --cov-report=term-missing
-              --cov-report=xml:coverage-config-flow.xml
-              --cov-fail-under=100
+            run: |
+              trap 'rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
+              pytest tests/_config_flow \
+                --basetemp=.pytest-tmp-config-flow \
+                -o cache_dir=.pytest_cache-config-flow \
+                --cov=custom_components.allpowers_ble.config_flow \
+                --cov=custom_components.allpowers_ble._config_flow.options \
+                --cov=custom_components.allpowers_ble._config_flow.reconfigure \
+                --cov-branch \
+                --cov-report=term-missing \
+                --cov-report=xml:coverage-config-flow.xml \
+                --cov-fail-under=100
+              rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow
 
           - name: Real Home Assistant lifecycle harness
             env:
               USE_REAL_HOMEASSISTANT: "1"
-            run: >-
-              pytest tests/homeassistant
-              --basetemp=.pytest-tmp-homeassistant
-              -o cache_dir=.pytest_cache-homeassistant
+            run: |
+              set -euo pipefail
+              trap 'rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant' EXIT
+              pytest tests/homeassistant \
+                --basetemp=.pytest-tmp-homeassistant \
+                -o cache_dir=.pytest_cache-homeassistant
+              rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant
 
           - name: Validate HIL schema v2 and metadata (offline)
+            if: env.CI_LAYOUT == 'baseline'
             run: python scripts/validate_hil_qualification.py
 
           - name: Smoke test standalone HIL installation
+            if: env.CI_LAYOUT == 'baseline'
             env:
               PYTHONDONTWRITEBYTECODE: "1"
             run: |
@@ -167,6 +222,44 @@ jobs:
               "$hil_venv/bin/python" -m scripts.hil --help
               "$hil_venv/bin/python" -m scripts.hil doctor --help
               "$hil_venv/bin/python" -m scripts.hil onboard --help
+
+      - name: Deferred validations after long suites
+        if: env.CI_LAYOUT == 'long-only'
+        env:
+          PYTHONPATH: .
+          PYTHONDONTWRITEBYTECODE: "1"
+          USE_REAL_HOMEASSISTANT: "0"
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
+          ruff format --check custom_components scripts tests
+          ruff check custom_components scripts tests
+          mypy
+          pylint --errors-only --recursive=y custom_components scripts tests
+          pytest tests/_merge_gate \
+            --basetemp=.pytest-tmp-merge-gate \
+            -o cache_dir=.pytest_cache-merge-gate
+          rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate
+          python -m scripts.hil run --suite transaction-safety --simulate \
+            --output-root .pytest-tmp-transaction-safety --non-interactive
+          COVERAGE_FILE=.coverage.config-flow pytest tests/_config_flow \
+            --basetemp=.pytest-tmp-config-flow \
+            -o cache_dir=.pytest_cache-config-flow \
+            --cov=custom_components.allpowers_ble.config_flow \
+            --cov=custom_components.allpowers_ble._config_flow.options \
+            --cov=custom_components.allpowers_ble._config_flow.reconfigure \
+            --cov-branch \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage-config-flow.xml \
+            --cov-fail-under=100
+          rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow
+          python scripts/validate_hil_qualification.py
+          hil_venv="$RUNNER_TEMP/hil-cli-smoke"
+          uv venv --python "$(command -v python)" "$hil_venv"
+          uv pip install --python "$hil_venv/bin/python" -r requirements_hil.txt
+          "$hil_venv/bin/python" -m scripts.hil --help
+          "$hil_venv/bin/python" -m scripts.hil doctor --help
+          "$hil_venv/bin/python" -m scripts.hil onboard --help
 
       - name: Remove generated Python caches
         run: |
