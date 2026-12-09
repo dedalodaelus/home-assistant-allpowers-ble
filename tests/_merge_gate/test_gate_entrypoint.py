@@ -299,11 +299,35 @@ def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> N
 @pytest.mark.parametrize("conclusion", ["neutral", "skipped"])
 def test_accepted_terminal_conclusions_remain_allowed(conclusion: str) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    api.runs = [{**run, "conclusion": conclusion} for run in api.runs]
+    aggregate = REQUIRED_CHECKS[0]
+    api.runs = [
+        {**run, "conclusion": "success" if run["name"] == aggregate else conclusion}
+        for run in api.runs
+    ]
     for jobs in api.workflow_jobs.values():
-        jobs[0]["conclusion"] = conclusion
+        jobs[0]["conclusion"] = (
+            "success" if jobs[0]["name"] == aggregate else conclusion
+        )
 
     assert _run(api)[-1] == "All required checks completed successfully."
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "neutral", "skipped"])
+def test_non_success_ci_aggregate_blocks_merge(conclusion: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    aggregate = REQUIRED_CHECKS[0]
+    for run in api.runs:
+        if run["name"] == aggregate:
+            run["conclusion"] = conclusion
+    for jobs in api.workflow_jobs.values():
+        if jobs[0]["name"] == aggregate:
+            jobs[0]["conclusion"] = conclusion
+
+    with pytest.raises(
+        GateError,
+        match="Required checks failed:.*Python, tests, and release validation",
+    ):
+        _run(api)
 
 
 def test_green_checks_from_push_event_do_not_satisfy_gate() -> None:
@@ -632,21 +656,100 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
         Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
     )
-    ci_steps = ci["jobs"]["quality"]["steps"]
+    jobs = ci["jobs"]
+    quality_job = jobs["quality"]
+    assert quality_job["name"] == "Quality checks"
+    ci_steps = quality_job["steps"]
     parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 10
+    assert len(parallel) == 4
+    quality_precommit = next(
+        step for step in ci_steps if step.get("name") == "Pre-commit hooks"
+    )
+    assert ci_steps.index(quality_precommit) < ci_steps.index(
+        next(step for step in ci_steps if "parallel" in step)
+    )
+    aggregate_job = jobs["quality_aggregate"]
+    assert aggregate_job["name"] == "Python, tests, and release validation"
+    assert aggregate_job["if"] == "always()"
+    assert aggregate_job["permissions"] == {"contents": "read"}
+    assert aggregate_job["needs"] == [
+        "quality",
+        "unit_tests",
+        "real_ha_tests",
+        "release_validation",
+    ]
+    assert aggregate_job["steps"][0]["name"] == "Check out repository"
+    assert aggregate_job["steps"][1]["name"] == "Set up Python"
+    assert aggregate_job["steps"][1]["with"]["python-version"] == "3.14"
+    aggregate = aggregate_job["steps"][2]
+    assert aggregate["name"] == "Require every CI job to succeed"
+    assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
+    for dependency in aggregate_job["needs"]:
+        assert f"{dependency}=${{{{ needs.{dependency}.result }}}}" in aggregate["run"]
+    assert "CI_LAYOUT" not in source
+    assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
+        encoding="utf-8"
+    )
     gate_branch = next(
-        step for step in parallel if step.get("name") == "Merge gate behavior tests"
+        step for step in parallel if step.get("name") == "Short validation lane"
     )
     assert "pytest tests/_merge_gate" in gate_branch["run"]
     assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]
     assert "cache_dir=.pytest_cache-merge-gate" in gate_branch["run"]
     assert gate_branch["env"]["USE_REAL_HOMEASSISTANT"] == "0"
+    for command in (
+        "run --suite transaction-safety --simulate",
+        "tests/_config_flow",
+        "validate_hil_qualification.py",
+        "-m scripts.hil --help",
+        "-m scripts.hil doctor --help",
+        "-m scripts.hil onboard --help",
+    ):
+        assert command in gate_branch["run"]
+    assert "Deferred validations after long suites" not in source
     ruff_branch = next(
         step for step in parallel if step.get("name") == "Ruff format and lint"
     )
     assert "ruff format --check" in ruff_branch["run"]
     assert "ruff check" in ruff_branch["run"]
+    unit_steps = jobs["unit_tests"]["steps"]
+    unit_branch = next(
+        step
+        for step in unit_steps
+        if step.get("name") == "Unit and simulated transport tests"
+    )
+    assert "-n 4 --dist=loadfile" in unit_branch["run"]
+    assert "--cov-branch" in unit_branch["run"]
+    assert (
+        "coverage.xml"
+        in next(
+            step for step in unit_steps if step.get("name") == "Upload coverage report"
+        )["with"]["path"]
+    )
+    unit_test_index = unit_steps.index(unit_branch)
+    assert all(step.get("name") != "Pre-commit hooks" for step in unit_steps)
+    assert (
+        unit_steps.index(
+            next(
+                step for step in unit_steps if step.get("name") == "Validate repository"
+            )
+        )
+        < unit_test_index
+    )
+    real_ha_steps = jobs["real_ha_tests"]["steps"]
+    assert all(step.get("name") != "Pre-commit hooks" for step in real_ha_steps)
+    ha_branch = next(
+        step
+        for step in real_ha_steps
+        if step.get("name") == "Real Home Assistant lifecycle harness"
+    )
+    assert "pytest tests/homeassistant" in ha_branch["run"]
+    assert ha_branch["env"]["USE_REAL_HOMEASSISTANT"] == "1"
+    release_job = jobs["release_validation"]
+    assert "needs" not in release_job
+    assert "scripts/build_release.py --clean" in "\n".join(
+        step.get("run", "") for step in release_job["steps"]
+    )
     assert ci_steps.index(
         next(step for step in ci_steps if step.get("name") == "Validate repository")
     ) < ci_steps.index(next(step for step in ci_steps if "parallel" in step))

@@ -12,8 +12,12 @@ def test_release_smoke_uses_candidate_and_precedes_candidate_upload() -> None:
     workflow = yaml.safe_load(
         Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
-    quality = workflow["jobs"]["quality"]
-    steps: list[dict[str, Any]] = quality["steps"]
+    jobs = workflow["jobs"]
+    quality = jobs["quality_aggregate"]
+    release = jobs["release_validation"]
+    steps: list[dict[str, Any]] = release["steps"]
+    assert "release_validation" in quality["needs"]
+    assert "needs" not in release
     names = [step.get("name") for step in steps]
     smoke_index = names.index(
         "Smoke test installed release archive with real Home Assistant"

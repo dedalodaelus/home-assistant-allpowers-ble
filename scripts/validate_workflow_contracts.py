@@ -179,7 +179,7 @@ def _validate_quality_audit_contract(errors: list[str]) -> None:
     _validate_required_tokens(errors, ci, ci_required, "CI structural audit")
     if "name: Python, tests, and release validation" not in ci:
         errors.append(
-            "structural audit must remain in the existing required Python job"
+            "structural audit must remain inside the required aggregate CI workflow"
         )
 
     workflow = _read_contract_text(
@@ -242,6 +242,61 @@ def _validate_quality_workflow_contract(errors: list[str]) -> None:
     _validate_quality_audit_contract(errors)
 
 
+def _validate_pytest_benchmark_contract(errors: list[str]) -> None:
+    """Keep #419's benchmark opt-in, read-only, and isolated from required CI."""
+    relative = ".github/workflows/pytest-benchmark.yml"
+    workflow = _read_contract_text(errors, relative, "pytest benchmark workflow")
+    if not workflow:
+        return
+    required = (
+        "name: Pytest parallelism benchmark",
+        "branches:",
+        "- ci/issue-419-pytest-benchmark",
+        "paths:",
+        "- .github/workflows/pytest-benchmark.yml",
+        "permissions: {}",
+        "name: Isolated pytest benchmarks (opt-in)",
+        "runs-on: ubuntu-latest",
+        "timeout-minutes: 120",
+        "contents: read",
+        "pytest-xdist==3.8.0",
+        "--durations=0",
+        "--dist=loadfile",
+        "if: always()",
+        "actions/upload-artifact@",
+        "retention-days: 14",
+    )
+    _validate_required_tokens(errors, workflow, required, "pytest benchmark")
+    _validate_forbidden_tokens(
+        errors,
+        workflow,
+        (
+            "pull_request:",
+            "pull_request_target:",
+            "contents: write",
+            "pull-requests: write",
+            "secrets.",
+            "GH_TOKEN",
+            "git push",
+            "gh release",
+        ),
+        "pytest benchmark",
+    )
+    if workflow.count('--junitxml="$JUNIT_FILE"') != 18:
+        errors.append("pytest benchmark must retain one JUnit report per test run")
+    if workflow.count("--durations=0") != 18:
+        errors.append("pytest benchmark must retain complete per-test timings")
+    if workflow.count("--dist=loadfile") != 12:
+        errors.append("pytest benchmark must compare two and four xdist workers")
+    if workflow.count("-n 0") != 6:
+        errors.append("pytest benchmark must include six serial control runs")
+    if re.search(r"^\s*continue-on-error: true$", workflow, re.MULTILINE) is None:
+        errors.append("pytest benchmark failures must be collected and gated")
+    for action in re.findall(r"^\s*uses:\s*(\S+)", workflow, re.MULTILINE):
+        if re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", action) is None:
+            errors.append(f"pytest benchmark action is not immutably pinned: {action}")
+
+
 def validate_branch_workflow_contract(errors: list[str]) -> None:
     """Enforce repository branch workflow invariants used by CI/release."""
     if str(ROOT) not in sys.path:
@@ -271,6 +326,7 @@ def validate_branch_workflow_contract(errors: list[str]) -> None:
     if sync:
         _validate_sync_contract(errors, sync)
     _validate_quality_workflow_contract(errors)
+    _validate_pytest_benchmark_contract(errors)
 
 
 def _module_list(value: Any) -> list[str]:
