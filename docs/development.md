@@ -304,11 +304,14 @@ The pull-request CI workflow keeps `Python, tests, and release validation` as
 the required aggregate check. The quality job, four-worker unit suite, and
 serial real Home Assistant lifecycle suite run as separate GitHub Actions jobs
 on separate runners. Each checks out the same commit and installs the same
-pinned test stack. Pre-commit runs once in the quality job, in parallel with
-the isolated test jobs; the quality and test jobs validate their own checkout
-before continuing. Release validation builds and checks the archive on another
-runner concurrently. The aggregate job waits for all four jobs and succeeds
-only when each succeeds. The short validation lane groups the merge gate,
+pinned test stack. Pre-commit runs once in a detached temporary worktree at the
+start of the Ruff lane, then read-only Ruff checks run on the job checkout.
+That lane runs alongside short validation, Mypy, and Pylint. The temporary
+worktree is removed after the lane, and pre-commit fails if its fix hooks change
+any file. The quality and test jobs validate their own checkout before
+continuing. Release validation builds and checks the archive on another runner
+concurrently. The aggregate job waits for all four jobs and succeeds only when
+each succeeds. The short validation lane groups the merge gate,
 simulated HIL transaction-safety check,
 config-flow coverage gate, HIL metadata validation, and standalone HIL CLI
 smoke check. Pytest runs have separate coverage/cache paths and remove their

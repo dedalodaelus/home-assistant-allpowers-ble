@@ -74,10 +74,6 @@ jobs:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-      # Pre-commit runs once here while the isolated test jobs run in parallel.
-      - name: Pre-commit hooks
-        run: pre-commit run --all-files
-
       - name: Validate repository
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -87,6 +83,18 @@ jobs:
       - parallel:
           - name: Ruff format and lint
             run: |
+              precommit_worktree="$RUNNER_TEMP/pre-commit-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+              trap 'git worktree remove --force "$precommit_worktree" 2>/dev/null || rm -rf "$precommit_worktree"' EXIT
+              git worktree add --quiet --detach "$precommit_worktree" "$GITHUB_SHA"
+              (
+                cd "$precommit_worktree"
+                pre-commit run --all-files
+                if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+                  git status --short
+                  echo "Pre-commit hooks changed files; fix them before pushing."
+                  exit 1
+                fi
+              )
               ruff format --check custom_components scripts tests
               ruff check custom_components scripts tests
 
