@@ -661,14 +661,16 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert quality_job["name"] == "Quality checks"
     ci_steps = quality_job["steps"]
     parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 4
+    assert len(parallel) == 3
     assert all(step.get("name") != "Pre-commit hooks" for step in ci_steps)
+    assert all(step.get("name") != "Short validation lane" for step in parallel)
     aggregate_job = jobs["quality_aggregate"]
     assert aggregate_job["name"] == "Python, tests, and release validation"
     assert aggregate_job["if"] == "always()"
     assert aggregate_job["permissions"] == {"contents": "read"}
     assert aggregate_job["needs"] == [
         "quality",
+        "short_validation",
         "unit_tests",
         "real_ha_tests",
         "release_validation",
@@ -685,8 +687,20 @@ def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -
     assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
         encoding="utf-8"
     )
+    short_job = jobs["short_validation"]
+    assert short_job["name"] == "Short validation checks"
+    assert "needs" not in short_job
+    assert short_job["permissions"] == {"contents": "read"}
+    short_steps = short_job["steps"]
+    assert short_steps[0]["name"] == "Check out repository"
+    assert short_steps[1]["name"] == "Set up Python"
+    assert short_steps[1]["with"]["python-version"] == "3.14"
+    assert short_steps[2]["name"] == "Set up uv"
+    assert short_steps[3]["name"] == "Install test dependencies"
+    assert "requirements_test.txt -r requirements_hil.txt" in short_steps[3]["run"]
+    assert "validate_ha_candidate.py" in short_steps[4]["run"]
     gate_branch = next(
-        step for step in parallel if step.get("name") == "Short validation lane"
+        step for step in short_steps if step.get("name") == "Short validation lane"
     )
     assert "pytest tests/_merge_gate" in gate_branch["run"]
     assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]

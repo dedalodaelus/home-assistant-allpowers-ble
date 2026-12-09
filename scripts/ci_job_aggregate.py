@@ -6,7 +6,13 @@ from __future__ import annotations
 import sys
 from collections.abc import Sequence
 
-REQUIRED_JOBS = ("quality", "unit_tests", "real_ha_tests", "release_validation")
+REQUIRED_JOBS = (
+    "quality",
+    "short_validation",
+    "unit_tests",
+    "real_ha_tests",
+    "release_validation",
+)
 
 
 def validate_job_results(arguments: Sequence[str]) -> None:

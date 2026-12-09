@@ -79,7 +79,7 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py
 
-      # These short checks share a runner; the long suites use separate jobs.
+      # Static-analysis lanes share this runner; test suites use separate jobs.
       - parallel:
           - name: Ruff format and lint
             run: |
@@ -97,38 +97,6 @@ jobs:
               )
               ruff format --check custom_components scripts tests
               ruff check custom_components scripts tests
-
-          - name: Short validation lane
-            env:
-              USE_REAL_HOMEASSISTANT: "0"
-              PYTHONDONTWRITEBYTECODE: "1"
-            run: |
-              set -euo pipefail
-              trap 'rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
-              pytest tests/_merge_gate \
-                --basetemp=.pytest-tmp-merge-gate \
-                -o cache_dir=.pytest_cache-merge-gate
-              rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate
-              python -m scripts.hil run --suite transaction-safety --simulate \
-                --output-root .pytest-tmp-transaction-safety --non-interactive
-              COVERAGE_FILE=.coverage.config-flow pytest tests/_config_flow \
-                --basetemp=.pytest-tmp-config-flow \
-                -o cache_dir=.pytest_cache-config-flow \
-                --cov=custom_components.allpowers_ble.config_flow \
-                --cov=custom_components.allpowers_ble._config_flow.options \
-                --cov=custom_components.allpowers_ble._config_flow.reconfigure \
-                --cov-branch \
-                --cov-report=term-missing \
-                --cov-report=xml:coverage-config-flow.xml \
-                --cov-fail-under=100
-              rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow
-              python scripts/validate_hil_qualification.py
-              hil_venv="$RUNNER_TEMP/hil-cli-smoke"
-              uv venv --python "$(command -v python)" "$hil_venv"
-              uv pip install --python "$hil_venv/bin/python" -r requirements_hil.txt
-              "$hil_venv/bin/python" -m scripts.hil --help
-              "$hil_venv/bin/python" -m scripts.hil doctor --help
-              "$hil_venv/bin/python" -m scripts.hil onboard --help
 
           - name: Mypy
             run: mypy
@@ -156,6 +124,91 @@ jobs:
           path: ${{ runner.temp }}/structural-quality
           if-no-files-found: error
           retention-days: 14
+
+  short_validation:
+    name: Short validation checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.5"
+          enable-cache: true
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_hil.txt
+          cache-suffix: py314
+
+      - name: Install test dependencies
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+
+      - name: Validate synchronized Home Assistant test stack
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python scripts/sync_ha_test_deps.py --check
+          python scripts/validate_ha_candidate.py
+          uv pip check --python "$(command -v python)"
+
+      - name: Validate repository
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
+
+      - name: Short validation lane
+        env:
+          USE_REAL_HOMEASSISTANT: "0"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
+          pytest tests/_merge_gate \
+            --basetemp=.pytest-tmp-merge-gate \
+            -o cache_dir=.pytest_cache-merge-gate
+          rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate
+          python -m scripts.hil run --suite transaction-safety --simulate \
+            --output-root .pytest-tmp-transaction-safety --non-interactive
+          COVERAGE_FILE=.coverage.config-flow pytest tests/_config_flow \
+            --basetemp=.pytest-tmp-config-flow \
+            -o cache_dir=.pytest_cache-config-flow \
+            --cov=custom_components.allpowers_ble.config_flow \
+            --cov=custom_components.allpowers_ble._config_flow.options \
+            --cov=custom_components.allpowers_ble._config_flow.reconfigure \
+            --cov-branch \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage-config-flow.xml \
+            --cov-fail-under=100
+          rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow
+          python scripts/validate_hil_qualification.py
+          hil_venv="$RUNNER_TEMP/hil-cli-smoke"
+          uv venv --python "$(command -v python)" "$hil_venv"
+          uv pip install --python "$hil_venv/bin/python" -r requirements_hil.txt
+          "$hil_venv/bin/python" -m scripts.hil --help
+          "$hil_venv/bin/python" -m scripts.hil doctor --help
+          "$hil_venv/bin/python" -m scripts.hil onboard --help
+
+      - name: Remove generated Python caches
+        run: |
+          find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
+          find . -type f -name '*.pyc' -delete
+
+      - name: Validate repository contents
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python scripts/validate_repository.py
 
   unit_tests:
     name: Unit and simulated transport tests
@@ -393,6 +446,7 @@ jobs:
     if: always()
     needs:
       - quality
+      - short_validation
       - unit_tests
       - real_ha_tests
       - release_validation
@@ -413,6 +467,7 @@ jobs:
         run: >-
           python -m scripts.ci_job_aggregate
           quality=${{ needs.quality.result }}
+          short_validation=${{ needs.short_validation.result }}
           unit_tests=${{ needs.unit_tests.result }}
           real_ha_tests=${{ needs.real_ha_tests.result }}
           release_validation=${{ needs.release_validation.result }}
