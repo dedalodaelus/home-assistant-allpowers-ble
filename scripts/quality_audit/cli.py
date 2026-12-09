@@ -16,6 +16,7 @@ from scripts.quality_audit.source import (
     SOURCE_ROOTS,
     create_baseline_worktree,
     remove_baseline_worktree,
+    require_clean_worktree,
     resolve_commit,
     resolve_tree,
     source_inventory_sha256,
@@ -120,6 +121,7 @@ def _run_audit(args: argparse.Namespace) -> int:
     candidate_sha = args.audit_sha or checkout_sha
     if candidate_sha.lower() != checkout_sha.lower():
         raise ValueError("audited SHA does not match the checked-out source revision")
+    require_clean_worktree(source_root, "candidate")
     candidate_tree = resolve_tree(source_root, candidate_sha)
     output = (args.output_dir or _default_output(ROOT, candidate_sha)).resolve()
     baseline_root: Path | None = None
@@ -133,6 +135,7 @@ def _run_audit(args: argparse.Namespace) -> int:
             raise ValueError(
                 "baseline SHA does not match the checked-out source revision"
             )
+        require_clean_worktree(baseline_root, "baseline")
         _ensure_output_is_separate(output, baseline_root)
     elif args.baseline_ref:
         temp_parent = Path(tempfile.mkdtemp(prefix="quality-audit-baseline-"))
@@ -173,6 +176,9 @@ def _run_audit(args: argparse.Namespace) -> int:
                 if baseline_root is not None
                 else None
             )
+            require_clean_worktree(source_root, "candidate")
+            if baseline_root is not None:
+                require_clean_worktree(baseline_root, "baseline")
             duration = time.monotonic() - started
             write_reports(
                 output,

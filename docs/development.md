@@ -404,6 +404,13 @@ make quality-audit
 The local command compares the current checkout with `origin/main`. To select
 another baseline and output directory, run
 `python -m scripts.quality_audit run --baseline-ref <ref> --output-dir <path>`.
+Because the report identifies its inputs by Git commit and tree, the candidate
+worktree and any explicitly supplied `--baseline-root` must be clean of tracked
+and untracked changes, and every analyzed Python source file must be tracked by
+that Git revision (including files otherwise ignored by Git). A dirty or
+untracked source tree fails before analysis and produces no completed report;
+commit or remove the changes first. Baselines selected by `--baseline-ref` are
+checked out into a fresh detached worktree.
 Reports go under `.quality-audit/` by default and record the exact revision,
 Python and analyzer versions, scopes, findings, hotspots, baseline comparison,
 duration, and limitations. CI publishes the Markdown summary and raw reports as

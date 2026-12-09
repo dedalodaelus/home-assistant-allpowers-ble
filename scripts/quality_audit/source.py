@@ -110,6 +110,35 @@ def worktree_is_clean(root: Path) -> bool:
     return not result.stdout.strip()
 
 
+def require_clean_worktree(root: Path, label: str) -> None:
+    """Reject source edits that cannot be represented by the resolved Git SHA."""
+    if not worktree_is_clean(root):
+        raise ValueError(
+            f"{label} worktree is dirty; commit or remove tracked and untracked "
+            "changes before SHA-based auditing"
+        )
+    sources = source_files(root)
+    tracked = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "--literal-pathspecs",
+            "ls-files",
+            "--error-unmatch",
+            "--",
+            *(source.as_posix() for source in sources),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if tracked.returncode:
+        raise ValueError(
+            f"{label} source tree contains Python files not tracked by its Git revision"
+        )
+
+
 def create_baseline_worktree(root: Path, ref: str, target: Path) -> str:
     """Create a detached temporary worktree for an exact comparison revision."""
     commit = resolve_commit(root, ref)

@@ -63,6 +63,18 @@ def _git_commit(root: Path, message: str) -> str:
     return _git(root, "rev-parse", "HEAD")
 
 
+def _new_audit_repo(root: Path) -> str:
+    subprocess.run(
+        ["git", "init", "--initial-branch=devel", str(root)],
+        check=True,
+        capture_output=True,
+    )
+    _git(root, "config", "user.name", "Quality audit test")
+    _git(root, "config", "user.email", "quality-audit@example.invalid")
+    _source_tree(root)
+    return _git_commit(root, "clean audit fixture")
+
+
 def _analyzer_fixtures(root: Path) -> None:
     integration = root / "custom_components/allpowers_ble/findings.py"
     complexity = "\n".join(
@@ -321,6 +333,83 @@ def test_cli_comparison_uses_two_revisions_and_keeps_findings_advisory(
     assert "new_unused" not in baseline_vulture
     summary = (output / "summary.md").read_text(encoding="utf-8")
     assert "1 added, 0 removed by path/message" in summary
+
+
+@pytest.mark.parametrize("dirty_kind", ["tracked", "untracked", "ignored"])
+def test_cli_rejects_dirty_candidate_without_completion_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], dirty_kind: str
+) -> None:
+    repo = tmp_path / "candidate"
+    commit = _new_audit_repo(repo)
+    if dirty_kind == "tracked":
+        (repo / "custom_components/allpowers_ble/support.py").write_text(
+            "VALUE = 99\n", encoding="utf-8"
+        )
+    elif dirty_kind == "untracked":
+        (repo / "custom_components/allpowers_ble/untracked.py").write_text(
+            "VALUE = 99\n", encoding="utf-8"
+        )
+    else:
+        (repo / ".git/info/exclude").write_text(
+            "custom_components/allpowers_ble/ignored.py\n", encoding="utf-8"
+        )
+        (repo / "custom_components/allpowers_ble/ignored.py").write_text(
+            "VALUE = 99\n", encoding="utf-8"
+        )
+    output = tmp_path / "candidate-report"
+
+    result = main(
+        [
+            "run",
+            "--source-root",
+            str(repo),
+            "--audit-sha",
+            commit,
+            "--output-dir",
+            str(output),
+        ]
+    )
+
+    assert result == 1
+    error = capsys.readouterr().err
+    if dirty_kind == "ignored":
+        assert "source tree contains Python files not tracked" in error
+    else:
+        assert "candidate worktree is dirty" in error
+    assert not (output / "audit.json").exists()
+
+
+def test_cli_rejects_dirty_supplied_baseline_without_completion_marker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    candidate = tmp_path / "candidate"
+    candidate_sha = _new_audit_repo(candidate)
+    baseline = tmp_path / "baseline"
+    baseline_sha = _new_audit_repo(baseline)
+    (baseline / "custom_components/allpowers_ble/support.py").write_text(
+        "VALUE = 99\n", encoding="utf-8"
+    )
+    output = tmp_path / "baseline-report"
+
+    result = main(
+        [
+            "run",
+            "--source-root",
+            str(candidate),
+            "--audit-sha",
+            candidate_sha,
+            "--baseline-root",
+            str(baseline),
+            "--baseline-sha",
+            baseline_sha,
+            "--output-dir",
+            str(output),
+        ]
+    )
+
+    assert result == 1
+    assert "baseline worktree is dirty" in capsys.readouterr().err
+    assert not (output / "audit.json").exists()
 
 
 def test_cli_radon_error_has_nonzero_status_and_no_completion_marker(
