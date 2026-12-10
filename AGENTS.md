@@ -137,6 +137,27 @@ in a follow-up pull request.
 
 ## 4. Code quality, BLE safety, and testing
 
+- Before adding a repository script or test, inspect the existing layout and
+  identify the responsibility, feature, or behavior it belongs to. Prefer
+  extending a cohesive module or placing it beside related code in an existing
+  responsibility-based package. Create a package only for a meaningful boundary
+  or a cohesive group of related modules. Keep fake/stub Home Assistant tests
+  separate from real Home Assistant tests, and preserve HIL, protocol,
+  transport, repository-tooling, and shared-support boundaries.
+- Avoid adding implementation or test modules directly under `scripts/` or
+  `tests/` by default; root placement is allowed when there is a clear technical
+  reason, such as a public CLI/CI/pre-commit entry point, suite-wide
+  configuration or fixtures, shared support with no natural owner, or a
+  required stable path. Use a thin entry point delegating to the owning package
+  when useful, but do not add a wrapper or directory solely to satisfy this
+  convention. In the PR description, explain the purpose of each new root
+  module and why an existing package is not a better home.
+- Preserve existing command paths, import boundaries, test discovery, fixture
+  scope, and independent behavioral assertions. Do not move unrelated legacy
+  files, merge independent tests, or create speculative abstractions to enforce
+  placement. Improve discoverability and maintainability without increasing
+  nesting or reducing file count as goals in themselves.
+
 - Enforce the progressive physical-line budgets in `[tool.module-size-budgets]`
   for `custom_components/allpowers_ble` (600), `scripts` (600), and `tests`
   (1,000). The check counts `str.splitlines()` and runs over the full source
