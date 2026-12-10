@@ -2,9 +2,86 @@
 
 from __future__ import annotations
 
-# These functions run after validate_repository.main() disables bytecode writes.
-# ruff: noqa: F403, F405
-from scripts.validate_repository import *
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED_MARKDOWN_HEADINGS = {
+    "README.md": {
+        "## Features",
+        "## Compatibility",
+        "## Requirements & installation",
+        "## Safety & limitations",
+        "## Documentation & support",
+    },
+    "README.es.md": {
+        "## Funciones",
+        "## Compatibilidad",
+        "## Requisitos e instalación",
+        "## Seguridad y limitaciones",
+        "## Documentación y soporte",
+    },
+    "docs/user-guide.md": {
+        "## Compatibility",
+        "## BLE trust boundary",
+        "## Entities",
+        "## Safety model",
+        "## Runtime options",
+        "## Reconfigure entry data",
+        "## Home Assistant Repairs",
+    },
+    "docs/user-guide.es.md": {
+        "## Compatibilidad",
+        "## Límite de confianza BLE",
+        "## Entidades",
+        "## Seguridad de las escrituras",
+        "## Opciones",
+        "## Reconfiguración de la entrada",
+        "## Repairs de Home Assistant",
+    },
+}
+MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+QUALITY_CONTRACT_HEADING = "## 1.0 readiness contract"
+QUALITY_CADENCE_HEADING = "## Stable release review cadence"
+QUALITY_TABLE_COLUMNS = (
+    "Criterion",
+    "How it is measured",
+    "Evidence",
+    "Status",
+    "Blocking issues",
+)
+QUALITY_ALLOWED_STATUSES = {"Done", "Blocked", "N/A"}
+QUALITY_ISSUE_REFERENCE = re.compile(
+    r"(?:#\d+|https://github\.com/[^/\s]+/[^/\s]+/issues/\d+)"
+)
+
+
+def normalize_markdown_anchor(value: str) -> str:
+    """Approximate GitHub markdown anchor generation for local checks."""
+    normalized = value.strip().lower()
+    normalized = re.sub(r"[\\`*_~\[\]().,!?:;\"']", "", normalized)
+    normalized = re.sub(r"\s+", "-", normalized)
+    return normalized
+
+
+def heading_set(markdown: str) -> set[str]:
+    """Collect normalized heading anchors from markdown content."""
+    anchors: set[str] = set()
+    for line in markdown.splitlines():
+        match = MARKDOWN_HEADING.match(line)
+        if match is None:
+            continue
+        anchors.add(normalize_markdown_anchor(match.group(2)))
+    return anchors
+
+
+def split_link_target(target: str) -> tuple[str, str]:
+    """Split markdown link target into path and optional fragment."""
+    if "#" not in target:
+        return target, ""
+    link_path, fragment = target.split("#", 1)
+    return link_path, fragment
 
 
 def _validate_required_headings(errors: list[str]) -> None:
