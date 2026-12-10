@@ -118,11 +118,11 @@ while a later PR metadata update fails; a retry repairs stale PR metadata
 without creating another commit. The token action is pinned to an immutable
 release commit. It creates or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
-PR. If that PR is merged and the branch remains, a later dispatch that finds the
-requested manifests already selected on `devel` validates the retained branch
-and completes as a no-op without opening or updating a PR. Review the upgrade
-diff and CI before merging. After the coordinated upgrade merges, close any
-obsolete informational proposal.
+PR. If a dispatch finds the requested manifests already selected on `devel`, it
+validates remote state and completes as a no-op without returning or changing
+an existing PR. This includes the case where a merge leaves the automation
+branch behind. Review the upgrade diff and CI before merging. After the
+coordinated upgrade merges, close any obsolete informational proposal.
 
 The dispatch workflow must first be present on default branch `main` to appear in
 the Actions UI. Its code runs from trusted `devel` and does not execute a

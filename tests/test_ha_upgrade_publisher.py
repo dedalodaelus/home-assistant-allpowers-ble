@@ -784,6 +784,38 @@ def test_noop_does_not_return_unrelated_pending_upgrade_pr(
     assert _calls(api, "PATCH", "pulls/17") == []
 
 
+def test_current_base_noop_does_not_refresh_same_version_pending_pr(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, parent_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    (repo / "README.md").write_text("independent change\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "advance devel to requested version")
+    tested_sha = _git(repo, "rev-parse", "HEAD")
+
+    api = FakeGitHubAPI(parent_sha)
+    api.install_existing_branch(version="2026.11.4")
+    api.prs[0]["title"] = "stale title"
+    api.prs[0]["body"] = "stale body"
+    api.advance_devel(tested_sha, "2026.11.4", readme="independent change\n")
+
+    result = _publish(repo, tested_sha, api, "2026.11.4")
+
+    assert result is None
+    assert api.refs["devel"] == tested_sha
+    assert api.refs[BRANCH] == BRANCH_SHA
+    assert api.prs[0]["title"] == "stale title"
+    assert api.prs[0]["body"] == "stale body"
+    assert _calls(api, "POST", "git/blobs") == []
+    assert _calls(api, "POST", "git/trees") == []
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "POST", "git/refs") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "POST", "pulls") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
 def test_verified_orphan_branch_recovers_pr_without_redundant_commit(
     upgrade_repo: tuple[Path, str],
 ) -> None:

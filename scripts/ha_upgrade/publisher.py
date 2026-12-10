@@ -188,9 +188,7 @@ def publish_upgrade(
     owner = repository.split("/", 1)[0]
     state = _load_remote_state(api, owner, tested_sha, repository, app_slug)
     if not changed_paths:
-        return _publish_noop(
-            api, state, owner, tested_sha, repository, app_slug, version
-        )
+        return None
 
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
@@ -290,27 +288,6 @@ def _load_remote_state(
         prior_version,
         prior_parent_sha,
     )
-
-
-def _publish_noop(
-    api: GitHubAPIProtocol,
-    state: RemoteState,
-    owner: str,
-    tested_sha: str,
-    repository: str,
-    app_slug: str,
-    version: str,
-) -> str | None:
-    if state.existing_pr is not None:
-        if state.prior_version != version:
-            return None
-        return _ensure_pr_metadata(
-            api, state, owner, tested_sha, repository, app_slug, version
-        )
-    # A validated retained branch is normal after its PR was merged. If the
-    # current tested base already selects the requested manifests, there is
-    # nothing to publish and no PR to recover.
-    return None
 
 
 def _ensure_pr_metadata(
