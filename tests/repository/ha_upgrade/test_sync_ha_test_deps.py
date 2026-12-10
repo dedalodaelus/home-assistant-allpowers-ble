@@ -133,6 +133,7 @@ def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
         encoding="utf-8",
     )
     _write_support_tree(checkout, "2026.12.1")
+    monkeypatch.setattr(sync, "ROOT", checkout)
     before_checkout = {
         path: (checkout / path).read_bytes() for path in baseline.UPGRADE_PATHS
     }
@@ -169,7 +170,10 @@ def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
         == 0
     )
 
-    assert "homeassistant==2026.11.3" in requirements.read_text(encoding="utf-8")
+    updated_requirements = requirements.read_text(encoding="utf-8")
+    assert "homeassistant==2026.11.3" in updated_requirements
+    updated_support = baseline.read_support_texts(independent)
+    assert baseline.validate_support_texts(updated_support, "2026.11.3") == []
     assert {
         path: (checkout / path).read_bytes() for path in baseline.UPGRADE_PATHS
     } == before_checkout
