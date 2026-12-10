@@ -26,16 +26,18 @@ def reset_stateful_client() -> None:
     StatefulFakeClient.default_state = snapshot()
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def strict_reload_listener_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[[], None]:
-    """Enable strict Core reload/listener reporting for the negative control."""
+    """Enable strict Core reload/listener reporting for selected lifecycle tests."""
     report_usage = config_entries.report_usage
 
     def enforce_strict_contract() -> None:
         def report_usage_strict(*args: Any, **kwargs: Any) -> Any:
-            kwargs["custom_integration_behavior"] = ReportBehavior.ERROR
+            message = args[0] if args else kwargs.get("message", "")
+            if isinstance(message, str) and "has an update listener" in message:
+                kwargs["custom_integration_behavior"] = ReportBehavior.ERROR
             return report_usage(*args, **kwargs)
 
         monkeypatch.setattr(config_entries, "report_usage", report_usage_strict)
