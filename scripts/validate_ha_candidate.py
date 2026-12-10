@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -146,6 +147,7 @@ def _validate_workflow_commands(
             "Run fake HA/BLE tests",
             "Run real Home Assistant lifecycle tests",
             "Confirm only coordinated manifests changed",
+            "Mint scoped GitHub App publication token",
             "Create or update coordinated upgrade PR",
         ):
             step_index = next(
@@ -193,16 +195,19 @@ def _validate_workflow_commands(
     for required in (
         'BRANCH = "automation/ha-stack-upgrade"',
         'BASE_BRANCH = "devel"',
-        '"git", "add", *sorted(UPGRADE_MANIFESTS)',
-        '"git", "diff", "--cached", "--name-only"',
-        '"git", "push", "--force", "origin"',
-        '"--json",\n        "number,baseRefName"',
-        'pr.get("baseRefName") != BASE_BRANCH',
-        '"--base",\n            BASE_BRANCH',
-        "if not changed:\n        return None",
+        '"requirements_test.txt",',
+        '"requirements/ha-candidate/requirements.txt",',
+        '"parents": [tested_sha]',
+        'verification.get("verified") is not True',
+        "if current_sha != old_branch_sha:",
+        "if not changed_paths:",
     ):
         if required not in publisher_text:
             errors.append(f"HA upgrade publisher is missing required guard: {required}")
+    if '"git", "push"' in publisher_text or '"gh"' in publisher_text:
+        errors.append(
+            "HA upgrade publication must use the GitHub API, not git push or gh"
+        )
 
 
 def _validate_workflow_publication(
@@ -233,14 +238,19 @@ def _validate_workflow_publication(
         "Run real Home Assistant lifecycle tests",
         "Confirm only coordinated manifests changed",
     )
-    critical_names = (*before_publication, "Create or update coordinated upgrade PR")
+    token_step = "Mint scoped GitHub App publication token"
+    critical_names = (
+        *before_publication,
+        token_step,
+        "Create or update coordinated upgrade PR",
+    )
     if any(name not in named_steps for name in critical_names):
         errors.append(
             "HA upgrade workflow is missing required validation or publication steps"
         )
     elif publication_index is None or any(
         steps.index(named_steps[name]) >= publication_index
-        for name in before_publication
+        for name in (*before_publication, token_step)
     ):
         errors.append("HA upgrade validation must pass before publishing the PR")
     for name in critical_names:
@@ -279,6 +289,8 @@ def validate_upgrade_workflow(
         errors.append("HA upgrade workflow must dispatch with one HA version input")
     if isinstance(workflow_events, dict) and "pull_request_target" in workflow_events:
         errors.append("HA upgrade workflow must not use pull_request_target")
+    if workflow.get("permissions") != {}:
+        errors.append("HA upgrade workflow must keep default token permissions empty")
 
     jobs = workflow.get("jobs")
     job = jobs.get("prepare") if isinstance(jobs, dict) else None
@@ -290,10 +302,8 @@ def validate_upgrade_workflow(
     job_env = job.get("env")
     if not isinstance(job_env, dict) or job_env.get("PYTHONDONTWRITEBYTECODE") != "1":
         errors.append("HA upgrade job must not create Python bytecode caches")
-    if job.get("permissions") != {"contents": "write", "pull-requests": "write"}:
-        errors.append(
-            "HA upgrade job must request only contents and pull-request writes"
-        )
+    if job.get("permissions") != {"contents": "read"}:
+        errors.append("HA upgrade job token must be read-only")
     steps = job.get("steps")
     steps = steps if isinstance(steps, list) else []
     named_steps = _named_workflow_steps(steps)
@@ -301,14 +311,82 @@ def validate_upgrade_workflow(
         step.get("run", "") for step in steps if isinstance(step, dict)
     )
     if publisher_text is None:
-        publisher_text = (ROOT / "scripts/prepare_ha_upgrade.py").read_text(
-            encoding="utf-8"
+        publisher_text = "\n".join(
+            (ROOT / path).read_text(encoding="utf-8")
+            for path in (
+                "scripts/ha_upgrade_publisher.py",
+                "scripts/ha_upgrade_remote.py",
+            )
         )
+    if "secrets.GITHUB_TOKEN" in workflow_text or "git push" in workflow_text:
+        errors.append(
+            "HA upgrade workflow must not publish with GITHUB_TOKEN or git push"
+        )
+    tested_sha_step = named_steps.get("Record tested devel SHA")
+    if (
+        not isinstance(tested_sha_step, dict)
+        or tested_sha_step.get("id") != "tested-base"
+        or "git rev-parse HEAD" not in str(tested_sha_step.get("run", ""))
+    ):
+        errors.append("HA upgrade workflow must record the exact tested devel SHA")
     _validate_workflow_commands(
         steps, named_steps, run_commands, publisher_text, errors
     )
+    _validate_app_token_step(steps, named_steps, errors)
     _validate_workflow_publication(steps, named_steps, ci_events, errors)
     return errors
+
+
+def _validate_app_token_step(
+    steps: list[Any],
+    named_steps: dict[str, dict[str, Any]],
+    errors: list[str],
+) -> None:
+    name = "Mint scoped GitHub App publication token"
+    step = named_steps.get(name)
+    if not isinstance(step, dict):
+        errors.append("HA upgrade workflow must mint a scoped GitHub App token")
+        return
+    action = step.get("uses")
+    if (
+        not isinstance(action, str)
+        or re.fullmatch(r"actions/create-github-app-token@[0-9a-f]{40}", action) is None
+    ):
+        errors.append("HA upgrade GitHub App token action must be pinned to a full SHA")
+    if step.get("id") != "app-token":
+        errors.append("HA upgrade GitHub App token step must expose app-token outputs")
+    inputs = step.get("with")
+    expected_inputs = {
+        "client-id": "${{ vars.BOT_APP_CLIENT_ID }}",
+        "private-key": "${{ secrets.BOT_APP_PRIVATE_KEY }}",
+        "repositories": "home-assistant-allpowers-ble",
+        "permission-contents": "write",
+        "permission-pull-requests": "write",
+    }
+    if not isinstance(inputs, dict) or inputs != expected_inputs:
+        errors.append(
+            "HA upgrade token step must be repository-scoped with only required write permissions"
+        )
+    token_index = next(
+        (index for index, item in enumerate(steps) if item is step), None
+    )
+    validation_index = next(
+        (
+            index
+            for index, item in enumerate(steps)
+            if isinstance(item, dict)
+            and item.get("name") == "Confirm only coordinated manifests changed"
+        ),
+        None,
+    )
+    if (
+        token_index is None
+        or validation_index is None
+        or token_index <= validation_index
+    ):
+        errors.append("HA upgrade App token must be minted after all validation gates")
+    if "if" in step or step.get("continue-on-error") not in (None, False):
+        errors.append("HA upgrade App token step must retain success gating")
 
 
 def validate_upgrade_paths(changed_paths: list[str]) -> list[str]:

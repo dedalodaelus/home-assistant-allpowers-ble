@@ -1,0 +1,145 @@
+"""Validate the existing automation commit and pull request before updates."""
+
+from __future__ import annotations
+
+import re
+
+from scripts.ha_upgrade_github import (
+    GitHubAPIProtocol,
+    PublicationError,
+    _api_object,
+    _blob_text,
+    _list,
+    _object,
+    _sha,
+    _tree,
+)
+
+
+def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> str:
+    if not isinstance(message, str):
+        raise PublicationError("upgrade branch commit has no message")
+    match = re.fullmatch(r"build: coordinate Home Assistant (.+) test stack", message)
+    if match is None or version_pattern.fullmatch(match.group(1)) is None:
+        raise PublicationError("upgrade branch contains unexpected commit history")
+    return match.group(1)
+
+
+def validate_branch_commit(
+    api: GitHubAPIProtocol,
+    branch_sha: str,
+    tested_sha: str,
+    app_slug: str,
+    manifests: tuple[str, ...],
+    version_pattern: re.Pattern[str],
+) -> tuple[dict[str, object], str]:
+    """Require one verified App commit changing only the upgrade manifests."""
+    response = _api_object(api, "GET", f"commits/{branch_sha}")
+    assert response is not None
+    commit = _object(response.get("commit"), "automation branch commit")
+    if response.get("sha") != branch_sha:
+        raise PublicationError(
+            "automation branch commit SHA changed while inspecting it"
+        )
+    verification = _object(commit.get("verification"), "commit verification")
+    if verification.get("verified") is not True:
+        raise PublicationError("automation branch contains an unverified commit")
+    author = _object(response.get("author"), "commit author")
+    if author.get("login") != f"{app_slug}[bot]":
+        raise PublicationError(
+            "automation branch commit was not authored by the configured bot"
+        )
+    parents = _list(response.get("parents"), "commit parents")
+    if len(parents) != 1:
+        raise PublicationError("automation branch must contain one upgrade commit")
+    parent_sha = _sha(_object(parents[0], "commit parent").get("sha"), "commit parent")
+    version = _version_from_commit(commit.get("message"), version_pattern)
+    branch_tree = _sha(
+        _object(commit.get("tree"), "commit tree").get("sha"), "commit tree"
+    )
+    parent_commit = _api_object(api, "GET", f"git/commits/{parent_sha}")
+    assert parent_commit is not None
+    parent_tree = _sha(
+        _object(parent_commit.get("tree"), "upgrade parent tree").get("sha"),
+        "upgrade parent tree",
+    )
+    _, parent_entries = _tree(api, parent_tree)
+    _, branch_entries = _tree(api, branch_tree)
+    changed = {
+        path
+        for path in set(parent_entries) | set(branch_entries)
+        if parent_entries.get(path) != branch_entries.get(path)
+    }
+    if not changed or not changed.issubset(set(manifests)):
+        raise PublicationError("automation branch commit changed unexpected files")
+    for path in manifests:
+        entry = branch_entries.get(path)
+        if entry is None or entry.get("type") != "blob":
+            raise PublicationError(f"automation branch is missing manifest {path}")
+    active = _blob_text(api, branch_entries["requirements_test.txt"]["sha"])
+    candidate = _blob_text(
+        api, branch_entries["requirements/ha-candidate/requirements.txt"]["sha"]
+    )
+    if f"homeassistant=={version}" not in active.splitlines():
+        raise PublicationError(
+            "automation branch HA pin does not match its commit message"
+        )
+    if f"pytest-homeassistant[bluetooth]=={version}" not in active.splitlines():
+        raise PublicationError(
+            "automation branch fixture pin does not match its commit message"
+        )
+    candidates = [
+        line.strip()
+        for line in candidate.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if candidates != [f"homeassistant=={version}"]:
+        raise PublicationError(
+            "automation branch candidate pin does not match its commit message"
+        )
+    comparison = _api_object(api, "GET", f"compare/{parent_sha}...{tested_sha}")
+    assert comparison is not None
+    if comparison.get("status") not in {"ahead", "identical"}:
+        raise PublicationError(
+            "automation branch parent is not an ancestor of tested devel"
+        )
+    comparison = _api_object(api, "GET", f"compare/{parent_sha}...{branch_sha}")
+    assert comparison is not None
+    if comparison.get("total_commits") != 1:
+        raise PublicationError("automation branch has unexpected commit history")
+    files = _list(comparison.get("files"), "automation branch changed files")
+    changed_paths = {_object(file, "changed file").get("filename") for file in files}
+    if not changed_paths or not changed_paths.issubset(set(manifests)):
+        raise PublicationError("automation branch history changes unexpected files")
+    return commit, version
+
+
+def validate_upgrade_pr(
+    pr: dict[str, object],
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> int:
+    """Require the fixed same-repository bot branch and devel target."""
+    head = _object(pr.get("head"), "PR head")
+    base = _object(pr.get("base"), "PR base")
+    head_repo = _object(head.get("repo"), "PR head repository")
+    base_repo = _object(base.get("repo"), "PR base repository")
+    user = _object(head.get("user"), "PR head user")
+    if (
+        head.get("ref") != branch
+        or head_repo.get("full_name") != repository
+        or base_repo.get("full_name") != repository
+        or base.get("ref") != base_branch
+        or user.get("login") != f"{app_slug}[bot]"
+        or head.get("sha") != branch_sha
+    ):
+        raise PublicationError(
+            "open upgrade PR has an unexpected repository, bot, branch, or base"
+        )
+    number = pr.get("number")
+    if not isinstance(number, int) or number <= 0:
+        raise PublicationError("GitHub returned an invalid upgrade PR number")
+    return number

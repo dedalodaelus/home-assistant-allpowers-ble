@@ -97,18 +97,34 @@ the matching HA and fixture normally,
 reuses `scripts/sync_ha_test_deps.py`, synchronizes the managed pins and advisory
 baseline, then runs `uv pip check`, the drift and repository checks, pre-commit,
 fake HA/BLE tests, and real HA lifecycle tests. Resolver or test failures stop
-before the branch or PR is updated. It creates or refreshes one
+before the branch or PR is updated. After all checks pass, the workflow mints a
+short-lived token for the repository's dedicated GitHub App. Configure the
+repository variable `BOT_APP_CLIENT_ID` and secret `BOT_APP_PRIVATE_KEY`; the
+App installation should be restricted to this repository and have only
+`contents:write` and `pull-requests:write` permissions. The private key remains
+in GitHub Actions secrets and is never written to the checkout or logs.
+
+The workflow records the exact `devel` SHA it tested. It asks GitHub's Git
+Database API to create the commit without a local signing key, requires the
+API's `verification.verified` result before moving the automation ref, and
+builds the tree from that tested commit with changes limited to the two
+coordinated manifests. If `devel` moves, the branch or PR changes concurrently,
+the existing PR points elsewhere, or the GitHub App commit is not verified, the
+workflow stops without updating the branch or PR. The token action is pinned to
+an immutable release commit. It creates or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
 PR. Review its diff and CI before merging. After the coordinated upgrade merges,
 close any obsolete informational proposal.
 
 The dispatch workflow must first be present on default branch `main` to appear in
 the Actions UI. Its code runs from trusted `devel` and does not execute a
-Dependabot PR. It requests only contents and pull-request write permissions for
-the final branch/PR step. GitHub may require a maintainer to approve workflows
-created by `GITHUB_TOKEN`; do not merge the upgrade PR until its normal CI has
-actually run and passed. Preparing the branch successfully is not a substitute
-for those PR checks.
+Dependabot PR. The workflow's default token has contents read permission; only
+the short-lived App token receives the two write permissions. The generated PR
+still requires normal CI and manual review; the workflow never enables
+auto-merge. Preparing the branch successfully is not a substitute for those PR
+checks. A successful local simulation of the GitHub API cannot establish that
+GitHub will sign the commit; the hosted dispatch must confirm a Verified commit
+after this workflow reaches `main` and the App is configured.
 
 ## Fast unit suite
 

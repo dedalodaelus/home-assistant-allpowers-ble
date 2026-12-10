@@ -32,6 +32,16 @@ updates:
 """
 
 
+def _publisher_text() -> str:
+    return "\n".join(
+        Path(path).read_text(encoding="utf-8")
+        for path in (
+            "scripts/ha_upgrade_publisher.py",
+            "scripts/ha_upgrade_remote.py",
+        )
+    )
+
+
 def test_candidate_must_match_active_ha_baseline() -> None:
     assert validate_candidate(ACTIVE, "homeassistant==2026.11.3\n") == []
     errors = validate_candidate(ACTIVE, "homeassistant==2026.11.4\n")
@@ -71,6 +81,35 @@ def test_upgrade_workflow_uses_trusted_code_and_waits_for_pr_ci() -> None:
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert validate_upgrade_workflow(workflow, ci) == []
+
+
+def test_upgrade_workflow_uses_a_pinned_repo_scoped_app_token_after_validation() -> (
+    None
+):
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    workflow = workflow.replace(
+        "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+        "actions/create-github-app-token@v3",
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any("pinned to a full SHA" in error for error in errors)
+
+
+def test_upgrade_workflow_rejects_write_permissions_on_default_token() -> None:
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    workflow = workflow.replace("      contents: read\n", "      contents: write\n", 1)
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any("job token must be read-only" in error for error in errors)
 
 
 @pytest.mark.parametrize(
@@ -136,7 +175,7 @@ def test_upgrade_workflow_rejects_a_malformed_version_guard() -> None:
         encoding="utf-8"
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    publisher = Path("scripts/prepare_ha_upgrade.py").read_text(encoding="utf-8")
+    publisher = _publisher_text()
     publisher = publisher.replace(
         'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"', 'r".+"'
     )
@@ -167,8 +206,8 @@ def test_upgrade_workflow_no_change_exits_without_publishing() -> None:
         encoding="utf-8"
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    publisher = Path("scripts/prepare_ha_upgrade.py").read_text(encoding="utf-8")
-    publisher = publisher.replace("if not changed:", "if changed:", 1)
+    publisher = _publisher_text()
+    publisher = publisher.replace("if not changed_paths:", "if changed_paths:", 1)
 
     errors = validate_upgrade_workflow(workflow, ci, publisher)
 
@@ -180,10 +219,8 @@ def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
         encoding="utf-8"
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    publisher = Path("scripts/prepare_ha_upgrade.py").read_text(encoding="utf-8")
-    publisher = publisher.replace(
-        '"git", "add", *sorted(UPGRADE_MANIFESTS)', '"git", "add", "."'
-    )
+    publisher = _publisher_text()
+    publisher = publisher.replace('"requirements_test.txt",', '"unexpected.txt",', 1)
 
     errors = validate_upgrade_workflow(workflow, ci, publisher)
 
