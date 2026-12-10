@@ -1,18 +1,21 @@
 """Operator attestation and offline resume contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
+
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import sys
+from pathlib import Path
+
 import pytest
-from scripts.hil.evidence import verify_public_archive
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.api import HAAPIError
+from scripts.hil.evidence import verify_public_archive
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import (
     _commit_checkout,
@@ -49,8 +52,8 @@ def test_onboard_import_review_default_root_and_matrix(
 def test_onboard_operator_attestation_stages_the_complete_reviewed_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
+    from scripts.hil import qualification_validation as validate_hil_qualification
 
     repo_root = tmp_path / "checkout"
     repo_root.mkdir()

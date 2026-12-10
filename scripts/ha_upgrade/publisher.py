@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import dataclass
 from pathlib import Path
-import re
 
 from scripts.ha_upgrade.github import (
     GitHubAPI,
@@ -35,7 +35,7 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     """Return changed manifest bytes and reject every other worktree change."""
     validate_version(version)
     root = Path.cwd()
-    from scripts.git import run_git_process
+    from scripts._shared.git import run_git_process
 
     changed = run_git_process(
         ["diff", "--no-renames", "--name-only", "-z", "HEAD"],
@@ -458,7 +458,7 @@ def _publish_commit_ref_and_pr(
 
 
 def _git_head() -> str:
-    from scripts.git import run_git_process
+    from scripts._shared.git import run_git_process
 
     result = run_git_process(
         ["rev-parse", "HEAD"], cwd=Path.cwd(), check=True, text=True, timeout=5
@@ -469,7 +469,7 @@ def _git_head() -> str:
 
 
 def _changed_manifest_paths(contents: dict[str, bytes]) -> set[str]:
-    from scripts.git import run_git_process
+    from scripts._shared.git import run_git_process
 
     changed: set[str] = set()
     for path, raw in contents.items():

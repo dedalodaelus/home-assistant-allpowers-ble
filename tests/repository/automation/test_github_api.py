@@ -10,8 +10,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from scripts import github_api
-from scripts.github_api import GitHubApiClient, GitHubApiError, GitHubPullRequestApi
+from scripts._shared import github_api
+from scripts._shared.github_api import (
+    GitHubApiClient,
+    GitHubApiError,
+    GitHubPullRequestApi,
+)
 
 
 class Response:

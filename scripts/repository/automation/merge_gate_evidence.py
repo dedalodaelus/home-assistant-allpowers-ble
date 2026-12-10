@@ -6,7 +6,7 @@ import re
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from scripts.github_api import GitHubApiError as GateError
+from scripts._shared.github_api import GitHubApiError as GateError
 
 REQUIRED_WORKFLOWS = {
     "Python, tests, and release validation": "CI",

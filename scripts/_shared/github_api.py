@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import base64
-from http.client import HTTPException
 import json
+from http.client import HTTPException
 from typing import Any, Literal, overload
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse

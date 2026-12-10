@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import pytest
-from datetime import UTC, datetime, timedelta
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from scripts import validate_hil_qualification as validator
+
+import pytest
+from scripts.hil import qualification_validation as validator
+
 from tests.hil.support.qualification_validation_fixtures import (
     _matrix,
     _qualified_run,

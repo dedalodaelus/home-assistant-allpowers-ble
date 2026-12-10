@@ -1,16 +1,19 @@
 """Bronze review, attestation, and re-review contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
-from datetime import UTC, datetime
+
 import hashlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import verify_public_archive
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import _tty
 
@@ -32,7 +35,7 @@ def test_export_import_and_independent_bronze_review_requires_status_data(
     protocol_outcome: str,
     stale_rest_fallback: bool,
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review import review_imported_run
 
     archive = _captured_archive(
@@ -263,7 +266,7 @@ def test_interactive_review_imports_reviews_and_qualifies_bronze(
     reviewer: str,
     assurance: str,
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 
@@ -408,7 +411,7 @@ def test_existing_legacy_bronze_pass_can_be_reattested_offline(
     monkeypatch: pytest.MonkeyPatch,
     review_surface: str,
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review import review_imported_run
     from scripts.hil.tiers import evaluate_tiers
 
@@ -569,7 +572,7 @@ def test_existing_legacy_bronze_pass_can_be_reattested_offline(
 def test_multi_run_legacy_bronze_reviews_can_be_reattested_sequentially(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review import review_imported_run
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers

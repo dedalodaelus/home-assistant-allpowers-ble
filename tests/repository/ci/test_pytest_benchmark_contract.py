@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import scripts.validate_workflow_contracts as workflow_contracts
+import scripts.repository.quality.validate_workflow_contracts as workflow_contracts
 
 
 def test_pytest_benchmark_workflow_contract_accepts_opt_in_configuration() -> None:

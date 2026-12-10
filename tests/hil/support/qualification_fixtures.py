@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-
-from scripts import validate_hil_qualification as validator
+from scripts.hil import qualification_validation as validator
 from scripts.hil.tiers import evaluate_tiers
+
 from tests.hil.support.qualification_evidence import (
     REVISION,
     _bronze_records,

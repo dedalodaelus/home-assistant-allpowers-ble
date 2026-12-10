@@ -2,24 +2,22 @@
 
 from __future__ import annotations
 
-from scripts.hil._qualification import context as qualification_context
-
 import hashlib
 import json
-from pathlib import Path
 import shlex
 import subprocess
+from pathlib import Path
 from typing import Any
 
 import pytest
-
-from scripts import validate_hil_qualification
-from scripts.hil import cli, environment
-from scripts.hil import guided
+from scripts.hil import cli, environment, guided
+from scripts.hil import qualification_validation as validate_hil_qualification
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.tiers import evaluate_tiers
-from tests.hil.synthetic_hil import SyntheticHILHA
+
 from tests.hil.support.checkouts import _temporary_checkout
 from tests.hil.support.interactions import CallbackInteractionAdapter
+from tests.hil.synthetic_hil import SyntheticHILHA
 
 
 def _gold_onboard_answers(fake: SyntheticHILHA) -> CallbackInteractionAdapter:

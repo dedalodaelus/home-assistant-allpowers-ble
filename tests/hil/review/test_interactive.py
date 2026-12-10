@@ -1,13 +1,16 @@
 """Interactive review cancellation and atomicity contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
+
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.api import HAAPIError
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import _commit_checkout
 
@@ -16,6 +19,7 @@ def test_interactive_review_cancel_keeps_matrix_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from scripts.hil import cli
+
     from tests.hil.support.interactions import CallbackInteractionAdapter
 
     archive = _captured_archive(
@@ -299,7 +303,7 @@ def test_interactive_review_does_not_report_apply_before_matrix_write(
 def test_interactive_review_repeat_apply_keeps_evidence_idempotent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
 
     archive = _captured_archive(

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from coverage import Coverage
-from scripts.ci_job_aggregate import (
+from scripts.repository.ci.ci_job_aggregate import (
     CoverageAggregationError,
     combine_unit_coverage,
     validate_unit_shards,

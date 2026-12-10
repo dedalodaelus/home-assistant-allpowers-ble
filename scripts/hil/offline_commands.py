@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 import json
-from typing import Any
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
+from . import importer
 from .api import HAAPIError
 from .interaction import interaction_available, present
-from . import importer
 
 
 @dataclass(frozen=True)
@@ -168,8 +168,9 @@ def _review_command(
 def _tiers_command(
     args: argparse.Namespace, root: Any, _services: OfflineCommandServices
 ) -> int:
+    from scripts.hil.qualification_validation import validate_matrix
+
     from .tiers import evaluate_tiers
-    from scripts.validate_hil_qualification import validate_matrix
 
     try:
         payload = json.loads(args.matrix.read_text(encoding="utf-8"))

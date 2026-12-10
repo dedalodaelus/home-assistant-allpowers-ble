@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from scripts.hil.qualification_validation import STATUS_REQUEST
+
 from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
     identify_model,
     model_feature_capability,
 )
-from scripts.validate_hil_qualification import STATUS_REQUEST
 
 
 class SyntheticHILHA:

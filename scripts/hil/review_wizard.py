@@ -2,32 +2,41 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import json
-from pathlib import Path
 import re
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from scripts.hil import qualification_validation as validation
+
+from ._review.bronze import review_imported_run
+from ._review.claim_support import _claim_support
+from ._review.core import CLAIMS, _verified_members
+from ._review.tier_evidence import (
+    _reconnect_review_candidate as _reconnect_review_candidate,
+)
+from ._review.wizard.core import (
+    _FEATURE_STEPS as _FEATURE_STEPS,
+)
+from ._review.wizard.core import (
+    _confirm as _confirm,
+)
+from ._review.wizard.core import (
+    _has_trace_operation as _has_trace_operation,
+)
+from ._review.wizard.core import (
+    _trace_operation_reference as _trace_operation_reference,
+)
 from .api import HAAPIError
 
 # Keep shared helpers available to the tier-review modules.
 from .guided import (
     capability_identity_matches_session as capability_identity_matches_session,
 )
-from .importer import _canonical_model as _canonical_model, _reject_symlink_components
+from .importer import _canonical_model as _canonical_model
+from .importer import _reject_symlink_components
 from .interaction import interaction_available, present, prompt_text
-from ._review.core import CLAIMS, _verified_members
-from ._review.claim_support import _claim_support
-from ._review.bronze import review_imported_run
-from ._review.tier_evidence import (
-    _reconnect_review_candidate as _reconnect_review_candidate,
-)
-from scripts import validate_hil_qualification as validation
-from ._review.wizard.core import (
-    _FEATURE_STEPS as _FEATURE_STEPS,
-    _confirm as _confirm,
-    _has_trace_operation as _has_trace_operation,
-    _trace_operation_reference as _trace_operation_reference,
-)
 
 _SCOPE_LABELS = {
     "verified_observed_route": "observed BLE route is not verified",

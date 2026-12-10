@@ -11,8 +11,8 @@ from zipfile import ZipFile
 
 import pytest
 import yaml
-from scripts import validate_repository
-from scripts.check_module_sizes import (
+from scripts.repository.quality import validate_repository
+from scripts.repository.quality.check_module_sizes import (
     FUNCTION_SPAN_LIMITS,
     function_span_inventory,
     validate_module_sizes,

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import json
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
+import os
 import re
 import stat
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from .contracts import VERIFIED_ROUTES
@@ -216,7 +216,7 @@ def _valid_bronze_capture(
     ):
         return False
     try:
-        from scripts import validate_hil_qualification as validation
+        from scripts.hil import qualification_validation as validation
 
         expected_request = validation.STATUS_REQUEST.hex()
     except ImportError, AttributeError:

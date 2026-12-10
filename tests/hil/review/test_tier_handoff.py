@@ -1,15 +1,18 @@
 """Ordered multi-tier review handoff contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
+
 import json
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import (
     _commit_checkout,
@@ -232,8 +235,8 @@ def test_onboard_silver_and_gold_review_reach_self_contained_handoff(
     tier: str,
     prior_gold: bool,
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.importer import _build_proposal
 
     repo_root = tmp_path / "checkout"
@@ -453,8 +456,7 @@ def test_prior_scope_bronze_does_not_unlock_unreviewed_imported_run(
     capsys: pytest.CaptureFixture[str],
     review_end: str,
 ) -> None:
-    from scripts.hil import importer
-    from scripts.hil import cli
+    from scripts.hil import cli, importer
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 
