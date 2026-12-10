@@ -14,6 +14,7 @@ from scripts.ha_upgrade.publisher import (
     BRANCH,
     PublicationError,
     UPGRADE_MANIFESTS,
+    _pr_body,
     publish_upgrade,
 )
 
@@ -28,6 +29,7 @@ BRANCH_TREE = "4" * 40
 NEW_COMMIT_SHA = "5" * 40
 NEW_TREE_SHA = "6" * 40
 CONFLICT_SHA = "7" * 40
+EXTRA_BLOB_SHA = "8" * 40
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -97,6 +99,8 @@ class FakeGitHubAPI:
         self.on_create_commit: str | None = None
         self.history_count = 1
         self.branch_verified = True
+        self.fail_next_pr_patch = False
+        self.add_unexpected_tree_path = False
 
     @staticmethod
     def _entry(content: bytes) -> dict[str, str]:
@@ -106,13 +110,55 @@ class FakeGitHubAPI:
         return {"mode": "100644", "type": "blob", "sha": sha}
 
     def _tree_response(self, sha: str) -> dict[str, object]:
+        leaves = self.trees[sha]
+        directories = {
+            "/".join(path.split("/")[:depth])
+            for path in leaves
+            for depth in range(1, len(path.split("/")))
+        }
+
+        def subtree_sha(prefix: str) -> str:
+            children: dict[str, dict[str, str]] = {}
+            for path, entry in leaves.items():
+                if not path.startswith(prefix + "/"):
+                    continue
+                relative = path[len(prefix) + 1 :]
+                name, separator, _ = relative.partition("/")
+                if separator:
+                    children[name] = {
+                        "mode": "040000",
+                        "type": "tree",
+                        "sha": subtree_sha(f"{prefix}/{name}"),
+                    }
+                else:
+                    children[name] = entry
+            raw = b"".join(
+                f"{entry['mode']} {name}\0".encode() + bytes.fromhex(entry["sha"])
+                for name, entry in sorted(
+                    children.items(),
+                    key=lambda item: (
+                        item[0] + ("/" if item[1]["type"] == "tree" else "")
+                    ),
+                )
+            )
+            return hashlib.sha1(
+                b"tree " + str(len(raw)).encode() + b"\0" + raw
+            ).hexdigest()
+
+        entries = [{"path": path, **entry} for path, entry in sorted(leaves.items())]
+        entries.extend(
+            {
+                "path": path,
+                "mode": "040000",
+                "type": "tree",
+                "sha": subtree_sha(path),
+            }
+            for path in sorted(directories)
+        )
         return {
             "sha": sha,
             "truncated": False,
-            "tree": [
-                {"path": path, **entry}
-                for path, entry in sorted(self.trees[sha].items())
-            ],
+            "tree": sorted(entries, key=lambda entry: entry["path"]),
         }
 
     def _branch_pr(self, sha: str, *, base: str = "devel") -> dict[str, Any]:
@@ -122,10 +168,11 @@ class FakeGitHubAPI:
             "head": {
                 "ref": BRANCH,
                 "sha": sha,
-                "user": {"login": BOT},
+                "user": {"login": OWNER},
                 "repo": {"full_name": REPOSITORY},
             },
             "base": {"ref": base, "repo": {"full_name": REPOSITORY}},
+            "user": {"login": BOT},
         }
 
     def install_existing_branch(
@@ -135,7 +182,7 @@ class FakeGitHubAPI:
         with_pr: bool = True,
         base: str = "devel",
         head_repo: str = REPOSITORY,
-        head_user: str = BOT,
+        creator: str = BOT,
         head_sha: str = BRANCH_SHA,
     ) -> None:
         old_contents = _contents(version)
@@ -160,7 +207,9 @@ class FakeGitHubAPI:
         if with_pr:
             pr = self._branch_pr(head_sha, base=base)
             pr["head"]["repo"]["full_name"] = head_repo
-            pr["head"]["user"]["login"] = head_user
+            pr["user"]["login"] = creator
+            pr["title"] = f"build: coordinate Home Assistant {version} test stack"
+            pr["body"] = _pr_body(version)
             self.prs = [pr]
 
     def request(
@@ -208,8 +257,12 @@ class FakeGitHubAPI:
             if head == self.base_sha:
                 return {"status": "ahead"}
             if head == self.branch_sha:
-                branch_entries = self.trees[BRANCH_TREE]
-                base_entries = self.trees[BASE_TREE]
+                branch_commit = self.commits[head]
+                branch_tree_sha = branch_commit["commit"]["tree"]["sha"]
+                parent_sha = branch_commit["parents"][0]["sha"]
+                parent_tree_sha = self.commits[parent_sha]["tree"]["sha"]
+                branch_entries = self.trees[branch_tree_sha]
+                base_entries = self.trees[parent_tree_sha]
                 changed = [
                     {"filename": path}
                     for path in UPGRADE_MANIFESTS
@@ -235,6 +288,12 @@ class FakeGitHubAPI:
             for entry in payload_data["tree"]:
                 entries[entry["path"]] = {
                     key: entry[key] for key in ("mode", "type", "sha")
+                }
+            if self.add_unexpected_tree_path:
+                entries["unexpected.txt"] = {
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": EXTRA_BLOB_SHA,
                 }
             tree_sha = (
                 BRANCH_TREE if entries == self.trees.get(BRANCH_TREE) else NEW_TREE_SHA
@@ -287,6 +346,9 @@ class FakeGitHubAPI:
             return pr
         if method == "PATCH" and path.startswith("pulls/"):
             assert payload is not None and self.prs
+            if self.fail_next_pr_patch:
+                self.fail_next_pr_patch = False
+                raise PublicationError("simulated PR metadata update failure")
             self.prs[0].update(payload_data)
             return self.prs[0]
         raise AssertionError(f"unexpected GitHub API call: {method} {path}")
@@ -357,6 +419,19 @@ def test_valid_verified_commit_creates_only_intended_branch_and_devel_pr(
         )
     }
     assert blobs == _contents("2026.11.4")
+    base_tree = cast(dict[str, Any], api._tree_response(BASE_TREE))["tree"]
+    new_tree = cast(dict[str, Any], api._tree_response(NEW_TREE_SHA))["tree"]
+    base_directories = {
+        entry["path"]: entry["sha"] for entry in base_tree if entry["type"] == "tree"
+    }
+    published_directories = {
+        entry["path"]: entry["sha"] for entry in new_tree if entry["type"] == "tree"
+    }
+    assert set(published_directories) == {"requirements", "requirements/ha-candidate"}
+    assert all(
+        published_directories[path] != base_directories[path]
+        for path in published_directories
+    )
     writes = [
         event
         for event in api.events
@@ -368,6 +443,16 @@ def test_valid_verified_commit_creates_only_intended_branch_and_devel_pr(
     created_pr = _calls(api, "POST", "pulls")[0][2]
     assert created_pr["head"] == BRANCH
     assert created_pr["base"] == "devel"
+    assert api.prs[0]["user"]["login"] == BOT
+    assert api.prs[0]["head"]["user"]["login"] == OWNER
+
+    rerun_url = _publish(repo, base_sha, api, "2026.11.4")
+
+    assert rerun_url == url
+    assert len(_calls(api, "POST", "git/commits")) == 1
+    assert len(_calls(api, "POST", "pulls")) == 1
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
 
 
 def test_unverified_commit_never_publishes_ref_or_pr(
@@ -422,7 +507,7 @@ def test_stale_devel_at_start_aborts_before_creating_commit(
 
 
 @pytest.mark.parametrize(
-    ("base", "head_repo", "head_user", "head_sha"),
+    ("base", "head_repo", "creator", "head_sha"),
     [
         ("main", REPOSITORY, BOT, BRANCH_SHA),
         ("devel", "another-owner/repo", BOT, BRANCH_SHA),
@@ -434,14 +519,14 @@ def test_wrong_pr_identity_or_target_refuses_branch_update(
     upgrade_repo: tuple[Path, str],
     base: str,
     head_repo: str,
-    head_user: str,
+    creator: str,
     head_sha: str,
 ) -> None:
     repo, base_sha = upgrade_repo
     _write_upgrade(repo, "2026.11.5")
     api = FakeGitHubAPI(base_sha)
     api.install_existing_branch(
-        base=base, head_repo=head_repo, head_user=head_user, head_sha=head_sha
+        base=base, head_repo=head_repo, creator=creator, head_sha=head_sha
     )
 
     with pytest.raises(
@@ -469,6 +554,33 @@ def test_existing_valid_bot_pr_is_updated_without_duplicate_pr(
     assert len(_calls(api, "PATCH", f"git/refs/heads/{BRANCH}")) == 1
     assert _calls(api, "POST", "pulls") == []
     assert len(_calls(api, "PATCH", "pulls/17")) == 1
+
+
+def test_retry_repairs_pr_metadata_after_branch_update_succeeded(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.5")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch(version="2026.11.4")
+    api.fail_next_pr_patch = True
+
+    with pytest.raises(PublicationError, match="metadata update failure"):
+        _publish(repo, base_sha, api, "2026.11.5")
+
+    assert api.refs[BRANCH] == NEW_COMMIT_SHA
+    assert api.prs[0]["head"]["sha"] == NEW_COMMIT_SHA
+    assert api.prs[0]["title"].endswith("2026.11.4 test stack")
+
+    url = _publish(repo, base_sha, api, "2026.11.5")
+
+    assert url is not None and url.endswith("/pull/17")
+    assert (
+        api.prs[0]["title"] == "build: coordinate Home Assistant 2026.11.5 test stack"
+    )
+    assert api.prs[0]["body"] == _pr_body("2026.11.5")
+    assert len(_calls(api, "POST", "git/commits")) == 1
+    assert len(_calls(api, "PATCH", "pulls/17")) == 2
 
 
 def test_existing_branch_with_unexpected_history_is_refused(
@@ -503,6 +615,57 @@ def test_unverified_existing_branch_is_refused_before_any_mutation(
     assert _calls(api, "PATCH", "pulls/17") == []
 
 
+def test_existing_branch_with_unapproved_leaf_is_refused(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch()
+    api.trees[BRANCH_TREE]["unexpected.txt"] = {
+        "mode": "100644",
+        "type": "blob",
+        "sha": EXTRA_BLOB_SHA,
+    }
+
+    with pytest.raises(PublicationError, match="changed unexpected files"):
+        _publish(repo, base_sha, api, "2026.11.3")
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_existing_branch_manifest_must_remain_a_regular_file(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch()
+    api.trees[BRANCH_TREE]["requirements_test.txt"]["mode"] = "120000"
+
+    with pytest.raises(PublicationError, match="regular manifest"):
+        _publish(repo, base_sha, api, "2026.11.3")
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+
+
+def test_github_generated_tree_with_unapproved_leaf_is_refused(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(base_sha)
+    api.add_unexpected_tree_path = True
+
+    with pytest.raises(PublicationError, match="tree that differs"):
+        _publish(repo, base_sha, api)
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "POST", "git/refs") == []
+    assert _calls(api, "POST", "pulls") == []
+
+
 def test_current_inputs_do_not_create_a_commit_or_pr(
     upgrade_repo: tuple[Path, str],
 ) -> None:
@@ -523,13 +686,29 @@ def test_current_upgrade_pr_is_not_recommitted_or_updated(
     upgrade_repo: tuple[Path, str],
 ) -> None:
     repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
     api = FakeGitHubAPI(base_sha)
-    api.install_existing_branch()
+    api.install_existing_branch(version="2026.11.4")
 
-    url = _publish(repo, base_sha, api, "2026.11.3")
+    url = _publish(repo, base_sha, api, "2026.11.4")
 
     assert url is not None
     assert url.endswith("/pull/17")
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_noop_does_not_return_unrelated_pending_upgrade_pr(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch(version="2026.11.4")
+
+    result = _publish(repo, base_sha, api, "2026.11.3")
+
+    assert result is None
     assert _calls(api, "POST", "git/commits") == []
     assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
     assert _calls(api, "PATCH", "pulls/17") == []

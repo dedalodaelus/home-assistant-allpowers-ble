@@ -9,6 +9,7 @@ from scripts.ha_upgrade.github import (
     PublicationError,
     _api_object,
     _blob_text,
+    _leaf_entries,
     _list,
     _object,
     _sha,
@@ -65,17 +66,25 @@ def validate_branch_commit(
     )
     _, parent_entries = _tree(api, parent_tree)
     _, branch_entries = _tree(api, branch_tree)
+    parent_leaves = _leaf_entries(parent_entries)
+    branch_leaves = _leaf_entries(branch_entries)
     changed = {
         path
-        for path in set(parent_entries) | set(branch_entries)
-        if parent_entries.get(path) != branch_entries.get(path)
+        for path in set(parent_leaves) | set(branch_leaves)
+        if parent_leaves.get(path) != branch_leaves.get(path)
     }
     if not changed or not changed.issubset(set(manifests)):
         raise PublicationError("automation branch commit changed unexpected files")
     for path in manifests:
         entry = branch_entries.get(path)
-        if entry is None or entry.get("type") != "blob":
-            raise PublicationError(f"automation branch is missing manifest {path}")
+        if (
+            entry is None
+            or entry.get("type") != "blob"
+            or entry.get("mode") != "100644"
+        ):
+            raise PublicationError(
+                f"automation branch is missing a regular manifest {path}"
+            )
     active = _blob_text(api, branch_entries["requirements_test.txt"]["sha"])
     candidate = _blob_text(
         api, branch_entries["requirements/ha-candidate/requirements.txt"]["sha"]
@@ -127,13 +136,13 @@ def validate_upgrade_pr(
     base = _object(pr.get("base"), "PR base")
     head_repo = _object(head.get("repo"), "PR head repository")
     base_repo = _object(base.get("repo"), "PR base repository")
-    user = _object(head.get("user"), "PR head user")
+    creator = _object(pr.get("user"), "PR creator")
     if (
         head.get("ref") != branch
         or head_repo.get("full_name") != repository
         or base_repo.get("full_name") != repository
         or base.get("ref") != base_branch
-        or user.get("login") != f"{app_slug}[bot]"
+        or creator.get("login") != f"{app_slug}[bot]"
         or head.get("sha") != branch_sha
     ):
         raise PublicationError(

@@ -108,10 +108,15 @@ The workflow records the exact `devel` SHA it tested. It asks GitHub's Git
 Database API to create the commit without a local signing key, requires the
 API's `verification.verified` result before moving the automation ref, and
 builds the tree from that tested commit with changes limited to the two
-coordinated manifests. If `devel` moves, the branch or PR changes concurrently,
-the existing PR points elsewhere, or the GitHub App commit is not verified, the
-workflow stops without updating the branch or PR. The token action is pinned to
-an immutable release commit. It creates or refreshes one
+coordinated manifests. Before publishing, the workflow rechecks `devel`, the
+automation ref, and PR identity; after changing the ref, it confirms the new
+head before editing PR metadata. These checks detect stale and most concurrent
+changes, but the REST ref update has no atomic compare-and-swap, so an external
+writer can race between the final check and the update. The fixed branch must
+remain exclusively owned by this serialized workflow. A ref update can succeed
+while a later PR metadata update fails; a retry repairs stale PR metadata
+without creating another commit. The token action is pinned to an immutable
+release commit. It creates or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
 PR. Review its diff and CI before merging. After the coordinated upgrade merges,
 close any obsolete informational proposal.

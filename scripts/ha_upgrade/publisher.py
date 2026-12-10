@@ -12,6 +12,7 @@ from scripts.ha_upgrade.github import (
     GitHubAPIProtocol,
     PublicationError,
     _api_object,
+    _leaf_entries,
     _list,
     _object,
     _pr_url,
@@ -126,7 +127,7 @@ def _new_tree(
     expected_entries = {path: dict(entry) for path, entry in base_entries.items()}
     for path, blob_sha in blobs.items():
         expected_entries[path] = {"mode": "100644", "type": "blob", "sha": blob_sha}
-    if actual_entries != expected_entries:
+    if _leaf_entries(actual_entries) != _leaf_entries(expected_entries):
         raise PublicationError(
             "GitHub created a tree that differs from the validated manifests"
         )
@@ -186,14 +187,18 @@ def publish_upgrade(
     owner = repository.split("/", 1)[0]
     state = _load_remote_state(api, owner, tested_sha, repository, app_slug)
     if not changed_paths:
-        return _publish_noop(api, state)
+        return _publish_noop(
+            api, state, owner, tested_sha, repository, app_slug, version
+        )
 
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
     )
     if _existing_tree_matches(state, version, tree_sha):
         if state.existing_pr is not None:
-            return _pr_url(state.existing_pr)
+            return _ensure_pr_metadata(
+                api, state, owner, tested_sha, repository, app_slug, version
+            )
         assert state.branch_sha is not None
         _recheck_publication_state(
             api, owner, tested_sha, state.branch_sha, None, repository, app_slug
@@ -284,14 +289,68 @@ def _load_remote_state(
     )
 
 
-def _publish_noop(api: GitHubAPIProtocol, state: RemoteState) -> str | None:
+def _publish_noop(
+    api: GitHubAPIProtocol,
+    state: RemoteState,
+    owner: str,
+    tested_sha: str,
+    repository: str,
+    app_slug: str,
+    version: str,
+) -> str | None:
     if state.existing_pr is not None:
-        return _pr_url(state.existing_pr)
+        if state.prior_version != version:
+            return None
+        return _ensure_pr_metadata(
+            api, state, owner, tested_sha, repository, app_slug, version
+        )
     if state.branch_sha is None:
         return None
     raise PublicationError(
         "automation branch exists without an upgrade PR and no manifest changes; refusing implicit PR creation"
     )
+
+
+def _ensure_pr_metadata(
+    api: GitHubAPIProtocol,
+    state: RemoteState,
+    owner: str,
+    tested_sha: str,
+    repository: str,
+    app_slug: str,
+    version: str,
+) -> str:
+    """Repair stale PR title/body on a retry without redundant metadata writes."""
+    assert state.existing_pr is not None
+    assert state.existing_number is not None
+    assert state.branch_sha is not None
+    title = _pr_title(version)
+    body = _pr_body(version)
+    if (
+        state.existing_pr.get("title") == title
+        and state.existing_pr.get("body") == body
+    ):
+        return _pr_url(state.existing_pr)
+    _recheck_publication_state(
+        api,
+        owner,
+        tested_sha,
+        state.branch_sha,
+        state.existing_number,
+        repository,
+        app_slug,
+    )
+    updated = _api_object(
+        api,
+        "PATCH",
+        f"pulls/{state.existing_number}",
+        {"title": title, "body": body},
+    )
+    assert updated is not None
+    validate_upgrade_pr(
+        updated, repository, state.branch_sha, app_slug, BRANCH, BASE_BRANCH
+    )
+    return _pr_url(updated)
 
 
 def _existing_tree_matches(state: RemoteState, version: str, tree_sha: str) -> bool:

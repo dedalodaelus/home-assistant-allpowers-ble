@@ -141,6 +141,15 @@ def _tree(api: GitHubAPIProtocol, sha: str) -> tuple[str, dict[str, dict[str, st
     return _sha(response.get("sha"), "tree"), result
 
 
+def _leaf_entries(
+    entries: dict[str, dict[str, str]],
+) -> dict[str, dict[str, str]]:
+    """Return files and gitlinks, excluding derived recursive directory SHAs."""
+    return {
+        path: entry for path, entry in entries.items() if entry.get("type") != "tree"
+    }
+
+
 def _blob_text(api: GitHubAPIProtocol, sha: str) -> str:
     blob = _api_object(api, "GET", f"git/blobs/{sha}")
     assert blob is not None
