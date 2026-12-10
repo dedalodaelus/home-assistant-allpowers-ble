@@ -134,6 +134,25 @@ checks. A successful local simulation of the GitHub API cannot establish that
 GitHub will sign the commit; the hosted dispatch must confirm a Verified commit
 after this workflow reaches `main` and the App is configured.
 
+### Triage a Home Assistant upgrade run
+
+Start with the **HA upgrade preparation diagnostics** step summary. It reports
+the observed phase and step outcome and links to the original Actions run. Open
+the failed step's log for resolver output, package/version details, or the
+preparation error. A failed dependency preparation or resolution step followed
+by blocked/not-run test steps is an environment or dependency result; it is not
+a BLE or Home Assistant behavior failure. Unknown outcomes stay unknown until
+the logs provide evidence.
+
+For a generated upgrade PR, start with the **CI lane diagnostics** summary in
+the required **Python, tests, and release validation** run. Follow the run link
+to the failed job and inspect its first failed step. The lane name identifies
+which job failed, not its root cause. In the manual preparation workflow, when
+pytest produces a JUnit report, its summary distinguishes collection errors from
+executed test failures and includes the test reference. Keep the aggregate check
+and Merge Gate red until the failing phase is resolved; after changing a commit,
+rerun all CI jobs so their evidence belongs to the same attempt.
+
 ## Fast unit suite
 
 The normal unit suite installs lightweight API-shaped Home Assistant and BLE stubs

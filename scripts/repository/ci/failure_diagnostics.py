@@ -1,0 +1,235 @@
+"""Render concise, evidence-based diagnostics for Home Assistant upgrade CI."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import re
+import xml.etree.ElementTree as ET
+
+PREPARATION_STEPS = (
+    ("checkout", "runner-setup", "Check out trusted devel code"),
+    ("record_source", "preparation-inputs", "Record source revision"),
+    ("validate_version", "preparation-inputs", "Validate selected HA release"),
+    ("setup_python", "runner-setup", "Set up Python"),
+    ("setup_uv", "runner-setup", "Set up uv"),
+    ("create_environment", "runner-setup", "Create isolated Python environment"),
+    (
+        "resolve_fixture",
+        "dependency-resolution",
+        "Resolve Home Assistant and official pytest fixture",
+    ),
+    (
+        "sync_requirements",
+        "managed-dependency-preparation",
+        "Synchronize coordinated requirements",
+    ),
+    (
+        "install_test_requirements",
+        "dependency-resolution",
+        "Install and verify the selected test stack",
+    ),
+    ("pre_commit", "static-analysis", "Run pre-commit hooks"),
+    ("validate_generated", "static-analysis", "Validate generated upgrade"),
+    ("fake_tests", "simulated-unit-transport", "Run fake HA/BLE tests"),
+    ("real_ha_tests", "real-ha-lifecycle", "Run real Home Assistant tests"),
+    (
+        "confirm_paths",
+        "prepared-change-validation",
+        "Confirm coordinated upgrade paths",
+    ),
+    ("mint_token", "publication-credentials", "Mint scoped publication token"),
+    ("publish_upgrade", "upgrade-publication", "Create or update upgrade PR"),
+)
+
+CI_JOBS = (
+    ("quality", "ci-quality"),
+    ("short_validation", "ci-short-validation"),
+    ("unit_tests", "ci-unit-transport"),
+    ("real_ha_tests", "ci-real-ha-lifecycle"),
+    ("release_validation", "ci-release-validation"),
+)
+
+_VALID_OUTCOMES = {"success", "failure", "cancelled", "skipped"}
+_COLLECTION_MARKERS = (
+    "error collecting",
+    "collection error",
+    "collection failure",
+    "importerror while importing",
+)
+_SAFE_NODEID = re.compile(r"[^A-Za-z0-9_./:[\]@=+-]")
+
+
+def _outcome(value: str | None) -> str:
+    """Normalize an observed Actions outcome without inferring its cause."""
+    if value in _VALID_OUTCOMES:
+        return value
+    return "unknown"
+
+
+def _test_report(path: Path) -> tuple[str, str] | None:
+    """Return a failure phase and safe test reference from a JUnit report."""
+    if not path.is_file():
+        return None
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError, OSError:
+        return None
+
+    for case in root.iter("testcase"):
+        error = case.find("error")
+        failure = case.find("failure")
+        result = error if error is not None else failure
+        if result is None:
+            continue
+        diagnostic = " ".join(
+            (result.attrib.get("message", ""), result.text or "")
+        ).lower()
+        phase = (
+            "test-collection"
+            if error is not None
+            and any(marker in diagnostic for marker in _COLLECTION_MARKERS)
+            else "executed-test-failure"
+        )
+        identity = "::".join(
+            part
+            for part in (case.attrib.get("classname", ""), case.attrib.get("name", ""))
+            if part
+        )
+        safe_identity = _SAFE_NODEID.sub("?", identity)[:160]
+        return phase, safe_identity or "test reference unavailable"
+
+    return None
+
+
+def _write_summary(path: str | None, lines: list[str]) -> None:
+    """Append a summary when running under Actions; otherwise print it."""
+    message = "\n".join(lines) + "\n"
+    if path:
+        with Path(path).open("a", encoding="utf-8") as summary:
+            summary.write(message)
+    else:
+        print(message, end="")
+
+
+def render_preparation_summary(
+    outcomes: dict[str, str],
+    *,
+    run_url: str,
+    fake_junit: Path | None = None,
+    real_ha_junit: Path | None = None,
+) -> list[str]:
+    """Summarize explicit workflow-step outcomes and available pytest evidence."""
+    rows = ["## HA upgrade preparation diagnostics", ""]
+    failed = False
+    all_successful = True
+    for key, phase, label in PREPARATION_STEPS:
+        outcome = _outcome(outcomes.get(key))
+        all_successful = all_successful and outcome == "success"
+        if outcome == "success":
+            status = "passed"
+        elif outcome == "failure":
+            status = "failed"
+            failed = True
+        elif outcome in {"skipped", "cancelled"}:
+            status = "blocked / not run" if failed else "not run"
+        else:
+            status = "unknown / not reported"
+        rows.append(f"- `{phase}` — **{status}**: {label} (`{outcome}`).")
+
+        report_path = {
+            "fake_tests": fake_junit,
+            "real_ha_tests": real_ha_junit,
+        }.get(key)
+        if outcome == "failure" and report_path is not None:
+            evidence = _test_report(report_path)
+            if evidence:
+                test_phase, identity = evidence
+                rows.append(f"  - Observed `{test_phase}`: `{identity}`.")
+            else:
+                rows.append(
+                    "  - Test failure reported; test-versus-collection detail unavailable."
+                )
+
+    rows.extend(
+        [
+            "",
+            "Use the workflow run for the original step logs; the phase labels describe observed step outcomes and do not infer a root cause.",
+            f"[Open workflow run]({run_url})",
+        ]
+    )
+    if all_successful:
+        rows.insert(1, "Preparation steps completed successfully.")
+    return rows
+
+
+def render_ci_summary(outcomes: dict[str, str], *, run_url: str) -> list[str]:
+    """Report required CI job lanes while leaving within-job causes unknown."""
+    rows = ["## CI lane diagnostics", ""]
+    failed = False
+    for key, phase in CI_JOBS:
+        outcome = _outcome(outcomes.get(key))
+        if outcome == "success":
+            status = "passed"
+        elif outcome == "failure":
+            status = "failed; inspect the job's first failed step"
+            failed = True
+        elif outcome in {"skipped", "cancelled"}:
+            status = "blocked / not run"
+        else:
+            status = "unknown / not reported"
+        rows.append(f"- `{phase}` — **{status}** (`{outcome}`).")
+    rows.extend(
+        [
+            "",
+            "A failed lane identifies the observed job only; this summary does not guess whether its cause was setup, collection, analysis, or behavior.",
+            f"[Open workflow run and job logs]({run_url})",
+        ]
+    )
+    if not failed:
+        rows.insert(1, "No required CI job reported a failure.")
+    return rows
+
+
+def main(kind: str) -> int:
+    """Write the selected CI summary using outcomes supplied by Actions."""
+    run_url = os.environ.get("GITHUB_RUN_URL", "")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if kind == "preparation":
+        outcomes = {
+            key: os.environ.get(f"UPGRADE_STEP_{key.upper()}", "")
+            for key, _, _ in PREPARATION_STEPS
+        }
+        fake_junit = (
+            Path(os.environ["UPGRADE_FAKE_JUNIT"])
+            if os.environ.get("UPGRADE_FAKE_JUNIT")
+            else None
+        )
+        real_junit = (
+            Path(os.environ["UPGRADE_REAL_HA_JUNIT"])
+            if os.environ.get("UPGRADE_REAL_HA_JUNIT")
+            else None
+        )
+        lines = render_preparation_summary(
+            outcomes,
+            run_url=run_url,
+            fake_junit=fake_junit,
+            real_ha_junit=real_junit,
+        )
+    elif kind == "ci":
+        outcomes = {
+            key: os.environ.get(f"CI_JOB_{key.upper()}", "") for key, _ in CI_JOBS
+        }
+        lines = render_ci_summary(outcomes, run_url=run_url)
+    else:
+        raise ValueError(f"Unknown diagnostics report kind: {kind}")
+    _write_summary(summary_path, lines)
+    return 0
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kind", choices=("preparation", "ci"))
+    raise SystemExit(main(parser.parse_args().kind))

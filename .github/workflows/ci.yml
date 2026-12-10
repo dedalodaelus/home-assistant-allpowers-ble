@@ -460,6 +460,17 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Summarize required CI lanes
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_JOB_QUALITY: ${{ needs.quality.result }}
+          CI_JOB_SHORT_VALIDATION: ${{ needs.short_validation.result }}
+          CI_JOB_UNIT_TESTS: ${{ needs.unit_tests.result }}
+          CI_JOB_REAL_HA_TESTS: ${{ needs.real_ha_tests.result }}
+          CI_JOB_RELEASE_VALIDATION: ${{ needs.release_validation.result }}
+        run: python -m scripts.repository.ci.failure_diagnostics ci
+
       - name: Require every CI job to succeed
         run: >-
           python -m scripts.ci_job_aggregate
