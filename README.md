@@ -1,6 +1,9 @@
 # ALLPOWERS BLE for Home Assistant
 
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11.3%2B-41BDF5.svg)](https://www.home-assistant.io/)
+<!-- BEGIN HA BASELINE BADGE (managed by scripts/sync_ha_test_deps.py) -->
+[![Home Assistant baseline](https://img.shields.io/badge/Home%20Assistant-2026.11.3-41BDF5.svg)](https://www.home-assistant.io/)
+<!-- END HA BASELINE BADGE -->
+
 [![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![CI](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml/badge.svg)](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -65,7 +68,12 @@ features by [contributing hardware test results](docs/hil-contributor-quickstart
 
 ## Requirements & installation
 
-- Home Assistant **2026.11.3 or later** (declared support minimum).
+<!-- BEGIN HA SUPPORT POLICY (managed by scripts/sync_ha_test_deps.py) -->
+- Home Assistant **2026.11.3** is the exact tested release and declared support baseline. Later releases may work but are not claimed as tested;
+  older releases are outside declared support.
+- The HACS minimum (**2026.11.3**) is an installation floor, not a compatibility guarantee for every later release.
+<!-- END HA SUPPORT POLICY -->
+
 - A connectable local Bluetooth adapter or an **active** ESPHome Bluetooth Proxy.
   Passive-only proxies are not supported.
 - Your station powered on and within reliable Bluetooth range.
@@ -74,7 +82,8 @@ features by [contributing hardware test results](docs/hil-contributor-quickstart
 
 ### Install from Home Assistant Marketplace
 
-Recommended for Home Assistant 2026.11 and later.
+Recommended for Home Assistant releases at or above the selected baseline; later
+releases are not claimed as tested.
 
 Marketplace is available to administrators. The first time you open it, review
 and accept the warning about community-published content; Home Assistant blocks

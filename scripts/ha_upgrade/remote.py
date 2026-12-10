@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from scripts.ha_upgrade.github import (
     GitHubAPIProtocol,
@@ -15,6 +16,17 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
+from scripts._shared.git import run_git_process
+from scripts.repository.ha_upgrade.support_baseline import (
+    CANDIDATE_REQUIREMENTS,
+    SUPPORT_PATHS,
+    has_managed_support_schema,
+    synchronize_support_texts,
+)
+from scripts.repository.ha_upgrade.sync_ha_test_deps import (
+    SyncError,
+    unmanaged_requirements_text,
+)
 
 
 def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> str:
@@ -26,6 +38,83 @@ def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> s
     return match.group(1)
 
 
+def _validate_unmanaged_requirements(
+    parent_requirements: str, candidate_requirements: str, *, subject: str
+) -> None:
+    """Reject publisher changes outside the managed HA test stack block."""
+    try:
+        unchanged = unmanaged_requirements_text(parent_requirements) == (
+            unmanaged_requirements_text(candidate_requirements)
+        )
+    except SyncError as err:
+        raise PublicationError(
+            f"{subject} has no valid managed HA requirements block: {err}"
+        ) from err
+    if not unchanged:
+        raise PublicationError(
+            f"{subject} contains changes outside the managed HA test stack"
+        )
+
+
+def validate_tested_requirements(
+    tested_sha: str, repository_root: Path, candidate_requirements: str
+) -> None:
+    """Compare local publisher output with unmanaged requirements at tested HEAD."""
+    result = run_git_process(
+        ["show", f"{tested_sha}:requirements_test.txt"],
+        cwd=repository_root,
+        check=True,
+        text=True,
+        timeout=10,
+    )
+    if not isinstance(result.stdout, str):
+        raise PublicationError("Git returned non-text tested requirements")
+    _validate_unmanaged_requirements(
+        result.stdout, candidate_requirements, subject="requirements_test.txt"
+    )
+
+
+def _validate_support_transition(
+    api: GitHubAPIProtocol,
+    parent_entries: dict[str, dict[str, str]],
+    branch_entries: dict[str, dict[str, str]],
+    version: str,
+    manifests: tuple[str, ...],
+) -> set[str]:
+    """Validate new-schema support files or a narrowly scoped legacy parent."""
+    parent_support = {
+        path: _blob_text(api, parent_entries[path]["sha"]) for path in SUPPORT_PATHS
+    }
+    branch_support = {
+        path: _blob_text(api, branch_entries[path]["sha"]) for path in SUPPORT_PATHS
+    }
+    if not has_managed_support_schema(parent_support):
+        # A pre-schema bot commit can be refreshed once, but it may only carry
+        # the two files the previous publisher was allowed to change.
+        allowed_changed = {"requirements_test.txt", CANDIDATE_REQUIREMENTS}
+        legacy_support_paths = set(SUPPORT_PATHS) - {CANDIDATE_REQUIREMENTS}
+        if any(
+            branch_support[path] != parent_support[path]
+            for path in legacy_support_paths
+        ):
+            raise PublicationError(
+                "legacy automation commit changed support files before schema migration"
+            )
+        return allowed_changed
+
+    try:
+        expected_support = synchronize_support_texts(parent_support, version)
+    except ValueError as err:
+        raise PublicationError(
+            f"automation parent has invalid managed support files: {err}"
+        ) from err
+    if branch_support != expected_support:
+        raise PublicationError(
+            "automation branch support files contain changes beyond the selected baseline"
+        )
+    return set(manifests)
+
+
 def validate_branch_commit(
     api: GitHubAPIProtocol,
     branch_sha: str,
@@ -34,7 +123,7 @@ def validate_branch_commit(
     manifests: tuple[str, ...],
     version_pattern: re.Pattern[str],
 ) -> tuple[dict[str, object], str, str]:
-    """Require one verified App commit changing only the upgrade manifests."""
+    """Require one verified App commit changing only managed baseline files."""
     response = _api_object(api, "GET", f"commits/{branch_sha}")
     assert response is not None
     commit = _object(response.get("commit"), "automation branch commit")
@@ -73,18 +162,34 @@ def validate_branch_commit(
         for path in set(parent_leaves) | set(branch_leaves)
         if parent_leaves.get(path) != branch_leaves.get(path)
     }
-    if not changed or not changed.issubset(set(manifests)):
+    for label, entries in (
+        ("upgrade parent", parent_entries),
+        ("automation branch", branch_entries),
+    ):
+        for path in manifests:
+            entry = entries.get(path)
+            if (
+                entry is None
+                or entry.get("type") != "blob"
+                or entry.get("mode") != "100644"
+            ):
+                raise PublicationError(f"{label} is missing a regular manifest {path}")
+    allowed_changed = _validate_support_transition(
+        api, parent_entries, branch_entries, version, manifests
+    )
+    if not changed or not changed.issubset(allowed_changed):
         raise PublicationError("automation branch commit changed unexpected files")
-    for path in manifests:
-        entry = branch_entries.get(path)
-        if (
-            entry is None
-            or entry.get("type") != "blob"
-            or entry.get("mode") != "100644"
-        ):
-            raise PublicationError(
-                f"automation branch is missing a regular manifest {path}"
-            )
+    parent_requirements = _blob_text(
+        api, parent_entries["requirements_test.txt"]["sha"]
+    )
+    branch_requirements = _blob_text(
+        api, branch_entries["requirements_test.txt"]["sha"]
+    )
+    _validate_unmanaged_requirements(
+        parent_requirements,
+        branch_requirements,
+        subject="automation branch requirements",
+    )
     active = _blob_text(api, branch_entries["requirements_test.txt"]["sha"])
     candidate = _blob_text(
         api, branch_entries["requirements/ha-candidate/requirements.txt"]["sha"]
@@ -118,7 +223,11 @@ def validate_branch_commit(
         raise PublicationError("automation branch has unexpected commit history")
     files = _list(comparison.get("files"), "automation branch changed files")
     changed_paths = {_object(file, "changed file").get("filename") for file in files}
-    if not changed_paths or not changed_paths.issubset(set(manifests)):
+    if (
+        not changed_paths
+        or changed_paths != changed
+        or not changed_paths.issubset(allowed_changed)
+    ):
         raise PublicationError("automation branch history changes unexpected files")
     return commit, version, parent_sha
 

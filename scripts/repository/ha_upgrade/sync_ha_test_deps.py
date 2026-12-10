@@ -14,6 +14,7 @@ import yaml
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
+from scripts.repository.ha_upgrade.version import is_ha_version
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_REQUIREMENTS = ROOT / "requirements_test.txt"
@@ -35,6 +36,8 @@ class SyncError(ValueError):
 
 
 def _validated_version(value: str, *, label: str) -> str:
+    if not is_ha_version(value):
+        raise SyncError(f"invalid {label} version {value!r}")
     try:
         return str(Version(value))
     except InvalidVersion as err:
@@ -123,6 +126,13 @@ def _block_bounds(lines: list[str]) -> tuple[int, int]:
             "requirements_test.txt must contain exactly one ordered HA test stack block"
         )
     return starts[0], ends[0]
+
+
+def unmanaged_requirements_text(text: str) -> str:
+    """Return the exact requirements content outside the generated HA block."""
+    lines = text.splitlines(keepends=True)
+    start, end = _block_bounds(lines)
+    return "".join((*lines[:start], *lines[end + 1 :]))
 
 
 def render_stack_block(expected: dict[str, str]) -> str:
@@ -365,7 +375,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--requirements",
         type=Path,
         default=DEFAULT_REQUIREMENTS,
-        help="requirements file to update or check (default: requirements_test.txt)",
+        help=(
+            "requirements file to update or check (default: requirements_test.txt); "
+            "support declarations are read or written beside this file"
+        ),
     )
     args = parser.parse_args(argv)
     if args.sync and args.ha_version is None:
@@ -378,6 +391,14 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
+        from scripts.repository.ha_upgrade.support_baseline import (
+            SUPPORT_PATHS,
+            SupportBaselineError,
+            read_support_texts,
+            synchronize_support_texts,
+            validate_support_texts,
+        )
+
         if args.sync:
             ensure_legacy_fixture_absent()
             installed_ha = installed_version(HA_DISTRIBUTION)
@@ -395,7 +416,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         else:
             text = args.requirements.read_text(encoding="utf-8")
-            selected_ha = selected_ha_version_from_requirements(text)
+            try:
+                selected_ha = selected_ha_version_from_requirements(text)
+            except SyncError as err:
+                raise SyncError(f"{args.requirements}: {err}") from err
             ensure_legacy_fixture_absent()
             installed_ha = installed_version(HA_DISTRIBUTION)
             installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
@@ -409,22 +433,45 @@ def main(argv: Sequence[str] | None = None) -> int:
             components_root_for_ha(),
             ha_version=selected_ha,
         )
+        support_root = args.requirements.resolve().parent
         if args.sync:
             current = args.requirements.read_text(encoding="utf-8")
             updated = synchronize_text(current, expected)
             errors = validate_requirements_text(updated, expected)
             if errors:
                 raise SyncError("; ".join(errors))
+            support_current = read_support_texts(support_root)
+            support_updated = synchronize_support_texts(support_current, selected_ha)
+            changed_support = [
+                path
+                for path in SUPPORT_PATHS
+                if support_current[path] != support_updated[path]
+            ]
             if updated != current:
                 args.requirements.write_text(updated, encoding="utf-8")
+            for path in changed_support:
+                (support_root / path).write_text(
+                    support_updated[path], encoding="utf-8"
+                )
+            if updated != current or changed_support:
+                changed = [
+                    str(args.requirements) if updated != current else "",
+                    *changed_support,
+                ]
                 print(
-                    f"Synchronized HA {selected_ha} test dependencies in {args.requirements}"
+                    f"Synchronized HA {selected_ha} baseline: {', '.join(p for p in changed if p)}"
                 )
             else:
                 print(f"HA {selected_ha} test dependencies are already synchronized")
             return 0
 
-        errors = validate_requirements_text(text, expected)
+        errors = [
+            f"{args.requirements}: {error}"
+            for error in validate_requirements_text(text, expected)
+        ]
+        errors.extend(
+            validate_support_texts(read_support_texts(support_root), selected_ha)
+        )
         if errors:
             for error in errors:
                 print(f"error: {error}", file=sys.stderr)
@@ -432,7 +479,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(
             f"HA {selected_ha}, pytest-homeassistant {selected_ha}, and component manifest pins are synchronized"
         )
-    except (OSError, SyncError) as err:
+    except (OSError, SyncError, SupportBaselineError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
     return 0

@@ -20,18 +20,22 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
-from scripts.ha_upgrade.remote import validate_branch_commit, validate_upgrade_pr
-
-UPGRADE_MANIFESTS = (
-    "requirements_test.txt",
-    "requirements/ha-candidate/requirements.txt",
+from scripts.ha_upgrade import remote
+from scripts.ha_upgrade.remote import validate_upgrade_pr
+from scripts.repository.ha_upgrade.support_baseline import (
+    SUPPORT_PATHS,
+    UPGRADE_PATHS,
+    synchronize_support_texts,
 )
+from scripts.repository.ha_upgrade.version import HA_VERSION_PATTERN
+
+UPGRADE_MANIFESTS = UPGRADE_PATHS
 BRANCH = "automation/ha-stack-upgrade"
 BASE_BRANCH = "devel"
-VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)")
+VERSION_PATTERN = HA_VERSION_PATTERN
 
 
-def _read_local_changes(version: str) -> dict[str, bytes]:
+def _read_local_changes(version: str, tested_sha: str) -> dict[str, bytes]:
     """Return changed manifest bytes and reject every other worktree change."""
     validate_version(version)
     root = Path.cwd()
@@ -62,7 +66,7 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     unexpected = sorted(paths - set(UPGRADE_MANIFESTS))
     if unexpected:
         raise PublicationError(
-            f"worktree changed files outside upgrade manifests: {unexpected}"
+            f"worktree changed files outside managed baseline: {unexpected}"
         )
 
     contents: dict[str, bytes] = {}
@@ -72,6 +76,7 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
             raise PublicationError(f"upgrade manifest is missing or unsafe: {path}")
         contents[path] = file_path.read_bytes()
     active = contents["requirements_test.txt"].decode("utf-8")
+    remote.validate_tested_requirements(tested_sha, root, active)
     candidate = contents["requirements/ha-candidate/requirements.txt"].decode("utf-8")
     active_lines = [line.strip() for line in active.splitlines()]
     expected_active = {
@@ -90,6 +95,29 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     if candidate_lines != [f"homeassistant=={version}"]:
         raise PublicationError(
             "candidate manifest does not match the requested HA version"
+        )
+    tested_support: dict[str, str] = {}
+    for path in SUPPORT_PATHS:
+        result = run_git_process(
+            ["show", f"{tested_sha}:{path}"],
+            cwd=root,
+            check=True,
+            text=True,
+            timeout=10,
+        )
+        if not isinstance(result.stdout, str):
+            raise PublicationError("Git returned a non-text support declaration")
+        tested_support[path] = result.stdout
+    expected_support = synchronize_support_texts(tested_support, version)
+    support_texts = {path: contents[path].decode("utf-8") for path in SUPPORT_PATHS}
+    if support_texts != expected_support:
+        raise PublicationError(
+            "managed support files contain changes beyond the tested baseline: "
+            + ", ".join(
+                path
+                for path in SUPPORT_PATHS
+                if support_texts[path] != expected_support[path]
+            )
         )
     return contents
 
@@ -142,7 +170,10 @@ def _pr_body(version: str) -> str:
     return (
         "## Summary\n\n"
         f"Selects Home Assistant {version} with the matching official pytest-homeassistant "
-        "fixture and synchronizes HA-owned test pins from the selected component manifests.\n\n"
+        "fixture and synchronizes HA-owned test pins from the selected component manifests. "
+        "It also updates the HACS installation floor, README support statements in both "
+        "languages, and the active support-policy documentation. The selected release "
+        "is the exact tested baseline; later releases are not claimed as tested.\n\n"
         "Prepared from trusted devel code after dependency resolution, uv pip check, HA drift check, "
         "pre-commit, fake HA/BLE tests, and real Home Assistant lifecycle tests passed.\n\n"
         "Review CI on this PR before merging. This workflow does not merge the upgrade automatically.\n"
@@ -183,7 +214,7 @@ def publish_upgrade(
         raise PublicationError("a short-lived GitHub App token is required")
     api = api or GitHubAPI(repository, token)
     _require_tested_checkout(tested_sha)
-    contents = _read_local_changes(version)
+    contents = _read_local_changes(version, tested_sha)
     changed_paths = _changed_manifest_paths(contents)
     owner = repository.split("/", 1)[0]
     state = _load_remote_state(api, owner, tested_sha, repository, app_slug)
@@ -271,11 +302,11 @@ def _load_remote_state(
     prior_version: str | None = None
     prior_parent_sha: str | None = None
     if branch_sha is not None:
-        prior_commit, prior_version, prior_parent_sha = validate_branch_commit(
+        prior_commit, prior_version, prior_parent_sha = remote.validate_branch_commit(
             api, branch_sha, tested_sha, app_slug, UPGRADE_MANIFESTS, VERSION_PATTERN
         )
         if existing_pr is not None:
-            existing_number = validate_upgrade_pr(
+            existing_number = remote.validate_upgrade_pr(
                 existing_pr, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
             )
     return RemoteState(

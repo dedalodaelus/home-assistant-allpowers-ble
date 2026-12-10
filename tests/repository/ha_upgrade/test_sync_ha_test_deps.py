@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
+from scripts.repository.ha_upgrade import support_baseline as baseline
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ha_test_deps"
 UNMANAGED_REQUIREMENTS = "pytest>=9,<10\nruff==0.17.4\n"
@@ -20,6 +21,18 @@ def _expected(release: str, *, ha_version: str) -> dict[str, str]:
 
 def _requirements_text(expected: dict[str, str]) -> str:
     return sync.render_stack_block(expected) + "\n" + UNMANAGED_REQUIREMENTS
+
+
+def _write_support_tree(root: Path, version: str) -> None:
+    source_root = Path(__file__).resolve().parents[3]
+    source = {
+        path: (source_root / path).read_text(encoding="utf-8")
+        for path in baseline.SUPPORT_PATHS
+    }
+    for path, content in baseline.synchronize_support_texts(source, version).items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
 
 
 def test_manifest_pins_are_read_from_selected_components() -> None:
@@ -75,6 +88,7 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     requirements = tmp_path / "requirements_test.txt"
     old = _expected("old", ha_version="2026.10.4")
     requirements.write_text(_requirements_text(old), encoding="utf-8")
+    _write_support_tree(tmp_path, "2026.10.4")
     versions = {
         sync.HA_DISTRIBUTION: "2026.11.3",
         sync.FIXTURE_DISTRIBUTION: "2026.11.3",
@@ -106,6 +120,63 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == updated
     assert "Synchronized HA 2026.11.3" in capsys.readouterr().out
+
+
+def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    checkout_requirements = checkout / "requirements_test.txt"
+    checkout_requirements.write_text(
+        _requirements_text(_expected("new", ha_version="2026.12.1")),
+        encoding="utf-8",
+    )
+    _write_support_tree(checkout, "2026.12.1")
+    monkeypatch.setattr(sync, "ROOT", checkout)
+    before_checkout = {
+        path: (checkout / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    }
+
+    independent = tmp_path / "independent-2026.11.3"
+    independent.mkdir()
+    requirements = independent / "requirements_test.txt"
+    requirements.write_text(
+        _requirements_text(_expected("old", ha_version="2026.10.4")),
+        encoding="utf-8",
+    )
+    _write_support_tree(independent, "2026.10.4")
+    versions = {
+        sync.HA_DISTRIBUTION: "2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
+    }
+    monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
+    monkeypatch.setattr(
+        sync,
+        "components_root_for_ha",
+        lambda: FIXTURES / "new" / "components",
+    )
+
+    assert (
+        sync.main(
+            [
+                "--sync",
+                "--ha-version",
+                "2026.11.3",
+                "--requirements",
+                str(requirements),
+            ]
+        )
+        == 0
+    )
+
+    updated_requirements = requirements.read_text(encoding="utf-8")
+    assert "homeassistant==2026.11.3" in updated_requirements
+    updated_support = baseline.read_support_texts(independent)
+    assert baseline.validate_support_texts(updated_support, "2026.11.3") == []
+    assert {
+        path: (checkout / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    } == before_checkout
 
 
 def test_check_rejects_stale_manifest_pin_without_modifying_input() -> None:
@@ -154,6 +225,7 @@ def test_official_fixture_requires_bluetooth_extra() -> None:
 def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(sync, "ROOT", tmp_path)
     requirements = tmp_path / "requirements_test.txt"
     original = _requirements_text(_expected("old", ha_version="2026.10.4"))
     requirements.write_text(original, encoding="utf-8")
@@ -167,6 +239,16 @@ def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
         "components_root_for_ha",
         lambda: FIXTURES / "old" / "components",
     )
+    source_root = Path(__file__).resolve().parents[3]
+    support_texts = {
+        path: (source_root / path).read_text(encoding="utf-8")
+        for path in baseline.SUPPORT_PATHS
+    }
+    old_support = baseline.synchronize_support_texts(support_texts, "2026.10.4")
+    for path, content in old_support.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
 
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == original

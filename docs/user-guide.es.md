@@ -38,10 +38,11 @@ Para cualificar hardware real, sigue la [guía de cualificación HIL](hil-qualif
 
 ## Requisitos
 
-- Mínimo de soporte del proyecto: Home Assistant **2026.11.3**, que coincide con
-  el baseline actual de pruebas con Core real. Las versiones anteriores quedan
-  fuera de la política de soporte; esto no afirma que sean técnicamente
-  incompatibles.
+<!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->
+- Base de soporte del proyecto: Home Assistant **2026.11.3** es la versión exacta probada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
+- El mínimo de HACS (**2026.11.3**) es un requisito de instalación, no una garantía de compatibilidad con versiones posteriores.
+<!-- END HA SUPPORT BASELINE -->
+
 - Marketplace (integrado en Home Assistant 2026.11 y posteriores) para el método
   de instalación recomendado.
 - Una ruta Bluetooth conectable:
@@ -85,7 +86,8 @@ ALLPOWERS BLE por aparecer en el catálogo o por la migración. Consulta las
 [notas oficiales sobre la migración a
 Marketplace](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
 para conocer otros cambios de HACS. Las versiones de Home Assistant anteriores
-a 2026.11.3 quedan fuera de la política de soporte del proyecto.
+a la base de soporte seleccionada indicada arriba quedan fuera de la política
+del proyecto.
 
 ### Alternativa mediante repositorio personalizado (opcional)
 

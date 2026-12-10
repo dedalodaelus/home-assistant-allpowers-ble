@@ -39,9 +39,11 @@ For real hardware qualification workflow, see
 
 ## Requirements
 
-- Project support minimum: Home Assistant **2026.11.3**, matching the current
-  real-Core test baseline. Earlier releases are outside the project's declared
-  support policy; this does not assert that they are technically incompatible.
+<!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->
+- Project support baseline: Home Assistant **2026.11.3** is the exact tested release. Later releases may work but are not claimed as tested; older releases are outside declared support.
+- The HACS minimum (**2026.11.3**) is an installation floor, not a compatibility guarantee for later releases.
+<!-- END HA SUPPORT BASELINE -->
+
 - Marketplace (built into Home Assistant 2026.11 and later) for the recommended
   installation method.
 - A connectable Bluetooth route:
@@ -82,8 +84,8 @@ remains installed but cannot be updated by Marketplace. Do not remove or
 reinstall a working ALLPOWERS BLE integration because of catalog inclusion or
 migration. See the [official Marketplace migration
 notes](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
-for other HACS changes. Home Assistant releases earlier than 2026.11.3 are
-outside this project's support policy.
+for other HACS changes. Home Assistant releases below the selected support
+baseline listed above are outside this project's support policy.
 
 ### Custom repository fallback (optional)
 

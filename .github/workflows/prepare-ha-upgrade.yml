@@ -77,15 +77,6 @@ jobs:
         run: |
           .venv/bin/python scripts/sync_ha_test_deps.py \
             --sync --ha-version "$HA_VERSION"
-          HA_VERSION="$HA_VERSION" .venv/bin/python - <<'PY'
-          import os
-          from pathlib import Path
-          Path("requirements/ha-candidate/requirements.txt").write_text(
-              "# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
-              f"homeassistant=={os.environ['HA_VERSION']}\n",
-              encoding="utf-8",
-          )
-          PY
 
       - name: Install full selected test requirements and verify resolution
         id: install_test_requirements
@@ -126,7 +117,7 @@ jobs:
           -o cache_dir=.pytest_cache-upgrade-homeassistant
           --junitxml="$RUNNER_TEMP/pytest-upgrade-homeassistant.xml"
 
-      - name: Confirm only coordinated manifests changed
+      - name: Confirm only managed baseline files changed
         id: confirm_paths
         run: .venv/bin/python scripts/validate_ha_candidate.py --check-upgrade-paths
 
