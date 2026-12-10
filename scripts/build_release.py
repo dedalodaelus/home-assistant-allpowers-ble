@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Compatibility command forwarding to the responsibility package."""
 
 from __future__ import annotations
