@@ -176,7 +176,9 @@ def _format_complexities(blocks: list[dict[str, Any]], limit: int = 20) -> list[
 
 
 def _format_pylint(findings: list[dict[str, Any]]) -> list[str]:
-    grouped = {scope: [] for scope in PYLINT_SCOPE_ORDER}
+    grouped: dict[str, list[dict[str, Any]]] = {
+        scope: [] for scope in PYLINT_SCOPE_ORDER
+    }
     for item in findings:
         grouped[_pylint_scope(item)].append(item)
     for rows in grouped.values():
