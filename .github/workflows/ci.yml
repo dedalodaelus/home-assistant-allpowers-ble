@@ -23,16 +23,19 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Set up uv
+        id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
@@ -43,9 +46,11 @@ jobs:
           cache-suffix: py314
 
       - name: Install test dependencies
+        id: dependencies
         run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 
       - name: Validate synchronized Home Assistant test stack
+        id: sync_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -53,6 +58,7 @@ jobs:
           uv pip check --python "$(command -v python)"
 
       - name: Pre-release structural quality audit
+        id: structural_audit
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         env:
           AUDIT_SHA: ${{ github.sha }}
@@ -68,15 +74,18 @@ jobs:
           --output-dir "$AUDIT_OUTPUT"
 
       - name: Add structural audit summary
+        id: audit_summary
         if: success() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         env:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run pre-commit hooks
+        id: pre_commit
         run: pre-commit run --all-files
 
       - name: Require pre-commit to leave the checkout clean
+        id: pre_commit_clean
         run: |
           if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
             git status --short
@@ -85,6 +94,7 @@ jobs:
           fi
 
       - name: Validate repository
+        id: repository_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
@@ -93,31 +103,43 @@ jobs:
           --ha-candidate-checked-separately
 
       - name: Validate HA candidate policy
+        id: ha_candidate_validation
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_ha_candidate.py
 
       # Static-analysis lanes share this runner; test suites use separate jobs.
-      - parallel:
-          - name: Mypy
-            run: mypy
+      - name: Mypy
+        id: mypy
+        run: mypy
 
-          - name: Pylint errors
-            env:
-              PYTHONPATH: .
-            run: pylint --errors-only --recursive=y custom_components scripts tests
+      - name: Pylint errors
+        id: pylint
+        if: >-
+          always() && steps.dependencies.outcome == 'success' &&
+          steps.sync_policy.outcome == 'success' &&
+          steps.pre_commit.outcome == 'success' &&
+          steps.pre_commit_clean.outcome == 'success' &&
+          steps.repository_policy.outcome == 'success' &&
+          steps.ha_candidate_validation.outcome == 'success'
+        env:
+          PYTHONPATH: .
+        run: pylint --errors-only --recursive=y custom_components scripts tests
 
       - name: Remove generated Python caches
+        id: cleanup
         run: |
           find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
           find . -type f -name '*.pyc' -delete
 
       - name: Validate repository contents
+        id: repository_validation
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py --clean-tree
 
       - name: Upload structural audit reports
+        id: upload_structural_audit_reports
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -125,6 +147,28 @@ jobs:
           path: ${{ runner.temp }}/structural-quality
           if-no-files-found: error
           retention-days: 14
+
+      - name: Summarize quality job phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_PHASE_CHECKOUT: ${{ steps.checkout.outcome }}
+          CI_PHASE_PYTHON: ${{ steps.python.outcome }}
+          CI_PHASE_UV: ${{ steps.uv.outcome }}
+          CI_PHASE_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CI_PHASE_SYNC_POLICY: ${{ steps.sync_policy.outcome }}
+          CI_PHASE_STRUCTURAL_AUDIT: ${{ steps.structural_audit.outcome }}
+          CI_PHASE_AUDIT_SUMMARY: ${{ steps.audit_summary.outcome }}
+          CI_PHASE_PRE_COMMIT: ${{ steps.pre_commit.outcome }}
+          CI_PHASE_PRE_COMMIT_CLEAN: ${{ steps.pre_commit_clean.outcome }}
+          CI_PHASE_REPOSITORY_POLICY: ${{ steps.repository_policy.outcome }}
+          CI_PHASE_HA_CANDIDATE_VALIDATION: ${{ steps.ha_candidate_validation.outcome }}
+          CI_PHASE_MYPY: ${{ steps.mypy.outcome }}
+          CI_PHASE_PYLINT: ${{ steps.pylint.outcome }}
+          CI_PHASE_CLEANUP: ${{ steps.cleanup.outcome }}
+          CI_PHASE_REPOSITORY_VALIDATION: ${{ steps.repository_validation.outcome }}
+          CI_PHASE_AUDIT_ARTIFACT: ${{ steps.upload_structural_audit_reports.outcome }}
+        run: python -m scripts.repository.ci.failure_diagnostics quality
 
   short_validation:
     name: Short validation checks
@@ -134,16 +178,19 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Set up uv
+        id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
@@ -154,29 +201,48 @@ jobs:
           cache-suffix: py314
 
       - name: Install test dependencies
+        id: dependencies
         run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 
       - name: Validate synchronized Home Assistant test stack
+        id: sync_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
           python scripts/sync_ha_test_deps.py --check
           uv pip check --python "$(command -v python)"
 
-      - name: Short validation lane
+      - name: Merge gate tests
+        id: merge_gate_tests
         env:
-          USE_REAL_HOMEASSISTANT: "0"
           PYTHONDONTWRITEBYTECODE: "1"
+          USE_REAL_HOMEASSISTANT: "0"
         run: |
           set -euo pipefail
-          trap 'rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
+          trap 'rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate' EXIT
           pytest tests/_merge_gate \
             --basetemp=.pytest-tmp-merge-gate \
             -o cache_dir=.pytest_cache-merge-gate
-          rm -rf .pytest-tmp-merge-gate .pytest_cache-merge-gate
+
+      - name: Simulate transaction safety
+        id: protocol_safety
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
           python -m scripts.hil run --suite transaction-safety --simulate \
             --output-root .pytest-tmp-transaction-safety --non-interactive
-          COVERAGE_FILE=.coverage.config-flow pytest tests/_config_flow \
+
+      - name: Config flow tests
+        id: config_flow_tests
+        env:
+          COVERAGE_FILE: .coverage.config-flow
+          JUNIT_FILE: junit-config-flow.xml
+          PYTHONDONTWRITEBYTECODE: "1"
+          USE_REAL_HOMEASSISTANT: "0"
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow' EXIT
+          pytest tests/_config_flow \
             --basetemp=.pytest-tmp-config-flow \
             -o cache_dir=.pytest_cache-config-flow \
             --cov=custom_components.allpowers_ble.config_flow \
@@ -185,9 +251,19 @@ jobs:
             --cov-branch \
             --cov-report=term-missing \
             --cov-report=xml:coverage-config-flow.xml \
+            --junitxml="$JUNIT_FILE" \
             --cov-fail-under=100
-          rm -rf .pytest-tmp-config-flow .pytest_cache-config-flow
-          python scripts/validate_hil_qualification.py
+
+      - name: Validate HIL qualification metadata
+        id: qualification
+        run: python scripts/validate_hil_qualification.py
+
+      - name: Smoke test HIL CLI
+        id: cli_smoke
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
           hil_venv="$RUNNER_TEMP/hil-cli-smoke"
           uv venv --python "$(command -v python)" "$hil_venv"
           uv pip install --python "$hil_venv/bin/python" -r requirements_hil.txt
@@ -196,14 +272,35 @@ jobs:
           "$hil_venv/bin/python" -m scripts.hil onboard --help
 
       - name: Remove generated Python caches
+        id: cleanup
         run: |
           find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
           find . -type f -name '*.pyc' -delete
 
       - name: Validate repository contents
+        id: repository_validation
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py --clean-tree
+
+      - name: Summarize short validation phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_PHASE_CHECKOUT: ${{ steps.checkout.outcome }}
+          CI_PHASE_PYTHON: ${{ steps.python.outcome }}
+          CI_PHASE_UV: ${{ steps.uv.outcome }}
+          CI_PHASE_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CI_PHASE_SYNC_POLICY: ${{ steps.sync_policy.outcome }}
+          CI_PHASE_MERGE_GATE_TESTS: ${{ steps.merge_gate_tests.outcome }}
+          CI_PHASE_PROTOCOL_SAFETY: ${{ steps.protocol_safety.outcome }}
+          CI_PHASE_CONFIG_FLOW_TESTS: ${{ steps.config_flow_tests.outcome }}
+          CI_PHASE_QUALIFICATION: ${{ steps.qualification.outcome }}
+          CI_PHASE_CLI_SMOKE: ${{ steps.cli_smoke.outcome }}
+          CI_PHASE_CLEANUP: ${{ steps.cleanup.outcome }}
+          CI_PHASE_REPOSITORY_VALIDATION: ${{ steps.repository_validation.outcome }}
+          CI_JUNIT: junit-config-flow.xml
+        run: python -m scripts.repository.ci.failure_diagnostics short_validation
 
   unit_tests:
     name: Unit and simulated transport tests (${{ matrix.shard }})
@@ -221,16 +318,19 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Set up uv
+        id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
@@ -241,9 +341,11 @@ jobs:
           cache-suffix: py314
 
       - name: Install test dependencies
+        id: dependencies
         run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 
       - name: Validate synchronized Home Assistant test stack
+        id: sync_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -251,6 +353,7 @@ jobs:
           uv pip check --python "$(command -v python)"
 
       - name: Unit and simulated transport tests
+        id: tests
         env:
           COVERAGE_FILE: .coverage.${{ matrix.shard }}
           JUNIT_FILE: junit-${{ matrix.shard }}.xml
@@ -272,6 +375,7 @@ jobs:
             -n 4 --dist=loadfile
 
       - name: Upload unit shard results
+        id: results_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
@@ -283,14 +387,33 @@ jobs:
           retention-days: 14
 
       - name: Remove generated Python caches
+        id: cleanup
         run: |
           find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
           find . -type f -name '*.pyc' -delete
 
       - name: Validate repository contents
+        id: repository_validation
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py --clean-tree
+
+      - name: Summarize unit test job phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_PHASE_CHECKOUT: ${{ steps.checkout.outcome }}
+          CI_PHASE_PYTHON: ${{ steps.python.outcome }}
+          CI_PHASE_UV: ${{ steps.uv.outcome }}
+          CI_PHASE_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CI_PHASE_SYNC_POLICY: ${{ steps.sync_policy.outcome }}
+          CI_PHASE_TESTS: ${{ steps.tests.outcome }}
+          CI_JUNIT: junit-${{ matrix.shard }}.xml
+          CI_SHARD: ${{ matrix.shard }}
+          CI_PHASE_RESULTS_ARTIFACT: ${{ steps.results_artifact.outcome }}
+          CI_PHASE_CLEANUP: ${{ steps.cleanup.outcome }}
+          CI_PHASE_REPOSITORY_VALIDATION: ${{ steps.repository_validation.outcome }}
+        run: python -m scripts.repository.ci.failure_diagnostics unit_tests
 
   real_ha_tests:
     name: Real Home Assistant lifecycle harness
@@ -300,16 +423,19 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Set up uv
+        id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
@@ -320,9 +446,11 @@ jobs:
           cache-suffix: py314
 
       - name: Install test dependencies
+        id: dependencies
         run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 
       - name: Validate synchronized Home Assistant test stack
+        id: sync_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -330,25 +458,45 @@ jobs:
           uv pip check --python "$(command -v python)"
 
       - name: Real Home Assistant lifecycle harness
+        id: tests
         env:
           USE_REAL_HOMEASSISTANT: "1"
+          JUNIT_FILE: junit-real-ha.xml
         run: |
           set -euo pipefail
           trap 'rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant' EXIT
           pytest tests/homeassistant \
             --basetemp=.pytest-tmp-homeassistant \
-            -o cache_dir=.pytest_cache-homeassistant
+            -o cache_dir=.pytest_cache-homeassistant \
+            --junitxml="$JUNIT_FILE"
           rm -rf .pytest-tmp-homeassistant .pytest_cache-homeassistant
 
       - name: Remove generated Python caches
+        id: cleanup
         run: |
           find . -type d \( -name __pycache__ -o -name '.pytest_cache*' -o -name '.pytest-tmp-*' \) -prune -exec rm -rf {} +
           find . -type f -name '*.pyc' -delete
 
       - name: Validate repository contents
+        id: repository_validation
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py --clean-tree
+
+      - name: Summarize real Home Assistant job phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_PHASE_CHECKOUT: ${{ steps.checkout.outcome }}
+          CI_PHASE_PYTHON: ${{ steps.python.outcome }}
+          CI_PHASE_UV: ${{ steps.uv.outcome }}
+          CI_PHASE_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CI_PHASE_SYNC_POLICY: ${{ steps.sync_policy.outcome }}
+          CI_PHASE_TESTS: ${{ steps.tests.outcome }}
+          CI_JUNIT: junit-real-ha.xml
+          CI_PHASE_CLEANUP: ${{ steps.cleanup.outcome }}
+          CI_PHASE_REPOSITORY_VALIDATION: ${{ steps.repository_validation.outcome }}
+        run: python -m scripts.repository.ci.failure_diagnostics real_ha_tests
 
   release_validation:
     name: Release validation
@@ -358,16 +506,19 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Set up uv
+        id: uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
@@ -378,9 +529,11 @@ jobs:
           cache-suffix: py314
 
       - name: Install test dependencies
+        id: dependencies
         run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
 
       - name: Validate synchronized Home Assistant test stack
+        id: sync_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -388,14 +541,17 @@ jobs:
           uv pip check --python "$(command -v python)"
 
       - name: Remove generated caches
+        id: cleanup
         run: make clean
 
       - name: Build HACS release archive
+        id: build
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/build_release.py --clean
 
       - name: Release metadata dry-run (non-publishing)
+        id: metadata
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
@@ -416,6 +572,7 @@ jobs:
             --verify-checksum
 
       - name: Smoke test installed release archive with real Home Assistant
+        id: smoke_test
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
@@ -424,11 +581,13 @@ jobs:
           --checksum dist/allpowers_ble.zip.sha256
 
       - name: Validate archive layout
+        id: archive_layout
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_repository.py --release-archive
 
       - name: Upload release candidate
+        id: release_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: allpowers_ble-${{ github.sha }}
@@ -437,6 +596,23 @@ jobs:
             dist/allpowers_ble.zip.sha256
           if-no-files-found: error
           retention-days: 14
+
+      - name: Summarize release validation phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_PHASE_CHECKOUT: ${{ steps.checkout.outcome }}
+          CI_PHASE_PYTHON: ${{ steps.python.outcome }}
+          CI_PHASE_UV: ${{ steps.uv.outcome }}
+          CI_PHASE_DEPENDENCIES: ${{ steps.dependencies.outcome }}
+          CI_PHASE_SYNC_POLICY: ${{ steps.sync_policy.outcome }}
+          CI_PHASE_CLEANUP: ${{ steps.cleanup.outcome }}
+          CI_PHASE_BUILD: ${{ steps.build.outcome }}
+          CI_PHASE_METADATA: ${{ steps.metadata.outcome }}
+          CI_PHASE_SMOKE_TEST: ${{ steps.smoke_test.outcome }}
+          CI_PHASE_ARCHIVE_LAYOUT: ${{ steps.archive_layout.outcome }}
+          CI_PHASE_RELEASE_ARTIFACT: ${{ steps.release_artifact.outcome }}
+        run: python -m scripts.repository.ci.failure_diagnostics release_validation
 
   quality_aggregate:
     name: Python, tests, and release validation
@@ -453,14 +629,17 @@ jobs:
       contents: read
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python
+        id: python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Require every CI job to succeed
+        id: gate
         run: >-
           python -m scripts.ci_job_aggregate
           quality=${{ needs.quality.result }}
@@ -469,7 +648,19 @@ jobs:
           real_ha_tests=${{ needs.real_ha_tests.result }}
           release_validation=${{ needs.release_validation.result }}
 
+      - name: Summarize required CI lanes
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_JOB_QUALITY: ${{ needs.quality.result }}
+          CI_JOB_SHORT_VALIDATION: ${{ needs.short_validation.result }}
+          CI_JOB_UNIT_TESTS: ${{ needs.unit_tests.result }}
+          CI_JOB_REAL_HA_TESTS: ${{ needs.real_ha_tests.result }}
+          CI_JOB_RELEASE_VALIDATION: ${{ needs.release_validation.result }}
+        run: python -m scripts.repository.ci.failure_diagnostics ci
+
       - name: Download unit shard results
+        id: unit_results_artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*
@@ -477,6 +668,7 @@ jobs:
           merge-multiple: true
 
       - name: Combine and enforce integration coverage
+        id: coverage
         run: |
           python -m pip install "coverage==7.18.0"
           python -m scripts.ci_job_aggregate \
@@ -489,9 +681,22 @@ jobs:
             --coverage-output coverage.xml
 
       - name: Upload coverage report
+        id: coverage_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-${{ github.sha }}
           path: coverage.xml
           if-no-files-found: error
           retention-days: 14
+
+      - name: Summarize coverage aggregation phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_PHASE_CHECKOUT: ${{ steps.checkout.outcome }}
+          CI_PHASE_PYTHON: ${{ steps.python.outcome }}
+          CI_PHASE_GATE: ${{ steps.gate.outcome }}
+          CI_PHASE_UNIT_RESULTS_ARTIFACT: ${{ steps.unit_results_artifact.outcome }}
+          CI_PHASE_COVERAGE: ${{ steps.coverage.outcome }}
+          CI_PHASE_COVERAGE_ARTIFACT: ${{ steps.coverage_artifact.outcome }}
+        run: python -m scripts.repository.ci.failure_diagnostics ci_aggregate
