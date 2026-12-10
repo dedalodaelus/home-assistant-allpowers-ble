@@ -33,7 +33,7 @@ def validate_branch_commit(
     app_slug: str,
     manifests: tuple[str, ...],
     version_pattern: re.Pattern[str],
-) -> tuple[dict[str, object], str]:
+) -> tuple[dict[str, object], str, str]:
     """Require one verified App commit changing only the upgrade manifests."""
     response = _api_object(api, "GET", f"commits/{branch_sha}")
     assert response is not None
@@ -120,7 +120,7 @@ def validate_branch_commit(
     changed_paths = {_object(file, "changed file").get("filename") for file in files}
     if not changed_paths or not changed_paths.issubset(set(manifests)):
         raise PublicationError("automation branch history changes unexpected files")
-    return commit, version
+    return commit, version, parent_sha
 
 
 def validate_upgrade_pr(

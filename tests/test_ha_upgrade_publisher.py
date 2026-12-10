@@ -90,6 +90,7 @@ class FakeGitHubAPI:
             }
         }
         self.trees[BASE_TREE]["README.md"] = self._entry(b"baseline\n")
+        self.base_tree_sha = BASE_TREE
         self.refs = {"devel": base_sha}
         self.branch_sha: str | None = None
         self.prs: list[dict[str, Any]] = []
@@ -104,22 +105,24 @@ class FakeGitHubAPI:
         self.add_unexpected_tree_path = False
         self.ancestors = {base_sha}
 
-    def advance_devel(self, tested_sha: str, version: str) -> None:
+    def advance_devel(
+        self, tested_sha: str, version: str, *, readme: str = "baseline\n"
+    ) -> None:
         """Install a later devel commit containing a merged upgrade."""
-        entries = dict(self.trees[BASE_TREE])
+        entries = dict(self.trees[self.base_tree_sha])
         merged_contents = _contents(version)
         for path, content in merged_contents.items():
             entry = self._entry(content)
             self.blobs[entry["sha"]] = content
             entries[path] = entry
-        self.blobs[self._entry(b"independent change\n")["sha"]] = (
-            b"independent change\n"
-        )
-        entries["README.md"] = self._entry(b"independent change\n")
+        readme_bytes = readme.encode()
+        self.blobs[self._entry(readme_bytes)["sha"]] = readme_bytes
+        entries["README.md"] = self._entry(readme_bytes)
         self.trees[MERGED_TREE_SHA] = entries
         self.commits[tested_sha] = {"sha": tested_sha, "tree": {"sha": MERGED_TREE_SHA}}
         self.ancestors.add(tested_sha)
         self.base_sha = tested_sha
+        self.base_tree_sha = MERGED_TREE_SHA
         self.refs["devel"] = tested_sha
 
     @staticmethod
@@ -303,8 +306,10 @@ class FakeGitHubAPI:
             self.blobs[sha] = content
             return {"sha": sha}
         if method == "POST" and path == "git/trees":
-            assert payload is not None and payload_data["base_tree"] == BASE_TREE
-            entries = dict(self.trees[BASE_TREE])
+            assert (
+                payload is not None and payload_data["base_tree"] == self.base_tree_sha
+            )
+            entries = dict(self.trees[self.base_tree_sha])
             for entry in payload_data["tree"]:
                 entries[entry["path"]] = {
                     key: entry[key] for key in ("mode", "type", "sha")
@@ -719,6 +724,51 @@ def test_current_upgrade_pr_is_not_recommitted_or_updated(
     assert _calls(api, "PATCH", "pulls/17") == []
 
 
+@pytest.mark.parametrize("readme", ["baseline\n", "independent change\n"])
+def test_existing_pr_with_same_tree_is_refreshed_from_current_tested_base(
+    upgrade_repo: tuple[Path, str], readme: str
+) -> None:
+    repo, parent_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    (repo / "README.md").write_text(readme, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "advance devel before upgrade refresh")
+    tested_sha = _git(repo, "rev-parse", "HEAD")
+
+    api = FakeGitHubAPI(parent_sha)
+    api.install_existing_branch(version="2026.11.5")
+    api.advance_devel(tested_sha, "2026.11.4", readme=readme)
+    _write_upgrade(repo, "2026.11.5")
+
+    url = _publish(repo, tested_sha, api, "2026.11.5")
+
+    assert url is not None and url.endswith("/pull/17")
+    commit_payload = _calls(api, "POST", "git/commits")[0][2]
+    assert commit_payload["parents"] == [tested_sha]
+    expected_tree = BRANCH_TREE if readme == "baseline\n" else NEW_TREE_SHA
+    assert commit_payload["tree"] == expected_tree
+    assert api.commits[NEW_COMMIT_SHA]["commit"]["verification"]["verified"] is True
+    assert api.commits[NEW_COMMIT_SHA]["parents"] == [{"sha": tested_sha}]
+    assert api.trees[expected_tree]["requirements_test.txt"] == api._entry(
+        _contents("2026.11.5")["requirements_test.txt"]
+    )
+    assert api.trees[expected_tree]["requirements/ha-candidate/requirements.txt"] == (
+        api._entry(_contents("2026.11.5")["requirements/ha-candidate/requirements.txt"])
+    )
+    assert api.blobs[api.trees[expected_tree]["README.md"]["sha"]] == readme.encode()
+    assert api.base_tree_sha == MERGED_TREE_SHA
+    assert _calls(api, "POST", "git/trees")[0][2]["base_tree"] == MERGED_TREE_SHA
+    assert api.refs[BRANCH] == NEW_COMMIT_SHA
+    assert api.prs[0]["number"] == 17
+    assert api.prs[0]["head"]["sha"] == NEW_COMMIT_SHA
+    assert _calls(api, "POST", "pulls") == []
+    assert len(_calls(api, "PATCH", f"git/refs/heads/{BRANCH}")) == 1
+    assert len(_calls(api, "PATCH", "pulls/17")) == 1
+    assert api.events.index(_calls(api, "POST", "git/commits")[0]) < api.events.index(
+        _calls(api, "PATCH", f"git/refs/heads/{BRANCH}")[0]
+    )
+
+
 def test_noop_does_not_return_unrelated_pending_upgrade_pr(
     upgrade_repo: tuple[Path, str],
 ) -> None:
@@ -762,7 +812,7 @@ def test_merged_upgrade_with_retained_branch_is_a_noop(
     tested_sha = _git(repo, "rev-parse", "HEAD")
     api = FakeGitHubAPI(parent_sha)
     api.install_existing_branch(version="2026.11.4", with_pr=False)
-    api.advance_devel(tested_sha, "2026.11.4")
+    api.advance_devel(tested_sha, "2026.11.4", readme="independent change\n")
 
     result = _publish(repo, tested_sha, api, "2026.11.4")
 

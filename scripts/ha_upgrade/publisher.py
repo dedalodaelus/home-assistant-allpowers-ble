@@ -160,6 +160,7 @@ class RemoteState:
     existing_number: int | None
     prior_commit: dict[str, object] | None
     prior_version: str | None
+    prior_parent_sha: str | None
 
 
 def publish_upgrade(
@@ -194,7 +195,7 @@ def publish_upgrade(
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
     )
-    if _existing_tree_matches(state, version, tree_sha):
+    if _existing_tree_matches(state, version, tree_sha, tested_sha):
         if state.existing_pr is not None:
             return _ensure_pr_metadata(
                 api, state, owner, tested_sha, repository, app_slug, version
@@ -270,8 +271,9 @@ def _load_remote_state(
     existing_number: int | None = None
     prior_commit: dict[str, object] | None = None
     prior_version: str | None = None
+    prior_parent_sha: str | None = None
     if branch_sha is not None:
-        prior_commit, prior_version = validate_branch_commit(
+        prior_commit, prior_version, prior_parent_sha = validate_branch_commit(
             api, branch_sha, tested_sha, app_slug, UPGRADE_MANIFESTS, VERSION_PATTERN
         )
         if existing_pr is not None:
@@ -286,6 +288,7 @@ def _load_remote_state(
         existing_number,
         prior_commit,
         prior_version,
+        prior_parent_sha,
     )
 
 
@@ -352,14 +355,20 @@ def _ensure_pr_metadata(
     return _pr_url(updated)
 
 
-def _existing_tree_matches(state: RemoteState, version: str, tree_sha: str) -> bool:
-    if state.prior_commit is None or state.prior_version != version:
+def _existing_tree_matches(
+    state: RemoteState, version: str, tree_sha: str, tested_sha: str
+) -> bool:
+    if (
+        state.prior_commit is None
+        or state.prior_version != version
+        or state.prior_parent_sha is None
+    ):
         return False
     prior_tree = _sha(
         _object(state.prior_commit.get("tree"), "automation commit tree").get("sha"),
         "automation tree",
     )
-    return prior_tree == tree_sha
+    return state.prior_parent_sha == tested_sha and prior_tree == tree_sha
 
 
 def _create_verified_commit(
