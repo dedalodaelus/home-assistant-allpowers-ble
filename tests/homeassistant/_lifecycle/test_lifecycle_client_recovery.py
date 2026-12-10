@@ -1,6 +1,7 @@
 """Real Home Assistant lifecycle tests: client recovery."""
 
 from __future__ import annotations
+from collections.abc import Callable
 import asyncio
 from dataclasses import replace
 from time import monotonic
@@ -314,6 +315,7 @@ async def test_strict_contract_rejects_old_reloading_helper(
     enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
+    strict_reload_listener_contract: Callable[[], None],
 ) -> None:
     """Negative control: the real Core report path rejects the previous helper."""
     del enable_custom_integrations, bluetooth_callbacks
@@ -328,6 +330,7 @@ async def test_strict_contract_rejects_old_reloading_helper(
     flow.hass = hass
     flow.handler = DOMAIN
     flow.context = {"source": "reconfigure", "entry_id": entry.entry_id}
+    strict_reload_listener_contract()
     with pytest.raises(RuntimeError, match="has an update listener"):
         flow.async_update_reload_and_abort(entry)
 

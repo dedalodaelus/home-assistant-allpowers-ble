@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 from collections.abc import Awaitable, Callable
-from functools import partial
 from types import SimpleNamespace
 from typing import Any
 import pytest
@@ -28,16 +27,20 @@ def reset_stateful_client() -> None:
 
 
 @pytest.fixture(autouse=True)
-def strict_reload_listener_contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Enforce Core's announced reload/listener error before 2026.12 is released."""
-    monkeypatch.setattr(
-        config_entries,
-        "report_usage",
-        partial(
-            config_entries.report_usage,
-            custom_integration_behavior=ReportBehavior.ERROR,
-        ),
-    )
+def strict_reload_listener_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[], None]:
+    """Enable strict Core reload/listener reporting for the negative control."""
+    report_usage = config_entries.report_usage
+
+    def enforce_strict_contract() -> None:
+        def report_usage_strict(*args: Any, **kwargs: Any) -> Any:
+            kwargs["custom_integration_behavior"] = ReportBehavior.ERROR
+            return report_usage(*args, **kwargs)
+
+        monkeypatch.setattr(config_entries, "report_usage", report_usage_strict)
+
+    return enforce_strict_contract
 
 
 @pytest.fixture
