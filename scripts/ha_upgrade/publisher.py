@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
-from scripts.ha_upgrade_github import (
+from scripts.ha_upgrade.github import (
     GitHubAPI,
     GitHubAPIProtocol,
     PublicationError,
@@ -19,7 +19,7 @@ from scripts.ha_upgrade_github import (
     _sha,
     _tree,
 )
-from scripts.ha_upgrade_remote import validate_branch_commit, validate_upgrade_pr
+from scripts.ha_upgrade.remote import validate_branch_commit, validate_upgrade_pr
 
 UPGRADE_MANIFESTS = (
     "requirements_test.txt",

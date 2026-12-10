@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from scripts.ha_upgrade_github import (
+from scripts.ha_upgrade.github import (
     GitHubAPIProtocol,
     PublicationError,
     _api_object,

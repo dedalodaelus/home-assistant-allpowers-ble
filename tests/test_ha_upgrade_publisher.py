@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from scripts.ha_upgrade_publisher import (
+from scripts.ha_upgrade.publisher import (
     BRANCH,
     PublicationError,
     UPGRADE_MANIFESTS,

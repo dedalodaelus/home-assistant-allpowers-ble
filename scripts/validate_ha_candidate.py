@@ -314,8 +314,8 @@ def validate_upgrade_workflow(
         publisher_text = "\n".join(
             (ROOT / path).read_text(encoding="utf-8")
             for path in (
-                "scripts/ha_upgrade_publisher.py",
-                "scripts/ha_upgrade_remote.py",
+                "scripts/ha_upgrade/publisher.py",
+                "scripts/ha_upgrade/remote.py",
             )
         )
     if "secrets.GITHUB_TOKEN" in workflow_text or "git push" in workflow_text:

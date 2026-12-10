@@ -36,8 +36,8 @@ def _publisher_text() -> str:
     return "\n".join(
         Path(path).read_text(encoding="utf-8")
         for path in (
-            "scripts/ha_upgrade_publisher.py",
-            "scripts/ha_upgrade_remote.py",
+            "scripts/ha_upgrade/publisher.py",
+            "scripts/ha_upgrade/remote.py",
         )
     )
 
