@@ -26,8 +26,8 @@ PREPARATION_STEPS = (
     ),
     (
         "install_test_requirements",
-        "dependency-resolution",
-        "Install and verify the selected test stack",
+        "dependency-and-policy-validation",
+        "Install, resolve, and validate the selected test stack",
     ),
     ("pre_commit", "static-analysis", "Run pre-commit hooks"),
     ("validate_generated", "static-analysis", "Validate generated upgrade"),
@@ -49,6 +49,75 @@ CI_JOBS = (
     ("real_ha_tests", "ci-real-ha-lifecycle"),
     ("release_validation", "ci-release-validation"),
 )
+JOB_PHASES = {
+    "quality": (
+        "checkout",
+        "python",
+        "uv",
+        "dependencies",
+        "sync_policy",
+        "static_analysis",
+        "cleanup",
+        "repository_validation",
+        "audit_artifact",
+    ),
+    "short_validation": (
+        "checkout",
+        "python",
+        "uv",
+        "dependencies",
+        "sync_policy",
+        "merge_gate_tests",
+        "protocol_safety",
+        "config_flow_tests",
+        "qualification",
+        "cli_smoke",
+        "cleanup",
+        "repository_validation",
+    ),
+    "unit_tests": (
+        "checkout",
+        "python",
+        "uv",
+        "dependencies",
+        "sync_policy",
+        "tests",
+        "results_artifact",
+        "cleanup",
+        "repository_validation",
+    ),
+    "real_ha_tests": (
+        "checkout",
+        "python",
+        "uv",
+        "dependencies",
+        "sync_policy",
+        "tests",
+        "cleanup",
+        "repository_validation",
+    ),
+    "release_validation": (
+        "checkout",
+        "python",
+        "uv",
+        "dependencies",
+        "sync_policy",
+        "cleanup",
+        "build",
+        "metadata",
+        "smoke_test",
+        "archive_layout",
+        "release_artifact",
+    ),
+    "ci_aggregate": (
+        "checkout",
+        "python",
+        "gate",
+        "unit_results_artifact",
+        "coverage",
+        "coverage_artifact",
+    ),
+}
 
 _VALID_OUTCOMES = {"success", "failure", "cancelled", "skipped"}
 _COLLECTION_MARKERS = (
@@ -56,6 +125,12 @@ _COLLECTION_MARKERS = (
     "collection error",
     "collection failure",
     "importerror while importing",
+)
+_SETUP_MARKERS = (
+    "failed on setup",
+    "error at setup",
+    "failed on teardown",
+    "error at teardown",
 )
 _SAFE_NODEID = re.compile(r"[^A-Za-z0-9_./:[\]@=+-]")
 
@@ -76,30 +151,48 @@ def _test_report(path: Path) -> tuple[str, str] | None:
     except ET.ParseError, OSError:
         return None
 
+    observed: list[tuple[str, str]] = []
     for case in root.iter("testcase"):
         error = case.find("error")
         failure = case.find("failure")
-        result = error if error is not None else failure
-        if result is None:
+        results = [(error, True), (failure, False)]
+        results = [
+            (result, is_error) for result, is_error in results if result is not None
+        ]
+        if not results:
             continue
-        diagnostic = " ".join(
-            (result.attrib.get("message", ""), result.text or "")
-        ).lower()
-        phase = (
-            "test-collection"
-            if error is not None
-            and any(marker in diagnostic for marker in _COLLECTION_MARKERS)
-            else "executed-test-failure"
-        )
         identity = "::".join(
             part
-            for part in (case.attrib.get("classname", ""), case.attrib.get("name", ""))
+            for part in (
+                case.attrib.get("classname", ""),
+                case.attrib.get("name", "").split("[", maxsplit=1)[0],
+            )
             if part
         )
         safe_identity = _SAFE_NODEID.sub("?", identity)[:160]
-        return phase, safe_identity or "test reference unavailable"
+        for result, is_error in results:
+            assert result is not None
+            diagnostic = " ".join(
+                (result.attrib.get("message", ""), result.text or "")
+            ).lower()
+            if not is_error:
+                phase = "executed-test-failure"
+            elif any(marker in diagnostic for marker in _COLLECTION_MARKERS):
+                phase = "test-collection"
+            elif any(marker in diagnostic for marker in _SETUP_MARKERS):
+                phase = "test-fixture-setup-or-teardown-error"
+            else:
+                phase = "test-infrastructure-error"
+            observed.append((phase, safe_identity or "test reference unavailable"))
 
-    return None
+    if not observed:
+        return None
+    phases = {phase for phase, _ in observed}
+    if len(phases) == 1:
+        return observed[0]
+    return "multiple-test-failure-phases", ", ".join(
+        sorted({phase for phase, _ in observed})
+    )
 
 
 def _write_summary(path: str | None, lines: list[str]) -> None:
@@ -191,6 +284,48 @@ def render_ci_summary(outcomes: dict[str, str], *, run_url: str) -> list[str]:
     return rows
 
 
+def render_job_summary(
+    job: str,
+    outcomes: dict[str, str],
+    *,
+    run_url: str,
+    junit: Path | None = None,
+    shard: str = "",
+) -> list[str]:
+    """Report observed steps in one required job and mark downstream work blocked."""
+    phases = JOB_PHASES[job]
+    rows = [f"## {job.replace('_', ' ').title()} step diagnostics", ""]
+    failed = False
+    for phase in phases:
+        outcome = _outcome(outcomes.get(phase))
+        if outcome == "success":
+            status = "passed"
+        elif outcome == "failure":
+            status = "failed"
+            failed = True
+        elif outcome in {"skipped", "cancelled"}:
+            status = "blocked / not run" if failed else "not run"
+        else:
+            status = "unknown / not reported"
+        rows.append(f"- `{phase}` — **{status}** (`{outcome}`).")
+        if (
+            phase in {"tests", "config_flow_tests"}
+            and outcome == "failure"
+            and junit is not None
+        ):
+            evidence = _test_report(junit)
+            suffix = f" ({shard})" if shard else ""
+            if evidence:
+                observed, identity = evidence
+                rows.append(f"  - Observed `{observed}`{suffix}: `{identity}`.")
+            else:
+                rows.append(
+                    f"  - Pytest detail unavailable{suffix}; report missing or malformed."
+                )
+    rows.extend(["", f"[Open workflow run and job logs]({run_url})"])
+    return rows
+
+
 def main(kind: str) -> int:
     """Write the selected CI summary using outcomes supplied by Actions."""
     run_url = os.environ.get("GITHUB_RUN_URL", "")
@@ -221,6 +356,19 @@ def main(kind: str) -> int:
             key: os.environ.get(f"CI_JOB_{key.upper()}", "") for key, _ in CI_JOBS
         }
         lines = render_ci_summary(outcomes, run_url=run_url)
+    elif kind in JOB_PHASES:
+        outcomes = {
+            phase: os.environ.get(f"CI_PHASE_{phase.upper()}", "")
+            for phase in JOB_PHASES[kind]
+        }
+        junit = Path(os.environ["CI_JUNIT"]) if os.environ.get("CI_JUNIT") else None
+        lines = render_job_summary(
+            kind,
+            outcomes,
+            run_url=run_url,
+            junit=junit,
+            shard=os.environ.get("CI_SHARD", ""),
+        )
     else:
         raise ValueError(f"Unknown diagnostics report kind: {kind}")
     _write_summary(summary_path, lines)
@@ -231,5 +379,5 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("preparation", "ci"))
+    parser.add_argument("kind", choices=("preparation", "ci", *JOB_PHASES))
     raise SystemExit(main(parser.parse_args().kind))

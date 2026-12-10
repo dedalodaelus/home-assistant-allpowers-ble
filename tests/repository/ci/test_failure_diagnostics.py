@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import subprocess
+import sys
 
 import yaml
 import pytest
@@ -57,6 +60,52 @@ def test_dependency_preparation_failure_blocks_tests_without_calling_them_failur
     assert "https://example/run" in summary
 
 
+def test_ordinary_ci_dependency_failure_marks_test_step_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary_path = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+    for phase in (
+        "checkout",
+        "python",
+        "uv",
+        "sync_policy",
+        "tests",
+        "cleanup",
+        "repository_validation",
+    ):
+        monkeypatch.setenv(f"CI_PHASE_{phase.upper()}", "skipped")
+    monkeypatch.setenv("CI_PHASE_DEPENDENCIES", "failure")
+
+    assert main("real_ha_tests") == 0
+    summary = summary_path.read_text(encoding="utf-8")
+
+    assert "`dependencies` — **failed** (`failure`)" in summary
+    assert "`tests` — **blocked / not run** (`skipped`)" in summary
+
+
+def test_multiple_junit_failure_phases_are_all_reported(tmp_path: Path) -> None:
+    report = tmp_path / "mixed.xml"
+    report.write_text(
+        "<testsuite><testcase classname='test_a' name='test_setup'><error "
+        "message='failed on setup with password=secret'/></testcase>"
+        "<testcase classname='test_b' name='test_call[param-secret]'><failure "
+        "message='assertion'/></testcase></testsuite>",
+        encoding="utf-8",
+    )
+    outcomes = _successful_preparation()
+    outcomes.update(real_ha_tests="failure")
+    summary = "\n".join(
+        render_preparation_summary(outcomes, run_url="run", real_ha_junit=report)
+    )
+
+    assert "multiple-test-failure-phases" in summary
+    assert "test-fixture-setup-or-teardown-error" in summary
+    assert "executed-test-failure" in summary
+    assert "secret" not in summary
+
+
 def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_blocks_tests() -> (
     None
 ):
@@ -92,7 +141,7 @@ def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_b
         publish_upgrade="skipped",
     )
     conflict_summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
-    assert "`dependency-resolution` — **failed**" in conflict_summary
+    assert "`dependency-and-policy-validation` — **failed**" in conflict_summary
     assert "`simulated-unit-transport` — **blocked / not run**" in conflict_summary
 
 
@@ -204,6 +253,41 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
     assert aggregate[ci_summary_index]["if"] == "always()"
     assert ci_summary_index > gate_index
     assert aggregate[gate_index]["run"].startswith("python -m scripts.ci_job_aggregate")
+    assert aggregate[-1]["name"] == "Summarize coverage aggregation phases"
+    assert aggregate[-1]["if"] == "always()"
+
+    phase_contracts = {
+        "quality": {"dependencies", "sync_policy", "static_analysis", "audit_artifact"},
+        "short_validation": {
+            "dependencies",
+            "sync_policy",
+            "protocol_safety",
+            "config_flow_tests",
+        },
+        "unit_tests": {"dependencies", "sync_policy", "tests", "results_artifact"},
+        "real_ha_tests": {
+            "dependencies",
+            "sync_policy",
+            "tests",
+            "repository_validation",
+        },
+        "release_validation": {
+            "dependencies",
+            "sync_policy",
+            "build",
+            "release_artifact",
+        },
+    }
+    for job_name, required_phases in phase_contracts.items():
+        steps = ci["jobs"][job_name]["steps"]
+        summary_step = steps[-1]
+        assert summary_step["if"] == "always()"
+        assert summary_step["run"].endswith(f"failure_diagnostics {job_name}")
+        assert required_phases <= {
+            key.removeprefix("CI_PHASE_").lower()
+            for key in summary_step["env"]
+            if key.startswith("CI_PHASE_")
+        }
 
 
 def test_ci_entrypoint_appends_lane_summary_without_changing_job_result(
@@ -223,3 +307,86 @@ def test_ci_entrypoint_appends_lane_summary_without_changing_job_result(
         in summary
     )
     assert "https://example/run" in summary
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_phase", "expected_returncode"),
+    [
+        (
+            "from pathlib import Path\nPath('body-ran').write_text('yes')\n"
+            "def test_body(): pass\nraise ImportError('broken collection')\n",
+            "test-collection",
+            2,
+        ),
+        (
+            "import pytest\nfrom pathlib import Path\n"
+            "@pytest.fixture\ndef broken(): raise RuntimeError('fixture setup secret')\n"
+            "def test_body(broken): Path('body-ran').write_text('yes')\n",
+            "test-fixture-setup-or-teardown-error",
+            1,
+        ),
+        ("def test_body(): assert False\n", "executed-test-failure", 1),
+    ],
+)
+def test_actual_pytest_junit_phases_reach_summary_entrypoint(
+    scenario: str,
+    expected_phase: str,
+    expected_returncode: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Generated JUnit distinguishes collection, fixture setup, and call failures."""
+    test_file = tmp_path / "test_observed.py"
+    test_file.write_text(scenario, encoding="utf-8")
+    report = tmp_path / "junit.xml"
+    base = tmp_path / "basetemp"
+    cache = tmp_path / "cache"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            str(test_file),
+            f"--junitxml={report}",
+            f"--basetemp={base}",
+            "-o",
+            f"cache_dir={cache}",
+            "-q",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        },
+    )
+    try:
+        assert completed.returncode == expected_returncode, (
+            completed.stdout + completed.stderr
+        )
+        if expected_phase == "test-fixture-setup-or-teardown-error":
+            assert not (tmp_path / "body-ran").exists()
+        if expected_phase == "executed-test-failure":
+            assert "assert False" in report.read_text(encoding="utf-8")
+
+        summary_path = tmp_path / "summary.md"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+        monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+        for key, _, _ in PREPARATION_STEPS:
+            monkeypatch.setenv(f"UPGRADE_STEP_{key.upper()}", "success")
+        monkeypatch.setenv("UPGRADE_STEP_REAL_HA_TESTS", "failure")
+        monkeypatch.setenv("UPGRADE_REAL_HA_JUNIT", str(report))
+
+        assert main("preparation") == 0
+        summary = summary_path.read_text(encoding="utf-8")
+        assert f"Observed `{expected_phase}`" in summary
+        assert "fixture setup secret" not in summary
+    finally:
+        import shutil
+
+        for disposable in (base, cache):
+            if disposable.exists():
+                shutil.rmtree(disposable)

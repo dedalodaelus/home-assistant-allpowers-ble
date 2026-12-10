@@ -665,21 +665,33 @@ def _assert_ci_workflow_contract() -> None:
         "--skip-module-size-check" not in step.get("run", "") for step in short_steps
     )
     gate_branch = next(
-        step for step in short_steps if step.get("name") == "Short validation lane"
+        step for step in short_steps if step.get("name") == "Merge gate tests"
     )
+    assert gate_branch["id"] == "merge_gate_tests"
     assert "pytest tests/_merge_gate" in gate_branch["run"]
     assert "--basetemp=.pytest-tmp-merge-gate" in gate_branch["run"]
     assert "cache_dir=.pytest_cache-merge-gate" in gate_branch["run"]
-    assert gate_branch["env"]["USE_REAL_HOMEASSISTANT"] == "0"
+    transaction_safety = next(
+        step for step in short_steps if step.get("id") == "protocol_safety"
+    )
+    assert "run --suite transaction-safety --simulate" in transaction_safety["run"]
+    config_flow = next(
+        step for step in short_steps if step.get("id") == "config_flow_tests"
+    )
+    assert "tests/_config_flow" in config_flow["run"]
+    assert config_flow["env"]["USE_REAL_HOMEASSISTANT"] == "0"
+    assert '--junitxml="$JUNIT_FILE"' in config_flow["run"]
+    qualification = next(
+        step for step in short_steps if step.get("id") == "qualification"
+    )
+    assert "validate_hil_qualification.py" in qualification["run"]
+    cli_smoke = next(step for step in short_steps if step.get("id") == "cli_smoke")
     for command in (
-        "run --suite transaction-safety --simulate",
-        "tests/_config_flow",
-        "validate_hil_qualification.py",
         "-m scripts.hil --help",
         "-m scripts.hil doctor --help",
         "-m scripts.hil onboard --help",
     ):
-        assert command in gate_branch["run"]
+        assert command in cli_smoke["run"]
     assert "Deferred validations after long suites" not in ci_source
     unit_steps = jobs["unit_tests"]["steps"]
     assert jobs["unit_tests"]["strategy"]["fail-fast"] == "false"
