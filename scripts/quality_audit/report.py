@@ -17,6 +17,12 @@ from typing import Any
 from scripts.check_module_sizes import function_span_inventory
 from scripts.quality_audit.source import IGNORED_DIRECTORIES, source_files
 
+PYLINT_SCOPE_ORDER = (
+    "integration/scripts",
+    "tests",
+    "Duplicate code (cross-scope)",
+)
+
 
 def _tool_versions() -> dict[str, str]:
     versions = {"python": platform.python_version()}
@@ -99,14 +105,7 @@ def _vulture_impact(message: str) -> str:
 
 
 def _pylint_counts(findings: list[dict[str, Any]]) -> dict[str, Counter[str]]:
-    counts: dict[str, Counter[str]] = {
-        scope: Counter()
-        for scope in (
-            "integration/scripts",
-            "tests",
-            "Duplicate code (cross-scope)",
-        )
-    }
+    counts: dict[str, Counter[str]] = {scope: Counter() for scope in PYLINT_SCOPE_ORDER}
     for item in findings:
         scope = _pylint_scope(item)
         counts[scope][str(item.get("message-id", "unknown"))] += 1
@@ -117,11 +116,7 @@ def _format_pylint_scope_counts(findings: list[dict[str, Any]]) -> str:
     counts = _pylint_counts(findings)
     return "; ".join(
         f"{scope}: {dict(sorted(counts[scope].items()))}"
-        for scope in (
-            "integration/scripts",
-            "tests",
-            "Duplicate code (cross-scope)",
-        )
+        for scope in PYLINT_SCOPE_ORDER
     )
 
 
@@ -181,23 +176,33 @@ def _format_complexities(blocks: list[dict[str, Any]], limit: int = 20) -> list[
 
 
 def _format_pylint(findings: list[dict[str, Any]]) -> list[str]:
-    rows = sorted(
-        findings,
-        key=lambda item: (
-            _pylint_scope(item),
-            str(item.get("path", "")),
-            int(item.get("line", 0)),
-        ),
-    )
-    visible = rows[:30]
+    grouped = {scope: [] for scope in PYLINT_SCOPE_ORDER}
+    for item in findings:
+        grouped[_pylint_scope(item)].append(item)
+    for rows in grouped.values():
+        rows.sort(
+            key=lambda item: (str(item.get("path", "")), int(item.get("line", 0)))
+        )
+
+    reserved = {scope: grouped[scope][:10] for scope in PYLINT_SCOPE_ORDER}
+    visible = [item for scope in PYLINT_SCOPE_ORDER for item in reserved[scope]]
+    remaining_capacity = 30 - len(visible)
+    if remaining_capacity:
+        remaining = [
+            item
+            for scope in PYLINT_SCOPE_ORDER
+            for item in grouped[scope][len(reserved[scope]) :]
+        ]
+        visible.extend(remaining[:remaining_capacity])
+
     lines = [
         f"- `{_pylint_scope(item)}` `{item.get('path')}:{item.get('line')}` "
         f"{item.get('message-id')}: {item.get('message')}"
         for item in visible
     ]
-    if len(rows) > len(visible):
+    if len(findings) > len(visible):
         lines.append(
-            f"- {len(rows) - len(visible)} additional findings are listed in `candidate-pylint.json`."
+            f"- {len(findings) - len(visible)} additional findings are listed in `candidate-pylint.json`."
         )
     return lines or ["- None"]
 
@@ -292,11 +297,7 @@ def _comparison_lines(
         + "; ".join(
             f"{scope} {sum(baseline_scopes[scope].values())} → "
             f"{sum(current_scopes[scope].values())}"
-            for scope in (
-                "integration/scripts",
-                "tests",
-                "Duplicate code (cross-scope)",
-            )
+            for scope in PYLINT_SCOPE_ORDER
         )
         + ".",
         "Line movement can affect exact locations; these counts compare stable names and messages.",
@@ -520,7 +521,7 @@ def _write_summary(
             "Branch, statement, and duplicate-line thresholds are explicitly 15, 80, and 4. "
             "Metrics/counting semantics differ from Ruff's mandatory integration/scripts policy.",
             f"Pylint findings by category: {_format_pylint_scope_counts(pylint)}.",
-            "Duplicate-code findings are reported separately because Pylint's diagnostic path does not reliably identify the modules containing duplicated code; their original paths and messages remain in the findings below and raw JSON.",
+            "Duplicate-code findings are reported separately because Pylint's diagnostic path does not reliably identify the modules containing duplicated code. This category means Pylint analyzed the owned source trees together; it does not assert that every duplicate spans production and tests. Original paths and messages remain below and in the raw JSON.",
             *_format_pylint(pylint),
             "",
             "## Ruff structural exceptions",

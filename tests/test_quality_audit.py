@@ -170,9 +170,19 @@ def test_report_classifies_duplicate_code_as_cross_scope_for_candidate_and_basel
             "exit_codes": {"radon": 0, "vulture": 0, "pylint": 8},
         }
 
+    additional_duplicates = [
+        {
+            **test_duplicate,
+            "path": f"tests/zz_duplicate_{index:02}.py",
+            "line": index + 1,
+            "message": f"Similar lines in production modules, group {index}",
+        }
+        for index in range(32)
+    ]
     candidate_findings = [
         test_duplicate,
         production_duplicate,
+        *additional_duplicates,
         production_structure,
         test_structure,
     ]
@@ -202,7 +212,7 @@ def test_report_classifies_duplicate_code_as_cross_scope_for_candidate_and_basel
     metadata = json.loads((output / "audit.json").read_text(encoding="utf-8"))
     raw_candidate = (output / "candidate-pylint.json").read_text(encoding="utf-8")
     raw_baseline = (output / "baseline-pylint.json").read_text(encoding="utf-8")
-    assert "Duplicate code (cross-scope): {'R0801': 2}" in summary
+    assert "Duplicate code (cross-scope): {'R0801': 34}" in summary
     assert "`Duplicate code (cross-scope)` `tests/test_scope.py:12` R0801" in summary
     assert (
         "`Duplicate code (cross-scope)` `custom_components/allpowers_ble/one.py:20` R0801"
@@ -215,12 +225,31 @@ def test_report_classifies_duplicate_code_as_cross_scope_for_candidate_and_basel
     assert "`tests` `tests/test_scope.py:40` R0915" in summary
     assert (
         "Pylint findings by scope: integration/scripts 0 → 1; tests 1 → 1; "
-        "Duplicate code (cross-scope) 1 → 2."
+        "Duplicate code (cross-scope) 1 → 34."
     ) in summary
-    assert sum(metadata["finding_counts"]["candidate"]["pylint"].values()) == 4
+    assert sum(metadata["finding_counts"]["candidate"]["pylint"].values()) == 36
     assert sum(metadata["finding_counts"]["baseline"]["pylint"].values()) == 2
-    assert json.loads(raw_candidate) == candidate_findings
-    assert json.loads(raw_baseline) == baseline_findings
+    assert raw_candidate == candidate["pylint"]["raw"]
+    assert raw_baseline == baseline["pylint"]["raw"]
+    assert len(json.loads(raw_candidate)) == len(candidate_findings) == 36
+    assert len(json.loads(raw_baseline)) == len(baseline_findings) == 2
+
+    pylint_section = summary.split("## Pylint structural findings\n\n", 1)[1].split(
+        "\n## Ruff structural exceptions", 1
+    )[0]
+    finding_rows = [
+        line for line in pylint_section.splitlines() if line.startswith("- `")
+    ]
+    assert len(finding_rows) == 30
+    assert any(" R0801:" in line for line in finding_rows)
+    assert any(
+        "custom_components/allpowers_ble/one.py:30` R0912" in line
+        for line in finding_rows
+    )
+    assert any("tests/test_scope.py:40` R0915" in line for line in finding_rows)
+    assert (
+        "6 additional findings are listed in `candidate-pylint.json`." in pylint_section
+    )
 
 
 def test_real_analyzers_report_complexity_dead_code_duplication_and_unreachable(
