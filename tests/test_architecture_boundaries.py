@@ -513,6 +513,27 @@ def test_repository_validator_detects_and_clears_mutation_in_disposable_checkout
     baseline = run_repository_validator(checkout)
     assert baseline.returncode == 0, baseline.stdout + baseline.stderr
 
+    readme = checkout / "README.md"
+    original_readme = readme.read_text(encoding="utf-8")
+    missing_target = "docs/issue-517-missing-markdown-target.md"
+    readme.write_text(
+        original_readme.rstrip("\n")
+        + f"\n\n[issue-517 regression]({missing_target})\n",
+        encoding="utf-8",
+    )
+
+    markdown_violation = run_repository_validator(checkout)
+    assert markdown_violation.returncode == 1
+    assert (
+        "broken local markdown link in README.md: " + missing_target
+    ) in markdown_violation.stderr
+
+    readme.write_text(original_readme, encoding="utf-8")
+    markdown_restored = run_repository_validator(checkout)
+    assert markdown_restored.returncode == 0, (
+        markdown_restored.stdout + markdown_restored.stderr
+    )
+
     relative = f"{INTEGRATION}/protocol/models.py"
     source = checkout / relative
     original = source.read_text(encoding="utf-8")
