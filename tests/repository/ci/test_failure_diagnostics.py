@@ -33,6 +33,17 @@ def _junit(path: Path, result: str, message: str, text: str) -> Path:
     return path
 
 
+def _passing_junit(path: Path) -> Path:
+    path.write_text(
+        '<testsuites tests="1" failures="0" errors="0">'
+        '<testsuite tests="1" failures="0" errors="0">'
+        '<testcase classname="tests._config_flow.test_flow" name="test_flow"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    return path
+
+
 def test_dependency_preparation_failure_blocks_tests_without_calling_them_failures() -> (
     None
 ):
@@ -104,6 +115,56 @@ def test_multiple_junit_failure_phases_are_all_reported(tmp_path: Path) -> None:
     assert "test-fixture-setup-or-teardown-error" in summary
     assert "executed-test-failure" in summary
     assert "secret" not in summary
+
+
+def test_failed_pytest_step_with_valid_clean_junit_is_not_called_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    summary_path = tmp_path / "summary.md"
+    report = _passing_junit(tmp_path / "junit.xml")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+    for phase in (
+        "checkout",
+        "python",
+        "uv",
+        "dependencies",
+        "sync_policy",
+        "cleanup",
+        "repository_validation",
+    ):
+        monkeypatch.setenv(f"CI_PHASE_{phase.upper()}", "success")
+    monkeypatch.setenv("CI_PHASE_TESTS", "failure")
+    monkeypatch.setenv("CI_JUNIT", str(report))
+
+    assert main("real_ha_tests") == 0
+    summary = summary_path.read_text(encoding="utf-8")
+
+    assert "Pytest step failed" in summary
+    assert "valid JUnit records no testcase failure" in summary
+    assert "missing or malformed" not in summary
+
+
+@pytest.mark.parametrize("report_contents", [None, "<testsuites>"])
+def test_missing_or_malformed_junit_is_reported_as_unavailable(
+    report_contents: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = tmp_path / "junit.xml"
+    if report_contents is not None:
+        report.write_text(report_contents, encoding="utf-8")
+    summary_path = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+    monkeypatch.setenv("CI_PHASE_TESTS", "failure")
+    monkeypatch.setenv("CI_JUNIT", str(report))
+
+    assert main("real_ha_tests") == 0
+    summary = summary_path.read_text(encoding="utf-8")
+
+    assert "JUnit report unavailable" in summary
+    assert "valid JUnit records no testcase failure" not in summary
 
 
 def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_blocks_tests() -> (

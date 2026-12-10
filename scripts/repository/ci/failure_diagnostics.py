@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+from typing import Literal
 import xml.etree.ElementTree as ET
 
 PREPARATION_STEPS = (
@@ -140,6 +141,14 @@ _SETUP_MARKERS = (
     "error at teardown",
 )
 _SAFE_NODEID = re.compile(r"[^A-Za-z0-9_./:[\]@=+-]")
+_ReportEvidence = (
+    tuple[str, str]
+    | Literal[
+        "no-test-failure-recorded",
+        "report-unavailable",
+        "failure-count-without-testcase-detail",
+    ]
+)
 
 
 def _outcome(value: str | None) -> str:
@@ -149,14 +158,14 @@ def _outcome(value: str | None) -> str:
     return "unknown"
 
 
-def _test_report(path: Path) -> tuple[str, str] | None:
-    """Return a failure phase and safe test reference from a JUnit report."""
+def _test_report(path: Path) -> _ReportEvidence:
+    """Classify JUnit availability and any recorded failure evidence."""
     if not path.is_file():
-        return None
+        return "report-unavailable"
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError, OSError:
-        return None
+        return "report-unavailable"
 
     observed: list[tuple[str, str]] = []
     for case in root.iter("testcase"):
@@ -193,7 +202,19 @@ def _test_report(path: Path) -> tuple[str, str] | None:
             observed.append((phase, safe_identity or "test reference unavailable"))
 
     if not observed:
-        return None
+        for suite in root.iter():
+            if suite.tag not in {"testsuite", "testsuites"}:
+                continue
+            try:
+                has_failure_count = any(
+                    int(suite.attrib.get(key, "0")) > 0
+                    for key in ("failures", "errors")
+                )
+            except ValueError:
+                return "report-unavailable"
+            if has_failure_count:
+                return "failure-count-without-testcase-detail"
+        return "no-test-failure-recorded"
     phases = {phase for phase, _ in observed}
     if len(phases) == 1:
         return observed[0]
@@ -243,12 +264,20 @@ def render_preparation_summary(
         }.get(key)
         if outcome == "failure" and report_path is not None:
             evidence = _test_report(report_path)
-            if evidence:
+            if isinstance(evidence, tuple):
                 test_phase, identity = evidence
                 rows.append(f"  - Observed `{test_phase}`: `{identity}`.")
+            elif evidence == "no-test-failure-recorded":
+                rows.append(
+                    "  - The valid JUnit report records no testcase failure; inspect the original workflow logs for the failed step."
+                )
+            elif evidence == "failure-count-without-testcase-detail":
+                rows.append(
+                    "  - JUnit failure counts are present without testcase detail; inspect the original workflow logs."
+                )
             else:
                 rows.append(
-                    "  - Test failure reported; test-versus-collection detail unavailable."
+                    "  - JUnit detail unavailable; the report is missing or malformed."
                 )
 
     rows.extend(
@@ -322,12 +351,20 @@ def render_job_summary(
         ):
             evidence = _test_report(junit)
             suffix = f" ({shard})" if shard else ""
-            if evidence:
+            if isinstance(evidence, tuple):
                 observed, identity = evidence
                 rows.append(f"  - Observed `{observed}`{suffix}: `{identity}`.")
+            elif evidence == "no-test-failure-recorded":
+                rows.append(
+                    f"  - Pytest step failed{suffix}, but valid JUnit records no testcase failure; inspect the original workflow logs."
+                )
+            elif evidence == "failure-count-without-testcase-detail":
+                rows.append(
+                    f"  - JUnit failure counts have no testcase detail{suffix}; inspect the original workflow logs."
+                )
             else:
                 rows.append(
-                    f"  - Pytest detail unavailable{suffix}; report missing or malformed."
+                    f"  - JUnit report unavailable{suffix}; it is missing or malformed."
                 )
     rows.extend(["", f"[Open workflow run and job logs]({run_url})"])
     return rows
