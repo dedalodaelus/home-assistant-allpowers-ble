@@ -507,6 +507,7 @@ async def test_reconfigure_manages_one_lifecycle_update(
     enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
+    strict_reload_listener_contract: Callable[[], None],
     change: str,
     expected_reload: bool,
 ) -> None:
@@ -522,6 +523,7 @@ async def test_reconfigure_manages_one_lifecycle_update(
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    strict_reload_listener_contract()
     first_client = entry.runtime_data.client
     initial_data = dict(entry.data)
     initial_options = dict(entry.options)

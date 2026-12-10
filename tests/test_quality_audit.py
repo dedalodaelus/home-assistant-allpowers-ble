@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from typing import Any
 
 import pytest
 
@@ -109,6 +110,145 @@ def _analyzer_fixtures(root: Path) -> None:
         "def branch_heavy(value):\n" + branches + "\n    return value\n\n"
         "def statement_heavy():\n" + statements + "\n    return item_81\n",
         encoding="utf-8",
+    )
+
+
+def test_report_classifies_duplicate_code_as_cross_scope_for_candidate_and_baseline(
+    tmp_path: Path,
+) -> None:
+    _source_tree(tmp_path)
+    test_duplicate = {
+        "message-id": "R0801",
+        "type": "refactor",
+        "path": "tests/test_scope.py",
+        "line": 12,
+        "message": "Similar lines in 2 files: custom_components/allpowers_ble/one.py, custom_components/allpowers_ble/two.py",
+    }
+    production_duplicate = {
+        "message-id": "R0801",
+        "type": "refactor",
+        "path": "custom_components/allpowers_ble/one.py",
+        "line": 20,
+        "message": "Similar lines in 2 files: custom_components/allpowers_ble/one.py, scripts/two.py",
+    }
+    production_structure = {
+        "message-id": "R0912",
+        "type": "refactor",
+        "path": "custom_components/allpowers_ble/one.py",
+        "line": 30,
+        "message": "Too many branches",
+    }
+    test_structure = {
+        "message-id": "R0915",
+        "type": "refactor",
+        "path": "tests/test_scope.py",
+        "line": 40,
+        "message": "Too many statements",
+    }
+
+    def analyzer_report(findings: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "radon": {
+                "integration_scripts": {},
+                "tests": {},
+                "maintainability": {},
+                "durations": {"complexity": 0.1, "maintainability": 0.1},
+            },
+            "vulture": {"raw": "", "findings": [], "duration": 0.1},
+            "pylint": {
+                "raw": json.dumps(findings),
+                "findings": findings,
+                "duration": 0.1,
+            },
+            "source_count": 3,
+            "source_files": [
+                "custom_components/allpowers_ble/support.py",
+                "scripts/support.py",
+                "tests/support.py",
+            ],
+            "commands": {"radon": [], "vulture": [], "pylint": []},
+            "exit_codes": {"radon": 0, "vulture": 0, "pylint": 8},
+        }
+
+    additional_duplicates = [
+        {
+            **test_duplicate,
+            "path": f"tests/zz_duplicate_{index:02}.py",
+            "line": index + 1,
+            "message": f"Similar lines in production modules, group {index}",
+        }
+        for index in range(32)
+    ]
+    candidate_findings = [
+        test_duplicate,
+        production_duplicate,
+        *additional_duplicates,
+        production_structure,
+        test_structure,
+    ]
+    baseline_findings = [test_duplicate, test_structure]
+    candidate = analyzer_report(candidate_findings)
+    baseline = analyzer_report(baseline_findings)
+    output = tmp_path / "scope-report"
+    write_reports(
+        output,
+        tmp_path,
+        "a" * 40,
+        "b" * 40,
+        "c" * 64,
+        False,
+        "manual",
+        candidate,
+        "d" * 40,
+        "e" * 40,
+        "f" * 64,
+        True,
+        baseline,
+        0.5,
+        ANALYSIS_POLICY,
+    )
+
+    summary = (output / "summary.md").read_text(encoding="utf-8")
+    metadata = json.loads((output / "audit.json").read_text(encoding="utf-8"))
+    raw_candidate = (output / "candidate-pylint.json").read_text(encoding="utf-8")
+    raw_baseline = (output / "baseline-pylint.json").read_text(encoding="utf-8")
+    assert "Duplicate code (cross-scope): {'R0801': 34}" in summary
+    assert "`Duplicate code (cross-scope)` `tests/test_scope.py:12` R0801" in summary
+    assert (
+        "`Duplicate code (cross-scope)` `custom_components/allpowers_ble/one.py:20` R0801"
+        in summary
+    )
+    assert (
+        "`integration/scripts` `custom_components/allpowers_ble/one.py:30` R0912"
+        in summary
+    )
+    assert "`tests` `tests/test_scope.py:40` R0915" in summary
+    assert (
+        "Pylint findings by scope: integration/scripts 0 → 1; tests 1 → 1; "
+        "Duplicate code (cross-scope) 1 → 34."
+    ) in summary
+    assert sum(metadata["finding_counts"]["candidate"]["pylint"].values()) == 36
+    assert sum(metadata["finding_counts"]["baseline"]["pylint"].values()) == 2
+    assert raw_candidate == candidate["pylint"]["raw"]
+    assert raw_baseline == baseline["pylint"]["raw"]
+    assert len(json.loads(raw_candidate)) == len(candidate_findings) == 36
+    assert len(json.loads(raw_baseline)) == len(baseline_findings) == 2
+
+    pylint_section = summary.split("## Pylint structural findings\n\n", 1)[1].split(
+        "\n## Ruff structural exceptions", 1
+    )[0]
+    finding_rows = [
+        line for line in pylint_section.splitlines() if line.startswith("- `")
+    ]
+    assert len(finding_rows) == 30
+    assert any(" R0801:" in line for line in finding_rows)
+    assert any(
+        "custom_components/allpowers_ble/one.py:30` R0912" in line
+        for line in finding_rows
+    )
+    assert any("tests/test_scope.py:40` R0915" in line for line in finding_rows)
+    assert (
+        "6 additional findings are listed in `candidate-pylint.json`." in pylint_section
     )
 
 
