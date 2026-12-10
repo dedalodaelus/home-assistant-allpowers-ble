@@ -138,12 +138,32 @@ PR. If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
 an existing PR. This includes the case where a merge leaves the automation
 branch behind. Review the upgrade diff and CI before merging. After the
-coordinated upgrade merges, close any obsolete informational proposal.
+coordinated upgrade merges, run **Actions → Reconcile Home Assistant advisory
+proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
+Its code comes from trusted `devel`; it verifies the PR was opened by the
+upgrade App from the fixed automation branch and that current `devel` selects
+the same Home Assistant and official fixture versions. It reads Dependabot
+proposal metadata and the candidate manifest from the commit tree at each PR
+head without checking out or running proposal code. The workflow closes only
+validated Dependabot
+proposals for the selected or an older version. It reports already-closed
+proposals as no-ops, leaves newer and unrelated PRs open, and can be rerun
+safely. Preparation failures, failed CI, unmerged upgrades, or a mismatched
+`devel` baseline do not close proposals. The close is a separate manual action
+after merge; it also requires a successful `Gate all required checks` result on
+the coordinated PR head. A read-only workflow token inspects PR and check state;
+a separately scoped App token can close pull requests. GitHub does not provide
+an atomic compare-and-close operation, so the workflow revalidates each proposal
+immediately before requesting closure.
+Proposal links in the coordinated PR are advisory and never select the target.
 
-The dispatch workflow must first be present on default branch `main` to appear in
-the Actions UI. Its code runs from trusted `devel` and does not execute a
-Dependabot PR. The workflow's default token has contents read permission; only
-the short-lived App token receives the two write permissions. The generated PR
+The dispatch workflows must first be present on default branch `main` to appear
+in the Actions UI. Their code runs from trusted `devel` and does not execute a
+Dependabot PR. The preparation workflow's default token has contents read
+permission; its short-lived App token receives contents and pull-request write
+permissions. The reconciliation workflow's default token has contents,
+pull-request, and check read permissions; its App token receives contents read
+and pull-request write permissions. The generated PR
 still requires normal CI and manual review; the workflow never enables
 auto-merge. Preparing the branch successfully is not a substitute for those PR
 checks. A successful local simulation of the GitHub API cannot establish that

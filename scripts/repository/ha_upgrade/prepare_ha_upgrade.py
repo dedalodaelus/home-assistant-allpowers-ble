@@ -45,8 +45,33 @@ def _publish(version: str) -> str | None:
         raise PublicationError(str(err)) from err
 
 
+def _reconcile(pr_number: int) -> list[str]:
+    """Reconcile proposals after verifying the coordinated PR and devel baseline."""
+    from scripts.ha_upgrade.advisories import reconcile_merged_upgrade
+    from scripts.ha_upgrade.github import GitHubAPI, PublicationError as ApiError
+
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    token = os.environ.get("GH_TOKEN")
+    read_token = os.environ.get("GITHUB_TOKEN")
+    app_slug = os.environ.get("BOT_APP_SLUG")
+    if not repository or not token or not read_token or not app_slug:
+        raise PublicationError(
+            "GITHUB_REPOSITORY, GITHUB_TOKEN, GH_TOKEN, and BOT_APP_SLUG are required"
+        )
+    try:
+        return reconcile_merged_upgrade(
+            GitHubAPI(repository, read_token),
+            pr_number,
+            app_slug,
+            repository=repository,
+            write_api=GitHubAPI(repository, token),
+        )
+    except ApiError as err:
+        raise PublicationError(str(err)) from err
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Run version validation or the coordinated publication operation."""
+    """Run version validation, publication, or advisory reconciliation."""
     args = sys.argv[1:] if argv is None else argv
     try:
         if len(args) == 2 and args[0] == "validate-version":
@@ -72,8 +97,22 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(message, end="")
             return 0
+        if len(args) == 2 and args[0] == "reconcile":
+            if not args[1].isascii() or not args[1].isdecimal() or int(args[1]) <= 0:
+                raise PublicationError(
+                    "coordinated PR number must be a positive integer"
+                )
+            messages = _reconcile(int(args[1]))
+            summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+            message = "\n".join(f"- {item}" for item in messages) + "\n"
+            if summary_path:
+                with Path(summary_path).open("a", encoding="utf-8") as summary:
+                    summary.write("## Advisory proposal reconciliation\n\n" + message)
+            else:
+                print(message, end="")
+            return 0
         print(
-            "usage: prepare_ha_upgrade.py validate-version VERSION | publish VERSION",
+            "usage: prepare_ha_upgrade.py validate-version VERSION | publish VERSION | reconcile COORDINATED_PR_NUMBER",
             file=sys.stderr,
         )
         return 2
