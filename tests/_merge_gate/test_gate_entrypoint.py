@@ -563,13 +563,12 @@ def _assert_ci_workflow_contract() -> None:
     quality_job = jobs["quality"]
     assert quality_job["name"] == "Quality checks"
     ci_steps = quality_job["steps"]
-    parallel = next(step["parallel"] for step in ci_steps if "parallel" in step)
-    assert len(parallel) == 2
-    assert [step["name"] for step in parallel] == [
-        "Mypy",
-        "Pylint errors",
+    static_analysis = [
+        step for step in ci_steps if step.get("id") in {"mypy", "pylint"}
     ]
-    assert all(step.get("name") != "Short validation lane" for step in parallel)
+    assert [step["name"] for step in static_analysis] == ["Mypy", "Pylint errors"]
+    assert static_analysis[0]["run"] == "mypy"
+    assert "pylint --errors-only" in static_analysis[1]["run"]
     pre_commit = next(
         step for step in ci_steps if step.get("name") == "Run pre-commit hooks"
     )
@@ -596,14 +595,12 @@ def _assert_ci_workflow_contract() -> None:
         < ci_steps.index(clean_checkout)
         < ci_steps.index(repository_validation)
         < ci_steps.index(candidate_validation)
-        < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
+        < ci_steps.index(static_analysis[0])
     )
     hook_config = yaml.safe_load(Path(".pre-commit-config.yaml").read_text())
     local_hooks = hook_config["repos"][-1]["hooks"]
     assert {hook["id"] for hook in local_hooks} >= {"ruff-check", "ruff-format"}
     assert all(hook.get("types") == ["python"] for hook in local_hooks[-2:])
-    assert not any("ruff format" in step.get("run", "") for step in parallel)
-    assert not any("ruff check" in step.get("run", "") for step in parallel)
     assert (
         sum(
             step.get("run", "").strip()
@@ -782,7 +779,7 @@ def _assert_ci_workflow_contract() -> None:
     assert "python scripts/validate_ha_candidate.py" not in release_commands
     assert ci_steps.index(
         next(step for step in ci_steps if step.get("name") == "Validate repository")
-    ) < ci_steps.index(next(step for step in ci_steps if "parallel" in step))
+    ) < ci_steps.index(static_analysis[0])
 
 
 def test_workflow_wiring_preserves_gate_contract_without_privileged_checkout() -> None:

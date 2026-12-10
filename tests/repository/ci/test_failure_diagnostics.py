@@ -257,7 +257,15 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
     assert aggregate[-1]["if"] == "always()"
 
     phase_contracts = {
-        "quality": {"dependencies", "sync_policy", "static_analysis", "audit_artifact"},
+        "quality": {
+            "dependencies",
+            "sync_policy",
+            "pre_commit",
+            "repository_policy",
+            "mypy",
+            "pylint",
+            "audit_artifact",
+        },
         "short_validation": {
             "dependencies",
             "sync_policy",

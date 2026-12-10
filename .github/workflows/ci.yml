@@ -58,6 +58,7 @@ jobs:
           uv pip check --python "$(command -v python)"
 
       - name: Pre-release structural quality audit
+        id: structural_audit
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         env:
           AUDIT_SHA: ${{ github.sha }}
@@ -73,15 +74,18 @@ jobs:
           --output-dir "$AUDIT_OUTPUT"
 
       - name: Add structural audit summary
+        id: audit_summary
         if: success() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
         env:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
         run: cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run pre-commit hooks
+        id: pre_commit
         run: pre-commit run --all-files
 
       - name: Require pre-commit to leave the checkout clean
+        id: pre_commit_clean
         run: |
           if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
             git status --short
@@ -90,6 +94,7 @@ jobs:
           fi
 
       - name: Validate repository
+        id: repository_policy
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: >-
@@ -98,20 +103,28 @@ jobs:
           --ha-candidate-checked-separately
 
       - name: Validate HA candidate policy
+        id: ha_candidate_validation
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python scripts/validate_ha_candidate.py
 
       # Static-analysis lanes share this runner; test suites use separate jobs.
-      - id: static_analysis
-        parallel:
-          - name: Mypy
-            run: mypy
+      - name: Mypy
+        id: mypy
+        run: mypy
 
-          - name: Pylint errors
-            env:
-              PYTHONPATH: .
-            run: pylint --errors-only --recursive=y custom_components scripts tests
+      - name: Pylint errors
+        id: pylint
+        if: >-
+          always() && steps.dependencies.outcome == 'success' &&
+          steps.sync_policy.outcome == 'success' &&
+          steps.pre_commit.outcome == 'success' &&
+          steps.pre_commit_clean.outcome == 'success' &&
+          steps.repository_policy.outcome == 'success' &&
+          steps.ha_candidate_validation.outcome == 'success'
+        env:
+          PYTHONPATH: .
+        run: pylint --errors-only --recursive=y custom_components scripts tests
 
       - name: Remove generated Python caches
         id: cleanup
@@ -144,7 +157,14 @@ jobs:
           CI_PHASE_UV: ${{ steps.uv.outcome }}
           CI_PHASE_DEPENDENCIES: ${{ steps.dependencies.outcome }}
           CI_PHASE_SYNC_POLICY: ${{ steps.sync_policy.outcome }}
-          CI_PHASE_STATIC_ANALYSIS: ${{ steps.static_analysis.outcome }}
+          CI_PHASE_STRUCTURAL_AUDIT: ${{ steps.structural_audit.outcome }}
+          CI_PHASE_AUDIT_SUMMARY: ${{ steps.audit_summary.outcome }}
+          CI_PHASE_PRE_COMMIT: ${{ steps.pre_commit.outcome }}
+          CI_PHASE_PRE_COMMIT_CLEAN: ${{ steps.pre_commit_clean.outcome }}
+          CI_PHASE_REPOSITORY_POLICY: ${{ steps.repository_policy.outcome }}
+          CI_PHASE_HA_CANDIDATE_VALIDATION: ${{ steps.ha_candidate_validation.outcome }}
+          CI_PHASE_MYPY: ${{ steps.mypy.outcome }}
+          CI_PHASE_PYLINT: ${{ steps.pylint.outcome }}
           CI_PHASE_CLEANUP: ${{ steps.cleanup.outcome }}
           CI_PHASE_REPOSITORY_VALIDATION: ${{ steps.repository_validation.outcome }}
           CI_PHASE_AUDIT_ARTIFACT: ${{ steps.upload_structural_audit_reports.outcome }}
