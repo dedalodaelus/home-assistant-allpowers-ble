@@ -8,6 +8,7 @@ from typing import Any
 
 import bleak
 import bleak_retry_connector as brc
+import pytest
 from bleak.backends.bluezdbus.client import BleakClientBlueZDBus
 from bleak_esphome.backend.client import ESPHomeClient
 from bleak_esphome.backend.scanner import ESPHomeScanner
@@ -17,10 +18,8 @@ from habluetooth.usage import (
     install_multiple_bleak_catcher,
 )
 from habluetooth.wrappers import HaBleakClientWrapper
-import pytest
-from pytest_homeassistant.common import MockConfigEntry
-
 from homeassistant.core import HomeAssistant
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.hil.trace import (
@@ -31,9 +30,10 @@ from custom_components.allpowers_ble.route_attribution import (
     ConnectedRoute,
     connected_route,
 )
+from tests._client_runtime.client_runtime_probe_support import ProbeClient
+from tests._client_runtime.support import Services, make_client
 from tests.ha_stubs import FakeClient, FakeDevice
 from tests.helpers import FakeHass
-from tests.test_client_runtime import ProbeClient, Services, make_client
 
 pytestmark = pytest.mark.homeassistant
 

@@ -12,18 +12,16 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
     UnsupportedDeviceError,
 )
-
-from tests.ha_stubs import (
-    FakeClient,
-    FakeDevice,
-)
-
-
 from tests._client_runtime.support import (
     Services,
     _fake_transport_is_connected,
     _runtime_owns_transport,
     make_client,
+)
+from tests.ha_stubs import (
+    FakeBleakError,
+    FakeClient,
+    FakeDevice,
 )
 
 
@@ -542,3 +540,29 @@ async def test_cancelled_registered_setup_joins_competing_disconnect(
     assert client._client is None
     assert client._active_session_generation is None
     assert not client.snapshot().connected
+
+
+@pytest.mark.asyncio
+async def test_connect_cleanup_tolerates_disconnect_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BrokenClient(FakeClient):
+        async def start_notify(self, characteristic: object, callback: object) -> None:
+            del characteristic, callback
+            raise RuntimeError("notify failed")
+
+        async def disconnect(self) -> None:
+            raise FakeBleakError("cleanup failed")
+
+    client = make_client()
+    fake = BrokenClient()
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    with pytest.raises(RuntimeError, match="notify failed"):
+        await client._connect_once()
