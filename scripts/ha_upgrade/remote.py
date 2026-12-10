@@ -15,6 +15,10 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
+from scripts.repository.ha_upgrade.support_baseline import (
+    SUPPORT_PATHS,
+    validate_support_texts,
+)
 
 
 def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> str:
@@ -34,7 +38,7 @@ def validate_branch_commit(
     manifests: tuple[str, ...],
     version_pattern: re.Pattern[str],
 ) -> tuple[dict[str, object], str, str]:
-    """Require one verified App commit changing only the upgrade manifests."""
+    """Require one verified App commit changing only managed baseline files."""
     response = _api_object(api, "GET", f"commits/{branch_sha}")
     assert response is not None
     commit = _object(response.get("commit"), "automation branch commit")
@@ -105,6 +109,15 @@ def validate_branch_commit(
     if candidates != [f"homeassistant=={version}"]:
         raise PublicationError(
             "automation branch candidate pin does not match its commit message"
+        )
+    support_texts = {
+        path: _blob_text(api, branch_entries[path]["sha"]) for path in SUPPORT_PATHS
+    }
+    support_errors = validate_support_texts(support_texts, version)
+    if support_errors:
+        raise PublicationError(
+            "automation branch support files do not match its commit message: "
+            + "; ".join(support_errors)
         )
     comparison = _api_object(api, "GET", f"compare/{parent_sha}...{tested_sha}")
     assert comparison is not None

@@ -20,15 +20,11 @@ from scripts.repository.ha_upgrade.sync_ha_test_deps import (  # noqa: E402
     HA_DISTRIBUTION,
     selected_ha_version_from_requirements,
 )
+from scripts.repository.ha_upgrade.support_baseline import UPGRADE_PATHS  # noqa: E402
 
 ACTIVE_REQUIREMENTS = ROOT / "requirements_test.txt"
 CANDIDATE_REQUIREMENTS = ROOT / "requirements/ha-candidate/requirements.txt"
-UPGRADE_MANIFEST_PATHS = frozenset(
-    {
-        "requirements/ha-candidate/requirements.txt",
-        "requirements_test.txt",
-    }
-)
+UPGRADE_MANIFEST_PATHS = frozenset(UPGRADE_PATHS)
 
 
 def validate_candidate(active_text: str, candidate_text: str) -> list[str]:
@@ -146,7 +142,7 @@ def _validate_workflow_commands(
             "Validate generated upgrade",
             "Run fake HA/BLE tests",
             "Run real Home Assistant lifecycle tests",
-            "Confirm only coordinated manifests changed",
+            "Confirm only managed baseline files changed",
             "Mint scoped GitHub App publication token",
             "Create or update coordinated upgrade PR",
         ):
@@ -196,7 +192,9 @@ def _validate_workflow_commands(
         'BRANCH = "automation/ha-stack-upgrade"',
         'BASE_BRANCH = "devel"',
         '"requirements_test.txt",',
-        '"requirements/ha-candidate/requirements.txt",',
+        'CANDIDATE_REQUIREMENTS = "requirements/ha-candidate/requirements.txt"',
+        "validate_support_texts",
+        "UPGRADE_PATHS",
         '"parents": [tested_sha]',
         'verification.get("verified") is not True',
         "if current_sha != old_branch_sha:",
@@ -236,7 +234,7 @@ def _validate_workflow_publication(
         "Validate generated upgrade",
         "Run fake HA/BLE tests",
         "Run real Home Assistant lifecycle tests",
-        "Confirm only coordinated manifests changed",
+        "Confirm only managed baseline files changed",
     )
     token_step = "Mint scoped GitHub App publication token"
     critical_names = (
@@ -316,6 +314,7 @@ def validate_upgrade_workflow(
             for path in (
                 "scripts/ha_upgrade/publisher.py",
                 "scripts/ha_upgrade/remote.py",
+                "scripts/repository/ha_upgrade/support_baseline.py",
             )
         )
     if "secrets.GITHUB_TOKEN" in workflow_text or "git push" in workflow_text:
@@ -375,7 +374,7 @@ def _validate_app_token_step(
             index
             for index, item in enumerate(steps)
             if isinstance(item, dict)
-            and item.get("name") == "Confirm only coordinated manifests changed"
+            and item.get("name") == "Confirm only managed baseline files changed"
         ),
         None,
     )
@@ -390,7 +389,7 @@ def _validate_app_token_step(
 
 
 def validate_upgrade_paths(changed_paths: list[str]) -> list[str]:
-    """Allow zero, one, or both coordinated manifests to change, and nothing else."""
+    """Allow only the explicit managed Home Assistant baseline files to change."""
     unexpected = sorted(set(changed_paths) - UPGRADE_MANIFEST_PATHS)
     if unexpected:
         return [f"unexpected generated upgrade file(s): {unexpected}"]
@@ -405,7 +404,7 @@ def main() -> int:
     parser.add_argument(
         "--check-upgrade-paths",
         action="store_true",
-        help="allow only the coordinated HA and candidate manifests to change",
+        help="allow only the explicitly managed HA baseline files to change",
     )
     args = parser.parse_args()
     if args.check_upgrade_paths:
@@ -432,7 +431,7 @@ def main() -> int:
                 print(f"error: {error}", file=sys.stderr)
             return 1
         print(
-            "Generated upgrade changed only allowed manifests "
+            "Generated upgrade changed only allowed managed baseline files "
             f"({len(set(changed_paths))} file(s))"
         )
         return 0

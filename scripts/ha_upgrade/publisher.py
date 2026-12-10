@@ -21,11 +21,13 @@ from scripts.ha_upgrade.github import (
     _tree,
 )
 from scripts.ha_upgrade.remote import validate_branch_commit, validate_upgrade_pr
-
-UPGRADE_MANIFESTS = (
-    "requirements_test.txt",
-    "requirements/ha-candidate/requirements.txt",
+from scripts.repository.ha_upgrade.support_baseline import (
+    SUPPORT_PATHS,
+    UPGRADE_PATHS,
+    validate_support_texts,
 )
+
+UPGRADE_MANIFESTS = UPGRADE_PATHS
 BRANCH = "automation/ha-stack-upgrade"
 BASE_BRANCH = "devel"
 VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)")
@@ -62,7 +64,7 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     unexpected = sorted(paths - set(UPGRADE_MANIFESTS))
     if unexpected:
         raise PublicationError(
-            f"worktree changed files outside upgrade manifests: {unexpected}"
+            f"worktree changed files outside managed baseline: {unexpected}"
         )
 
     contents: dict[str, bytes] = {}
@@ -90,6 +92,13 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     if candidate_lines != [f"homeassistant=={version}"]:
         raise PublicationError(
             "candidate manifest does not match the requested HA version"
+        )
+    support_texts = {path: contents[path].decode("utf-8") for path in SUPPORT_PATHS}
+    support_errors = validate_support_texts(support_texts, version)
+    if support_errors:
+        raise PublicationError(
+            "managed support files do not match the requested HA baseline: "
+            + "; ".join(support_errors)
         )
     return contents
 
@@ -142,7 +151,10 @@ def _pr_body(version: str) -> str:
     return (
         "## Summary\n\n"
         f"Selects Home Assistant {version} with the matching official pytest-homeassistant "
-        "fixture and synchronizes HA-owned test pins from the selected component manifests.\n\n"
+        "fixture and synchronizes HA-owned test pins from the selected component manifests. "
+        "It also updates the HACS installation floor, README support statements in both "
+        "languages, and the active support-policy documentation. The selected release "
+        "is the exact tested baseline; later releases are not claimed as tested.\n\n"
         "Prepared from trusted devel code after dependency resolution, uv pip check, HA drift check, "
         "pre-commit, fake HA/BLE tests, and real Home Assistant lifecycle tests passed.\n\n"
         "Review CI on this PR before merging. This workflow does not merge the upgrade automatically.\n"

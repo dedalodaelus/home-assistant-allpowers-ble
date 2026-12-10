@@ -45,6 +45,7 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/repository/automation/merge_gate_evidence.py",
     "scripts/repository/ha_upgrade/prepare_ha_upgrade.py",
     "scripts/repository/ha_upgrade/sync_ha_test_deps.py",
+    "scripts/repository/ha_upgrade/support_baseline.py",
     "scripts/repository/ha_upgrade/validate_ha_candidate.py",
     "scripts/repository/release/build_release.py",
     "scripts/repository/release/check_version.py",
@@ -87,6 +88,7 @@ REQUIRED_REPOSITORY_FILES = {
     "tests/repository/automation/test_promote_devel.py",
     "tests/repository/automation/test_sync_main_to_devel.py",
     "tests/repository/ha_upgrade/test_sync_ha_test_deps.py",
+    "tests/repository/ha_upgrade/test_support_baseline.py",
     "tests/repository/ha_upgrade/test_validate_ha_candidate.py",
 }
 REQUIRED_INTEGRATION_FILES = {

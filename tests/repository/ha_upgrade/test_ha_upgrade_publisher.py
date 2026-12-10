@@ -16,6 +16,18 @@ from scripts.ha_upgrade.publisher import (
     _pr_body,
     publish_upgrade,
 )
+from scripts.repository.ha_upgrade.support_baseline import (
+    CANDIDATE_REQUIREMENTS,
+    DEVELOPMENT_DOC,
+    HACS_CONFIG,
+    README_EN,
+    README_ES,
+    SUPPORT_PATHS,
+    USER_GUIDE_EN,
+    USER_GUIDE_ES,
+    COMPATIBILITY_DOC,
+    synchronize_support_texts,
+)
 
 REPOSITORY = "dedalodaelus/home-assistant-allpowers-ble"
 OWNER = "dedalodaelus"
@@ -40,16 +52,52 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _contents(version: str) -> dict[str, bytes]:
+    support = synchronize_support_texts(
+        {
+            CANDIDATE_REQUIREMENTS: (
+                "# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
+                "homeassistant==2026.11.3\n"
+            ),
+            HACS_CONFIG: '{"name": "ALLPOWERS BLE", "homeassistant": "2026.11.3", "zip_release": true, "filename": "allpowers_ble.zip"}\n',
+            README_EN: (
+                "<!-- BEGIN HA BASELINE BADGE (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old badge\n<!-- END HA BASELINE BADGE -->\n\n"
+                "<!-- BEGIN HA SUPPORT POLICY (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old support\n<!-- END HA SUPPORT POLICY -->\n"
+            ),
+            README_ES: (
+                "<!-- BEGIN HA BASELINE BADGE (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old badge\n<!-- END HA BASELINE BADGE -->\n\n"
+                "<!-- BEGIN HA SUPPORT POLICY (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old support\n<!-- END HA SUPPORT POLICY -->\n"
+            ),
+            DEVELOPMENT_DOC: (
+                "intro\n<!-- BEGIN SELECTED HA BASELINE (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old baseline\n<!-- END SELECTED HA BASELINE -->\nending\n"
+            ),
+            USER_GUIDE_EN: (
+                "## Requirements\n<!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old policy\n<!-- END HA SUPPORT BASELINE -->\n"
+            ),
+            USER_GUIDE_ES: (
+                "## Requisitos\n<!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old policy\n<!-- END HA SUPPORT BASELINE -->\n"
+            ),
+            COMPATIBILITY_DOC: (
+                "## Home Assistant version\n<!-- BEGIN HA VERSION POLICY (managed by scripts/sync_ha_test_deps.py) -->\n"
+                "old policy\n<!-- END HA VERSION POLICY -->\n"
+            ),
+        },
+        "2026.11.3",
+    )
+    support = synchronize_support_texts(support, version)
     return {
         "requirements_test.txt": (
             "# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)\n"
             f"homeassistant=={version}\npytest-homeassistant[bluetooth]=={version}\n"
             "# END HA TEST STACK\n"
         ).encode(),
-        "requirements/ha-candidate/requirements.txt": (
-            "# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
-            f"homeassistant=={version}\n"
-        ).encode(),
+        **{path: text.encode() for path, text in support.items()},
     }
 
 
@@ -65,7 +113,6 @@ def upgrade_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path,
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-    (repo / "README.md").write_text("baseline\n", encoding="utf-8")
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "baseline")
     base_sha = _git(repo, "rev-parse", "HEAD")
@@ -88,7 +135,6 @@ class FakeGitHubAPI:
                 for path, content in self.base_contents.items()
             }
         }
-        self.trees[BASE_TREE]["README.md"] = self._entry(b"baseline\n")
         self.base_tree_sha = BASE_TREE
         self.refs = {"devel": base_sha}
         self.branch_sha: str | None = None
@@ -114,7 +160,9 @@ class FakeGitHubAPI:
             entry = self._entry(content)
             self.blobs[entry["sha"]] = content
             entries[path] = entry
-        readme_bytes = readme.encode()
+        readme_bytes = _contents(version)[README_EN]
+        if readme != "baseline\n":
+            readme_bytes += b"\n" + readme.encode()
         self.blobs[self._entry(readme_bytes)["sha"]] = readme_bytes
         entries["README.md"] = self._entry(readme_bytes)
         self.trees[MERGED_TREE_SHA] = entries
@@ -403,8 +451,24 @@ def _publish(
 
 
 def _write_upgrade(repo: Path, version: str) -> None:
-    for path, content in _contents(version).items():
+    current_support = {
+        path: (repo / path).read_text(encoding="utf-8") for path in SUPPORT_PATHS
+    }
+    support = synchronize_support_texts(current_support, version)
+    generated = _contents(version)
+    generated.update({path: content.encode() for path, content in support.items()})
+    for path, content in generated.items():
         (repo / path).write_bytes(content)
+
+
+def _append_unmanaged_readme(repo: Path, readme: str) -> None:
+    if readme == "baseline\n":
+        return
+    path = repo / README_EN
+    path.write_text(
+        path.read_text(encoding="utf-8") + "\n" + readme,
+        encoding="utf-8",
+    )
 
 
 def _calls(api: FakeGitHubAPI, method: str, path: str) -> list[tuple[str, str, Any]]:
@@ -451,7 +515,11 @@ def test_valid_verified_commit_creates_only_intended_branch_and_devel_pr(
     published_directories = {
         entry["path"]: entry["sha"] for entry in new_tree if entry["type"] == "tree"
     }
-    assert set(published_directories) == {"requirements", "requirements/ha-candidate"}
+    assert set(published_directories) == {
+        "docs",
+        "requirements",
+        "requirements/ha-candidate",
+    }
     assert all(
         published_directories[path] != base_directories[path]
         for path in published_directories
@@ -659,6 +727,44 @@ def test_existing_branch_with_unapproved_leaf_is_refused(
     assert _calls(api, "PATCH", "pulls/17") == []
 
 
+def test_existing_branch_with_stale_support_document_is_refused(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch()
+    stale = b"stale support policy\n"
+    stale_entry = api._entry(stale)
+    api.blobs[stale_entry["sha"]] = stale
+    api.trees[BRANCH_TREE][README_EN] = stale_entry
+
+    with pytest.raises(PublicationError, match="support files do not match"):
+        _publish(repo, base_sha, api, "2026.11.4")
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_local_stale_support_document_is_refused_before_github_calls(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.5")
+    readme = repo / README_EN
+    readme.write_text(
+        readme.read_text(encoding="utf-8").replace("2026.11.5", "2026.11.4", 1),
+        encoding="utf-8",
+    )
+    api = FakeGitHubAPI(base_sha)
+
+    with pytest.raises(PublicationError, match="support files do not match"):
+        _publish(repo, base_sha, api, "2026.11.5")
+
+    assert api.events == []
+
+
 def test_existing_branch_manifest_must_remain_a_regular_file(
     upgrade_repo: tuple[Path, str],
 ) -> None:
@@ -729,7 +835,7 @@ def test_existing_pr_with_same_tree_is_refreshed_from_current_tested_base(
 ) -> None:
     repo, parent_sha = upgrade_repo
     _write_upgrade(repo, "2026.11.4")
-    (repo / "README.md").write_text(readme, encoding="utf-8")
+    _append_unmanaged_readme(repo, readme)
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "advance devel before upgrade refresh")
     tested_sha = _git(repo, "rev-parse", "HEAD")
@@ -754,7 +860,10 @@ def test_existing_pr_with_same_tree_is_refreshed_from_current_tested_base(
     assert api.trees[expected_tree]["requirements/ha-candidate/requirements.txt"] == (
         api._entry(_contents("2026.11.5")["requirements/ha-candidate/requirements.txt"])
     )
-    assert api.blobs[api.trees[expected_tree]["README.md"]["sha"]] == readme.encode()
+    expected_readme = _contents("2026.11.5")[README_EN]
+    if readme != "baseline\n":
+        expected_readme += b"\n" + readme.encode()
+    assert api.blobs[api.trees[expected_tree]["README.md"]["sha"]] == expected_readme
     assert api.base_tree_sha == MERGED_TREE_SHA
     assert _calls(api, "POST", "git/trees")[0][2]["base_tree"] == MERGED_TREE_SHA
     assert api.refs[BRANCH] == NEW_COMMIT_SHA
@@ -788,7 +897,7 @@ def test_current_base_noop_does_not_refresh_same_version_pending_pr(
 ) -> None:
     repo, parent_sha = upgrade_repo
     _write_upgrade(repo, "2026.11.4")
-    (repo / "README.md").write_text("independent change\n", encoding="utf-8")
+    _append_unmanaged_readme(repo, "independent change\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "advance devel to requested version")
     tested_sha = _git(repo, "rev-parse", "HEAD")
@@ -837,7 +946,7 @@ def test_merged_upgrade_with_retained_branch_is_a_noop(
 ) -> None:
     repo, parent_sha = upgrade_repo
     _write_upgrade(repo, "2026.11.4")
-    (repo / "README.md").write_text("independent change\n", encoding="utf-8")
+    _append_unmanaged_readme(repo, "independent change\n")
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "merge coordinated upgrade")
     tested_sha = _git(repo, "rev-parse", "HEAD")
@@ -867,7 +976,7 @@ def test_unexpected_worktree_path_fails_before_github_calls(
     (repo / "unexpected.txt").write_text("not allowed\n", encoding="utf-8")
     api = FakeGitHubAPI(base_sha)
 
-    with pytest.raises(PublicationError, match="outside upgrade manifests"):
+    with pytest.raises(PublicationError, match="outside managed baseline"):
         _publish(repo, base_sha, api)
 
     assert api.events == []

@@ -9,6 +9,7 @@ from scripts.repository.ha_upgrade.validate_ha_candidate import (
     validate_upgrade_paths,
     validate_upgrade_workflow,
 )
+from scripts.repository.ha_upgrade.support_baseline import UPGRADE_PATHS
 
 ACTIVE = """# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)
 homeassistant==2026.11.3
@@ -37,6 +38,7 @@ def _publisher_text() -> str:
         for path in (
             "scripts/ha_upgrade/publisher.py",
             "scripts/ha_upgrade/remote.py",
+            "scripts/repository/ha_upgrade/support_baseline.py",
         )
     )
 
@@ -190,9 +192,9 @@ def test_upgrade_workflow_validates_before_publication() -> None:
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     workflow = workflow.replace(
-        "      - name: Confirm only coordinated manifests changed\n",
+        "      - name: Confirm only managed baseline files changed\n",
         "      - name: Create or update coordinated upgrade PR\n        run: publish\n"
-        "      - name: Confirm only coordinated manifests changed\n",
+        "      - name: Confirm only managed baseline files changed\n",
     )
 
     errors = validate_upgrade_workflow(workflow, ci)
@@ -254,20 +256,12 @@ def test_upgrade_workflow_critical_steps_cannot_bypass_success_gating(
     )
 
 
-def test_upgrade_path_guard_accepts_both_manifests() -> None:
-    assert (
-        validate_upgrade_paths(
-            [
-                "requirements/ha-candidate/requirements.txt",
-                "requirements_test.txt",
-            ]
-        )
-        == []
-    )
+def test_upgrade_path_guard_accepts_exact_managed_baseline_files() -> None:
+    assert validate_upgrade_paths(list(UPGRADE_PATHS)) == []
 
 
-def test_upgrade_path_guard_accepts_fixture_only_change() -> None:
-    assert validate_upgrade_paths(["requirements_test.txt"]) == []
+def test_upgrade_path_guard_accepts_individual_managed_document_changes() -> None:
+    assert validate_upgrade_paths(["README.md", "hacs.json"]) == []
 
 
 def test_upgrade_path_guard_accepts_clean_noop() -> None:

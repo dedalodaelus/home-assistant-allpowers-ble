@@ -27,14 +27,25 @@ update too. The block is generated from the selected Home Assistant release's
 these components' direct requirements; Home Assistant core and transitive
 dependencies remain resolver-managed.
 
-The selected baseline is HA `2026.11.3` with
-`pytest-homeassistant[bluetooth]==2026.11.3`.
+<!-- BEGIN SELECTED HA BASELINE (managed by scripts/sync_ha_test_deps.py) -->
+The selected baseline is Home Assistant `2026.11.3` with
+`pytest-homeassistant[bluetooth]==2026.11.3`. This exact HA release is the
+project's officially tested and supported version. Later releases may work but
+are not claimed as tested; older releases are outside declared support. The
+HACS minimum is an installation floor, not a compatibility guarantee for later
+releases.
+
+[HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+<!-- END SELECTED HA BASELINE -->
+
+Maintainers select releases manually, normally the latest patch of the previous
+monthly release series. This is guidance, not an automatic selection or a hard
+calendar restriction.
 The official plugin loads automatically and must not be installed alongside
 `pytest-homeassistant-custom-component`. The `-p no:respx` pytest option disables
 respx's separate plugin while keeping the `respx` API available to tests.
-The [HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
-specifies the matching release, automatic plugin loading, and the prohibition
-on installing the overlapping legacy plugin.
+The fixture documentation specifies the matching release, automatic plugin
+loading, and the prohibition on installing the overlapping legacy plugin.
 The suite installs the `bluetooth` extra because real HA tests import the
 Bluetooth component, whose dependency chain includes the supervisor package.
 The synchronizer also pins HA-owned Bluetooth, ESPHome, and USB component
@@ -107,8 +118,8 @@ in GitHub Actions secrets and is never written to the checkout or logs.
 The workflow records the exact `devel` SHA it tested. It asks GitHub's Git
 Database API to create the commit without a local signing key, requires the
 API's `verification.verified` result before moving the automation ref, and
-builds the tree from that tested commit with changes limited to the two
-coordinated manifests. Before publishing, the workflow rechecks `devel`, the
+builds the tree from that tested commit with changes limited to the explicit
+managed baseline files. Before publishing, the workflow rechecks `devel`, the
 automation ref, and PR identity; after changing the ref, it confirms the new
 head before editing PR metadata. These checks detect stale and most concurrent
 changes, but the REST ref update has no atomic compare-and-swap, so an external
@@ -118,7 +129,7 @@ while a later PR metadata update fails; a retry repairs stale PR metadata
 without creating another commit. The token action is pinned to an immutable
 release commit. It creates or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
-PR. If a dispatch finds the requested manifests already selected on `devel`, it
+PR. If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
 an existing PR. This includes the case where a merge leaves the automation
 branch behind. Review the upgrade diff and CI before merging. After the

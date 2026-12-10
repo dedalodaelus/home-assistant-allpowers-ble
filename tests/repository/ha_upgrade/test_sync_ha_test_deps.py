@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
+from scripts.repository.ha_upgrade import support_baseline as baseline
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ha_test_deps"
 UNMANAGED_REQUIREMENTS = "pytest>=9,<10\nruff==0.17.4\n"
@@ -154,6 +155,7 @@ def test_official_fixture_requires_bluetooth_extra() -> None:
 def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.setattr(sync, "ROOT", tmp_path)
     requirements = tmp_path / "requirements_test.txt"
     original = _requirements_text(_expected("old", ha_version="2026.10.4"))
     requirements.write_text(original, encoding="utf-8")
@@ -167,6 +169,16 @@ def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
         "components_root_for_ha",
         lambda: FIXTURES / "old" / "components",
     )
+    source_root = Path(__file__).resolve().parents[3]
+    support_texts = {
+        path: (source_root / path).read_text(encoding="utf-8")
+        for path in baseline.SUPPORT_PATHS
+    }
+    old_support = baseline.synchronize_support_texts(support_texts, "2026.10.4")
+    for path, content in old_support.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
 
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == original
