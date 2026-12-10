@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-
 from scripts.check_architecture import Violation, check_architecture
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -467,6 +466,29 @@ def run_repository_validator(checkout: Path) -> subprocess.CompletedProcess[str]
         capture_output=True,
         text=True,
     )
+
+
+def test_repository_validators_import_independently_in_either_order() -> None:
+    modules = (
+        "scripts.validate_markdown_contracts",
+        "scripts.validate_workflow_contracts",
+    )
+    for order in (modules, tuple(reversed(modules))):
+        program = (
+            "import importlib, sys\n"
+            f"for name in {order!r}:\n"
+            "    importlib.import_module(name)\n"
+            "    assert 'scripts.validate_repository' not in sys.modules\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", program],
+            cwd=PROJECT_ROOT,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_repository_validator_detects_and_clears_mutation_in_disposable_checkout(

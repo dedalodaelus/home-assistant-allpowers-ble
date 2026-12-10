@@ -2,9 +2,35 @@
 
 from __future__ import annotations
 
-# These functions run after validate_repository.main() disables bytecode writes.
-# ruff: noqa: F403, F405
-from scripts.validate_repository import *
+import re
+import sys
+import tomllib
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPENDABOT_TARGET_BRANCH = re.compile(r"^\s*target-branch:\s*(\S+)\s*$", re.MULTILINE)
+RELEASE_MAIN_PUSH_BRANCH = re.compile(
+    r"^\s*branches:\s*\n\s*-\s*main\s*$", re.MULTILINE
+)
+RELEASE_MAIN_IF_GUARD = re.compile(
+    r"^\s*if:\s*github\.ref\s*==\s*['\"]refs/heads/main['\"]\s*$",
+    re.MULTILINE,
+)
+RELEASE_TAG_TRIGGER = re.compile(r"^\s*tags:\s*$", re.MULTILINE)
+RELEASE_TAGGED_JOB = re.compile(r"^\s*tagged-release:\s*$", re.MULTILINE)
+RELEASE_METADATA_VALIDATION_STEP = re.compile(r"scripts/validate_release_metadata\.py")
+RELEASE_CHECKSUM_ASSET = re.compile(r"dist/allpowers_ble\.zip\.sha256")
+BLOCKED_RUFF_IGNORE_RULES = {"ALL"}
+BLOCKED_REPO_CODE_GLOBS = {
+    "*",
+    "custom_components",
+    "custom_components.*",
+    "scripts",
+    "scripts.*",
+    "tests",
+    "tests.*",
+}
 
 
 def _read_contract_text(errors: list[str], relative: str, label: str) -> str:
