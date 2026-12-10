@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-import json
 import hashlib
+import json
 import os
-from pathlib import Path
 import platform
 import re
 import secrets
 import stat
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from scripts._shared.git import GitExecutionError, run_git_process
 
 from . import SCHEMA_VERSION
 from .api import HAAPIError, HAClient
 from .discovery import BINARY_KEYS, SENSOR_KEYS, Device, safe_version
-from scripts.git import GitExecutionError, run_git_process
 
 ROOT = Path(__file__).resolve().parents[2]
 VALUE_LIMIT = 200

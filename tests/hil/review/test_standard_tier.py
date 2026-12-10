@@ -1,13 +1,16 @@
 """Standard tier export, review, and evaluation contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
+
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _matrix
 from tests.hil.support.import_review_fixtures import _review_answers, _tty
 from tests.hil.support.standard_tier_archive import _standard_tier_suite_archive
@@ -391,7 +394,7 @@ def test_standard_tier_export_review_apply_reaches_silver_and_gold(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 

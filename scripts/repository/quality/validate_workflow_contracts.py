@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 DEPENDABOT_TARGET_BRANCH = re.compile(r"^\s*target-branch:\s*(\S+)\s*$", re.MULTILINE)
 RELEASE_MAIN_PUSH_BRANCH = re.compile(
     r"^\s*branches:\s*\n\s*-\s*main\s*$", re.MULTILINE
@@ -56,14 +56,16 @@ def _validate_dependabot_contract(
             )
     try:
         requirements = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
-        from scripts.sync_ha_test_deps import validate_dependabot_ignores
+        from scripts.repository.ha_upgrade.sync_ha_test_deps import (
+            validate_dependabot_ignores,
+        )
 
         errors.extend(validate_dependabot_ignores(requirements, dependabot))
     except OSError as ex:
         errors.append(f"failed reading requirements_test.txt: {ex}")
     if validate_ha_candidate:
         try:
-            from scripts.validate_ha_candidate import (
+            from scripts.repository.ha_upgrade.validate_ha_candidate import (
                 validate_candidate,
                 validate_proposal_update,
             )

@@ -11,9 +11,10 @@ from unittest.mock import patch
 from urllib.parse import urlparse
 
 import pytest
-from scripts import github_api, sync_main_to_devel
-from scripts.git import GitExecutionError
-from scripts.sync_main_to_devel import SyncError
+from scripts._shared import github_api
+from scripts._shared.git import GitExecutionError
+from scripts.repository.automation import sync_main_to_devel
+from scripts.repository.automation.sync_main_to_devel import SyncError
 
 
 def _git(repo: Path, *args: str) -> str:

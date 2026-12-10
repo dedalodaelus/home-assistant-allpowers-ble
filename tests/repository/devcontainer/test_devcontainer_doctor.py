@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-doctor = importlib.import_module("scripts.devcontainer_doctor")
+doctor = importlib.import_module("scripts.repository.devcontainer.devcontainer_doctor")
 
 
 def test_doctor_base_mode_does_not_run_optional_credential_checks() -> None:

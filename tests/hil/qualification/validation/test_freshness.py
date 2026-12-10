@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from scripts import validate_hil_qualification as validator
+
+from scripts.hil import qualification_validation as validator
 
 
 def test_capture_bound_fresh_telemetry_requires_matching_public_status_event(

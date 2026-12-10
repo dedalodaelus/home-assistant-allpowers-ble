@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from scripts import github_api, promote_devel, promotion_metadata
-from scripts.promote_devel import PromotionError
+from scripts._shared import github_api
+from scripts.repository.automation import promote_devel, promotion_metadata
+from scripts.repository.automation.promote_devel import PromotionError
 
 TEMPLATE = """## Changes
 <!-- GENERATED_COMMITS -->

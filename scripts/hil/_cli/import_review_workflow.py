@@ -227,7 +227,7 @@ def _load_qualification_matrix(
     if not isinstance(matrix, dict):
         _common.present("Qualification matrix is malformed; no PR commands generated.")
         return None
-    from scripts import validate_hil_qualification as validation
+    from scripts.hil import qualification_validation as validation
 
     errors, _ = validation.validate_matrix(
         matrix,

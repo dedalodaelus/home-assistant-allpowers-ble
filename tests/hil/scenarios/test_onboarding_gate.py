@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from scripts.hil.onboard import assess_run_gate
 
 
@@ -30,7 +29,7 @@ def _run(
     trace_dir = private / "traces" / "bronze_read_only"
     trace_dir.mkdir(parents=True)
     from scripts.hil.cli import _bronze_status_exchange
-    from scripts.validate_hil_qualification import STATUS_REQUEST
+    from scripts.hil.qualification_validation import STATUS_REQUEST
 
     capture_id = "capture-1"
     generation = 4

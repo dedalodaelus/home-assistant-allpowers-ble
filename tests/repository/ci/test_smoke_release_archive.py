@@ -7,7 +7,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
-from scripts.smoke_release_archive import (
+from scripts.repository.release.smoke_release_archive import (
     REQUIRED_FILES,
     _validate_member_names,
     extract_archive,

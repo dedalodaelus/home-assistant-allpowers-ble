@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from scripts import sync_ha_test_deps as sync
+from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ha_test_deps"
 UNMANAGED_REQUIREMENTS = "pytest>=9,<10\nruff==0.17.4\n"

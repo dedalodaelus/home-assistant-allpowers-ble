@@ -1,14 +1,17 @@
 """Inventory evidence and reviewed absence contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
-from datetime import UTC, datetime
+
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.evidence import export_archive, verify_public_archive
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import _tty
 
@@ -18,16 +21,17 @@ def test_inventory_preflight_survives_public_archive_and_import(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    from scripts.hil.cli import _collect_physical_inventory_preflight
+    from scripts.hil.evidence import _public_tier_plan
+    from scripts.hil.guided import build_tier_plan
+    from scripts.hil.review_wizard import interactive_review
+
     from custom_components.allpowers_ble.device_client.model_support import (
         MODEL_FEATURE_PROFILES,
         ModelFeature,
         identify_model,
         model_feature_capability,
     )
-    from scripts.hil.cli import _collect_physical_inventory_preflight
-    from scripts.hil.evidence import _public_tier_plan
-    from scripts.hil.guided import build_tier_plan
-    from scripts.hil.review_wizard import interactive_review
 
     support = identify_model("R600", hardware_version="0.3", raw_hardware_version=3)
     capabilities = {
@@ -233,7 +237,7 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
 
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.evidence import export_archive
     from scripts.hil.importer import import_archive
     from scripts.hil.review import review_imported_tier_run

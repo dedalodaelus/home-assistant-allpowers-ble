@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from scripts.validate_ha_candidate import (
+from scripts.repository.ha_upgrade.validate_ha_candidate import (
     validate_candidate,
     validate_proposal_update,
     validate_upgrade_paths,

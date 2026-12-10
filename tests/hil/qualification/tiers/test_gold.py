@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import pytest
-from pathlib import Path
 import json
-from scripts import validate_hil_qualification as validator
+from pathlib import Path
+
+import pytest
+from scripts.hil import qualification_validation as validator
 from scripts.hil.tiers import evaluate_tiers
+
 from tests.hil.support.qualification_fixtures import (
     _digest,
     _exclude_feature_contract,

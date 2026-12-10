@@ -10,13 +10,13 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-
-from scripts import github_api, merge_gate
-from scripts.merge_gate import (
-    GateError,
+from scripts._shared import github_api
+from scripts.repository.automation import merge_gate
+from scripts.repository.automation.merge_gate import (
     REQUIRED_CHECKS,
     REQUIRED_EVIDENCE_IDS,
     REQUIRED_WORKFLOWS,
+    GateError,
     RestGitHubApi,
     run_gate,
 )

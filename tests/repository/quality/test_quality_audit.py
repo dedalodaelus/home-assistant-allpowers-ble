@@ -22,7 +22,9 @@ from scripts.quality_audit.analyzers import (
 from scripts.quality_audit.cli import main
 from scripts.quality_audit.report import write_reports
 from scripts.quality_audit.source import source_files
-from scripts.validate_workflow_contracts import _validate_quality_audit_contract
+from scripts.repository.quality.validate_workflow_contracts import (
+    _validate_quality_audit_contract,
+)
 
 
 def _source_tree(root: Path) -> None:

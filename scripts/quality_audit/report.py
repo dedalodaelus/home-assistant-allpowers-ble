@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-from collections import Counter
 import hashlib
 import io
 import json
-from importlib.metadata import PackageNotFoundError, version
 import platform
-from pathlib import Path
 import re
-import tomllib
 import tokenize
+import tomllib
+from collections import Counter
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
-from scripts.check_module_sizes import function_span_inventory
 from scripts.quality_audit.source import IGNORED_DIRECTORIES, source_files
+from scripts.repository.quality.check_module_sizes import function_span_inventory
 
 PYLINT_SCOPE_ORDER = (
     "integration/scripts",

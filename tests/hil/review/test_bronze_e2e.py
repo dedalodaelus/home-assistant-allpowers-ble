@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-from scripts.hil._qualification import context as qualification_context
-
 import json
-from pathlib import Path
-from typing import Any
 import subprocess
 import zipfile
+from pathlib import Path
+from typing import Any
 
 import pytest
-
 from scripts.hil import cli, environment
+from scripts.hil import qualification_validation as validate_hil_qualification
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.tiers import evaluate_tiers
-from scripts import validate_hil_qualification
-from tests.hil.synthetic_hil import SyntheticHILHA
+
 from tests.hil.support.checkouts import _temporary_checkout
 from tests.hil.support.interactions import CallbackInteractionAdapter
+from tests.hil.synthetic_hil import SyntheticHILHA
 
 
 def _start_synthetic_capture(fake: SyntheticHILHA, scenario_id: str) -> None:

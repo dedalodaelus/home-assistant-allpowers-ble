@@ -8,13 +8,12 @@ from typing import Any
 
 import pytest
 import yaml
-
-from scripts import merge_gate
-from scripts.merge_gate import (
-    GateError,
+from scripts.repository.automation import merge_gate
+from scripts.repository.automation.merge_gate import (
     REQUIRED_CHECKS,
     REQUIRED_EVIDENCE_IDS,
     REQUIRED_WORKFLOWS,
+    GateError,
     run_gate,
 )
 

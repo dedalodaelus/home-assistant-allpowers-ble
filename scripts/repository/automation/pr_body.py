@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
-
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_TEMPLATE = ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
 BODY_FIELDS = {
     "title",

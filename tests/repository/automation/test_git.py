@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from scripts import git
-from scripts.git import GitExecutionError
+from scripts._shared import git
+from scripts._shared.git import GitExecutionError
 
 
 def _run(repo: Path, *args: str) -> bytes:

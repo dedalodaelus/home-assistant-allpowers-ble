@@ -2,31 +2,35 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import hashlib
 import json
-from pathlib import Path
 import re
 import stat
 
 # Sibling review modules use these imports through this shared namespace.
 import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from scripts.hil import qualification_validation as validation
+from scripts.hil._qualification.context import DEFAULT_ROOT
 
 from ..api import HAAPIError
 
 # Re-export review helpers for the sibling claim and tier modules.
 from ..evidence import _bronze_samples_fresh as _bronze_samples_fresh
-from ..interaction import present as present
 from ..importer import (
     _atomic_write as _atomic_write,
-    _canonical_model as _canonical_model,
+)
+from ..importer import (
     _canonical_content_sha256,
     _reject_symlink_components,
 )
-from scripts.hil._qualification.context import DEFAULT_ROOT
-from scripts import validate_hil_qualification as validation
-
+from ..importer import (
+    _canonical_model as _canonical_model,
+)
+from ..interaction import present as present
 
 CLAIMS = ("identity", "protocol_probe", "fresh_telemetry")
 STATUS_REQUEST_HEX = validation.STATUS_REQUEST.hex()

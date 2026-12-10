@@ -1,19 +1,22 @@
 """Review provenance, authorization, and route contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
-from datetime import UTC, datetime
+
 import hashlib
 import json
-from pathlib import Path
-from typing import Any, cast
 import shutil
 import subprocess
 import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, cast
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import verify_public_archive
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.guided_setting_archive import _guided_setting_review_archive
 from tests.hil.support.import_archive_fixtures import (
@@ -67,8 +70,8 @@ def test_bronze_re_review_preserves_verified_silver_authorization_and_evidence(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 
@@ -191,8 +194,8 @@ def test_partial_bronze_reviews_with_mixed_assurance_generate_handoff(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
     from scripts.hil import cli
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 

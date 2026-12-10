@@ -7,8 +7,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from scripts.generate_pr_body import main
-from scripts.pr_body import render_pr_body, render_pr_body_file
+from scripts.repository.automation.generate_pr_body import main
+from scripts.repository.automation.pr_body import render_pr_body, render_pr_body_file
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +89,7 @@ def test_render_pr_body_is_deterministic() -> None:
 
 
 def test_repository_template_headings_and_checklist_are_complete() -> None:
-    from scripts.pr_body import DEFAULT_TEMPLATE
+    from scripts.repository.automation.pr_body import DEFAULT_TEMPLATE
 
     template = DEFAULT_TEMPLATE.read_text(encoding="utf-8")
     rendered = render_pr_body(template, {**DATA, "checked": {}})

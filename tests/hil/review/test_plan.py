@@ -1,21 +1,24 @@
 """Tier review planning and fail-closed eligibility contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
-from datetime import UTC, datetime, timedelta
+
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import export_archive, verify_public_archive
 from scripts.hil.importer import import_archive
+
 from tests.hil.support.archives import _captured_archive, _matrix
-from tests.hil.support.qualification_fixtures import _matrix_fixture
 from tests.hil.support.guided_setting_archive import _guided_setting_review_archive
 from tests.hil.support.import_archive_fixtures import _public_archive
 from tests.hil.support.import_review_fixtures import _tty
+from tests.hil.support.qualification_fixtures import _matrix_fixture
 
 
 def test_tier_review_audit_is_bound_to_feature_phase_and_archive(
@@ -315,7 +318,7 @@ def test_import_review_and_apply_generates_scoped_gold_setting_evidence(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 
@@ -369,7 +372,7 @@ def test_reviewed_safe_disabled_car_charger_is_excluded_unverified(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from scripts import validate_hil_qualification
+    from scripts.hil import qualification_validation as validate_hil_qualification
     from scripts.hil.review_wizard import interactive_review
     from scripts.hil.tiers import evaluate_tiers
 
@@ -418,17 +421,19 @@ def test_safe_disabled_car_charger_public_export_review_and_gold_are_end_to_end(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     from argparse import Namespace
+
+    from scripts.hil import cli
+    from scripts.hil import qualification_validation as validate_hil_qualification
+    from scripts.hil.discovery import Device
+    from scripts.hil.guided import build_tier_plan
+    from scripts.hil.onboard import assess_run_gate
+    from scripts.hil.review_wizard import interactive_review
+
     from custom_components.allpowers_ble.device_client.model_support import (
         ModelFeature,
         identify_model,
         model_feature_capability,
     )
-    from scripts import validate_hil_qualification
-    from scripts.hil import cli
-    from scripts.hil.discovery import Device
-    from scripts.hil.guided import build_tier_plan
-    from scripts.hil.onboard import assess_run_gate
-    from scripts.hil.review_wizard import interactive_review
 
     source_run_id = "abcdef0123456789"
     _captured_archive(

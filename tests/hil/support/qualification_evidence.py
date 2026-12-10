@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from scripts import validate_hil_qualification as validator
+from scripts.hil import qualification_validation as validator
 from scripts.hil.tiers import normalize_soak_evidence
 
 REVISION = {

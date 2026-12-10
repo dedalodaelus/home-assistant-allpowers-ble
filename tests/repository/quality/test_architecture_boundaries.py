@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from scripts.check_architecture import Violation, check_architecture
+from scripts.repository.quality.check_architecture import Violation, check_architecture
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 INTEGRATION = "custom_components/allpowers_ble"
@@ -470,15 +470,15 @@ def run_repository_validator(checkout: Path) -> subprocess.CompletedProcess[str]
 
 def test_repository_validators_import_independently_in_either_order() -> None:
     modules = (
-        "scripts.validate_markdown_contracts",
-        "scripts.validate_workflow_contracts",
+        "scripts.repository.quality.validate_markdown_contracts",
+        "scripts.repository.quality.validate_workflow_contracts",
     )
     for order in (modules, tuple(reversed(modules))):
         program = (
             "import importlib, sys\n"
             f"for name in {order!r}:\n"
             "    importlib.import_module(name)\n"
-            "    assert 'scripts.validate_repository' not in sys.modules\n"
+            "    assert 'scripts.repository.quality.validate_repository' not in sys.modules\n"
         )
         result = subprocess.run(
             [sys.executable, "-c", program],

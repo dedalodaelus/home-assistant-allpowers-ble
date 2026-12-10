@@ -7,8 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from scripts.git import GitExecutionError
+from scripts._shared.git import GitExecutionError
 from scripts.hil import cli
 
 
