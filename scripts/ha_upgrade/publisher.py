@@ -304,11 +304,10 @@ def _publish_noop(
         return _ensure_pr_metadata(
             api, state, owner, tested_sha, repository, app_slug, version
         )
-    if state.branch_sha is None:
-        return None
-    raise PublicationError(
-        "automation branch exists without an upgrade PR and no manifest changes; refusing implicit PR creation"
-    )
+    # A validated retained branch is normal after its PR was merged. If the
+    # current tested base already selects the requested manifests, there is
+    # nothing to publish and no PR to recover.
+    return None
 
 
 def _ensure_pr_metadata(

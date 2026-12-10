@@ -30,6 +30,7 @@ NEW_COMMIT_SHA = "5" * 40
 NEW_TREE_SHA = "6" * 40
 CONFLICT_SHA = "7" * 40
 EXTRA_BLOB_SHA = "8" * 40
+MERGED_TREE_SHA = "9" * 40
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -101,6 +102,25 @@ class FakeGitHubAPI:
         self.branch_verified = True
         self.fail_next_pr_patch = False
         self.add_unexpected_tree_path = False
+        self.ancestors = {base_sha}
+
+    def advance_devel(self, tested_sha: str, version: str) -> None:
+        """Install a later devel commit containing a merged upgrade."""
+        entries = dict(self.trees[BASE_TREE])
+        merged_contents = _contents(version)
+        for path, content in merged_contents.items():
+            entry = self._entry(content)
+            self.blobs[entry["sha"]] = content
+            entries[path] = entry
+        self.blobs[self._entry(b"independent change\n")["sha"]] = (
+            b"independent change\n"
+        )
+        entries["README.md"] = self._entry(b"independent change\n")
+        self.trees[MERGED_TREE_SHA] = entries
+        self.commits[tested_sha] = {"sha": tested_sha, "tree": {"sha": MERGED_TREE_SHA}}
+        self.ancestors.add(tested_sha)
+        self.base_sha = tested_sha
+        self.refs["devel"] = tested_sha
 
     @staticmethod
     def _entry(content: bytes) -> dict[str, str]:
@@ -234,7 +254,7 @@ class FakeGitHubAPI:
         if method == "GET" and clean_path.startswith("git/commits/"):
             sha = clean_path.rsplit("/", 1)[1]
             if sha in self.commits:
-                if sha == self.base_sha:
+                if "commit" not in self.commits[sha]:
                     return self.commits[sha]
                 return {
                     "sha": sha,
@@ -254,7 +274,7 @@ class FakeGitHubAPI:
             }
         if method == "GET" and clean_path.startswith("compare/"):
             parent, head = clean_path.removeprefix("compare/").split("...")
-            if head == self.base_sha:
+            if head == self.base_sha and parent in self.ancestors:
                 return {"status": "ahead"}
             if head == self.branch_sha:
                 branch_commit = self.commits[head]
@@ -731,18 +751,31 @@ def test_verified_orphan_branch_recovers_pr_without_redundant_commit(
     assert len(_calls(api, "POST", "pulls")) == 1
 
 
-def test_orphan_branch_with_no_manifest_delta_fails_without_opening_pr(
+def test_merged_upgrade_with_retained_branch_is_a_noop(
     upgrade_repo: tuple[Path, str],
 ) -> None:
-    repo, base_sha = upgrade_repo
-    api = FakeGitHubAPI(base_sha)
-    api.install_existing_branch(with_pr=False)
+    repo, parent_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    (repo / "README.md").write_text("independent change\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "merge coordinated upgrade")
+    tested_sha = _git(repo, "rev-parse", "HEAD")
+    api = FakeGitHubAPI(parent_sha)
+    api.install_existing_branch(version="2026.11.4", with_pr=False)
+    api.advance_devel(tested_sha, "2026.11.4")
 
-    with pytest.raises(PublicationError, match="without an upgrade PR"):
-        _publish(repo, base_sha, api, "2026.11.3")
+    result = _publish(repo, tested_sha, api, "2026.11.4")
 
+    assert result is None
+    assert api.refs["devel"] == tested_sha
+    assert api.refs[BRANCH] == BRANCH_SHA
+    assert api.prs == []
     assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "POST", "git/blobs") == []
+    assert _calls(api, "POST", "git/trees") == []
     assert _calls(api, "POST", "pulls") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
 
 
 def test_unexpected_worktree_path_fails_before_github_calls(
