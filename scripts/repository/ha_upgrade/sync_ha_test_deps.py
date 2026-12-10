@@ -128,6 +128,13 @@ def _block_bounds(lines: list[str]) -> tuple[int, int]:
     return starts[0], ends[0]
 
 
+def unmanaged_requirements_text(text: str) -> str:
+    """Return the exact requirements content outside the generated HA block."""
+    lines = text.splitlines(keepends=True)
+    start, end = _block_bounds(lines)
+    return "".join((*lines[:start], *lines[end + 1 :]))
+
+
 def render_stack_block(expected: dict[str, str]) -> str:
     """Render the deterministic, script-managed requirements block."""
     lines = [START_MARKER, STACK_HEADER]
@@ -368,7 +375,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--requirements",
         type=Path,
         default=DEFAULT_REQUIREMENTS,
-        help="requirements file to update or check (default: requirements_test.txt)",
+        help=(
+            "requirements file to update or check (default: requirements_test.txt); "
+            "support declarations are read or written beside this file"
+        ),
     )
     args = parser.parse_args(argv)
     if args.sync and args.ha_version is None:
@@ -423,13 +433,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             components_root_for_ha(),
             ha_version=selected_ha,
         )
+        support_root = args.requirements.resolve().parent
         if args.sync:
             current = args.requirements.read_text(encoding="utf-8")
             updated = synchronize_text(current, expected)
             errors = validate_requirements_text(updated, expected)
             if errors:
                 raise SyncError("; ".join(errors))
-            support_current = read_support_texts(ROOT)
+            support_current = read_support_texts(support_root)
             support_updated = synchronize_support_texts(support_current, selected_ha)
             changed_support = [
                 path
@@ -439,7 +450,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if updated != current:
                 args.requirements.write_text(updated, encoding="utf-8")
             for path in changed_support:
-                (ROOT / path).write_text(support_updated[path], encoding="utf-8")
+                (support_root / path).write_text(
+                    support_updated[path], encoding="utf-8"
+                )
             if updated != current or changed_support:
                 changed = [
                     str(args.requirements) if updated != current else "",
@@ -456,7 +469,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{args.requirements}: {error}"
             for error in validate_requirements_text(text, expected)
         ]
-        errors.extend(validate_support_texts(read_support_texts(ROOT), selected_ha))
+        errors.extend(
+            validate_support_texts(read_support_texts(support_root), selected_ha)
+        )
         if errors:
             for error in errors:
                 print(f"error: {error}", file=sys.stderr)

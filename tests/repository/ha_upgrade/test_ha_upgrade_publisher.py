@@ -95,7 +95,9 @@ def _contents(version: str) -> dict[str, bytes]:
         "requirements_test.txt": (
             "# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)\n"
             f"homeassistant=={version}\npytest-homeassistant[bluetooth]=={version}\n"
-            "# END HA TEST STACK\n"
+            "# END HA TEST STACK\n\n"
+            "# Independent tools remain outside the selected HA baseline.\n"
+            "ruff==0.17.6\n"
         ).encode(),
         **{path: text.encode() for path, text in support.items()},
     }

@@ -23,6 +23,18 @@ def _requirements_text(expected: dict[str, str]) -> str:
     return sync.render_stack_block(expected) + "\n" + UNMANAGED_REQUIREMENTS
 
 
+def _write_support_tree(root: Path, version: str) -> None:
+    source_root = Path(__file__).resolve().parents[3]
+    source = {
+        path: (source_root / path).read_text(encoding="utf-8")
+        for path in baseline.SUPPORT_PATHS
+    }
+    for path, content in baseline.synchronize_support_texts(source, version).items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
 def test_manifest_pins_are_read_from_selected_components() -> None:
     expected = _expected("old", ha_version="2026.10.4")
 
@@ -76,6 +88,7 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     requirements = tmp_path / "requirements_test.txt"
     old = _expected("old", ha_version="2026.10.4")
     requirements.write_text(_requirements_text(old), encoding="utf-8")
+    _write_support_tree(tmp_path, "2026.10.4")
     versions = {
         sync.HA_DISTRIBUTION: "2026.11.3",
         sync.FIXTURE_DISTRIBUTION: "2026.11.3",
@@ -107,6 +120,59 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == updated
     assert "Synchronized HA 2026.11.3" in capsys.readouterr().out
+
+
+def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    checkout_requirements = checkout / "requirements_test.txt"
+    checkout_requirements.write_text(
+        _requirements_text(_expected("new", ha_version="2026.12.1")),
+        encoding="utf-8",
+    )
+    _write_support_tree(checkout, "2026.12.1")
+    before_checkout = {
+        path: (checkout / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    }
+
+    independent = tmp_path / "independent-2026.11.3"
+    independent.mkdir()
+    requirements = independent / "requirements_test.txt"
+    requirements.write_text(
+        _requirements_text(_expected("old", ha_version="2026.10.4")),
+        encoding="utf-8",
+    )
+    _write_support_tree(independent, "2026.10.4")
+    versions = {
+        sync.HA_DISTRIBUTION: "2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
+    }
+    monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
+    monkeypatch.setattr(
+        sync,
+        "components_root_for_ha",
+        lambda: FIXTURES / "new" / "components",
+    )
+
+    assert (
+        sync.main(
+            [
+                "--sync",
+                "--ha-version",
+                "2026.11.3",
+                "--requirements",
+                str(requirements),
+            ]
+        )
+        == 0
+    )
+
+    assert "homeassistant==2026.11.3" in requirements.read_text(encoding="utf-8")
+    assert {
+        path: (checkout / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    } == before_checkout
 
 
 def test_check_rejects_stale_manifest_pin_without_modifying_input() -> None:

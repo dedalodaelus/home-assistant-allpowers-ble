@@ -20,7 +20,8 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
-from scripts.ha_upgrade.remote import validate_branch_commit, validate_upgrade_pr
+from scripts.ha_upgrade import remote
+from scripts.ha_upgrade.remote import validate_upgrade_pr
 from scripts.repository.ha_upgrade.support_baseline import (
     SUPPORT_PATHS,
     UPGRADE_PATHS,
@@ -75,6 +76,7 @@ def _read_local_changes(version: str, tested_sha: str) -> dict[str, bytes]:
             raise PublicationError(f"upgrade manifest is missing or unsafe: {path}")
         contents[path] = file_path.read_bytes()
     active = contents["requirements_test.txt"].decode("utf-8")
+    remote.validate_tested_requirements(tested_sha, root, active)
     candidate = contents["requirements/ha-candidate/requirements.txt"].decode("utf-8")
     active_lines = [line.strip() for line in active.splitlines()]
     expected_active = {
@@ -300,11 +302,11 @@ def _load_remote_state(
     prior_version: str | None = None
     prior_parent_sha: str | None = None
     if branch_sha is not None:
-        prior_commit, prior_version, prior_parent_sha = validate_branch_commit(
+        prior_commit, prior_version, prior_parent_sha = remote.validate_branch_commit(
             api, branch_sha, tested_sha, app_slug, UPGRADE_MANIFESTS, VERSION_PATTERN
         )
         if existing_pr is not None:
-            existing_number = validate_upgrade_pr(
+            existing_number = remote.validate_upgrade_pr(
                 existing_pr, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
             )
     return RemoteState(

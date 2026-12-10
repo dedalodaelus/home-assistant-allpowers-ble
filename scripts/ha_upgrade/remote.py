@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 from scripts.ha_upgrade.github import (
     GitHubAPIProtocol,
@@ -15,11 +16,16 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
+from scripts._shared.git import run_git_process
 from scripts.repository.ha_upgrade.support_baseline import (
     CANDIDATE_REQUIREMENTS,
     SUPPORT_PATHS,
     has_managed_support_schema,
     synchronize_support_texts,
+)
+from scripts.repository.ha_upgrade.sync_ha_test_deps import (
+    SyncError,
+    unmanaged_requirements_text,
 )
 
 
@@ -30,6 +36,42 @@ def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> s
     if match is None or version_pattern.fullmatch(match.group(1)) is None:
         raise PublicationError("upgrade branch contains unexpected commit history")
     return match.group(1)
+
+
+def _validate_unmanaged_requirements(
+    parent_requirements: str, candidate_requirements: str, *, subject: str
+) -> None:
+    """Reject publisher changes outside the managed HA test stack block."""
+    try:
+        unchanged = unmanaged_requirements_text(parent_requirements) == (
+            unmanaged_requirements_text(candidate_requirements)
+        )
+    except SyncError as err:
+        raise PublicationError(
+            f"{subject} has no valid managed HA requirements block: {err}"
+        ) from err
+    if not unchanged:
+        raise PublicationError(
+            f"{subject} contains changes outside the managed HA test stack"
+        )
+
+
+def validate_tested_requirements(
+    tested_sha: str, repository_root: Path, candidate_requirements: str
+) -> None:
+    """Compare local publisher output with unmanaged requirements at tested HEAD."""
+    result = run_git_process(
+        ["show", f"{tested_sha}:requirements_test.txt"],
+        cwd=repository_root,
+        check=True,
+        text=True,
+        timeout=10,
+    )
+    if not isinstance(result.stdout, str):
+        raise PublicationError("Git returned non-text tested requirements")
+    _validate_unmanaged_requirements(
+        result.stdout, candidate_requirements, subject="requirements_test.txt"
+    )
 
 
 def _validate_support_transition(
@@ -137,6 +179,17 @@ def validate_branch_commit(
     )
     if not changed or not changed.issubset(allowed_changed):
         raise PublicationError("automation branch commit changed unexpected files")
+    parent_requirements = _blob_text(
+        api, parent_entries["requirements_test.txt"]["sha"]
+    )
+    branch_requirements = _blob_text(
+        api, branch_entries["requirements_test.txt"]["sha"]
+    )
+    _validate_unmanaged_requirements(
+        parent_requirements,
+        branch_requirements,
+        subject="automation branch requirements",
+    )
     active = _blob_text(api, branch_entries["requirements_test.txt"]["sha"])
     candidate = _blob_text(
         api, branch_entries["requirements/ha-candidate/requirements.txt"]["sha"]

@@ -69,6 +69,11 @@ python scripts/sync_ha_test_deps.py --check
 USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant
 ```
 
+When using `--requirements PATH` for an isolated synchronization, the directory
+containing `PATH` is the root for every managed support declaration. Put a
+complete copy of the managed baseline tree beside that requirements file; the
+command does not update support files in the repository checkout on its behalf.
+
 Review the generated diff against those exact installed manifests, then run the
 ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
 versions: CI installs those pins, then `--check` confirms the installed versions

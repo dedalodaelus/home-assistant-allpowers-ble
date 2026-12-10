@@ -182,6 +182,53 @@ def test_local_unmanaged_markdown_edit_is_not_included_in_automation_commit(
     assert api.events == []
 
 
+def test_local_unmanaged_requirement_edit_is_rejected_before_github_calls(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.5")
+    requirements = repo / "requirements_test.txt"
+    requirements.write_text(
+        requirements.read_text(encoding="utf-8").replace(
+            "ruff==0.17.6", "ruff==0.17.5"
+        ),
+        encoding="utf-8",
+    )
+    api = FakeGitHubAPI(base_sha)
+
+    with pytest.raises(
+        PublicationError,
+        match="requirements_test.txt contains changes outside the managed HA test stack",
+    ):
+        _publish(repo, base_sha, api, "2026.11.5")
+
+    assert api.events == []
+
+
+def test_existing_new_format_branch_rejects_unmanaged_requirement_edit(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch(version="2026.11.4")
+    content = api.blobs[api.trees[BRANCH_TREE]["requirements_test.txt"]["sha"]]
+    changed = content.replace(b"ruff==0.17.6", b"ruff==0.17.5")
+    entry = api._entry(changed)
+    api.blobs[entry["sha"]] = changed
+    api.trees[BRANCH_TREE]["requirements_test.txt"] = entry
+
+    with pytest.raises(
+        PublicationError,
+        match="automation branch requirements contains changes outside the managed HA test stack",
+    ):
+        _publish(repo, base_sha, api, "2026.11.4")
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
 def test_local_stale_support_document_is_refused_before_github_calls(
     upgrade_repo: tuple[Path, str],
 ) -> None:
