@@ -73,6 +73,33 @@ def test_upgrade_workflow_uses_trusted_code_and_waits_for_pr_ci() -> None:
     assert validate_upgrade_workflow(workflow, ci) == []
 
 
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "          uv venv --python 3.14 .venv\n",
+        '          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n'
+        "          uv venv --python 3.14 .venv\n",
+    ],
+    ids=("missing-registration", "registration-before-creation"),
+)
+def test_upgrade_workflow_rejects_missing_or_early_venv_path_registration(
+    replacement: str,
+) -> None:
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    correct_setup = (
+        "          uv venv --python 3.14 .venv\n"
+        '          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n'
+    )
+    workflow = workflow.replace(correct_setup, replacement)
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any("register .venv/bin in GITHUB_PATH after creation" in e for e in errors)
+
+
 def test_upgrade_workflow_keeps_pytest_temporary_files_outside_checkout() -> None:
     workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
         encoding="utf-8"

@@ -111,6 +111,56 @@ def _validate_workflow_commands(
     ]
     if checkout_refs != ["devel"]:
         errors.append("HA upgrade workflow must check out trusted devel code")
+    environment_step_name = "Create isolated Python 3.14 environment"
+    environment_step = named_steps.get(environment_step_name)
+    environment_command = (
+        environment_step.get("run", "") if isinstance(environment_step, dict) else ""
+    )
+    create_venv = "uv venv --python 3.14 .venv"
+    register_venv_path = 'echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"'
+    if (
+        not isinstance(environment_command, str)
+        or create_venv not in environment_command
+        or register_venv_path not in environment_command
+        or environment_command.index(create_venv)
+        > environment_command.index(register_venv_path)
+    ):
+        errors.append(
+            "HA upgrade workflow must register .venv/bin in GITHUB_PATH after creation"
+        )
+    environment_index = next(
+        (
+            index
+            for index, step in enumerate(steps)
+            if isinstance(step, dict) and step.get("name") == environment_step_name
+        ),
+        None,
+    )
+    if environment_index is not None:
+        for name in (
+            "Resolve matching Home Assistant and official pytest fixture",
+            "Synchronize coordinated requirements",
+            "Install full selected test requirements and verify resolution",
+            "Run pre-commit hooks",
+            "Validate generated upgrade",
+            "Run fake HA/BLE tests",
+            "Run real Home Assistant lifecycle tests",
+            "Confirm only coordinated manifests changed",
+            "Create or update coordinated upgrade PR",
+        ):
+            step_index = next(
+                (
+                    index
+                    for index, step in enumerate(steps)
+                    if isinstance(step, dict) and step.get("name") == name
+                ),
+                None,
+            )
+            if step_index is None or step_index <= environment_index:
+                errors.append(
+                    "HA upgrade environment PATH must be registered before "
+                    f"environment-dependent step: {name}"
+                )
     validation_command = named_steps.get("Validate explicit version inputs", {}).get(
         "run", ""
     )
