@@ -1,19 +1,21 @@
 """Capture ownership, expiry, and bounded lifecycle contracts."""
 
-from unittest.mock import MagicMock, patch
 from typing import Any, cast
+from unittest.mock import MagicMock, patch
+
 import pytest
+
 from custom_components.allpowers_ble.hil.core import (
-    Capture,
-    CaptureStore,
     MAX_EVENTS,
     MAX_FRAMES,
+    Capture,
+    CaptureStore,
 )
 from custom_components.allpowers_ble.hil.trace import (
     _authorized,
     _lookup,
-    clear_entry_capture,
     async_register,
+    clear_entry_capture,
     ws_fetch,
     ws_start,
     ws_stop,
@@ -521,7 +523,7 @@ async def test_opt_in_capture_does_not_add_ble_writes_or_change_status_request()
     None
 ):
     from custom_components.allpowers_ble.protocol import encode_status_request
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     writes = []
     for enabled in (False, True):
@@ -562,7 +564,7 @@ def test_stop_near_active_ttl_still_allows_bounded_sealed_recovery() -> None:
 
 @pytest.mark.asyncio
 async def test_runtime_stop_seals_incomplete_once_and_preserves_retry_bytes() -> None:
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     hass, connection, _ = _api_case()
     client = make_client()

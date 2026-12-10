@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+import asyncio
+from typing import Any, cast
 
 import pytest
-from typing import cast
 from homeassistant.const import CONF_ADDRESS
-
 
 from custom_components.allpowers_ble import config_flow
 from custom_components.allpowers_ble._config_flow import options as config_flow_options
@@ -19,16 +18,14 @@ from custom_components.allpowers_ble.client import (
     ProbeStatusTimeoutError,
     UnsupportedDeviceError,
 )
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.hil.probe import (
     REGISTRY_KEY,
     register_flow_candidates,
 )
-from custom_components.allpowers_ble.device_client.options import ConnectionOptions
-
+from tests._config_flow.support import _config_entry, new_flow, service_info
 from tests.ha_stubs import FakeBleakError
 from tests.helpers import ADDRESS
-
-from tests._config_flow.support import _config_entry, new_flow, service_info
 
 
 def test_config_flow_removal_scrubs_probe_state() -> None:
@@ -457,3 +454,40 @@ def test_flatten_options_input_ignores_non_mapping_section_values() -> None:
 def test_get_options_flow() -> None:
     handler = config_flow.AllpowersConfigFlow.async_get_options_flow(_config_entry())
     assert isinstance(handler, config_flow.AllpowersOptionsFlow)
+
+
+@pytest.mark.asyncio
+async def test_manual_flow_shows_probe_error_and_skips_duplicates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    flow = new_flow()
+    info = service_info()
+    flow._discovered_devices[ADDRESS] = info
+
+    async def fail_probe(*args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        raise DeviceNotFoundError("no route")
+
+    monkeypatch.setattr(config_flow, "async_probe_device", fail_probe)
+    monkeypatch.setattr(
+        config_flow.bluetooth,
+        "async_request_active_scan",
+        lambda hass: asyncio.sleep(0),
+    )
+    monkeypatch.setattr(
+        config_flow.bluetooth,
+        "async_discovered_service_info",
+        lambda hass, connectable: [info],
+    )
+    result = await flow.async_step_user({"address": ADDRESS})
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    duplicate_flow = new_flow()
+    duplicate_flow.__dict__["_async_current_ids"] = lambda include_ignore: {ADDRESS}
+    monkeypatch.setattr(
+        config_flow.bluetooth,
+        "async_discovered_service_info",
+        lambda hass, connectable: [info, info],
+    )
+    duplicate_flow._discover_candidates()
+    assert not duplicate_flow._discovered_devices

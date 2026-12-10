@@ -5,6 +5,7 @@ from time import monotonic
 from typing import Any, cast
 
 import pytest
+
 from custom_components.allpowers_ble.hil.core import CaptureStore, classify_tx
 from custom_components.allpowers_ble.hil.trace import (
     clear_entry_capture,
@@ -24,9 +25,9 @@ from tests.hil.support.capture_fixtures import (
 async def test_client_runtime_records_success_and_private_bytes(
     status_frame: bytes, settings_frame: bytes
 ) -> None:
-    from tests.helpers import status
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests.helpers import status
 
     client = make_client()
     fake = connect_fake(client)
@@ -65,9 +66,9 @@ async def test_client_trace_disconnected_guard_and_write_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from custom_components.allpowers_ble.client import NotConnectedError
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeBleakError
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     capture = new_capture()
@@ -97,8 +98,8 @@ async def test_connect_and_failed_setup_trace(
 ) -> None:
     from custom_components.allpowers_ble import client as client_module
     from custom_components.allpowers_ble.client import UnsupportedDeviceError
+    from tests._client_runtime.support import Services, make_client
     from tests.ha_stubs import FakeClient, FakeDevice
-    from tests.test_client_runtime import Services, make_client
 
     client = make_client()
     _attach_capture(client, new_capture())
@@ -245,8 +246,8 @@ async def test_failed_connect_has_terminal_typed_event(
         DeviceNotFoundError,
         UnsupportedDeviceError,
     )
+    from tests._client_runtime.support import Services, make_client
     from tests.ha_stubs import FakeBleakError, FakeClient, FakeDevice
-    from tests.test_client_runtime import Services, make_client
 
     client = make_client(name="AP S700" if fault == "unsupported" else "ALLPOWERS R600")
     capture = new_capture()
@@ -303,8 +304,8 @@ async def test_connection_recovers_with_new_generation_after_missing_route(
 ) -> None:
     from custom_components.allpowers_ble import client as client_module
     from custom_components.allpowers_ble.client import DeviceNotFoundError
+    from tests._client_runtime.support import Services, make_client
     from tests.ha_stubs import FakeClient, FakeDevice
-    from tests.test_client_runtime import Services, make_client
 
     client = make_client()
     capture = new_capture()
@@ -350,9 +351,9 @@ async def test_real_disconnect_records_one_terminal_pending_transaction(
     action: str,
     status_frame: bytes,
 ) -> None:
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -417,8 +418,8 @@ async def test_real_disconnect_records_one_terminal_pending_transaction(
 async def test_user_stop_records_silent_pending_state_without_mutating_it(
     monkeypatch: pytest.MonkeyPatch, kind: str, deadline_passed: bool
 ) -> None:
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     hass, connection, _ = _api_case()
     client = make_client()
@@ -506,11 +507,11 @@ async def test_watchdog_disconnect_records_reachable_cause(
     traffic: str,
     expected: str,
 ) -> None:
-    from tests.ha_stubs import FakeCharacteristic, FakeClient
-    from tests.test_client_runtime import (
+    from tests._client_runtime.support import (
         connect_client_with_fake_transport,
         make_client,
     )
+    from tests.ha_stubs import FakeCharacteristic, FakeClient
 
     client = make_client()
     fake = FakeClient()
@@ -554,7 +555,7 @@ async def test_watchdog_disconnect_records_reachable_cause(
 
 @pytest.mark.asyncio
 async def test_external_disconnect_has_safe_cause_even_with_private_data() -> None:
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -577,7 +578,7 @@ async def test_external_disconnect_has_safe_cause_even_with_private_data() -> No
 async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categories() -> (
     None
 ):
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     for reason, expected in (
         ("Contains private 192.168.0.18", "manual"),
@@ -600,7 +601,7 @@ async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categorie
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["stop", "reconnect"])
 async def test_existing_disconnect_cause_is_not_overwritten(operation: str) -> None:
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     client = make_client()
     connect_fake(client)
@@ -621,8 +622,8 @@ async def test_existing_disconnect_cause_is_not_overwritten(operation: str) -> N
 async def test_write_error_cannot_replace_an_existing_disconnect_cause(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeBleakError
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)

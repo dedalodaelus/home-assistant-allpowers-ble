@@ -3,7 +3,9 @@
 from collections.abc import Callable
 from typing import Any, cast
 from unittest.mock import MagicMock
+
 import pytest
+
 from custom_components.allpowers_ble.hil.trace import (
     clear_entry_capture,
     ws_start,
@@ -29,8 +31,8 @@ async def test_mutating_generic_observer_cannot_change_notification_decoder(
         notifications as notifications_module,
     )
     from custom_components.allpowers_ble.device_client.observer import ClientObserver
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
-    from tests.test_client_runtime import connect_fake, make_client
 
     with_observer = make_client()
     without_observer = make_client()
@@ -85,9 +87,9 @@ async def test_v1_golden_real_ble_client_path_from_pre_refactor_contract(
     from custom_components.allpowers_ble.device_client import (
         notifications as notifications_module,
     )
+    from tests._client_runtime.support import Services, make_client
     from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
     from tests.helpers import status
-    from tests.test_client_runtime import Services, make_client
 
     hass, connection, _ = _api_case()
     client = make_client()
@@ -269,9 +271,10 @@ async def test_observer_loss_is_nonfatal_but_capture_is_incomplete(
 ) -> None:
     """Every lost callback or correlation ID invalidates evidence integrity."""
     from scripts.hil.cli import _validate_trace_result
+
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)

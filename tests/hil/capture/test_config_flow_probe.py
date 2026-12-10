@@ -11,12 +11,6 @@ import pytest
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import config_flow
 from custom_components.allpowers_ble.hil import probe as hil_probe
-from custom_components.allpowers_ble.hil.trace import (
-    KEY,
-    Capture,
-    CaptureStore,
-    clear_entry_capture,
-)
 from custom_components.allpowers_ble.hil.probe import (
     FlowCandidates,
     ProbeCapture,
@@ -30,9 +24,19 @@ from custom_components.allpowers_ble.hil.probe import (
     ws_probe_list,
     ws_probe_stop,
 )
+from custom_components.allpowers_ble.hil.trace import (
+    KEY,
+    Capture,
+    CaptureStore,
+    clear_entry_capture,
+)
+from tests._client_runtime.client_runtime_probe_support import (
+    ProbeClient,
+    ProbeClientWithStopNotify,
+)
+from tests._client_runtime.support import Services
 from tests.ha_stubs import FakeBleakError, FakeDevice
 from tests.helpers import ADDRESS, FakeHass
-from tests.test_client_runtime import ProbeClient, ProbeClientWithStopNotify, Services
 
 
 class FlowManager:

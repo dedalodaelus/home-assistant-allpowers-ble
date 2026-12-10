@@ -35,7 +35,7 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/check_architecture.py",
     "scripts/quality_audit/__main__.py",
     "scripts/quality_audit/vulture.toml",
-    "tests/test_quality_audit.py",
+    "tests/repository/quality/test_quality_audit.py",
     "tests/_merge_gate/__init__.py",
     "tests/_merge_gate/test_release_policy.py",
     "tests/_merge_gate/test_workflow_evidence.py",
@@ -60,10 +60,10 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/promote_devel.py",
     "scripts/sync_main_to_devel.py",
     "scripts/promotion_metadata.py",
-    "tests/test_promote_devel.py",
-    "tests/test_sync_main_to_devel.py",
-    "tests/test_sync_ha_test_deps.py",
-    "tests/test_validate_ha_candidate.py",
+    "tests/repository/automation/test_promote_devel.py",
+    "tests/repository/automation/test_sync_main_to_devel.py",
+    "tests/repository/ha_upgrade/test_sync_ha_test_deps.py",
+    "tests/repository/ha_upgrade/test_validate_ha_candidate.py",
 }
 REQUIRED_INTEGRATION_FILES = {
     "__init__.py",

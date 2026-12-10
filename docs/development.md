@@ -310,14 +310,14 @@ The first unit-suite attempt inherited an SSH signing key from the local Git
 configuration, which is absent in this container; the completed run isolated
 Git's system and global configuration for its temporary repository fixtures.
 Agent commits continue to require a verified signature.
-Structural fixtures in `tests/test_ruff_policy.py` exercise all three globally
+Structural fixtures in `tests/repository/quality/test_ruff_policy.py` exercise all three globally
 selected rules at 20/15/80, verify compliant boundaries, verify integration
 and scripts violations, and confirm test-scope advisory behavior. Exact
 thresholds and test-only ignores are defined in `pyproject.toml`.
 
 The previously adopted rule families remain enforced by the existing
 `ruff check` command, which covers all three owned source trees. Controlled
-stdin fixtures in `tests/test_ruff_policy.py` exercise the configured rules and
+stdin fixtures in `tests/repository/quality/test_ruff_policy.py` exercise the configured rules and
 their thresholds and scope. Existing `F401` remains active. No workflow,
 dependency, formatter, or existing lint rule was removed. Static lint does not
 establish BLE safety or physical behavior.
