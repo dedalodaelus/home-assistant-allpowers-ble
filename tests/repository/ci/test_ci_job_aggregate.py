@@ -33,7 +33,16 @@ def test_aggregate_command_accepts_all_successful_dependencies() -> None:
     assert not result.stderr
 
 
-@pytest.mark.parametrize("job", ["short_validation", "release_validation"])
+@pytest.mark.parametrize(
+    "job",
+    [
+        "quality",
+        "short_validation",
+        "unit_tests",
+        "real_ha_tests",
+        "release_validation",
+    ],
+)
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped", ""])
 def test_aggregate_command_rejects_unsuccessful_or_empty_dependency(
     job: str, outcome: str
