@@ -228,7 +228,8 @@ jobs:
         id: protocol_safety
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python -m scripts.hil run --suite transaction-safety --simulate \
+        run: |
+          python -m scripts.hil run --suite transaction-safety --simulate \
             --output-root .pytest-tmp-transaction-safety --non-interactive
 
       - name: Config flow tests

@@ -672,6 +672,7 @@ def _assert_ci_workflow_contract() -> None:
         step for step in short_steps if step.get("id") == "protocol_safety"
     )
     assert "run --suite transaction-safety --simulate" in transaction_safety["run"]
+    assert "--simulate \\\n" in transaction_safety["run"]
     config_flow = next(
         step for step in short_steps if step.get("id") == "config_flow_tests"
     )
