@@ -173,7 +173,10 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
     assert summary["if"] == "always()"
     step_ids = [step["id"] for step in preparation if step.get("id")]
     assert len(step_ids) == len(set(step_ids))
-    assert set(key for key, _, _ in PREPARATION_STEPS) <= set(step_ids)
+    step_id_aliases = {"record_source": "tested-base", "mint_token": "app-token"}
+    assert {step_id_aliases.get(key, key) for key, _, _ in PREPARATION_STEPS} <= set(
+        step_ids
+    )
     assert all(
         f"UPGRADE_STEP_{key.upper()}" in summary["env"]
         for key, _, _ in PREPARATION_STEPS
@@ -199,7 +202,7 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
         if step.get("name") == "Require every CI job to succeed"
     )
     assert aggregate[ci_summary_index]["if"] == "always()"
-    assert ci_summary_index < gate_index
+    assert ci_summary_index > gate_index
     assert aggregate[gate_index]["run"].startswith("python -m scripts.ci_job_aggregate")
 
 

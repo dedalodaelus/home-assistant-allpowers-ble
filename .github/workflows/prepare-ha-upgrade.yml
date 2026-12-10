@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
 
       - name: Record tested devel SHA
-        id: record_source
+        id: tested-base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
@@ -131,7 +131,7 @@ jobs:
         run: .venv/bin/python scripts/validate_ha_candidate.py --check-upgrade-paths
 
       - name: Mint scoped GitHub App publication token
-        id: mint_token
+        id: app-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ vars.BOT_APP_CLIENT_ID }}
@@ -143,11 +143,11 @@ jobs:
       - name: Create or update coordinated upgrade PR
         id: publish_upgrade
         env:
-          GH_TOKEN: ${{ steps.mint_token.outputs.token }}
-          BOT_APP_SLUG: ${{ steps.mint_token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BOT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           HA_VERSION: ${{ inputs.ha-version }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          TESTED_BASE_SHA: ${{ steps.record_source.outputs.sha }}
+          TESTED_BASE_SHA: ${{ steps.tested-base.outputs.sha }}
         run: python scripts/prepare_ha_upgrade.py publish "$HA_VERSION"
 
       - name: Summarize preparation phases
@@ -155,7 +155,7 @@ jobs:
         env:
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           UPGRADE_STEP_CHECKOUT: ${{ steps.checkout.outcome }}
-          UPGRADE_STEP_RECORD_SOURCE: ${{ steps.record_source.outcome }}
+          UPGRADE_STEP_RECORD_SOURCE: ${{ steps.tested-base.outcome }}
           UPGRADE_STEP_VALIDATE_VERSION: ${{ steps.validate_version.outcome }}
           UPGRADE_STEP_SETUP_PYTHON: ${{ steps.setup_python.outcome }}
           UPGRADE_STEP_SETUP_UV: ${{ steps.setup_uv.outcome }}
@@ -168,7 +168,7 @@ jobs:
           UPGRADE_STEP_FAKE_TESTS: ${{ steps.fake_tests.outcome }}
           UPGRADE_STEP_REAL_HA_TESTS: ${{ steps.real_ha_tests.outcome }}
           UPGRADE_STEP_CONFIRM_PATHS: ${{ steps.confirm_paths.outcome }}
-          UPGRADE_STEP_MINT_TOKEN: ${{ steps.mint_token.outcome }}
+          UPGRADE_STEP_MINT_TOKEN: ${{ steps.app-token.outcome }}
           UPGRADE_STEP_PUBLISH_UPGRADE: ${{ steps.publish_upgrade.outcome }}
           UPGRADE_FAKE_JUNIT: ${{ runner.temp }}/pytest-upgrade-unit.xml
           UPGRADE_REAL_HA_JUNIT: ${{ runner.temp }}/pytest-upgrade-homeassistant.xml

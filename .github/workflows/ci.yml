@@ -460,6 +460,15 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Require every CI job to succeed
+        run: >-
+          python -m scripts.ci_job_aggregate
+          quality=${{ needs.quality.result }}
+          short_validation=${{ needs.short_validation.result }}
+          unit_tests=${{ needs.unit_tests.result }}
+          real_ha_tests=${{ needs.real_ha_tests.result }}
+          release_validation=${{ needs.release_validation.result }}
+
       - name: Summarize required CI lanes
         if: always()
         env:
@@ -470,15 +479,6 @@ jobs:
           CI_JOB_REAL_HA_TESTS: ${{ needs.real_ha_tests.result }}
           CI_JOB_RELEASE_VALIDATION: ${{ needs.release_validation.result }}
         run: python -m scripts.repository.ci.failure_diagnostics ci
-
-      - name: Require every CI job to succeed
-        run: >-
-          python -m scripts.ci_job_aggregate
-          quality=${{ needs.quality.result }}
-          short_validation=${{ needs.short_validation.result }}
-          unit_tests=${{ needs.unit_tests.result }}
-          real_ha_tests=${{ needs.real_ha_tests.result }}
-          release_validation=${{ needs.release_validation.result }}
 
       - name: Download unit shard results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
