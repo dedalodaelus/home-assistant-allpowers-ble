@@ -135,7 +135,8 @@ def _validate_workflow_commands(
     )
     if environment_index is not None:
         for name in (
-            "Resolve matching Home Assistant and official pytest fixture",
+            "Resolve selected Home Assistant release on runner Python",
+            "Resolve matching official pytest-homeassistant fixture",
             "Synchronize coordinated requirements",
             "Install full selected test requirements and verify resolution",
             "Run pre-commit hooks",
@@ -229,7 +230,8 @@ def _validate_workflow_publication(
     )
     before_publication = (
         "Validate explicit version inputs",
-        "Resolve matching Home Assistant and official pytest fixture",
+        "Resolve selected Home Assistant release on runner Python",
+        "Resolve matching official pytest-homeassistant fixture",
         "Synchronize coordinated requirements",
         "Install full selected test requirements and verify resolution",
         "Run pre-commit hooks",
