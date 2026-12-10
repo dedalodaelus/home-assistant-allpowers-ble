@@ -57,9 +57,20 @@ def test_selected_manifest_version_changes_generated_pins() -> None:
     assert old["bleak-esphome"] == "bleak-esphome==4.0.0"
     assert new["bleak-esphome"] == "bleak-esphome==4.1.0"
     assert old["serialx"] == "serialx==1.11.0"
-    assert new["serialx"] == "serialx==1.15.1"
+    assert new["serialx-next"] == "serialx-next==1.15.1"
     assert new["homeassistant"] == "homeassistant==2026.11.3"
     assert new["pytest-homeassistant"] == ("pytest-homeassistant[bluetooth]==2026.11.3")
+
+
+def test_manifest_topology_changes_are_emitted_as_removals_and_additions() -> None:
+    old = _expected("old", ha_version="2026.10.4")
+    new = _expected("new", ha_version="2026.11.3")
+
+    assert {"aiousbwatcher", "serialx"} <= old.keys()
+    assert {"aiousbwatcher", "serialx"}.isdisjoint(new)
+    assert new["usbwatcher"] == "usbwatcher==1.2.0"
+    assert new["serialx-next"] == "serialx-next==1.15.1"
+    assert new["usbserial"] == "usbserial==2.0.0"
 
 
 def test_sync_is_deterministic_idempotent_and_check_is_read_only() -> None:
@@ -80,6 +91,20 @@ def test_sync_is_deterministic_idempotent_and_check_is_read_only() -> None:
     before_check = updated
     assert sync.validate_requirements_text(updated, expected) == []
     assert updated == before_check
+
+
+def test_topology_sync_preserves_unmanaged_requirements_and_is_repeatable() -> None:
+    old = _expected("old", ha_version="2026.10.4")
+    new = _expected("new", ha_version="2026.11.3")
+    initial = _requirements_text(old)
+
+    generated = sync.synchronize_text(initial, new)
+
+    assert "pytest>=9,<10\nruff==0.17.4\n" in generated
+    assert "aiousbwatcher==1.1.2" not in generated
+    assert "serialx==1.11.0" not in generated
+    assert "serialx-next==1.15.1" in generated
+    assert sync.synchronize_text(generated, new) == generated
 
 
 def test_sync_cli_updates_selected_stack_then_check_accepts_it(
@@ -116,7 +141,7 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     assert "homeassistant==2026.11.3" in updated
     assert "pytest-homeassistant[bluetooth]==2026.11.3" in updated
     assert "bleak-esphome==4.1.0" in updated
-    assert "serialx==1.15.1" in updated
+    assert "serialx-next==1.15.1" in updated
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == updated
     assert "Synchronized HA 2026.11.3" in capsys.readouterr().out
@@ -312,7 +337,29 @@ def test_dependabot_ignore_validation_detects_new_generated_stack_pin() -> None:
 
     errors = sync.validate_dependabot_ignores(requirements, dependabot)
 
-    assert any("future-ha-library" in error for error in errors)
+    assert any("added ['future-ha-library']" in error for error in errors)
+
+
+def test_dependabot_drift_reports_added_and_removed_managed_names() -> None:
+    old = _expected("old", ha_version="2026.10.4")
+    new = _expected("new", ha_version="2026.11.3")
+    requirements = _requirements_text(new)
+    ignored = "\n".join(f'      - dependency-name: "{name}"' for name in sorted(old))
+    dependabot = (
+        "version: 2\nupdates:\n"
+        "  - package-ecosystem: pip\n"
+        "    directory: /\n"
+        "    versioning-strategy: increase-if-necessary\n"
+        "    ignore:\n"
+        f"{ignored}\n"
+    )
+
+    errors = sync.validate_dependabot_ignores(requirements, dependabot)
+
+    assert any("added ['serialx-next', 'usbserial', 'usbwatcher']" in e for e in errors)
+    assert any("removed ['aiousbwatcher', 'serialx']" in e for e in errors)
+    assert "ruff" not in " ".join(errors)
+    assert "pytest" not in " ".join(errors)
 
 
 def test_dependabot_ignore_validation_rejects_version_scoped_stack_ignores() -> None:
@@ -403,3 +450,94 @@ def test_manifest_conflicts_across_components_are_rejected(tmp_path: Path) -> No
 def test_invalid_selected_version_is_rejected() -> None:
     with pytest.raises(sync.SyncError, match="invalid Home Assistant version"):
         _expected("old", ha_version="latest")
+
+
+def test_missing_official_fixture_has_a_distinct_preparation_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing(distribution: str) -> object:
+        if distribution == sync.FIXTURE_DISTRIBUTION:
+            raise sync.metadata.PackageNotFoundError(distribution)
+        pytest.fail(f"unexpected lookup for {distribution}")
+
+    monkeypatch.setattr(sync.metadata, "distribution", missing)
+
+    with pytest.raises(sync.SyncError, match="pytest-homeassistant is not installed"):
+        sync.installed_version(sync.FIXTURE_DISTRIBUTION)
+
+
+def test_incompatible_runner_python_reports_package_and_supported_range() -> None:
+    with pytest.raises(
+        sync.SyncError,
+        match=r"homeassistant==2026\.10\.4 requires Python >=3\.12,<3\.14; runner is using Python 3\.14\.1",
+    ):
+        sync.validate_python_compatibility(
+            "homeassistant",
+            "2026.10.4",
+            ">=3.12,<3.14",
+            python_version="3.14.1",
+        )
+
+
+def test_compatible_runner_python_accepts_declared_package_metadata() -> None:
+    sync.validate_python_compatibility(
+        "homeassistant", "2026.10.4", ">=3.12,<3.15", python_version="3.14.1"
+    )
+
+
+def test_missing_component_manifest_is_a_named_generation_blocker(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "bluetooth").mkdir()
+    (tmp_path / "esphome").mkdir()
+    (tmp_path / "usb").mkdir()
+    for component in ("bluetooth", "esphome"):
+        (tmp_path / component / "manifest.json").write_text(
+            f'{{"domain": "{component}", "requirements": []}}\n',
+            encoding="utf-8",
+        )
+
+    with pytest.raises(sync.SyncError, match="cannot read HA usb manifest"):
+        sync.expected_stack(tmp_path, ha_version="2026.11.3")
+
+
+def test_sync_cli_leaves_inputs_unchanged_when_manifest_data_is_unavailable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    requirements = tmp_path / "requirements_test.txt"
+    original = _requirements_text(_expected("old", ha_version="2026.10.4"))
+    requirements.write_text(original, encoding="utf-8")
+    _write_support_tree(tmp_path, "2026.10.4")
+    support_before = baseline.read_support_texts(tmp_path)
+    components = tmp_path / "components"
+    for component in ("bluetooth", "esphome"):
+        path = components / component / "manifest.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f'{{"domain": "{component}", "requirements": []}}\n',
+            encoding="utf-8",
+        )
+    versions = {
+        sync.HA_DISTRIBUTION: "2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
+    }
+    monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
+    monkeypatch.setattr(sync, "components_root_for_ha", lambda: components)
+
+    result = sync.main(
+        [
+            "--sync",
+            "--ha-version",
+            "2026.11.3",
+            "--requirements",
+            str(requirements),
+        ]
+    )
+
+    assert result == 1
+    assert requirements.read_text(encoding="utf-8") == original
+    assert baseline.read_support_texts(tmp_path) == support_before
+    assert "cannot read HA usb manifest" in capsys.readouterr().err

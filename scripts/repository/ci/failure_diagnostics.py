@@ -16,9 +16,14 @@ PREPARATION_STEPS = (
     ("setup_uv", "runner-setup", "Set up uv"),
     ("create_environment", "runner-setup", "Create isolated Python environment"),
     (
+        "resolve_ha",
+        "ha-package-resolution",
+        "Resolve selected Home Assistant release on runner Python",
+    ),
+    (
         "resolve_fixture",
-        "dependency-resolution",
-        "Resolve Home Assistant and official pytest fixture",
+        "official-fixture-resolution",
+        "Resolve matching official pytest-homeassistant fixture",
     ),
     (
         "sync_requirements",
@@ -237,11 +242,29 @@ def render_preparation_summary(
     outcomes: dict[str, str],
     *,
     run_url: str,
+    ha_version: str | None = None,
+    python_version: str | None = None,
     fake_junit: Path | None = None,
     real_ha_junit: Path | None = None,
 ) -> list[str]:
     """Summarize explicit workflow-step outcomes and available pytest evidence."""
     rows = ["## HA upgrade preparation diagnostics", ""]
+    if ha_version is not None:
+        safe_ha_version = (
+            ha_version
+            if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", ha_version)
+            else "invalid input"
+        )
+        rows.append(f"- Selected HA release: `{safe_ha_version}`.")
+    if python_version is not None:
+        safe_python_version = (
+            python_version
+            if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", python_version)
+            else "unavailable"
+        )
+        rows.append(f"- Runner Python: `{safe_python_version}`.")
+    if ha_version is not None or python_version is not None:
+        rows.append("")
     failed = False
     all_successful = True
     for key, phase, label in PREPARATION_STEPS:
@@ -392,6 +415,8 @@ def main(kind: str) -> int:
         lines = render_preparation_summary(
             outcomes,
             run_url=run_url,
+            ha_version=os.environ.get("UPGRADE_HA_VERSION"),
+            python_version=os.environ.get("UPGRADE_PYTHON_VERSION"),
             fake_junit=fake_junit,
             real_ha_junit=real_junit,
         )

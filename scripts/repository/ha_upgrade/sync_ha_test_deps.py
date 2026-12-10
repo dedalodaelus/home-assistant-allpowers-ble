@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 from scripts.repository.ha_upgrade.version import is_ha_version
@@ -268,22 +269,57 @@ def validate_dependabot_ignores(
     missing = sorted(managed_names - ignored)
     extra = sorted(ignored - managed_names)
     if missing:
-        errors.append(
-            f"Dependabot must ignore all managed stack pins; missing {missing}"
-        )
+        errors.append(f"new managed packages need Dependabot ignores; added {missing}")
     if extra:
-        errors.append(f"Dependabot ignores unmanaged packages; remove {extra}")
+        errors.append(f"Dependabot ignores packages no longer managed; removed {extra}")
     return errors
+
+
+def validate_python_compatibility(
+    distribution: str,
+    version: str,
+    requires_python: str | None,
+    *,
+    python_version: str | None = None,
+) -> None:
+    """Reject an installed package whose declared Python range excludes this runner."""
+    if not requires_python:
+        return
+    try:
+        supported = SpecifierSet(requires_python)
+    except InvalidSpecifier as err:
+        raise SyncError(
+            f"{distribution}=={version} has invalid Requires-Python metadata "
+            f"{requires_python!r}"
+        ) from err
+    running = python_version or (
+        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    )
+    try:
+        parsed_running = Version(running)
+    except InvalidVersion as err:
+        raise SyncError(f"invalid runner Python version {running!r}") from err
+    if parsed_running not in supported:
+        raise SyncError(
+            f"{distribution}=={version} requires Python {requires_python}; "
+            f"runner is using Python {parsed_running}"
+        )
 
 
 def installed_version(distribution: str) -> str:
     """Get an installed distribution version with a useful failure message."""
     try:
-        return metadata.version(distribution)
+        installed = metadata.distribution(distribution)
     except metadata.PackageNotFoundError as err:
         raise SyncError(
             f"{distribution} is not installed in this Python environment"
         ) from err
+    validate_python_compatibility(
+        distribution,
+        installed.version,
+        installed.metadata.get("Requires-Python"),
+    )
+    return installed.version
 
 
 def selected_ha_version_from_requirements(text: str) -> str:
