@@ -13,12 +13,48 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ha_test_deps"
 TARGET_VERSION = "2026.12.1"
 
 
-def _copy_managed_files(root: Path) -> None:
-    source_root = Path(__file__).resolve().parents[3]
-    for path in baseline.SUPPORT_PATHS:
+def _support_fixture(version: str) -> dict[str, str]:
+    source = {
+        baseline.CANDIDATE_REQUIREMENTS: (
+            "# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
+            "homeassistant==2026.11.3\n"
+        ),
+        baseline.HACS_CONFIG: (
+            '{"name": "fixture", "homeassistant": "2026.11.3", "zip_release": true}\n'
+        ),
+        baseline.README_EN: (
+            "Independent project introduction.\n"
+            f"{baseline._BADGE_START}\nold\n{baseline._BADGE_END}\n\n"
+            f"{baseline._README_START}\nold\n{baseline._README_END}\n"
+        ),
+        baseline.README_ES: (
+            "Introducción independiente del proyecto.\n"
+            f"{baseline._BADGE_START}\nold\n{baseline._BADGE_END}\n\n"
+            f"{baseline._README_START}\nold\n{baseline._README_END}\n"
+        ),
+        baseline.DEVELOPMENT_DOC: (
+            "Development introduction.\n"
+            f"{baseline._DOC_START}\nold\n{baseline._DOC_END}\n"
+        ),
+        baseline.USER_GUIDE_EN: (
+            f"## Requirements\n{baseline._GUIDE_START}\nold\n{baseline._GUIDE_END}\n"
+        ),
+        baseline.USER_GUIDE_ES: (
+            f"## Requisitos\n{baseline._GUIDE_START}\nold\n{baseline._GUIDE_END}\n"
+        ),
+        baseline.COMPATIBILITY_DOC: (
+            "## Home Assistant version\n"
+            f"{baseline._COMPATIBILITY_START}\nold\n{baseline._COMPATIBILITY_END}\n"
+        ),
+    }
+    return baseline.synchronize_support_texts(source, version)
+
+
+def _copy_managed_files(root: Path, version: str) -> None:
+    for path, text in _support_fixture(version).items():
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes((source_root / path).read_bytes())
+        target.write_text(text, encoding="utf-8")
 
 
 def _install_fake_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -45,7 +81,7 @@ def test_actual_sync_entrypoint_updates_all_declarations_idempotently(
         + "\npytest>=9\n",
         encoding="utf-8",
     )
-    _copy_managed_files(tmp_path)
+    _copy_managed_files(tmp_path, "2026.11.3")
     development = tmp_path / baseline.DEVELOPMENT_DOC
     development.write_text(
         development.read_text(encoding="utf-8")
@@ -87,6 +123,20 @@ def test_actual_sync_entrypoint_updates_all_declarations_idempotently(
     development_text = generated[baseline.DEVELOPMENT_DOC].decode()
     assert "https://github.com/home-assistant/core/blob/2026.12.1/" in development_text
     assert "Historical HA 2024.6.0 benchmark." in development_text
+    assert "selected baseline is Home Assistant `2026.12.1`" in development_text
+    assert (
+        "Project support baseline: Home Assistant **2026.12.1**"
+        in generated[baseline.USER_GUIDE_EN].decode()
+    )
+    assert (
+        "Base de soporte del proyecto: Home Assistant **2026.12.1**"
+        in generated[baseline.USER_GUIDE_ES].decode()
+    )
+    assert (
+        "selected test and support baseline is Home Assistant Core"
+        in generated[baseline.COMPATIBILITY_DOC].decode()
+    )
+    assert "**2026.12.1**" in generated[baseline.COMPATIBILITY_DOC].decode()
 
     snapshot = {path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS}
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
@@ -110,9 +160,26 @@ def test_actual_sync_entrypoint_updates_all_declarations_idempotently(
     } == snapshot
 
 
-@pytest.mark.parametrize("path", ("requirements_test.txt", *baseline.SUPPORT_PATHS))
+@pytest.mark.parametrize(
+    ("path", "managed_text"),
+    (
+        ("requirements_test.txt", "pytest-homeassistant[bluetooth]==2026.12.1"),
+        (baseline.CANDIDATE_REQUIREMENTS, "homeassistant==2026.12.1"),
+        (baseline.HACS_CONFIG, '"homeassistant": "2026.12.1"'),
+        (baseline.README_EN, "Home%20Assistant-2026.12.1-"),
+        (baseline.README_EN, "Home Assistant **2026.12.1**"),
+        (baseline.README_ES, "Home%20Assistant-2026.12.1-"),
+        (baseline.README_ES, "Home Assistant **2026.12.1**"),
+        (baseline.DEVELOPMENT_DOC, "selected baseline is Home Assistant `2026.12.1`"),
+        (baseline.DEVELOPMENT_DOC, "core/blob/2026.12.1/"),
+        (baseline.USER_GUIDE_EN, "Home Assistant **2026.12.1**"),
+        (baseline.USER_GUIDE_ES, "Home Assistant **2026.12.1**"),
+        (baseline.COMPATIBILITY_DOC, "**2026.12.1**"),
+    ),
+)
 def test_check_reports_each_managed_file_drift_without_writing(
     path: str,
+    managed_text: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -128,19 +195,15 @@ def test_check_reports_each_managed_file_drift_without_writing(
         ),
         encoding="utf-8",
     )
-    _copy_managed_files(tmp_path)
+    _copy_managed_files(tmp_path, TARGET_VERSION)
+    assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     managed_file = tmp_path / path
-    if path == "requirements_test.txt":
-        managed_file.write_text(
-            managed_file.read_text(encoding="utf-8").replace(
-                f"homeassistant=={TARGET_VERSION}", "homeassistant==2026.11.3"
-            ),
-            encoding="utf-8",
-        )
-    else:
-        managed_file.write_text(
-            managed_file.read_text(encoding="utf-8") + "drift\n", encoding="utf-8"
-        )
+    original_text = managed_file.read_text(encoding="utf-8")
+    assert managed_text in original_text
+    replacement = managed_text.replace("2026.12.1", "2026.11.3")
+    managed_file.write_text(
+        original_text.replace(managed_text, replacement, 1), encoding="utf-8"
+    )
     before = {item: (tmp_path / item).read_bytes() for item in baseline.UPGRADE_PATHS}
 
     assert sync.main(["--check", "--requirements", str(requirements)]) == 1
@@ -148,6 +211,33 @@ def test_check_reports_each_managed_file_drift_without_writing(
     assert {
         item: (tmp_path / item).read_bytes() for item in baseline.UPGRADE_PATHS
     } == before
+
+
+def test_check_accepts_unmanaged_markdown_edits_without_writing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _install_fake_environment(monkeypatch)
+    requirements = tmp_path / "requirements_test.txt"
+    requirements.write_text(
+        sync.render_stack_block(
+            sync.expected_stack(
+                FIXTURES / "new" / "components", ha_version=TARGET_VERSION
+            )
+        ),
+        encoding="utf-8",
+    )
+    _copy_managed_files(tmp_path, TARGET_VERSION)
+    readme = tmp_path / baseline.README_EN
+    readme.write_text(
+        readme.read_text(encoding="utf-8") + "\nUnmanaged editorial update.\n",
+        encoding="utf-8",
+    )
+    before = {path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS}
+
+    assert sync.main(["--check", "--requirements", str(requirements)]) == 0
+    assert {path: (tmp_path / path).read_bytes() for path in before} == before
 
 
 @pytest.mark.parametrize("marker_state", ("missing", "ambiguous"))
@@ -164,7 +254,7 @@ def test_sync_fails_on_invalid_marker_before_writing_anything(
         sync.expected_stack(FIXTURES / "new" / "components", ha_version="2026.11.3")
     )
     requirements.write_text(original_requirements, encoding="utf-8")
-    _copy_managed_files(tmp_path)
+    _copy_managed_files(tmp_path, "2026.11.3")
     readme = tmp_path / baseline.README_EN
     original = readme.read_text(encoding="utf-8")
     corrupted = (
@@ -173,7 +263,7 @@ def test_sync_fails_on_invalid_marker_before_writing_anything(
         else original + f"\n{baseline._README_START}\n"
     )
     readme.write_text(corrupted, encoding="utf-8")
-    original_readme = readme.read_bytes()
+    before = {item: (tmp_path / item).read_bytes() for item in baseline.UPGRADE_PATHS}
 
     assert (
         sync.main(
@@ -188,8 +278,7 @@ def test_sync_fails_on_invalid_marker_before_writing_anything(
         == 1
     )
     assert "exactly one ordered" in capsys.readouterr().err
-    assert requirements.read_text(encoding="utf-8") == original_requirements
-    assert readme.read_bytes() == original_readme
+    assert {item: (tmp_path / item).read_bytes() for item in before} == before
 
 
 def test_invalid_version_and_malformed_hacs_fail_visibly() -> None:

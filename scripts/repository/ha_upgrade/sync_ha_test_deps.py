@@ -14,6 +14,7 @@ import yaml
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
+from scripts.repository.ha_upgrade.version import is_ha_version
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_REQUIREMENTS = ROOT / "requirements_test.txt"
@@ -35,6 +36,8 @@ class SyncError(ValueError):
 
 
 def _validated_version(value: str, *, label: str) -> str:
+    if not is_ha_version(value):
+        raise SyncError(f"invalid {label} version {value!r}")
     try:
         return str(Version(value))
     except InvalidVersion as err:

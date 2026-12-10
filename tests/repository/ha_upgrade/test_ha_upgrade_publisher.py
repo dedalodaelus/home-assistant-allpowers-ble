@@ -129,12 +129,16 @@ class FakeGitHubAPI:
         self.events: list[tuple[str, str, Any]] = []
         self.base_contents = _contents("2026.11.3")
         self.blobs: dict[str, bytes] = {}
-        self.trees: dict[str, dict[str, dict[str, str]]] = {
-            BASE_TREE: {
-                path: self._entry(content)
-                for path, content in self.base_contents.items()
-            }
+        base_entries = {
+            path: self._entry(content) for path, content in self.base_contents.items()
         }
+        self.blobs.update(
+            {
+                entry["sha"]: self.base_contents[path]
+                for path, entry in base_entries.items()
+            }
+        )
+        self.trees: dict[str, dict[str, dict[str, str]]] = {BASE_TREE: base_entries}
         self.base_tree_sha = BASE_TREE
         self.refs = {"devel": base_sha}
         self.branch_sha: str | None = None
@@ -739,30 +743,15 @@ def test_existing_branch_with_stale_support_document_is_refused(
     api.blobs[stale_entry["sha"]] = stale
     api.trees[BRANCH_TREE][README_EN] = stale_entry
 
-    with pytest.raises(PublicationError, match="support files do not match"):
+    with pytest.raises(
+        PublicationError,
+        match="support files contain changes beyond the selected baseline",
+    ):
         _publish(repo, base_sha, api, "2026.11.4")
 
     assert _calls(api, "POST", "git/commits") == []
     assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
     assert _calls(api, "PATCH", "pulls/17") == []
-
-
-def test_local_stale_support_document_is_refused_before_github_calls(
-    upgrade_repo: tuple[Path, str],
-) -> None:
-    repo, base_sha = upgrade_repo
-    _write_upgrade(repo, "2026.11.5")
-    readme = repo / README_EN
-    readme.write_text(
-        readme.read_text(encoding="utf-8").replace("2026.11.5", "2026.11.4", 1),
-        encoding="utf-8",
-    )
-    api = FakeGitHubAPI(base_sha)
-
-    with pytest.raises(PublicationError, match="support files do not match"):
-        _publish(repo, base_sha, api, "2026.11.5")
-
-    assert api.events == []
 
 
 def test_existing_branch_manifest_must_remain_a_regular_file(

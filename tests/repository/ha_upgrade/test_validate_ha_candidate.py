@@ -39,6 +39,8 @@ def _publisher_text() -> str:
             "scripts/ha_upgrade/publisher.py",
             "scripts/ha_upgrade/remote.py",
             "scripts/repository/ha_upgrade/support_baseline.py",
+            "scripts/repository/ha_upgrade/version.py",
+            "scripts/repository/ha_upgrade/prepare_ha_upgrade.py",
         )
     )
 
@@ -177,9 +179,7 @@ def test_upgrade_workflow_rejects_a_malformed_version_guard() -> None:
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     publisher = _publisher_text()
-    publisher = publisher.replace(
-        'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"', 'r".+"'
-    )
+    publisher = publisher.replace('r"[0-9]+\\.[0-9]+\\.[0-9]+"', 'r".+"')
 
     errors = validate_upgrade_workflow(workflow, ci, publisher)
 

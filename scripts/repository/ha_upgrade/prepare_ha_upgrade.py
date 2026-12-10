@@ -11,15 +11,20 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.ha_upgrade.publisher import (  # noqa: E402
-    PublicationError,
-    publish_upgrade,
-    validate_version,
-)
+from scripts.repository.ha_upgrade.version import is_ha_version  # noqa: E402
+
+
+class PublicationError(ValueError):
+    """Raised when input or the publication operation is invalid."""
 
 
 def _publish(version: str) -> str | None:
     """Publish the validated manifests using a scoped GitHub App token."""
+    from scripts.ha_upgrade.publisher import (
+        PublicationError as PublisherError,
+        publish_upgrade,
+    )
+
     repository = os.environ.get("GITHUB_REPOSITORY")
     tested_sha = os.environ.get("TESTED_BASE_SHA")
     token = os.environ.get("GH_TOKEN")
@@ -34,7 +39,10 @@ def _publish(version: str) -> str | None:
         raise PublicationError(
             "BOT_APP_SLUG from the GitHub App token step is required"
         )
-    return publish_upgrade(version, tested_sha, repository, token, app_slug)
+    try:
+        return publish_upgrade(version, tested_sha, repository, token, app_slug)
+    except PublisherError as err:
+        raise PublicationError(str(err)) from err
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -42,9 +50,16 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     try:
         if len(args) == 2 and args[0] == "validate-version":
-            validate_version(args[1])
+            if not is_ha_version(args[1]):
+                raise PublicationError(
+                    "HA_VERSION must be a plain three-part package version"
+                )
             return 0
         if len(args) == 2 and args[0] == "publish":
+            if not is_ha_version(args[1]):
+                raise PublicationError(
+                    "HA_VERSION must be a plain three-part package version"
+                )
             url = _publish(args[1])
             summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
             if url:

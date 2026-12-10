@@ -24,16 +24,17 @@ from scripts.ha_upgrade.remote import validate_branch_commit, validate_upgrade_p
 from scripts.repository.ha_upgrade.support_baseline import (
     SUPPORT_PATHS,
     UPGRADE_PATHS,
-    validate_support_texts,
+    synchronize_support_texts,
 )
+from scripts.repository.ha_upgrade.version import HA_VERSION_PATTERN
 
 UPGRADE_MANIFESTS = UPGRADE_PATHS
 BRANCH = "automation/ha-stack-upgrade"
 BASE_BRANCH = "devel"
-VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)")
+VERSION_PATTERN = HA_VERSION_PATTERN
 
 
-def _read_local_changes(version: str) -> dict[str, bytes]:
+def _read_local_changes(version: str, tested_sha: str) -> dict[str, bytes]:
     """Return changed manifest bytes and reject every other worktree change."""
     validate_version(version)
     root = Path.cwd()
@@ -93,12 +94,28 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
         raise PublicationError(
             "candidate manifest does not match the requested HA version"
         )
+    tested_support: dict[str, str] = {}
+    for path in SUPPORT_PATHS:
+        result = run_git_process(
+            ["show", f"{tested_sha}:{path}"],
+            cwd=root,
+            check=True,
+            text=True,
+            timeout=10,
+        )
+        if not isinstance(result.stdout, str):
+            raise PublicationError("Git returned a non-text support declaration")
+        tested_support[path] = result.stdout
+    expected_support = synchronize_support_texts(tested_support, version)
     support_texts = {path: contents[path].decode("utf-8") for path in SUPPORT_PATHS}
-    support_errors = validate_support_texts(support_texts, version)
-    if support_errors:
+    if support_texts != expected_support:
         raise PublicationError(
-            "managed support files do not match the requested HA baseline: "
-            + "; ".join(support_errors)
+            "managed support files contain changes beyond the tested baseline: "
+            + ", ".join(
+                path
+                for path in SUPPORT_PATHS
+                if support_texts[path] != expected_support[path]
+            )
         )
     return contents
 
@@ -195,7 +212,7 @@ def publish_upgrade(
         raise PublicationError("a short-lived GitHub App token is required")
     api = api or GitHubAPI(repository, token)
     _require_tested_checkout(tested_sha)
-    contents = _read_local_changes(version)
+    contents = _read_local_changes(version, tested_sha)
     changed_paths = _changed_manifest_paths(contents)
     owner = repository.split("/", 1)[0]
     state = _load_remote_state(api, owner, tested_sha, repository, app_slug)

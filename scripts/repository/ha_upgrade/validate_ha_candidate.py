@@ -165,8 +165,9 @@ def _validate_workflow_commands(
     if (
         "HA_VERSION" not in validation_command
         or "validate-version" not in validation_command
-        or 'r"[0-9]+(?:\\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)"' not in publisher_text
-        or "VERSION_PATTERN.fullmatch(value) is None" not in publisher_text
+        or r'HA_VERSION_PATTERN = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")'
+        not in publisher_text
+        or "if not is_ha_version(args[1]):" not in publisher_text
     ):
         errors.append("HA upgrade workflow must validate a plain HA version input")
     if "FIXTURE_VERSION" in run_commands or "--fixture-version" in run_commands:
@@ -191,6 +192,7 @@ def _validate_workflow_commands(
     for required in (
         'BRANCH = "automation/ha-stack-upgrade"',
         'BASE_BRANCH = "devel"',
+        'allowed_changed = {"requirements_test.txt", CANDIDATE_REQUIREMENTS}',
         '"requirements_test.txt",',
         'CANDIDATE_REQUIREMENTS = "requirements/ha-candidate/requirements.txt"',
         "validate_support_texts",
@@ -315,6 +317,8 @@ def validate_upgrade_workflow(
                 "scripts/ha_upgrade/publisher.py",
                 "scripts/ha_upgrade/remote.py",
                 "scripts/repository/ha_upgrade/support_baseline.py",
+                "scripts/repository/ha_upgrade/version.py",
+                "scripts/repository/ha_upgrade/prepare_ha_upgrade.py",
             )
         )
     if "secrets.GITHUB_TOKEN" in workflow_text or "git push" in workflow_text:

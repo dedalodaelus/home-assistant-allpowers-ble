@@ -23,3 +23,33 @@ def test_version_input_accepts_valid_and_rejects_malformed() -> None:
 
     assert valid.returncode == 0
     assert invalid.returncode != 0
+
+
+def test_early_version_cli_runs_without_site_packages() -> None:
+    valid = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(SCRIPT),
+            "validate-version",
+            "2026.11.4",
+        ],
+        check=False,
+        capture_output=True,
+    )
+    suffix = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(SCRIPT),
+            "validate-version",
+            "2026.11.4rc1",
+        ],
+        check=False,
+        capture_output=True,
+    )
+
+    assert valid.returncode == 0
+    assert suffix.returncode == 1

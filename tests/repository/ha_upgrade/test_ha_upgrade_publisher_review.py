@@ -1,0 +1,203 @@
+"""Focused regressions for legacy publisher migration and support file integrity."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from scripts.ha_upgrade.publisher import (
+    BRANCH,
+    UPGRADE_MANIFESTS,
+    PublicationError,
+)
+from tests.repository.ha_upgrade.test_ha_upgrade_publisher import (
+    APP_SLUG,
+    BRANCH_TREE,
+    NEW_COMMIT_SHA,
+    NEW_TREE_SHA,
+    REPOSITORY,
+    FakeGitHubAPI,
+    _append_unmanaged_readme,
+    _calls,
+    _contents,
+    _git,
+    _pr_body,
+    _publish,
+    _write_upgrade,
+)
+
+LEGACY_PARENT_SHA = "2113ba86e81e196b7c99269d3706e2e8a25df941"
+LEGACY_BRANCH_SHA = "98c6748bbb1e0b53949a8fe807f8002a7c01649b"
+LEGACY_BRANCH_TREE = "a" * 40
+
+
+@pytest.fixture
+def upgrade_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "devel")
+    _git(repo, "config", "user.name", "Upgrade test")
+    _git(repo, "config", "user.email", "upgrade@example.invalid")
+    _git(repo, "config", "commit.gpgsign", "false")
+    for path, content in _contents("2026.11.3").items():
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "baseline")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.chdir(repo)
+    return repo, base_sha
+
+
+def _legacy_contents() -> dict[str, bytes]:
+    contents = _contents("2026.11.3")
+    contents["requirements_test.txt"] = _contents("2026.11.3")["requirements_test.txt"]
+    contents["requirements/ha-candidate/requirements.txt"] = (
+        b"# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
+        b"homeassistant==2026.11.3\n"
+    )
+    contents["hacs.json"] = b'{"name": "ALLPOWERS BLE", "homeassistant": "2026.11.3"}\n'
+    contents["README.md"] = b"Home Assistant baseline: 2026.11.3\n"
+    contents["README.es.md"] = b"Base de Home Assistant: 2026.11.3\n"
+    contents["docs/development.md"] = b"Selected HA baseline: 2026.11.3\n"
+    contents["docs/user-guide.md"] = b"Supported Home Assistant: 2026.11.3\n"
+    contents["docs/user-guide.es.md"] = b"Home Assistant compatible: 2026.11.3\n"
+    contents["docs/compatibility.md"] = b"Tested HA release: 2026.11.3\n"
+    return contents
+
+
+def _install_actual_legacy_pr(api: FakeGitHubAPI, version: str) -> None:
+    """Model PR #529's old parent/commit and preserve its PR identity."""
+    parent_contents = _legacy_contents()
+    parent_entries = {
+        path: api._entry(content) for path, content in parent_contents.items()
+    }
+    for path, content in parent_contents.items():
+        api.blobs[parent_entries[path]["sha"]] = content
+    api.trees[LEGACY_BRANCH_TREE] = dict(parent_entries)
+    api.commits[LEGACY_PARENT_SHA] = {
+        "sha": LEGACY_PARENT_SHA,
+        "tree": {"sha": LEGACY_BRANCH_TREE},
+    }
+    api.ancestors.add(LEGACY_PARENT_SHA)
+
+    branch_contents = dict(parent_contents)
+    branch_contents["requirements_test.txt"] = _contents(version)[
+        "requirements_test.txt"
+    ]
+    branch_contents["requirements/ha-candidate/requirements.txt"] = (
+        "# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
+        f"homeassistant=={version}\n"
+    ).encode()
+    branch_entries = {
+        path: api._entry(content) for path, content in branch_contents.items()
+    }
+    for path, content in branch_contents.items():
+        api.blobs[branch_entries[path]["sha"]] = content
+    api.trees[BRANCH_TREE] = branch_entries
+    api.branch_sha = LEGACY_BRANCH_SHA
+    api.refs[BRANCH] = LEGACY_BRANCH_SHA
+    api.commits[LEGACY_BRANCH_SHA] = {
+        "sha": LEGACY_BRANCH_SHA,
+        "author": {"login": APP_SLUG + "[bot]"},
+        "parents": [{"sha": LEGACY_PARENT_SHA}],
+        "commit": {
+            "message": f"build: coordinate Home Assistant {version} test stack",
+            "verification": {"verified": api.branch_verified},
+            "tree": {"sha": BRANCH_TREE},
+        },
+    }
+    pr = api._branch_pr(LEGACY_BRANCH_SHA)
+    pr["number"] = 529
+    pr["html_url"] = f"https://github.com/{REPOSITORY}/pull/529"
+    pr["title"] = f"build: coordinate Home Assistant {version} test stack"
+    pr["body"] = _pr_body(version)
+    api.prs = [pr]
+
+
+def test_actual_legacy_upgrade_pr_refreshes_with_managed_support_files(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, tested_sha = upgrade_repo
+    _write_upgrade(repo, "2026.12.1")
+    api = FakeGitHubAPI(tested_sha)
+    _install_actual_legacy_pr(api, "2026.12.1")
+
+    url = _publish(repo, tested_sha, api, "2026.12.1")
+
+    assert url is not None and url.endswith("/pull/529")
+    assert api.refs[BRANCH] == NEW_COMMIT_SHA
+    assert api.prs[0]["number"] == 529
+    assert api.prs[0]["head"]["sha"] == NEW_COMMIT_SHA
+    assert api.commits[NEW_COMMIT_SHA]["parents"] == [{"sha": tested_sha}]
+    published = {
+        path: api.blobs[api.trees[NEW_TREE_SHA][path]["sha"]]
+        for path in UPGRADE_MANIFESTS
+    }
+    assert published == _contents("2026.12.1")
+    assert _calls(api, "POST", "pulls") == []
+    assert len(_calls(api, "PATCH", f"git/refs/heads/{BRANCH}")) == 1
+    assert len(_calls(api, "PATCH", "pulls/529")) == 1
+
+
+def test_existing_new_format_branch_rejects_unmanaged_support_edit(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch(version="2026.11.4")
+    content = api.blobs[api.trees[BRANCH_TREE]["README.md"]["sha"]]
+    changed = content + b"\nUnmanaged editorial change.\n"
+    entry = api._entry(changed)
+    api.blobs[entry["sha"]] = changed
+    api.trees[BRANCH_TREE]["README.md"] = entry
+
+    with pytest.raises(
+        PublicationError,
+        match="support files contain changes beyond the selected baseline",
+    ):
+        _publish(repo, base_sha, api, "2026.11.4")
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_local_unmanaged_markdown_edit_is_not_included_in_automation_commit(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.5")
+    _append_unmanaged_readme(repo, "editorial change")
+    api = FakeGitHubAPI(base_sha)
+
+    with pytest.raises(
+        PublicationError,
+        match="support files contain changes beyond the tested baseline",
+    ):
+        _publish(repo, base_sha, api, "2026.11.5")
+
+    assert api.events == []
+
+
+def test_local_stale_support_document_is_refused_before_github_calls(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.5")
+    readme = repo / "README.md"
+    readme.write_text(
+        readme.read_text(encoding="utf-8").replace("2026.11.5", "2026.11.4", 1),
+        encoding="utf-8",
+    )
+    api = FakeGitHubAPI(base_sha)
+
+    with pytest.raises(
+        PublicationError,
+        match="support files contain changes beyond the tested baseline",
+    ):
+        _publish(repo, base_sha, api, "2026.11.5")
+
+    assert api.events == []

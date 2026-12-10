@@ -16,8 +16,10 @@ from scripts.ha_upgrade.github import (
     _tree,
 )
 from scripts.repository.ha_upgrade.support_baseline import (
+    CANDIDATE_REQUIREMENTS,
     SUPPORT_PATHS,
-    validate_support_texts,
+    has_managed_support_schema,
+    synchronize_support_texts,
 )
 
 
@@ -28,6 +30,47 @@ def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> s
     if match is None or version_pattern.fullmatch(match.group(1)) is None:
         raise PublicationError("upgrade branch contains unexpected commit history")
     return match.group(1)
+
+
+def _validate_support_transition(
+    api: GitHubAPIProtocol,
+    parent_entries: dict[str, dict[str, str]],
+    branch_entries: dict[str, dict[str, str]],
+    version: str,
+    manifests: tuple[str, ...],
+) -> set[str]:
+    """Validate new-schema support files or a narrowly scoped legacy parent."""
+    parent_support = {
+        path: _blob_text(api, parent_entries[path]["sha"]) for path in SUPPORT_PATHS
+    }
+    branch_support = {
+        path: _blob_text(api, branch_entries[path]["sha"]) for path in SUPPORT_PATHS
+    }
+    if not has_managed_support_schema(parent_support):
+        # A pre-schema bot commit can be refreshed once, but it may only carry
+        # the two files the previous publisher was allowed to change.
+        allowed_changed = {"requirements_test.txt", CANDIDATE_REQUIREMENTS}
+        legacy_support_paths = set(SUPPORT_PATHS) - {CANDIDATE_REQUIREMENTS}
+        if any(
+            branch_support[path] != parent_support[path]
+            for path in legacy_support_paths
+        ):
+            raise PublicationError(
+                "legacy automation commit changed support files before schema migration"
+            )
+        return allowed_changed
+
+    try:
+        expected_support = synchronize_support_texts(parent_support, version)
+    except ValueError as err:
+        raise PublicationError(
+            f"automation parent has invalid managed support files: {err}"
+        ) from err
+    if branch_support != expected_support:
+        raise PublicationError(
+            "automation branch support files contain changes beyond the selected baseline"
+        )
+    return set(manifests)
 
 
 def validate_branch_commit(
@@ -77,18 +120,23 @@ def validate_branch_commit(
         for path in set(parent_leaves) | set(branch_leaves)
         if parent_leaves.get(path) != branch_leaves.get(path)
     }
-    if not changed or not changed.issubset(set(manifests)):
+    for label, entries in (
+        ("upgrade parent", parent_entries),
+        ("automation branch", branch_entries),
+    ):
+        for path in manifests:
+            entry = entries.get(path)
+            if (
+                entry is None
+                or entry.get("type") != "blob"
+                or entry.get("mode") != "100644"
+            ):
+                raise PublicationError(f"{label} is missing a regular manifest {path}")
+    allowed_changed = _validate_support_transition(
+        api, parent_entries, branch_entries, version, manifests
+    )
+    if not changed or not changed.issubset(allowed_changed):
         raise PublicationError("automation branch commit changed unexpected files")
-    for path in manifests:
-        entry = branch_entries.get(path)
-        if (
-            entry is None
-            or entry.get("type") != "blob"
-            or entry.get("mode") != "100644"
-        ):
-            raise PublicationError(
-                f"automation branch is missing a regular manifest {path}"
-            )
     active = _blob_text(api, branch_entries["requirements_test.txt"]["sha"])
     candidate = _blob_text(
         api, branch_entries["requirements/ha-candidate/requirements.txt"]["sha"]
@@ -110,15 +158,6 @@ def validate_branch_commit(
         raise PublicationError(
             "automation branch candidate pin does not match its commit message"
         )
-    support_texts = {
-        path: _blob_text(api, branch_entries[path]["sha"]) for path in SUPPORT_PATHS
-    }
-    support_errors = validate_support_texts(support_texts, version)
-    if support_errors:
-        raise PublicationError(
-            "automation branch support files do not match its commit message: "
-            + "; ".join(support_errors)
-        )
     comparison = _api_object(api, "GET", f"compare/{parent_sha}...{tested_sha}")
     assert comparison is not None
     if comparison.get("status") not in {"ahead", "identical"}:
@@ -131,7 +170,11 @@ def validate_branch_commit(
         raise PublicationError("automation branch has unexpected commit history")
     files = _list(comparison.get("files"), "automation branch changed files")
     changed_paths = {_object(file, "changed file").get("filename") for file in files}
-    if not changed_paths or not changed_paths.issubset(set(manifests)):
+    if (
+        not changed_paths
+        or changed_paths != changed
+        or not changed_paths.issubset(allowed_changed)
+    ):
         raise PublicationError("automation branch history changes unexpected files")
     return commit, version, parent_sha
 

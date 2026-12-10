@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from collections.abc import Mapping
 
-from packaging.version import InvalidVersion, Version
+from scripts.repository.ha_upgrade.version import is_ha_version
 
 README_EN = "README.md"
 README_ES = "README.es.md"
@@ -53,7 +53,6 @@ _README_END = "<!-- END HA SUPPORT POLICY -->"
 _CANDIDATE_HEADER = (
     "# Advisory only; requirements_test.txt remains the selected HA baseline."
 )
-_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _HACS_FIELD_RE = re.compile(r'("homeassistant"\s*:\s*")[^"\r\n]*(")')
 
 
@@ -62,12 +61,26 @@ class SupportBaselineError(ValueError):
 
 
 def _version(value: str) -> str:
-    if not isinstance(value, str) or _VERSION_RE.fullmatch(value) is None:
+    if not isinstance(value, str) or not is_ha_version(value):
         raise SupportBaselineError(f"invalid Home Assistant version {value!r}")
-    try:
-        return str(Version(value))
-    except InvalidVersion as err:
-        raise SupportBaselineError(f"invalid Home Assistant version {value!r}") from err
+    return value
+
+
+def has_managed_support_schema(texts: Mapping[str, str]) -> bool:
+    """Return whether any selected support file contains a schema marker."""
+    markers = (
+        _DOC_START,
+        _DOC_END,
+        _GUIDE_START,
+        _GUIDE_END,
+        _COMPATIBILITY_START,
+        _COMPATIBILITY_END,
+        _BADGE_START,
+        _BADGE_END,
+        _README_START,
+        _README_END,
+    )
+    return any(marker in text for text in texts.values() for marker in markers)
 
 
 def _replace_block(text: str, start_marker: str, end_marker: str, body: str) -> str:
@@ -190,7 +203,7 @@ def _candidate_text(text: str, version: str) -> str:
         len(lines) != 2
         or lines[0] != _CANDIDATE_HEADER
         or not lines[1].startswith("homeassistant==")
-        or _VERSION_RE.fullmatch(lines[1].removeprefix("homeassistant==")) is None
+        or not is_ha_version(lines[1].removeprefix("homeassistant=="))
     ):
         raise SupportBaselineError(
             f"{CANDIDATE_REQUIREMENTS} must contain only its advisory header and one exact HA pin"
