@@ -8,6 +8,8 @@ ARG ACTIONLINT_AMD64_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08c
 ARG ACTIONLINT_ARM64_SHA256=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
 ARG GITHUB_CLI_VERSION=2.106.0
 ARG GITHUB_CLI_KEYRING_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
+ARG GITHUB_CLI_AMD64_SHA256=d76d387b8fe7619b9b7bfdf40883fa2b38f6e80cf773a3f4b1fcd5e8070ab346
+ARG GITHUB_CLI_ARM64_SHA256=8951c515bd53f48b5b98803441d88673651beac96cebbc07a04c3311867148e5
 ARG UV_VERSION=0.13.5
 ARG CODEX_VERSION=0.172.0
 ARG CODEX_AMD64_SHA256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
@@ -38,20 +40,21 @@ RUN set -eu; \
     install -m 0755 /tmp/actionlint /usr/local/bin/actionlint; \
     rm -f "/tmp/${actionlint_archive}" /tmp/actionlint
 
-RUN install -d -m 0755 /usr/share/keyrings \
-    && curl --fail --silent --show-error --location \
-        https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-        --output /tmp/githubcli-archive-keyring.gpg \
-    && echo "${GITHUB_CLI_KEYRING_SHA256}  /tmp/githubcli-archive-keyring.gpg" \
-        | sha256sum --check --status \
-    && install -m 0644 /tmp/githubcli-archive-keyring.gpg \
-        /usr/share/keyrings/githubcli-archive-keyring.gpg \
-    && architecture="$(dpkg --print-architecture)" \
-    && echo "deb [arch=${architecture} signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
-        > /etc/apt/sources.list.d/github-cli.list \
-    && apt-get update \
-    && apt-get install --no-install-recommends -y "gh=${GITHUB_CLI_VERSION}" \
-    && rm -rf /var/lib/apt/lists/* /tmp/githubcli-archive-keyring.gpg
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) gh_sha256="${GITHUB_CLI_AMD64_SHA256}" ;; \
+        arm64) gh_sha256="${GITHUB_CLI_ARM64_SHA256}" ;; \
+        *) echo "Unsupported GitHub CLI architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    gh_archive="gh_${GITHUB_CLI_VERSION}_linux_${TARGETARCH}.deb"; \
+    curl --fail --silent --show-error --location \
+        "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSION}/${gh_archive}" \
+        --output "/tmp/${gh_archive}"; \
+    echo "${gh_sha256}  /tmp/${gh_archive}" | sha256sum --check --status; \
+    apt-get update; \
+    apt-get install --no-install-recommends -y "/tmp/${gh_archive}"; \
+    rm -rf /var/lib/apt/lists/*; \
+    rm -f "/tmp/${gh_archive}"
 
 RUN python -m venv /opt/uv \
     && /opt/uv/bin/python -m pip install --no-cache-dir "uv==${UV_VERSION}"
