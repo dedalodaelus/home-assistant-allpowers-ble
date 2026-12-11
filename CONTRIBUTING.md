@@ -173,11 +173,13 @@ environment and recreate it before installing requirements, run:
 bash .devcontainer/bootstrap.sh --recreate
 ```
 
-The Python image is pinned by digest, and the standalone Codex binary is pinned
-by version and SHA-256 for Linux amd64 and arm64. GitHub CLI is installed from
-its signed package repository at a pinned version. Other Debian packages and
-Python dependency transitives are resolved at build/bootstrap time; this is a
-CI-compatible environment, not a fully reproducible image.
+The Python image is pinned by its existing digest, and the standalone Codex
+binary is pinned by version and SHA-256 for Linux amd64 and arm64. GitHub CLI is
+installed from its versioned official release `.deb`; the architecture-specific
+SHA-256 is verified before installation. Actionlint uses the same versioned
+release-asset and checksum pattern. Other Debian packages and Python dependency
+transitives are resolved at build/bootstrap time; this is a CI-compatible
+environment, not a fully reproducible image.
 
 Bootstrap installs pre-commit hooks into the checkout's Git metadata. Use a
 dedicated clone for container development, and rerun `pre-commit install
@@ -307,77 +309,55 @@ bash scripts/devcontainer-doctor.sh --agent
 ```
 
 Do not mount production Home Assistant configuration. Physical BLE/HIL access
-is not provided by this container. The standard PR CI commands below remain the
-single validation pipeline; the container does not change CI or claim physical
-hardware evidence.
+is not provided by this container. The hosted PR CI remains unchanged and
+continues to run all required checks; local validation selects checks from the
+change impact so prose and narrow automation edits do not repeat unrelated
+integration suites.
 
-The commands below mirror the locally reproducible steps in
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml). CI is authoritative if
-the workflow changes. Run them in order after the bootstrap. They include
-coverage and release-archive checks; they do not publish a release.
+After fetching the target branch, inspect and execute the plan with:
 
 ```bash
-set -euo pipefail
-
-PYTHONDONTWRITEBYTECODE=1 python scripts/sync_ha_test_deps.py --check
-PYTHONDONTWRITEBYTECODE=1 python scripts/validate_ha_candidate.py
-uv pip check --python "$(command -v python)"
-pre-commit run --all-files
-PYTHONDONTWRITEBYTECODE=1 python scripts/validate_repository.py
-
-ruff format --check custom_components scripts tests
-ruff check custom_components scripts tests
-mypy
-PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests
-
-USE_REAL_HOMEASSISTANT=0 pytest tests/_merge_gate \
-  --basetemp=.pytest-tmp-merge-gate -o cache_dir=.pytest_cache-merge-gate
-COVERAGE_FILE=.coverage.unit USE_REAL_HOMEASSISTANT=0 pytest \
-  --ignore=tests/homeassistant \
-  --basetemp=.pytest-tmp-unit -o cache_dir=.pytest_cache-unit \
-  --cov=custom_components/allpowers_ble --cov-branch \
-  --cov-report=term-missing --cov-report=xml:coverage.xml
-USE_REAL_HOMEASSISTANT=0 PYTHONDONTWRITEBYTECODE=1 \
-  python -m scripts.hil run --suite transaction-safety --simulate \
-  --output-root .pytest-tmp-transaction-safety --non-interactive
-COVERAGE_FILE=.coverage.config-flow USE_REAL_HOMEASSISTANT=0 pytest \
-  tests/_config_flow \
-  --basetemp=.pytest-tmp-config-flow -o cache_dir=.pytest_cache-config-flow \
-  --cov=custom_components.allpowers_ble.config_flow \
-  --cov=custom_components.allpowers_ble._config_flow.options \
-  --cov=custom_components.allpowers_ble._config_flow.reconfigure --cov-branch \
-  --cov-report=term-missing --cov-report=xml:coverage-config-flow.xml \
-  --cov-fail-under=100
-USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant \
-  --basetemp=.pytest-tmp-homeassistant -o cache_dir=.pytest_cache-homeassistant
-python scripts/validate_hil_qualification.py
-
-(
-  set -euo pipefail
-  hil_smoke_root="$(mktemp -d)"
-  trap 'rm -rf "$hil_smoke_root"' EXIT
-  uv venv --python "$(command -v python)" "$hil_smoke_root/hil-cli-smoke"
-  uv pip install --python "$hil_smoke_root/hil-cli-smoke/bin/python" \
-    -r requirements_hil.txt
-  "$hil_smoke_root/hil-cli-smoke/bin/python" -m scripts.hil --help
-  "$hil_smoke_root/hil-cli-smoke/bin/python" -m scripts.hil doctor --help
-  "$hil_smoke_root/hil-cli-smoke/bin/python" -m scripts.hil onboard --help
-)
-
-find . -type d -name __pycache__ -prune -exec rm -rf {} +
-find . -type f -name '*.pyc' -delete
-python scripts/validate_repository.py
-make clean
-python scripts/build_release.py --clean
-VERSION="$(python -c 'import json; from pathlib import Path; print(json.loads(Path("custom_components/allpowers_ble/manifest.json").read_text(encoding="utf-8"))["version"])')"
-python scripts/validate_release_metadata.py \
-  --tag "$VERSION" \
-  --zip-path dist/allpowers_ble.zip \
-  --checksum-path dist/allpowers_ble.zip.sha256 \
-  --write-checksum \
-  --verify-checksum
-python scripts/validate_repository.py
+make check-plan
+make check
 ```
+
+`make check-plan` is read-only. By default it compares the cumulative branch
+diff to `origin/devel`, including committed, staged, unstaged, and untracked
+non-ignored paths. Set `BASE=REF` on `make check-plan` or `make check` to use
+another fetched target, for example `make check-plan BASE=origin/main`.
+Promotions targeting `origin/main` always select FULL. Unknown paths, deleted
+paths, shared fixtures/configuration, dependencies, validation-policy changes,
+and BLE/write-safety paths conservatively select the full local CI profile.
+Mixed changes union their checks in a stable prerequisite order; FULL dominates.
+`make check-full` forces all locally reproducible CI checks regardless of the
+path profile.
+
+The full profile uses the CI Pylint invocation:
+`PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests`.
+
+Profiles keep global pre-commit invariants, local contracts, and relevant tests
+while omitting unrelated suites. Workflow-only changes use the Actionlint
+release pinned by the Dev Container image, plus repository workflow contracts
+and mapped automation tests. Changes to `.github/PULL_REQUEST_TEMPLATE.md` run
+its consumer contract tests. Only actual `test_*.py` modules select a test-only
+profile; helpers, fixtures, `conftest.py`, package initializers, and ambiguous
+test paths select FULL. Markdown checks validate incoming links from required
+repository documents. Test-only changes run the containing suite, and changes
+under `tests/_config_flow` retain the 100% config-flow coverage gate. Only
+read-only entity adapters such as `sensor.py` and `binary_sensor.py` use the
+narrow HA profile; shared entity authorization and all config-flow source files
+select FULL because they can affect output/settings write safety. Other
+environments must provide the same pinned
+Actionlint release on `PATH`. The selector does not install dependencies or
+interpret workflow YAML as a CI engine. It reuses the synchronized Python 3.14
+test environment; dependency changes select FULL and require dependency checks.
+
+Run the final `make check` against a clean committed tree before pushing. If
+pre-commit changes files, stop, inspect and sign the corrected commit, then run
+the plan again. Report local commands, failures, and omitted lanes with reasons;
+a selective run is not full local validation. Hosted CI still checks the exact
+PR merge candidate, and local simulations do not establish physical BLE
+behavior. Neither command publishes a release.
 
 Hosted checks such as HACS validation, Hassfest, CodeQL, dependency review,
 pull-request title validation, and the merge gate are not reproduced by these
@@ -393,17 +373,19 @@ python -m pip install -r requirements_test.txt
 pre-commit install
 ```
 
-Run the quick local baseline (this does not replace the complete CI sequence
-above):
+Run the plan for the current diff, or explicitly force full local validation:
 
 ```bash
-make all
-pre-commit run --all-files
+make check-plan
+make check
+# or: make check-full
 ```
 
-Mandatory pre-commit policy:
+Pre-commit policy:
 
-- Every contributor must run `pre-commit run --all-files` before push.
+- Normal staged Git hooks remain mandatory. FULL validation runs
+  `pre-commit run --all-files`; selective profiles run it on changed existing
+  files while retaining the global module-size hook.
 - Commits that skip local hooks (for example with `--no-verify`) are not accepted.
 - The CI workflow runs the same pre-commit hooks and blocks merging when any hook fails.
 

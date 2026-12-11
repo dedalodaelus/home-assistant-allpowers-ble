@@ -217,6 +217,25 @@ def validate_json_contracts(errors: list[str]) -> None:
             errors.append(f"{label} translation has extra keys: {extra}")
 
 
+def validate_translations(errors: list[str]) -> None:
+    """Validate translation JSON and key parity without unrelated repository checks."""
+    try:
+        strings = load_json(INTEGRATION_DIR / "strings.json")
+        english = load_json(INTEGRATION_DIR / "translations" / "en.json")
+        spanish = load_json(INTEGRATION_DIR / "translations" / "es.json")
+    except (OSError, ValueError, json.JSONDecodeError) as ex:
+        errors.append(f"translation JSON validation failed: {ex}")
+        return
+    reference_paths = leaf_paths(strings)
+    for label, translation in (("en", english), ("es", spanish)):
+        missing = sorted(reference_paths - leaf_paths(translation))
+        extra = sorted(leaf_paths(translation) - reference_paths)
+        if missing:
+            errors.append(f"{label} translation missing keys: {missing}")
+        if extra:
+            errors.append(f"{label} translation has extra keys: {extra}")
+
+
 def validate_brand(errors: list[str]) -> None:
     """Check local Home Assistant brand asset dimensions."""
     expected = {
@@ -313,6 +332,11 @@ def main(arguments: list[str] | None = None) -> int:
         action="store_true",
         help="require and validate the built HACS archive layout",
     )
+    scope.add_argument(
+        "--translations-only",
+        action="store_true",
+        help="check translation JSON syntax and key parity only",
+    )
     parser.add_argument(
         "--skip-module-size-check",
         action="store_true",
@@ -327,13 +351,21 @@ def main(arguments: list[str] | None = None) -> int:
     errors: list[str] = []
     sys.dont_write_bytecode = True  # The validator rejects caches created by imports.
 
-    if options.clean_tree:
-        validate_clean_tree(errors)
+    if options.clean_tree or options.translations_only:
+        validation = (
+            validate_clean_tree if options.clean_tree else validate_translations
+        )
+        validation(errors)
         if errors:
             for error in errors:
                 print(f"- {error}", file=sys.stderr)
             return 1
-        print("Repository cache validation passed")
+        result = (
+            "Repository cache validation passed"
+            if options.clean_tree
+            else "Translation validation passed"
+        )
+        print(result)
         return 0
 
     if options.release_archive:

@@ -407,6 +407,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     mode.add_argument(
         "--check", action="store_true", help="check pins without modifying files"
     )
+    mode.add_argument(
+        "--support-only",
+        action="store_true",
+        help="check managed support declarations without installed HA packages",
+    )
     parser.add_argument(
         "--ha-version",
         help="explicit HA release selected for --sync",
@@ -425,7 +430,29 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         parser.error("--sync requires --ha-version")
     if args.check and args.ha_version is not None:
         parser.error("--check reads the HA version from the requirements file")
+    if args.support_only and args.ha_version is not None:
+        parser.error("--support-only reads the HA version from the requirements file")
     return args
+
+
+def _check_support_only(requirements: Path) -> int:
+    """Validate managed support declarations without installed HA packages."""
+    from scripts.repository.ha_upgrade.support_baseline import (
+        read_support_texts,
+        validate_support_texts,
+    )
+
+    text = requirements.read_text(encoding="utf-8")
+    selected_ha = selected_ha_version_from_requirements(text)
+    errors = validate_support_texts(
+        read_support_texts(requirements.resolve().parent), selected_ha
+    )
+    if errors:
+        for error in errors:
+            print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(f"HA {selected_ha} support declarations are synchronized")
+    return 0
 
 
 def _validate_installed_selection(selected_ha: str) -> None:
@@ -467,6 +494,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.sync:
             selected_ha = _validated_version(args.ha_version, label="Home Assistant")
             _validate_installed_selection(selected_ha)
+        elif args.support_only:
+            return _check_support_only(args.requirements)
         else:
             text = args.requirements.read_text(encoding="utf-8")
             try:

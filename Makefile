@@ -1,4 +1,6 @@
-.PHONY: all clean coverage format lint quality-audit release test validate
+.PHONY: all check check-full check-plan clean coverage format lint quality-audit release test validate
+
+BASE ?= origin/devel
 
 all: lint coverage
 	$(MAKE) clean
@@ -30,11 +32,20 @@ coverage:
 validate:
 	python scripts/validate_repository.py
 
+check-plan:
+	GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python -m scripts.validate_changes --base "$(BASE)" --plan
+
+check:
+	GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python -m scripts.validate_changes --base "$(BASE)" --run
+
+check-full:
+	GIT_CONFIG_GLOBAL=/dev/null PYTHONDONTWRITEBYTECODE=1 python -m scripts.validate_changes --base "$(BASE)" --full --run
+
 release:
 	python scripts/build_release.py --clean
 
 clean:
-	rm -rf .coverage .mypy_cache .pytest_cache .ruff_cache \
-		__pycache__ dist htmlcov coverage.xml
+	rm -rf .coverage .coverage.* .mypy_cache .pytest_cache .ruff_cache \
+		__pycache__ dist htmlcov coverage*.xml junit*.xml
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
 	find . -type f -name '*.pyc' -delete

@@ -47,8 +47,10 @@ in a follow-up pull request.
 
 - Use Conventional Commits and sign every agent-created commit with a signature
   GitHub verifies. Do not bypass signing or pre-commit hooks (`--no-verify` is
-  forbidden). Run `pre-commit run --all-files` before pushing, as required by
-  `CONTRIBUTING.md`, and verify signatures before presenting the pull request
+  forbidden). Keep normal staged hooks enabled, and run the change-aware
+  pre-push plan described below. FULL runs `pre-commit run --all-files`; narrow
+  profiles run hooks on changed existing files while the global size/span
+  invariants remain active. Verify signatures before presenting the pull request
   as ready. If verified signing is unavailable, report the blocker; do not make
   unsigned commits.
 - Use a Conventional Commits pull request title, target `devel` except for an
@@ -64,24 +66,45 @@ in a follow-up pull request.
 - A mature pull request may be opened before remote CI finishes. Fix CI failures
   on the same pull request. Opening a pull request is not approval; passing CI
   alone does not prove correctness or authorize merging.
-- Before every normal push of an implementation or review-fix commit, inspect
-  the current [CI workflow](.github/workflows/ci.yml) and other applicable
-  [pull-request workflows](.github/workflows/). Use Python 3.14 with
-  `requirements_test.txt`, and run every locally reproducible check in the
-  current CI job on the final working tree, including for documentation-only
-  changes. `make all`, focused tests, and pre-commit alone are not equivalent
-  to CI. Follow CI's commands, environment variables, coverage options, and
-  dependency-safe ordering rather than copying a second pipeline here. This
-  includes dependency synchronization, HA candidate validation, and
-  `uv pip check`; then pre-commit and
-  repository validation before tests create caches; then all lint, type,
-  coverage, real-Home-Assistant, simulated HIL transaction-safety, and HIL
-  metadata checks; finally clean generated caches and run the repository,
-  release build, release-metadata dry-run, and archive-layout checks. In a fresh
-  isolated environment installed from `requirements_hil.txt`, run
-  `python -m scripts.hil --help`, `python -m scripts.hil doctor --help`, and
-  `python -m scripts.hil onboard --help` with that environment's Python. Do not
-  publish a release.
+- Before a normal push, inspect the current [CI workflow](.github/workflows/ci.yml)
+  and applicable pull-request workflows, fetch the target branch, and use
+  Python 3.14 with the existing test environment. Run `make check-plan` to
+  inspect the cumulative change-aware plan, then `make check` on the final,
+  clean, signed commit tree. `make check-full` forces the complete locally
+  reproducible CI sequence. Unknown paths, shared test/build/validation
+  configuration, dependencies, critical BLE/write-safety changes, and main
+  promotions select FULL. Do not add a blocking pre-push hook.
+- Keep the selector conservative and allowlist-first. Actual `test_*.py` modules
+  have explicit related-suite mappings; test support, fixtures, `conftest.py`,
+  package initializers, and ambiguous test paths select FULL. The PR template
+  selects its consuming automation tests. Any deleted path selects FULL so
+  deletion-only and mixed-delete changes retain global invariants. It includes committed
+  changes since the target merge base plus staged, unstaged, and untracked
+  non-ignored files; deletions and both sides of renames affect classification.
+  Missing/unreliable baselines or unmerged paths fail or select FULL. Planning
+  does not fetch or install dependencies. Do not add persistent validation
+  caches or arbitrary skip options. A changed relevant input requires its check
+  to run again; an autofixing pre-commit hook invalidates the run.
+- The profiles combine in a fixed prerequisite order for mixed changes, with
+  FULL dominating: prose-only
+  Markdown runs affected pre-commit hooks, local document contracts, and link
+  checks; workflow YAML runs changed-file hooks, pinned Actionlint, workflow
+  contracts, and mapped automation tests; CI/release automation runs changed
+  Python lint/type checks and mapped tests; test-only changes run their
+  containing suite, and config-flow test changes retain the 100% coverage gate;
+  known translations run JSON and key-parity checks; only read-only HA entity
+  adapters stay narrow, while write authorization and config-flow source changes
+  use FULL; HIL changes run their relevant suites. Use the
+  exact commands and HA modes in the named check catalog. `make check-full`
+  retains dependency synchronization and `uv pip check`, pre-commit, repository
+  and HA candidate validation, lint/type checks, coverage gates, real HA,
+  simulated transaction safety, HIL metadata and CLI smoke, cache cleanup,
+  release build, metadata dry-run, archive smoke, and archive-layout validation.
+  Do not publish a release.
+- Report checks run, failed checks, and checks omitted with their selected
+  profile and reason. A selective local run is not full local validation. All
+  required hosted checks, exact-head verification, merge gate, protections,
+  promotion audit, and maintainer approval remain mandatory.
 - Before local CI checks, identify whether the session is running in a container
   and whether it is specifically a Dev Container. Check runtime signals such as
   `/.dockerenv`, `/run/.containerenv`, `/proc/1/mountinfo`, and
