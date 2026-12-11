@@ -137,11 +137,29 @@ run a duplicate test suite before opening the PR.
 
 Before publishing, the workflow rechecks `devel`, the
 automation ref, and PR identity; after changing the ref, it confirms the new
-head before editing PR metadata. These checks detect stale and most concurrent
-changes, but the REST ref update has no atomic compare-and-swap, so an external
-writer can race between the final check and the update. The serialized workflow
-is the exclusive writer while a proposal is bot-owned and untouched. When the
-source parent, selected version, and generated tree exactly match the existing
+head before editing PR metadata. GitHub may briefly return the previous PR head
+after the ref update, so the publisher retries that read for a five-second
+polling budget at half-second intervals while the PR repository, author,
+branch, base, and number still match. Each REST request can itself take up to 30
+seconds, so total elapsed time can exceed five seconds and a matching response
+may be accepted after the polling deadline. It checks the branch ref during
+each stale or temporarily empty PR-list response and immediately before editing
+metadata PATCH. The new-PR path also rechecks the expected branch SHA
+immediately before `POST pulls`; observable movement prevents PR creation. The
+POST itself submits the title and body, so if it succeeds but PR-view or
+post-creation ref verification fails, the error identifies the created PR and
+expected/observed SHA, says submitted metadata may remain, and confirms that no
+rollback was attempted. If the POST response is uncertain, it says a PR may
+already exist. A safe rerun reconciles and reuses that PR, commit, and ref
+instead of creating duplicates. For an existing PR, a stale-head timeout or
+final-ref mismatch identifies the PR and states that its metadata was not
+edited by that attempt; a later dispatch can repair it without another commit.
+These checks detect stale and most
+concurrent changes, but the REST API has no atomic compare-and-swap, so an
+external writer can race after the final GET and before the following PR POST
+or PATCH. The serialized
+workflow is the exclusive writer while a proposal is bot-owned and untouched.
+When the source parent, selected version, and generated tree exactly match the existing
 verified, one-commit bot proposal, a rerun reuses its commit and only repairs
 stale PR metadata if needed. If those values differ, the publisher may replace
 the proposal only after validating that it is still the expected bot-authored,

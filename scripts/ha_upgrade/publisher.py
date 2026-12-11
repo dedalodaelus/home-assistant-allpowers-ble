@@ -20,9 +20,14 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
-from scripts.ha_upgrade.advisories import upgrade_pr_body as _pr_body
 from scripts.ha_upgrade import remote
-from scripts.ha_upgrade.remote import validate_upgrade_pr
+from scripts.ha_upgrade.advisories import upgrade_pr_body as _pr_body
+from scripts.ha_upgrade.remote import (
+    validate_upgrade_pr,
+    require_published_branch_sha,
+    wait_for_published_upgrade_pr,
+)
+
 from scripts.repository.ha_upgrade.support_baseline import (
     SUPPORT_PATHS,
     UPGRADE_PATHS,
@@ -208,7 +213,6 @@ def publish_upgrade(
     if not changed_paths:
         return None
     body = _pr_body(version, api, repository=repository, source_sha=source_sha)
-
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
     )
@@ -273,31 +277,29 @@ def _load_remote_state(
             raise PublicationError(
                 f"devel does not contain a regular manifest at {path}"
             )
-
     branch_ref = _api_object(api, "GET", f"git/ref/heads/{BRANCH}", missing_ok=True)
-    prs = _pull_request(api, owner, BRANCH)
-    if len(prs) > 1:
-        raise PublicationError("multiple open PRs use the automation branch")
     branch_sha: str | None = None
     if branch_ref is not None:
         branch_object = _object(branch_ref.get("object"), "automation branch ref")
         branch_sha = _sha(branch_object.get("sha"), "automation branch ref")
-    if branch_sha is None and prs:
+    existing_pr = (
+        remote.read_current_upgrade_pr(
+            api, owner, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
+        )
+        if branch_sha is not None
+        else None
+    )
+    if branch_sha is None and _pull_request(api, owner, BRANCH):
         raise PublicationError("an open upgrade PR has no automation branch")
-
-    existing_pr: dict[str, object] | None = prs[0] if prs else None
     existing_number: int | None = None
     prior_commit: dict[str, object] | None = None
     prior_version: str | None = None
     prior_parent_sha: str | None = None
     if branch_sha is not None:
         if existing_pr is not None:
-            try:
-                existing_number = remote.validate_upgrade_pr(
-                    existing_pr, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
-                )
-            except PublicationError as err:
-                raise remote.preserved_existing_pr_error(err, existing_pr) from err
+            existing_number = remote.validate_upgrade_pr(
+                existing_pr, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
+            )
         try:
             prior_commit, prior_version, prior_parent_sha = (
                 remote.validate_branch_commit(
@@ -345,15 +347,22 @@ def _ensure_pr_metadata(
         and state.existing_pr.get("body") == body
     ):
         return _pr_url(state.existing_pr)
-    _recheck_publication_state(
-        api,
-        owner,
-        source_sha,
-        state.branch_sha,
-        state.existing_number,
-        repository,
-        app_slug,
-    )
+    try:
+        _recheck_publication_state(
+            api,
+            owner,
+            source_sha,
+            state.branch_sha,
+            state.existing_number,
+            repository,
+            app_slug,
+        )
+        require_published_branch_sha(api, BRANCH, state.branch_sha)
+    except PublicationError as err:
+        raise PublicationError(
+            f"existing upgrade PR #{state.existing_number} metadata was not "
+            f"edited by this attempt: {err}"
+        ) from err
     updated = _api_object(
         api,
         "PATCH",
@@ -458,17 +467,23 @@ def _publish_commit_ref_and_pr(
             app_slug=app_slug,
             body=body,
         )
-    latest = _pull_request(api, owner, BRANCH)
-    if (
-        len(latest) != 1
-        or validate_upgrade_pr(
-            latest[0], repository, commit_sha, app_slug, BRANCH, BASE_BRANCH
+    try:
+        wait_for_published_upgrade_pr(
+            api,
+            owner,
+            repository,
+            commit_sha,
+            app_slug,
+            BRANCH,
+            BASE_BRANCH,
+            expected_number=state.existing_number,
         )
-        != state.existing_number
-    ):
+        require_published_branch_sha(api, BRANCH, commit_sha)
+    except PublicationError as err:
         raise PublicationError(
-            "upgrade PR changed during publication; refusing to update it"
-        )
+            f"existing upgrade PR #{state.existing_number} metadata was not "
+            f"edited by this attempt after branch publication: {err}"
+        ) from err
     updated = _api_object(
         api,
         "PATCH",
@@ -561,20 +576,16 @@ def _create_pr(
     app_slug: str,
     body: str,
 ) -> str:
-    response = _api_object(
+    return remote.create_upgrade_pr(
         api,
-        "POST",
-        "pulls",
-        {
-            "title": _pr_title(version),
-            "head": BRANCH,
-            "base": BASE_BRANCH,
-            "body": body,
-        },
+        _pr_title(version),
+        body,
+        repository,
+        branch_sha,
+        app_slug,
+        BRANCH,
+        BASE_BRANCH,
     )
-    assert response is not None
-    validate_upgrade_pr(response, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH)
-    return _pr_url(response)
 
 
 def validate_version(value: str) -> None:
