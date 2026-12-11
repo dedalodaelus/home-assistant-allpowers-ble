@@ -287,11 +287,6 @@ async def async_set_eco_timeout(owner: AllpowersDeviceClient, hours: int) -> Non
 
 async def async_set_car_charger(owner: AllpowersDeviceClient, enabled: bool) -> None:
     """Set the optional car-charger bit when explicitly enabled by the user."""
-    if not owner._options.enable_car_charger:
-        owner._observe_rejection("settings", "unsupported_capability")
-        raise StateUnavailableError(
-            "Car charger control is disabled in integration options"
-        )
     await owner._async_update_settings(
         ModelFeature.CAR_CHARGER, car_charger_enabled=enabled
     )
@@ -307,6 +302,14 @@ async def _async_update_settings(
     eco_timeout_hours: int | None = None,
 ) -> None:
     async with owner._operation_lock:
+        if (
+            feature is ModelFeature.CAR_CHARGER
+            and not owner._options.enable_car_charger
+        ):
+            owner._observe_rejection("settings", "unsupported_capability")
+            raise StateUnavailableError(
+                "Car charger control is disabled in integration options"
+            )
         owner._require_feature_write_capability_unlocked(feature)
         current = owner._safe_settings_snapshot()
         try:
@@ -345,14 +348,17 @@ async def async_send_settings_keepalive(
     owner: AllpowersDeviceClient,
     *,
     expected_session_generation: int | None = None,
+    automatic: bool = False,
 ) -> None:
-    """Re-send the current settings snapshot to keep vendor state alive."""
+    """Re-send current settings, optionally for the periodic keepalive."""
     async with owner._operation_lock:
         if expected_session_generation is not None and (
             not owner._connected
             or owner._active_session_generation != expected_session_generation
         ):
             raise NotConnectedError("BLE session changed before keepalive")
+        if automatic and not owner._options.settings_keepalive:
+            return
         owner._require_settings_keepalive_capability_unlocked()
         current = owner._safe_settings_snapshot(control_kind="keepalive")
         frame = owner._encode_settings_control(current)

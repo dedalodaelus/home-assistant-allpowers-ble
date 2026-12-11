@@ -71,11 +71,12 @@ async def test_keepalive_recovery_cooldown_starts_after_lock_released(
     attempt_started = asyncio.Event()
 
     async def block_on_operation_lock(
-        *, expected_session_generation: int | None = None
+        *, expected_session_generation: int | None = None, automatic: bool = False
     ) -> None:
         attempt_started.set()
         await original_keepalive(
-            expected_session_generation=expected_session_generation
+            expected_session_generation=expected_session_generation,
+            automatic=automatic,
         )
 
     monkeypatch.setattr(
@@ -115,6 +116,78 @@ async def test_keepalive_recovery_cooldown_starts_after_lock_released(
     ]
     assert transmissions[1][0] - transmissions[0][0] == pytest.approx(20.0)
     assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_disabling_keepalive_while_automatic_write_is_queued_blocks_tx(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Any,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+    callback = fake.notification_callback
+    settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
+    callback(FakeCharacteristic(), bytearray(status_frame))
+    callback(FakeCharacteristic(), bytearray(settings_frame))
+    client._last_status_request_monotonic = clock[0]
+    fake.writes.clear()
+    before = client._settings
+
+    queued = asyncio.Event()
+    original_keepalive = client.async_send_settings_keepalive
+
+    async def signal_queued(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
+        assert automatic
+        queued.set()
+        await original_keepalive(
+            expected_session_generation=expected_session_generation,
+            automatic=automatic,
+        )
+
+    waits: list[float | None] = []
+
+    async def stop_after_iteration(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "async_send_settings_keepalive", signal_queued)
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
+    await client._operation_lock.acquire()
+    maintenance = asyncio.create_task(client._maintenance_loop())
+    try:
+        await queued.wait()
+        await client.async_apply_options(
+            ConnectionOptions(
+                status_interval=20,
+                watchdog_timeout=300,
+                settings_keepalive=False,
+                settings_keepalive_interval=60,
+            )
+        )
+    finally:
+        client._operation_lock.release()
+    await maintenance
+
+    assert fake.writes == []
+    assert client._settings is before
+    assert client._pending_settings_transaction is None
+    assert client._settings_keepalive_retry_not_before_monotonic is None
+    assert client._last_settings_keepalive_attempt_monotonic is None
+    assert fake.disconnect_calls == 0
+    assert len(waits) == 1
 
 
 @pytest.mark.asyncio
@@ -292,8 +365,11 @@ async def test_keepalive_recovery_is_scoped_to_current_session_generation(
     if scenario == "missing_generation":
         client._active_session_generation = None
 
-    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+    async def send_keepalive(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         assert expected_session_generation == 1
+        assert automatic
         if scenario in {"generation_replaced", "transport_generation_replaced"}:
             client._active_session_generation = 2
         if scenario == "transport_generation_replaced":

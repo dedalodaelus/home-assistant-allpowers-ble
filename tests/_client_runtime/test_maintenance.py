@@ -135,7 +135,8 @@ async def test_maintenance_settings_keepalive_respects_configured_interval(
     def loop_time() -> float:
         return now
 
-    async def send_keepalive() -> None:
+    async def send_keepalive(*, automatic: bool = False) -> None:
+        assert automatic
         nonlocal keepalive_sends
         keepalive_sends += 1
 
@@ -171,9 +172,10 @@ async def test_maintenance_settings_keepalive_respects_configured_interval(
         return due_now
 
     async def due_send_keepalive(
-        *, expected_session_generation: int | None = None
+        *, expected_session_generation: int | None = None, automatic: bool = False
     ) -> None:
         assert expected_session_generation == 1
+        assert automatic
         nonlocal due_keepalive_sends
         due_keepalive_sends += 1
         due_client._last_settings_keepalive_monotonic = due_now
@@ -510,14 +512,18 @@ async def test_invalid_settings_notifications_preserve_keepalive_retry_budget(
     recovering = False
     status_requests: list[tuple[str, float]] = []
 
-    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+    async def send_keepalive(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         nonlocal recovering
+        assert automatic
         try:
             if expected_session_generation is None:
-                await original_keepalive()
+                await original_keepalive(automatic=automatic)
             else:
                 await original_keepalive(
-                    expected_session_generation=expected_session_generation
+                    expected_session_generation=expected_session_generation,
+                    automatic=automatic,
                 )
         except StateUnavailableError:
             recovering = True

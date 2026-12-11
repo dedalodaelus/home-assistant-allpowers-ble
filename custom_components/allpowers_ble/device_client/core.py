@@ -304,9 +304,12 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self,
         *,
         expected_session_generation: int | None = None,
+        automatic: bool = False,
     ) -> None:
         return await _commands.async_send_settings_keepalive(
-            self, expected_session_generation=expected_session_generation
+            self,
+            expected_session_generation=expected_session_generation,
+            automatic=automatic,
         )
 
     @staticmethod

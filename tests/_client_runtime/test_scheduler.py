@@ -100,8 +100,11 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
     def loop_time() -> float:
         return now
 
-    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+    async def send_keepalive(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         assert expected_session_generation == 1
+        assert automatic
         calls.append("keepalive")
         client._last_settings_keepalive_monotonic = now
 
@@ -510,9 +513,12 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
     client._stop_event = IterationStop()  # type: ignore[assignment]
     sends = 0
 
-    async def send(*, expected_session_generation: int | None = None) -> None:
+    async def send(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         nonlocal sends
         assert expected_session_generation == 1
+        assert automatic
         sends += 1
         client._initial_settings_keepalive_pending = False
         client._last_settings_keepalive_monotonic = monotonic()
@@ -535,8 +541,11 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
         monotonic() - options.settings_keepalive_interval - 1
     )
 
-    async def fail_send(*, expected_session_generation: int | None = None) -> None:
+    async def fail_send(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         assert expected_session_generation == 1
+        assert automatic
         raise StateUnavailableError("stale")
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", fail_send)
@@ -548,7 +557,8 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
     )
     client._last_settings_keepalive_attempt_monotonic = None
 
-    async def fail_direct_send() -> None:
+    async def fail_direct_send(*, automatic: bool = False) -> None:
+        assert automatic
         raise NotConnectedError("offline")
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", fail_direct_send)

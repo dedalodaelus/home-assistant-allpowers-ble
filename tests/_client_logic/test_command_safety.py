@@ -248,6 +248,39 @@ async def test_car_charger_enabled_option() -> None:
 
 
 @pytest.mark.asyncio
+async def test_queued_car_charger_rechecks_live_option_under_operation_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(enable_car_charger=True)
+    client, fake = _connected_client(options)
+    client._settings = _settings()
+    client._settings_monotonic = asyncio.get_running_loop().time()
+    before = client._settings
+    queued = asyncio.Event()
+    send = client.async_set_car_charger
+
+    async def signal_queued(enabled: bool) -> None:
+        queued.set()
+        await send(enabled)
+
+    monkeypatch.setattr(client, "async_set_car_charger", signal_queued)
+    await client._operation_lock.acquire()
+    command = asyncio.create_task(client.async_set_car_charger(True))
+    try:
+        await queued.wait()
+        await client.async_apply_options(ConnectionOptions(enable_car_charger=False))
+    finally:
+        client._operation_lock.release()
+
+    with pytest.raises(client_module.StateUnavailableError, match="disabled"):
+        await command
+
+    assert fake.writes == []
+    assert client._settings is before
+    assert client._pending_settings_transaction is None
+
+
+@pytest.mark.asyncio
 async def test_write_commands_are_rejected_for_read_only_profiles() -> None:
     client, fake = _connected_client()
     now = asyncio.get_running_loop().time()
@@ -311,6 +344,7 @@ async def test_runtime_profile_downgrade_blocks_subsequent_writes() -> None:
 @pytest.mark.asyncio
 async def test_settings_keepalive_reuses_raw_snapshot() -> None:
     client, fake = _connected_client()
+    assert not client.options.settings_keepalive
     client._settings = _settings(raw_flags=0xE4, eco_timeout_hours=6)
     client._settings_monotonic = asyncio.get_running_loop().time()
 
