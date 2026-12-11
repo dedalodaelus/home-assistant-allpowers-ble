@@ -145,7 +145,13 @@ def _checks_for(
     if "HA" in profiles and any("config_flow" in path for path in paths):
         selected.append("config-flow")
     if any(path.startswith("tests/_config_flow/") for path in paths):
-        selected = [name for name in selected if name != "test-related"]
+        has_other_test_suite = any(
+            path.startswith("tests/")
+            and not path.startswith(("tests/_config_flow/", "tests/homeassistant/"))
+            for path in paths
+        )
+        if not has_other_test_suite:
+            selected = [name for name in selected if name != "test-related"]
         selected.append("config-flow")
     order = {name: index for index, name in enumerate(CHECK_ORDER)}
     ordered = sorted(dict.fromkeys(selected), key=lambda name: order[name])
@@ -290,10 +296,11 @@ def _related_tests(
             profile == "test-related"
             and path.startswith("tests/")
             and not path.startswith("tests/homeassistant/")
+            and not path.startswith("tests/_config_flow/")
         ):
             candidates.add(str(Path(path).parent))
         elif profile == "test-real-ha" and path.startswith("tests/homeassistant/"):
-            candidates.add(path if (root / path).is_file() else "tests/homeassistant")
+            candidates.add(str(Path(path).parent))
         elif profile == "ha-fake":
             candidates.update(("tests/_coordinator_entities", "tests/_config_flow"))
         elif profile == "ha-real":

@@ -1,0 +1,110 @@
+"""Regression tests for bounded related-suite selection."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts.repository.quality import validate_changes as changes
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ("git", *args),
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def _repository(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "--quiet")
+    _git(root, "config", "user.name", "Suite Mapping Test")
+    _git(root, "config", "user.email", "suite-test@example.invalid")
+    (root / "seed.txt").write_text("base\n", encoding="utf-8")
+    _commit(root, "base")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    return root
+
+
+def _commit(root: Path, message: str) -> None:
+    _git(root, "add", "--all")
+    _git(root, "commit", "--quiet", "-m", message)
+
+
+def test_mixed_config_flow_and_transaction_suites_union_and_propagate_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _repository(tmp_path)
+    config_flow = root / "tests/_config_flow/test_reconfigure.py"
+    transaction = root / "tests/_client_logic/test_transactions.py"
+    failing_sibling = root / "tests/_client_logic/test_sibling.py"
+    sibling_marker = tmp_path / "sibling-ran"
+    for path in (config_flow, transaction, failing_sibling):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    config_flow.write_text("def test_config_flow(): assert True\n", encoding="utf-8")
+    transaction.write_text("def test_transaction(): assert True\n", encoding="utf-8")
+    failing_sibling.write_text(
+        "from pathlib import Path\n"
+        f"def test_sibling_fails(): Path({str(sibling_marker)!r}).touch(); assert False\n",
+        encoding="utf-8",
+    )
+    _commit(root, "seed related test suites")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    config_flow.write_text("def test_config_flow(): assert 1 == 1\n", encoding="utf-8")
+    transaction.write_text("def test_transaction(): assert 2 == 2\n", encoding="utf-8")
+    _commit(root, "change config-flow and transaction tests")
+    monkeypatch.setattr(changes, "ROOT", root)
+    for name in ("pre-commit-changed", "ruff-changed", "format-changed"):
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(
+                name,
+                (sys.executable, "-c", "pass"),
+                "no-op changed-file check",
+            ),
+        )
+
+    plan = changes.make_plan(cwd=root)
+    checks = {check.name: check.command for check in plan.checks}
+
+    assert {"config-flow", "test-related"} <= set(checks)
+    assert "tests/_client_logic" in checks["test-related"]
+    assert "tests/_config_flow" not in checks["test-related"]
+
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    assert changes.run_plan(plan) != 0
+    assert sibling_marker.is_file()
+
+
+def test_real_ha_test_change_runs_its_containing_suite(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    suite = root / "tests/homeassistant/_lifecycle"
+    suite.mkdir(parents=True)
+    changed = suite / "test_lifecycle_setup.py"
+    changed.write_text("def test_changed(): assert True\n", encoding="utf-8")
+    (suite / "test_lifecycle_reconfigure.py").write_text(
+        "def test_sibling(): assert True\n", encoding="utf-8"
+    )
+    _commit(root, "seed real HA test suite")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    changed.write_text("def test_changed(): assert 1 == 1\n", encoding="utf-8")
+    _commit(root, "change real HA test")
+
+    plan = changes.make_plan(cwd=root)
+    real_ha = next(check for check in plan.checks if check.name == "test-real-ha")
+
+    assert plan.paths == ("tests/homeassistant/_lifecycle/test_lifecycle_setup.py",)
+    assert real_ha.command[1] == "tests/homeassistant/_lifecycle"
