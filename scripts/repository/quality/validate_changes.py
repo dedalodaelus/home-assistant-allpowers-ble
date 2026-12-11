@@ -17,9 +17,11 @@ from .change_runtime import (
     preserve_hil_report,
 )
 from .change_paths import (
+    AUTOMATION_FILES,
+    AUTOMATION_TESTS,
     CHECK_ORDER,
     PROFILE_ORDER,
-    RELEASE_PREFIX,
+    RELEASE_FILES,
     WORKFLOW_TESTS,
     WORKFLOW_TESTS_NOT_APPLICABLE,
     classify_path,
@@ -136,9 +138,7 @@ def _checks_for(
         if profile in profiles
         for name in PROFILE_CHECKS.get(profile, ())
     ]
-    if "AUTOMATION" in profiles and any(
-        path.startswith(RELEASE_PREFIX) for path in paths
-    ):
+    if "AUTOMATION" in profiles and any(path in RELEASE_FILES for path in paths):
         selected.extend(
             ("build-release", "release-metadata", "archive-smoke", "archive-layout")
         )
@@ -269,30 +269,40 @@ def _related_tests(
 ) -> tuple[str, ...]:
     """Map a workflow/source/test change to the narrowest maintained test suite."""
     candidates: set[str] = set()
-    source_tests = {
-        "generate_pr_body.py": ("tests/repository/automation/test_pr_body.py",),
-        "pr_body.py": ("tests/repository/automation/test_pr_body.py",),
-        "PULL_REQUEST_TEMPLATE.md": ("tests/repository/automation/test_pr_body.py",),
-        "build_release.py": (
-            "tests/repository/ci/test_release_archive_ci_contract.py",
-            "tests/repository/ci/test_smoke_release_archive.py",
-        ),
-        "check_version.py": (
-            "tests/repository/ci/test_release_archive_ci_contract.py",
-        ),
-        "validate_release_metadata.py": (
-            "tests/repository/ci/test_release_archive_ci_contract.py",
-        ),
-        "smoke_release_archive.py": (
-            "tests/repository/ci/test_smoke_release_archive.py",
-        ),
-        "environment.py": ("tests/hil/cli/test_environment.py",),
-    }
+    if profile == "workflow-tests":
+        workflows = tuple(
+            path
+            for path in paths
+            if path.startswith(".github/workflows/")
+            and path.endswith((".yml", ".yaml"))
+        )
+        for path in workflows:
+            name = Path(path).name
+            if name in WORKFLOW_TESTS_NOT_APPLICABLE:
+                continue
+            mapped = WORKFLOW_TESTS.get(name)
+            if not mapped:
+                raise ValidationError(
+                    f"required test mapping missing for workflow {path}"
+                )
+            candidates.update(mapped)
+    elif profile == "automation-tests":
+        automation_paths = tuple(
+            path
+            for path in paths
+            if path == ".github/PULL_REQUEST_TEMPLATE.md"
+            or path in AUTOMATION_FILES
+            or path in RELEASE_FILES
+        )
+        for path in automation_paths:
+            mapped = AUTOMATION_TESTS.get(path)
+            if not mapped:
+                raise ValidationError(
+                    f"required test mapping missing for automation path {path}"
+                )
+            candidates.update(mapped)
     for path in paths:
-        if profile in {"workflow-tests", "automation-tests"}:
-            candidates.update(WORKFLOW_TESTS.get(Path(path).name, ()))
-            candidates.update(source_tests.get(Path(path).name, ()))
-        elif (
+        if (
             profile == "test-related"
             and path.startswith("tests/")
             and not path.startswith("tests/homeassistant/")

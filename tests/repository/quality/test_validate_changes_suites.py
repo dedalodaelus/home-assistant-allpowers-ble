@@ -108,3 +108,94 @@ def test_real_ha_test_change_runs_its_containing_suite(tmp_path: Path) -> None:
 
     assert plan.paths == ("tests/homeassistant/_lifecycle/test_lifecycle_setup.py",)
     assert real_ha.command[1] == "tests/homeassistant/_lifecycle"
+
+
+def test_mixed_known_and_unmapped_release_paths_select_full(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    known = root / "scripts/repository/release/build_release.py"
+    shared = root / "scripts/repository/release/__init__.py"
+    known.parent.mkdir(parents=True)
+    known.write_text("VALUE = 1\n", encoding="utf-8")
+    shared.write_text("VALUE = 1\n", encoding="utf-8")
+    _commit(root, "change release module and shared initializer")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.paths == (
+        "scripts/repository/release/__init__.py",
+        "scripts/repository/release/build_release.py",
+    )
+    assert plan.profiles == ("AUTOMATION", "FULL")
+    assert "pre-commit-all" in {check.name for check in plan.checks}
+
+
+def test_mixed_workflows_fail_when_one_required_mapping_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _repository(tmp_path)
+    workflow_dir = root / ".github/workflows"
+    workflow_dir.mkdir(parents=True)
+    (workflow_dir / "promote-devel.yml").write_text(
+        "name: promotion\n", encoding="utf-8"
+    )
+    (workflow_dir / "sync-main-to-devel.yml").write_text(
+        "name: sync\n", encoding="utf-8"
+    )
+    mapped_test = root / "tests/repository/automation/test_promote_devel.py"
+    mapped_test.parent.mkdir(parents=True)
+    mapped_test.write_text("def test_mapping_exists(): pass\n", encoding="utf-8")
+    _commit(root, "change two mapped workflows")
+    monkeypatch.delitem(changes.WORKFLOW_TESTS, "sync-main-to-devel.yml")
+
+    with pytest.raises(
+        changes.ValidationError,
+        match=r"required test mapping missing for workflow .+sync-main-to-devel\.yml",
+    ):
+        changes.make_plan(cwd=root)
+
+
+def test_mixed_automation_paths_fail_when_one_required_mapping_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _repository(tmp_path)
+    template = root / ".github/PULL_REQUEST_TEMPLATE.md"
+    template.parent.mkdir(parents=True)
+    template.write_text("# Pull request\n", encoding="utf-8")
+    release = root / "scripts/repository/release/build_release.py"
+    release.parent.mkdir(parents=True)
+    release.write_text("VALUE = 1\n", encoding="utf-8")
+    mapped_test = root / "tests/repository/automation/test_pr_body.py"
+    mapped_test.parent.mkdir(parents=True)
+    mapped_test.write_text("def test_mapping_exists(): pass\n", encoding="utf-8")
+    _commit(root, "change PR template and release tooling")
+    monkeypatch.delitem(
+        changes.AUTOMATION_TESTS, "scripts/repository/release/build_release.py"
+    )
+
+    with pytest.raises(
+        changes.ValidationError,
+        match=r"required test mapping missing for automation path .+build_release\.py",
+    ):
+        changes.make_plan(cwd=root)
+
+
+def test_unreviewed_translation_locale_selects_full_with_known_locale(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    translations = root / "custom_components/allpowers_ble/translations"
+    translations.mkdir(parents=True)
+    (translations / "es.json").write_text("{}\n", encoding="utf-8")
+    (translations / "fr.json").write_text("{}\n", encoding="utf-8")
+    _commit(root, "change supported and unreviewed locales")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.paths == (
+        "custom_components/allpowers_ble/translations/es.json",
+        "custom_components/allpowers_ble/translations/fr.json",
+    )
+    assert plan.profiles == ("FULL", "TRANSLATION")
+    assert "pre-commit-all" in {check.name for check in plan.checks}

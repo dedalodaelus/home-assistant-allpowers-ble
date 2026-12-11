@@ -17,7 +17,10 @@ DOCS_ONLY = {
     "docs/architecture/system-architecture.md",
     "docs/architecture/implementation-architecture.md",
 }
-TRANSLATION_PREFIX = "custom_components/allpowers_ble/translations/"
+TRANSLATION_FILES = {
+    "custom_components/allpowers_ble/translations/en.json",
+    "custom_components/allpowers_ble/translations/es.json",
+}
 HA_ENTITY_FILES = {
     "custom_components/allpowers_ble/binary_sensor.py",
     "custom_components/allpowers_ble/sensor.py",
@@ -27,7 +30,36 @@ AUTOMATION_FILES = {
     "scripts/repository/automation/generate_pr_body.py",
     "scripts/repository/automation/pr_body.py",
 }
-RELEASE_PREFIX = "scripts/repository/release/"
+RELEASE_FILES = {
+    "scripts/repository/release/build_release.py",
+    "scripts/repository/release/check_version.py",
+    "scripts/repository/release/smoke_release_archive.py",
+    "scripts/repository/release/validate_release_metadata.py",
+}
+AUTOMATION_TESTS = {
+    ".github/PULL_REQUEST_TEMPLATE.md": (
+        "tests/repository/automation/test_pr_body.py",
+    ),
+    "scripts/repository/automation/generate_pr_body.py": (
+        "tests/repository/automation/test_pr_body.py",
+    ),
+    "scripts/repository/automation/pr_body.py": (
+        "tests/repository/automation/test_pr_body.py",
+    ),
+    "scripts/repository/release/build_release.py": (
+        "tests/repository/ci/test_release_archive_ci_contract.py",
+        "tests/repository/ci/test_smoke_release_archive.py",
+    ),
+    "scripts/repository/release/check_version.py": (
+        "tests/repository/ci/test_release_archive_ci_contract.py",
+    ),
+    "scripts/repository/release/validate_release_metadata.py": (
+        "tests/repository/ci/test_release_archive_ci_contract.py",
+    ),
+    "scripts/repository/release/smoke_release_archive.py": (
+        "tests/repository/ci/test_smoke_release_archive.py",
+    ),
+}
 WORKFLOW_FILES = {
     ".github/workflows/codeql.yml",
     ".github/workflows/conventional-commits.yml",
@@ -115,7 +147,7 @@ def classify_path(path: str) -> str:
         return "AUTOMATION"
     if normalized in DOCS_ONLY:
         return "DOCS"
-    if normalized.startswith(TRANSLATION_PREFIX) and normalized.endswith(".json"):
+    if normalized in TRANSLATION_FILES:
         return "TRANSLATION"
     if normalized.startswith(".github/workflows/") and normalized.endswith(
         (".yml", ".yaml")
@@ -151,7 +183,7 @@ def classify_path(path: str) -> str:
     if normalized.startswith("scripts/") and normalized.endswith(".py"):
         if normalized in HIL_PROFILE_FILES:
             return "HIL"
-        if normalized in AUTOMATION_FILES or normalized.startswith(RELEASE_PREFIX):
+        if normalized in AUTOMATION_FILES or normalized in RELEASE_FILES:
             return "AUTOMATION"
         return "FULL"
     return "FULL"
