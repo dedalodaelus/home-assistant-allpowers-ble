@@ -266,15 +266,51 @@ async def test_queued_car_charger_rechecks_live_option_under_operation_lock(
     monkeypatch.setattr(client, "async_set_car_charger", signal_queued)
     await client._operation_lock.acquire()
     command = asyncio.create_task(client.async_set_car_charger(True))
+    prepared = False
     try:
-        await queued.wait()
+        await asyncio.wait_for(queued.wait(), timeout=1)
         await client.async_apply_options(ConnectionOptions(enable_car_charger=False))
+        prepared = True
     finally:
+        if not prepared and not command.done():
+            command.cancel()
+            await asyncio.gather(command, return_exceptions=True)
         client._operation_lock.release()
 
     with pytest.raises(client_module.StateUnavailableError, match="disabled"):
-        await command
+        await asyncio.wait_for(command, timeout=1)
 
+    assert fake.writes == []
+    assert client._settings is before
+    assert client._pending_settings_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_car_charger_disabled_request_is_rejected_before_waiting_for_lock() -> (
+    None
+):
+    client, fake = _connected_client()
+    client._settings = _settings()
+    client._settings_monotonic = asyncio.get_running_loop().time()
+    before = client._settings
+    await client._operation_lock.acquire()
+    command = asyncio.create_task(client.async_set_car_charger(True))
+    admission_error: BaseException | None = None
+    try:
+        try:
+            await asyncio.wait_for(asyncio.shield(command), timeout=1)
+        except client_module.StateUnavailableError as ex:
+            admission_error = ex
+        except TimeoutError:
+            pass
+        await client.async_apply_options(ConnectionOptions(enable_car_charger=True))
+    finally:
+        client._operation_lock.release()
+
+    if not command.done():
+        await asyncio.wait_for(command, timeout=1)
+
+    assert isinstance(admission_error, client_module.StateUnavailableError)
     assert fake.writes == []
     assert client._settings is before
     assert client._pending_settings_transaction is None

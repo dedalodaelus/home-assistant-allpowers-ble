@@ -287,8 +287,19 @@ async def async_set_eco_timeout(owner: AllpowersDeviceClient, hours: int) -> Non
 
 async def async_set_car_charger(owner: AllpowersDeviceClient, enabled: bool) -> None:
     """Set the optional car-charger bit when explicitly enabled by the user."""
+    _require_car_charger_opt_in(owner)
     await owner._async_update_settings(
         ModelFeature.CAR_CHARGER, car_charger_enabled=enabled
+    )
+
+
+def _require_car_charger_opt_in(owner: AllpowersDeviceClient) -> None:
+    """Require the option both when admitted and when serialized for sending."""
+    if owner._options.enable_car_charger:
+        return
+    owner._observe_rejection("settings", "unsupported_capability")
+    raise StateUnavailableError(
+        "Car charger control is disabled in integration options"
     )
 
 
@@ -302,14 +313,8 @@ async def _async_update_settings(
     eco_timeout_hours: int | None = None,
 ) -> None:
     async with owner._operation_lock:
-        if (
-            feature is ModelFeature.CAR_CHARGER
-            and not owner._options.enable_car_charger
-        ):
-            owner._observe_rejection("settings", "unsupported_capability")
-            raise StateUnavailableError(
-                "Car charger control is disabled in integration options"
-            )
+        if feature is ModelFeature.CAR_CHARGER:
+            _require_car_charger_opt_in(owner)
         owner._require_feature_write_capability_unlocked(feature)
         current = owner._safe_settings_snapshot()
         try:

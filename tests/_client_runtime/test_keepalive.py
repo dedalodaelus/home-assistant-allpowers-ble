@@ -149,8 +149,8 @@ async def test_disabling_keepalive_while_automatic_write_is_queued_blocks_tx(
     async def signal_queued(
         *, expected_session_generation: int | None = None, automatic: bool = False
     ) -> None:
-        assert automatic
         queued.set()
+        assert automatic
         await original_keepalive(
             expected_session_generation=expected_session_generation,
             automatic=automatic,
@@ -167,8 +167,9 @@ async def test_disabling_keepalive_while_automatic_write_is_queued_blocks_tx(
     monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_iteration)
     await client._operation_lock.acquire()
     maintenance = asyncio.create_task(client._maintenance_loop())
+    prepared = False
     try:
-        await queued.wait()
+        await asyncio.wait_for(queued.wait(), timeout=1)
         await client.async_apply_options(
             ConnectionOptions(
                 status_interval=20,
@@ -177,9 +178,19 @@ async def test_disabling_keepalive_while_automatic_write_is_queued_blocks_tx(
                 settings_keepalive_interval=60,
             )
         )
+        prepared = True
     finally:
+        if not prepared and not maintenance.done():
+            maintenance.cancel()
+            await asyncio.gather(maintenance, return_exceptions=True)
         client._operation_lock.release()
-    await maintenance
+    try:
+        await asyncio.wait_for(maintenance, timeout=1)
+    except BaseException:
+        if not maintenance.done():
+            maintenance.cancel()
+        await asyncio.gather(maintenance, return_exceptions=True)
+        raise
 
     assert fake.writes == []
     assert client._settings is before
