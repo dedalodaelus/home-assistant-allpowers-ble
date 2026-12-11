@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts.repository.ha_upgrade import support_baseline as baseline
 from scripts.repository.quality import validate_changes as changes
 
 
@@ -199,3 +200,86 @@ def test_unreviewed_translation_locale_selects_full_with_known_locale(
     )
     assert plan.profiles == ("FULL", "TRANSLATION")
     assert "pre-commit-all" in {check.name for check in plan.checks}
+
+
+def test_hil_build_identity_selects_full_catalog_in_real_git_repo(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    environment = root / "scripts/hil/environment.py"
+    environment.parent.mkdir(parents=True)
+    environment.write_text("VALUE = 1\n", encoding="utf-8")
+    _commit(root, "change HIL build identity")
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+
+    assert plan.paths == ("scripts/hil/environment.py",)
+    assert plan.profiles == ("FULL",)
+    assert names == set(changes.FULL_CHECKS)
+    assert {"transaction-safety", "unit-review"} <= names
+
+
+def test_managed_support_docs_run_read_only_check_for_editorial_and_drift(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    for relative in baseline.SUPPORT_PATHS:
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((project_root / relative).read_bytes())
+    requirements = root / "requirements_test.txt"
+    requirements.write_bytes((project_root / "requirements_test.txt").read_bytes())
+    _commit(root, "seed valid managed support declarations")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    readme = root / baseline.README_EN
+    readme.write_text(
+        readme.read_text(encoding="utf-8") + "\nAn editorial note.\n",
+        encoding="utf-8",
+    )
+    _commit(root, "make valid editorial README change")
+    monkeypatch.setattr(changes, "ROOT", root)
+    for name in ("pre-commit-changed", "markdown"):
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(name, (sys.executable, "-c", "pass"), "isolated no-op"),
+        )
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "support-baseline",
+        changes.Check(
+            "support-baseline",
+            (
+                sys.executable,
+                "-m",
+                "scripts.repository.ha_upgrade.sync_ha_test_deps",
+                "--support-only",
+                "--requirements",
+                str(requirements),
+            ),
+            "managed support declaration validation",
+            (("PYTHONPATH", str(project_root)), ("PYTHONDONTWRITEBYTECODE", "1")),
+        ),
+    )
+
+    editorial_plan = changes.make_plan(cwd=root)
+
+    assert editorial_plan.profiles == ("DOCS",)
+    assert "support-baseline" in {check.name for check in editorial_plan.checks}
+    assert changes.run_plan(editorial_plan) == 0
+    assert "support declarations are synchronized" in capfd.readouterr().out
+
+    readme.write_text(
+        readme.read_text(encoding="utf-8").replace(baseline._README_START, "", 1),
+        encoding="utf-8",
+    )
+    drift_plan = changes.make_plan(cwd=root)
+
+    assert "support-baseline" in {check.name for check in drift_plan.checks}
+    assert changes.run_plan(drift_plan) == 1
+    assert "document must contain exactly one ordered" in capfd.readouterr().err

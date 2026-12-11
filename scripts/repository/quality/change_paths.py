@@ -25,7 +25,12 @@ HA_ENTITY_FILES = {
     "custom_components/allpowers_ble/binary_sensor.py",
     "custom_components/allpowers_ble/sensor.py",
 }
-HIL_PROFILE_FILES = {"scripts/hil/environment.py"}
+HA_SUPPORT_DOCS = {
+    "README.md",
+    "README.es.md",
+    "docs/user-guide.md",
+    "docs/user-guide.es.md",
+}
 AUTOMATION_FILES = {
     "scripts/repository/automation/generate_pr_body.py",
     "scripts/repository/automation/pr_body.py",
@@ -118,6 +123,7 @@ CHECK_ORDER = (
     "mypy-changed",
     "pylint-changed",
     "markdown",
+    "support-baseline",
     "translation",
     "actionlint",
     "workflow-contracts",
@@ -181,8 +187,6 @@ def classify_path(path: str) -> str:
             return "HA"
         return "FULL"
     if normalized.startswith("scripts/") and normalized.endswith(".py"):
-        if normalized in HIL_PROFILE_FILES:
-            return "HIL"
         if normalized in AUTOMATION_FILES or normalized in RELEASE_FILES:
             return "AUTOMATION"
         return "FULL"

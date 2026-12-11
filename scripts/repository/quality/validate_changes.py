@@ -20,6 +20,7 @@ from .change_paths import (
     AUTOMATION_FILES,
     AUTOMATION_TESTS,
     CHECK_ORDER,
+    HA_SUPPORT_DOCS,
     PROFILE_ORDER,
     RELEASE_FILES,
     WORKFLOW_TESTS,
@@ -144,6 +145,8 @@ def _checks_for(
         )
     if "HA" in profiles and any("config_flow" in path for path in paths):
         selected.append("config-flow")
+    if any(path in HA_SUPPORT_DOCS for path in paths):
+        selected.append("support-baseline")
     if any(path.startswith("tests/_config_flow/") for path in paths):
         has_other_test_suite = any(
             path.startswith("tests/")

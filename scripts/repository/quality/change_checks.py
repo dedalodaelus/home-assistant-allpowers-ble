@@ -37,6 +37,12 @@ CHECKS: dict[str, Check] = {
         ),
         "local links, headings, and documentation contracts",
     ),
+    "support-baseline": Check(
+        "support-baseline",
+        ("python", "scripts/sync_ha_test_deps.py", "--support-only"),
+        "managed Home Assistant support declarations in affected documents",
+        (("PYTHONDONTWRITEBYTECODE", "1"),),
+    ),
     "translation": Check(
         "translation",
         ("python", "scripts/validate_repository.py", "--translations-only"),

@@ -143,7 +143,7 @@ def test_documentation_profile_has_no_unrelated_lanes(tmp_path: Path) -> None:
     plan = _plan(root)
     names = _check_names(plan)
 
-    assert names == {"pre-commit-changed", "markdown"}
+    assert names == {"pre-commit-changed", "markdown", "support-baseline"}
     assert not any(
         "pytest" in check.command or "homeassistant" in check.command
         for check in plan.checks
@@ -513,7 +513,12 @@ def test_mixed_plan_runs_real_checks_in_stable_order(
         "-c",
         f"from pathlib import Path; Path({str(marker)!r}).touch()",
     )
-    for name in ("pre-commit-changed", "markdown", "translation"):
+    for name in (
+        "pre-commit-changed",
+        "markdown",
+        "support-baseline",
+        "translation",
+    ):
         monkeypatch.setitem(
             changes.CHECKS,
             name,
@@ -525,6 +530,7 @@ def test_mixed_plan_runs_real_checks_in_stable_order(
     assert tuple(check.name for check in plan.checks) == (
         "pre-commit-changed",
         "markdown",
+        "support-baseline",
         "translation",
     )
     assert changes.run_plan(plan) == 0
@@ -943,7 +949,7 @@ def test_path_allowlist_is_conservative() -> None:
         == "FULL"
     )
     assert changes.classify_path("custom_components/allpowers_ble/button.py") == "FULL"
-    assert changes.classify_path("scripts/hil/environment.py") == "HIL"
+    assert changes.classify_path("scripts/hil/environment.py") == "FULL"
     assert changes.classify_path("scripts/hil/transaction_safety.py") == "FULL"
     assert (
         changes.classify_path("scripts/repository/release/build_release.py")
