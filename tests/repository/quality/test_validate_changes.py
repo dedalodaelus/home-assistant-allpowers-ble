@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import os
+import hashlib
+import io
 import subprocess
 import sys
+import tarfile
 from types import SimpleNamespace
 from pathlib import Path
+from typing import Self
 
 import pytest
 
 from scripts.repository.quality import change_runtime
+from scripts.repository.quality import actionlint_tool
 from scripts.repository.quality import validate_changes as changes
 from scripts.repository.quality import validate_markdown_contracts as markdown
 from scripts.repository.quality import validate_repository
@@ -389,6 +394,53 @@ def test_actionlint_accepts_repository_workflows_and_rejects_bad_fixture(
         ("actionlint", str(broken)), text=True, capture_output=True, check=False
     )
     assert invalid.returncode != 0
+
+
+def test_actionlint_installer_uses_dockerfile_pin_and_verifies_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = b"#!/bin/sh\necho '1.7.12'\n"
+    archive_buffer = io.BytesIO()
+    with tarfile.open(fileobj=archive_buffer, mode="w:gz") as archive:
+        member = tarfile.TarInfo("actionlint")
+        member.size = len(payload)
+        archive.addfile(member, io.BytesIO(payload))
+    archive_bytes = archive_buffer.getvalue()
+    checksum = hashlib.sha256(archive_bytes).hexdigest()
+    root = tmp_path / "repo"
+    dockerfile = root / ".devcontainer/Dockerfile"
+    dockerfile.parent.mkdir(parents=True)
+    dockerfile.write_text(
+        "ARG ACTIONLINT_VERSION=1.7.12\n"
+        f"ARG ACTIONLINT_AMD64_SHA256={checksum}\n"
+        f"ARG ACTIONLINT_ARM64_SHA256={checksum}\n",
+        encoding="utf-8",
+    )
+
+    class Response(io.BytesIO):
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            self.close()
+
+    monkeypatch.setattr(actionlint_tool.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(
+        actionlint_tool.urllib.request,
+        "urlopen",
+        lambda url, timeout: Response(archive_bytes),
+    )
+    executable = actionlint_tool.install_actionlint(tmp_path / "bin", root=root)
+    assert executable.read_bytes() == payload
+    assert executable.stat().st_mode & 0o111
+    assert actionlint_tool.pinned_actionlint_sha256(root, "amd64") == checksum
+
+    dockerfile.write_text(
+        dockerfile.read_text(encoding="utf-8").replace(checksum, "0" * 64),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="SHA-256"):
+        actionlint_tool.install_actionlint(tmp_path / "bad-bin", root=root)
 
 
 def test_workflow_profile_maps_automation_tests_without_integration_lanes() -> None:

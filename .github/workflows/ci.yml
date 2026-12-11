@@ -352,6 +352,12 @@ jobs:
           python scripts/sync_ha_test_deps.py --check
           uv pip check --python "$(command -v python)"
 
+      - name: Install Dockerfile-pinned Actionlint
+        if: matrix.shard == 'remaining'
+        run: |
+          python -m scripts.repository.quality.actionlint_tool --output-dir "$RUNNER_TEMP/actionlint"
+          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
+
       - name: Unit and simulated transport tests
         id: tests
         env:
