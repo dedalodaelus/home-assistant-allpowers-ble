@@ -44,6 +44,10 @@ remain unavailable and session renewal is paced by the keepalive interval; no
 physical inactivity-cutoff prevention is promised. Genuine no-op commands create
 no transaction, but cannot bypass any existing guard. Explicit keepalive remains
 an intentional unchanged write.
+Withdrawing an option prevents a command that is still queued for the operation
+lock from being submitted. Once a GATT write has been submitted to the transport,
+changing the option cannot recall or automatically undo it; subsequent device
+state remains authoritative.
 Existing freshness timeouts are conservative guard deadlines, not qualified R600
 `0x03` response timing. The protocol has no transaction ID; matching same-session
 telemetry proves observed convergence, not which write or actor caused it.
