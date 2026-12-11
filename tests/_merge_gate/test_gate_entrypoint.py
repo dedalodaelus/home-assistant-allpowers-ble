@@ -705,7 +705,8 @@ def _assert_ci_workflow_contract() -> None:
         for step in unit_steps
         if step.get("name") == "Unit and simulated transport tests"
     )
-    assert "pytest $UNIT_TEST_SELECTION" in unit_branch["run"]
+    assert 'read -r -a test_selection <<< "$UNIT_TEST_SELECTION"' in unit_branch["run"]
+    assert 'pytest "${test_selection[@]}"' in unit_branch["run"]
     assert '--basetemp=".pytest-tmp-unit-$shard"' in unit_branch["run"]
     assert "cache_dir=.pytest_cache-unit-$shard" in unit_branch["run"]
     for token in (

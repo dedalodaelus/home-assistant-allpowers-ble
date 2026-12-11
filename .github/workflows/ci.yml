@@ -369,8 +369,9 @@ jobs:
         run: |
           set -euo pipefail
           shard="$UNIT_SHARD"
+          read -r -a test_selection <<< "$UNIT_TEST_SELECTION"
           trap 'rm -rf ".pytest-tmp-unit-$shard" ".pytest_cache-unit-$shard"' EXIT
-          pytest $UNIT_TEST_SELECTION \
+          pytest "${test_selection[@]}" \
             --basetemp=".pytest-tmp-unit-$shard" \
             -o "cache_dir=.pytest_cache-unit-$shard" \
             --cov=custom_components/allpowers_ble \
