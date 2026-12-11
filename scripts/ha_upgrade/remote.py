@@ -13,6 +13,7 @@ from scripts.ha_upgrade.github import (
     _leaf_entries,
     _list,
     _object,
+    _pr_url,
     _sha,
     _tree,
 )
@@ -27,6 +28,49 @@ from scripts.repository.ha_upgrade.sync_ha_test_deps import (
     SyncError,
     unmanaged_requirements_text,
 )
+
+
+def preserved_existing_pr_error(
+    error: PublicationError, existing_pr: dict[str, object]
+) -> PublicationError:
+    """Explain that a rejected remote branch and its existing PR remain untouched."""
+    pr_url = _pr_url(existing_pr)
+    return PublicationError(
+        f"{error}; preserving existing upgrade PR {pr_url}. "
+        "Resolve the existing branch with the maintainer; the publisher will not reset it."
+    )
+
+
+def existing_upgrade_tree_matches(
+    prior_commit: dict[str, object] | None,
+    prior_version: str | None,
+    prior_parent_sha: str | None,
+    version: str,
+    tree_sha: str,
+    source_sha: str,
+) -> bool:
+    """Return whether the existing bot proposal is the exact current proposal."""
+    if prior_commit is None or prior_version != version or prior_parent_sha is None:
+        return False
+    prior_tree = _sha(
+        _object(prior_commit.get("tree"), "automation commit tree").get("sha"),
+        "automation tree",
+    )
+    return prior_parent_sha == source_sha and prior_tree == tree_sha
+
+
+def require_preparation_checkout(source_sha: str) -> None:
+    """Require local generation data to be based on the recorded source SHA."""
+    result = run_git_process(
+        ["rev-parse", "HEAD"], cwd=Path.cwd(), check=True, text=True, timeout=5
+    )
+    if not isinstance(result.stdout, str):
+        raise PublicationError("Git returned a non-text HEAD SHA")
+    head_sha = _sha(result.stdout.strip(), "checked-out HEAD")
+    if head_sha != source_sha:
+        raise PublicationError(
+            "checked-out devel SHA differs from the exact preparation base SHA"
+        )
 
 
 def _version_from_commit(message: object, version_pattern: re.Pattern[str]) -> str:
@@ -57,11 +101,11 @@ def _validate_unmanaged_requirements(
 
 
 def validate_tested_requirements(
-    tested_sha: str, repository_root: Path, candidate_requirements: str
+    source_sha: str, repository_root: Path, candidate_requirements: str
 ) -> None:
-    """Compare local publisher output with unmanaged requirements at tested HEAD."""
+    """Compare local publisher output with unmanaged requirements at source HEAD."""
     result = run_git_process(
-        ["show", f"{tested_sha}:requirements_test.txt"],
+        ["show", f"{source_sha}:requirements_test.txt"],
         cwd=repository_root,
         check=True,
         text=True,
@@ -118,7 +162,7 @@ def _validate_support_transition(
 def validate_branch_commit(
     api: GitHubAPIProtocol,
     branch_sha: str,
-    tested_sha: str,
+    source_sha: str,
     app_slug: str,
     manifests: tuple[str, ...],
     version_pattern: re.Pattern[str],
@@ -211,11 +255,11 @@ def validate_branch_commit(
         raise PublicationError(
             "automation branch candidate pin does not match its commit message"
         )
-    comparison = _api_object(api, "GET", f"compare/{parent_sha}...{tested_sha}")
+    comparison = _api_object(api, "GET", f"compare/{parent_sha}...{source_sha}")
     assert comparison is not None
     if comparison.get("status") not in {"ahead", "identical"}:
         raise PublicationError(
-            "automation branch parent is not an ancestor of tested devel"
+            "automation branch parent is not an ancestor of the preparation source"
         )
     comparison = _api_object(api, "GET", f"compare/{parent_sha}...{branch_sha}")
     assert comparison is not None

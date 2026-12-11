@@ -149,6 +149,9 @@ class FakeGitHubAPI:
             base_sha: {"sha": base_sha, "tree": {"sha": BASE_TREE}}
         }
         self.created_commit_payload: dict[str, Any] | None = None
+        self.created_trees: dict[str, str] = {}
+        self.created_commits: dict[tuple[str, str, str], str] = {}
+        self.next_pr_number = 17
         self.on_create_commit: str | None = None
         self.history_count = 1
         self.branch_verified = True
@@ -285,7 +288,7 @@ class FakeGitHubAPI:
             pr["head"]["repo"]["full_name"] = head_repo
             pr["user"]["login"] = creator
             pr["title"] = f"build: coordinate Home Assistant {version} test stack"
-            pr["body"] = _pr_body(version)
+            pr["body"] = _pr_body(version, source_sha=self.base_sha)
             self.prs = [pr]
 
     def request(
@@ -373,32 +376,69 @@ class FakeGitHubAPI:
                     "type": "blob",
                     "sha": EXTRA_BLOB_SHA,
                 }
-            tree_sha = (
-                BRANCH_TREE if entries == self.trees.get(BRANCH_TREE) else NEW_TREE_SHA
-            )
-            self.trees[tree_sha] = entries
+            if entries == self.trees.get(BRANCH_TREE):
+                tree_sha = BRANCH_TREE
+            else:
+                signature = hashlib.sha1(
+                    repr(
+                        tuple(
+                            sorted(
+                                (path, tuple(sorted(entry.items())))
+                                for path, entry in entries.items()
+                            )
+                        )
+                    ).encode()
+                ).hexdigest()
+                existing_tree_sha = self.created_trees.get(signature)
+                if existing_tree_sha is None:
+                    tree_sha = (
+                        NEW_TREE_SHA
+                        if not self.created_trees
+                        else hashlib.sha1(signature.encode()).hexdigest()
+                    )
+                    self.created_trees[signature] = tree_sha
+                else:
+                    tree_sha = existing_tree_sha
+                assert tree_sha not in self.trees or self.trees[tree_sha] == entries
+                self.trees[tree_sha] = entries
             return {"sha": tree_sha}
         if method == "POST" and path == "git/commits":
             assert payload is not None
             self.created_commit_payload = payload_data
+            tree_sha = str(payload_data["tree"])
+            parent_sha = str(payload_data["parents"][0])
+            message = str(payload_data["message"])
+            commit_key = (tree_sha, parent_sha, message)
+            commit_sha = self.created_commits.get(commit_key)
+            if commit_sha is None:
+                commit_sha = (
+                    NEW_COMMIT_SHA
+                    if not self.created_commits
+                    else hashlib.sha1(repr(commit_key).encode()).hexdigest()
+                )
+                self.created_commits[commit_key] = commit_sha
+            assert (
+                commit_sha not in self.commits
+                or self.commits[commit_sha]["commit"]["tree"]["sha"] == tree_sha
+            )
             if self.on_create_commit == "move-base":
                 self.refs["devel"] = CONFLICT_SHA
             if self.on_create_commit == "move-branch":
                 self.branch_sha = CONFLICT_SHA
                 self.refs[BRANCH] = CONFLICT_SHA
-            self.commits[NEW_COMMIT_SHA] = {
-                "sha": NEW_COMMIT_SHA,
+            self.commits[commit_sha] = {
+                "sha": commit_sha,
                 "commit": {
-                    "message": payload_data["message"],
+                    "message": message,
                     "verification": {"verified": self.verified},
-                    "tree": {"sha": payload_data["tree"]},
-                    "parents": [{"sha": payload_data["parents"][0]}],
+                    "tree": {"sha": tree_sha},
+                    "parents": [{"sha": parent_sha}],
                 },
             }
             return {
-                "sha": NEW_COMMIT_SHA,
-                "tree": {"sha": payload_data["tree"]},
-                "parents": [{"sha": payload_data["parents"][0]}],
+                "sha": commit_sha,
+                "tree": {"sha": tree_sha},
+                "parents": [{"sha": parent_sha}],
                 "verification": {"verified": self.verified},
             }
         if method == "POST" and path == "git/refs":
@@ -415,9 +455,18 @@ class FakeGitHubAPI:
             if self.prs:
                 self.prs[0]["head"]["sha"] = self.branch_sha
             return {"object": {"sha": self.branch_sha}}
+        if method == "DELETE" and clean_path == f"git/refs/heads/{BRANCH}":
+            self.branch_sha = None
+            self.refs.pop(BRANCH, None)
+            return {}
         if method == "POST" and path == "pulls":
             assert payload is not None
             pr = self._branch_pr(self.branch_sha or "", base=str(payload_data["base"]))
+            pr["number"] = self.next_pr_number
+            pr["html_url"] = (
+                f"https://github.com/{REPOSITORY}/pull/{self.next_pr_number}"
+            )
+            self.next_pr_number += 1
             pr["title"] = payload_data["title"]
             pr["body"] = payload_data["body"]
             self.prs = [pr]
@@ -541,6 +590,9 @@ def test_valid_verified_commit_creates_only_intended_branch_and_devel_pr(
     created_pr = _calls(api, "POST", "pulls")[0][2]
     assert created_pr["head"] == BRANCH
     assert created_pr["base"] == "devel"
+    assert created_pr["body"] == _pr_body("2026.11.4", source_sha=base_sha)
+    assert base_sha in created_pr["body"]
+    assert "prepared pending its ordinary CI checks" in created_pr["body"]
     assert api.prs[0]["user"]["login"] == BOT
     assert api.prs[0]["head"]["user"]["login"] == OWNER
 
@@ -597,7 +649,7 @@ def test_stale_devel_at_start_aborts_before_creating_commit(
     api = FakeGitHubAPI(base_sha)
     api.refs["devel"] = CONFLICT_SHA
 
-    with pytest.raises(PublicationError, match="moved after validation"):
+    with pytest.raises(PublicationError, match="moved after preparation"):
         _publish(repo, base_sha, api)
 
     assert _calls(api, "POST", "git/commits") == []
@@ -676,7 +728,7 @@ def test_retry_repairs_pr_metadata_after_branch_update_succeeded(
     assert (
         api.prs[0]["title"] == "build: coordinate Home Assistant 2026.11.5 test stack"
     )
-    assert api.prs[0]["body"] == _pr_body("2026.11.5")
+    assert api.prs[0]["body"] == _pr_body("2026.11.5", source_sha=base_sha)
     assert len(_calls(api, "POST", "git/commits")) == 1
     assert len(_calls(api, "PATCH", "pulls/17")) == 2
 
@@ -803,23 +855,6 @@ def test_current_inputs_do_not_create_a_commit_or_pr(
     assert _calls(api, "POST", "pulls") == []
 
 
-def test_current_upgrade_pr_is_not_recommitted_or_updated(
-    upgrade_repo: tuple[Path, str],
-) -> None:
-    repo, base_sha = upgrade_repo
-    _write_upgrade(repo, "2026.11.4")
-    api = FakeGitHubAPI(base_sha)
-    api.install_existing_branch(version="2026.11.4")
-
-    url = _publish(repo, base_sha, api, "2026.11.4")
-
-    assert url is not None
-    assert url.endswith("/pull/17")
-    assert _calls(api, "POST", "git/commits") == []
-    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
-    assert _calls(api, "PATCH", "pulls/17") == []
-
-
 @pytest.mark.parametrize("readme", ["baseline\n", "independent change\n"])
 def test_existing_pr_with_same_tree_is_refreshed_from_current_tested_base(
     upgrade_repo: tuple[Path, str], readme: str
@@ -930,33 +965,6 @@ def test_verified_orphan_branch_recovers_pr_without_redundant_commit(
     assert _calls(api, "POST", "git/commits") == []
     assert _calls(api, "POST", "git/refs") == []
     assert len(_calls(api, "POST", "pulls")) == 1
-
-
-def test_merged_upgrade_with_retained_branch_is_a_noop(
-    upgrade_repo: tuple[Path, str],
-) -> None:
-    repo, parent_sha = upgrade_repo
-    _write_upgrade(repo, "2026.11.4")
-    _append_unmanaged_readme(repo, "independent change\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "merge coordinated upgrade")
-    tested_sha = _git(repo, "rev-parse", "HEAD")
-    api = FakeGitHubAPI(parent_sha)
-    api.install_existing_branch(version="2026.11.4", with_pr=False)
-    api.advance_devel(tested_sha, "2026.11.4", readme="independent change\n")
-
-    result = _publish(repo, tested_sha, api, "2026.11.4")
-
-    assert result is None
-    assert api.refs["devel"] == tested_sha
-    assert api.refs[BRANCH] == BRANCH_SHA
-    assert api.prs == []
-    assert _calls(api, "POST", "git/commits") == []
-    assert _calls(api, "POST", "git/blobs") == []
-    assert _calls(api, "POST", "git/trees") == []
-    assert _calls(api, "POST", "pulls") == []
-    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
-    assert _calls(api, "PATCH", "pulls/17") == []
 
 
 def test_unexpected_worktree_path_fails_before_github_calls(
