@@ -144,14 +144,20 @@ branch, base, and number still match. Each REST request can itself take up to 30
 seconds, so total elapsed time can exceed five seconds and a matching response
 may be accepted after the polling deadline. It checks the branch ref during
 each stale or temporarily empty PR-list response and immediately before editing
-metadata. If the branch moves at the final guard, the error reports its observed
-SHA and states that metadata was not changed, while allowing that the branch
-may already have been published. A timeout identifies the expected PR and head SHAs and makes clear
-that the branch was published while metadata was not changed by that attempt; a
-later dispatch can recover the verified branch commit and repair PR metadata
-without creating another commit. These checks detect stale and most
-concurrent changes, but the REST ref update has no atomic compare-and-swap, so an
-external writer can race between the final check and the update. The serialized
+metadata PATCH. The new-PR path also rechecks the expected branch SHA
+immediately before `POST pulls`; observable movement prevents PR creation. The
+POST itself submits the title and body, so if it succeeds but PR-view or
+post-creation ref verification fails, the error identifies the created PR and
+expected/observed SHA, says submitted metadata may remain, and confirms that no
+rollback was attempted. If the POST response is uncertain, it says a PR may
+already exist. A safe rerun reconciles and reuses that PR, commit, and ref
+instead of creating duplicates. For an existing PR, a stale-head timeout or
+final-ref mismatch identifies the PR and states that its metadata was not
+edited by that attempt; a later dispatch can repair it without another commit.
+These checks detect stale and most
+concurrent changes, but the REST API has no atomic compare-and-swap, so an
+external writer can race after the final GET and before the following PR POST
+or PATCH. The serialized
 workflow is the exclusive writer while a proposal is bot-owned and untouched.
 When the source parent, selected version, and generated tree exactly match the existing
 verified, one-commit bot proposal, a rerun reuses its commit and only repairs

@@ -404,8 +404,7 @@ def wait_for_published_upgrade_pr(
             raise PublicationError(
                 f"upgrade PR #{expected_number or 'creation'} head did not converge after branch publication: "
                 f"expected {branch_sha}, observed {observed_sha} after "
-                f"{PR_HEAD_READ_TIMEOUT_SECONDS:g}s polling budget; branch was published, "
-                "but PR metadata was not changed by this operation"
+                f"{PR_HEAD_READ_TIMEOUT_SECONDS:g}s polling budget"
             )
         _sleep(min(PR_HEAD_READ_INTERVAL_SECONDS, remaining))
 
@@ -444,9 +443,13 @@ def read_current_upgrade_pr(
 
 
 def require_published_branch_sha(
-    api: GitHubAPIProtocol, branch: str, expected_sha: str
+    api: GitHubAPIProtocol,
+    branch: str,
+    expected_sha: str,
+    *,
+    stage: str = "PR metadata PATCH",
 ) -> None:
-    """Reject publication if another writer moved the branch during PR polling."""
+    """Require the expected branch SHA immediately before the requested stage."""
     ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
     assert ref is not None
     observed = _sha(
@@ -455,7 +458,84 @@ def require_published_branch_sha(
     )
     if observed != expected_sha:
         raise PublicationError(
-            "automation branch changed before PR metadata update: "
-            f"expected {expected_sha}, observed {observed}; "
-            "the branch may have been published, but PR metadata was not changed"
+            f"automation branch SHA mismatch before {stage}: "
+            f"expected {expected_sha}, observed {observed}"
         )
+
+
+def verify_created_upgrade_pr(
+    api: GitHubAPIProtocol,
+    response: dict[str, object],
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> str:
+    """Verify a PR after POST, reporting that its submitted metadata may exist."""
+    number = response.get("number")
+    pr_context = (
+        f"upgrade PR #{number} was created"
+        if isinstance(number, int) and number > 0
+        else "the PR creation POST succeeded and a PR may exist"
+    )
+    try:
+        number = validate_upgrade_pr_identity(
+            response, repository, app_slug, branch, base_branch
+        )
+        published = wait_for_published_upgrade_pr(
+            api,
+            repository.split("/", 1)[0],
+            repository,
+            branch_sha,
+            app_slug,
+            branch,
+            base_branch,
+            expected_number=number,
+        )
+        require_published_branch_sha(
+            api, branch, branch_sha, stage="post-creation verification"
+        )
+        published_url = _pr_url(published)
+    except PublicationError as err:
+        raise PublicationError(
+            f"{pr_context}, but post-creation verification failed for expected "
+            f"branch SHA {branch_sha}: {err}; submitted PR metadata may remain, "
+            "and no rollback was attempted"
+        ) from err
+    return published_url
+
+
+def create_upgrade_pr(
+    api: GitHubAPIProtocol,
+    title: str,
+    body: str,
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> str:
+    """Guard, create, and verify a PR with stage-aware partial-create errors."""
+    try:
+        require_published_branch_sha(api, branch, branch_sha, stage="PR creation POST")
+    except PublicationError as err:
+        raise PublicationError(
+            f"refusing PR creation POST; no PR was created by this attempt: {err}"
+        ) from err
+    try:
+        response = _api_object(
+            api,
+            "POST",
+            "pulls",
+            {"title": title, "head": branch, "base": base_branch, "body": body},
+        )
+    except PublicationError as err:
+        raise PublicationError(
+            f"PR creation POST outcome is uncertain for expected branch SHA "
+            f"{branch_sha}; a PR may already exist: {err}; no rollback was attempted"
+        ) from err
+    assert response is not None
+    return verify_created_upgrade_pr(
+        api, response, repository, branch_sha, app_slug, branch, base_branch
+    )

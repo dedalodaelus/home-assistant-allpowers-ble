@@ -34,6 +34,9 @@ class LaggingPullRequestAPI(FakeGitHubAPI):
         self.identity_change: str | None = None
         self.concurrent_ref_change = False
         self.stale_create_response = False
+        self.stale_created_pr_view = False
+        self.move_ref_after_published_ref_read = False
+        self.published_ref_reads = 0
         self.move_ref_after_pr_read: int | None = None
         self.pr_reads_after_ref_update = 0
         self.replacement_number = False
@@ -53,6 +56,18 @@ class LaggingPullRequestAPI(FakeGitHubAPI):
         if (
             method == "GET"
             and clean_path == f"git/ref/heads/{BRANCH}"
+            and self.move_ref_after_published_ref_read
+            and self.branch_was_published
+        ):
+            result = super().request(method, path, payload, missing_ok=missing_ok)
+            self.published_ref_reads += 1
+            if self.published_ref_reads == 1:
+                self.branch_sha = CONFLICT_SHA
+                self.refs[BRANCH] = CONFLICT_SHA
+            return result
+        if (
+            method == "GET"
+            and clean_path == f"git/ref/heads/{BRANCH}"
             and self.move_on_next_ref_read
         ):
             self.move_on_next_ref_read = False
@@ -60,10 +75,19 @@ class LaggingPullRequestAPI(FakeGitHubAPI):
             self.refs[BRANCH] = CONFLICT_SHA
         if method == "POST" and clean_path == "pulls":
             result = super().request(method, path, payload, missing_ok=missing_ok)
+            if self.stale_created_pr_view:
+                self.stale_pr = deepcopy(cast(dict[str, Any], result))
+                self.stale_pr["head"]["sha"] = BRANCH_SHA
+                self.stale_reads = None
             if self.stale_create_response:
                 stale = deepcopy(cast(dict[str, Any], result))
                 stale["head"]["sha"] = BRANCH_SHA
                 return stale
+            return result
+        if method == "POST" and clean_path == "git/refs":
+            result = super().request(method, path, payload, missing_ok=missing_ok)
+            self.branch_was_published = True
+            self.published_ref_reads = 0
             return result
         if (
             method == "GET"
@@ -99,6 +123,7 @@ class LaggingPullRequestAPI(FakeGitHubAPI):
             self.stale_pr = deepcopy(self.prs[0]) if self.prs else None
             self.pr_reads_after_ref_update = 0
             self.branch_was_published = True
+            self.published_ref_reads = 0
             result = super().request(method, path, payload, missing_ok=missing_ok)
             if self.identity_change == "creator":
                 self.prs[0]["user"]["login"] = "maintainer"
@@ -213,6 +238,71 @@ def test_new_pr_with_stale_create_response_is_verified_from_converged_read(
     assert "prepared pending its ordinary CI checks" in api.prs[0]["body"]
 
 
+def test_created_pr_timeout_reports_partial_create_and_rerun_reuses_it(
+    upgrade_repo: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = LaggingPullRequestAPI(base_sha)
+    api.stale_created_pr_view = True
+    clock = [0.0]
+    monkeypatch.setattr(remote, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        remote,
+        "_sleep",
+        lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+
+    with pytest.raises(
+        PublicationError,
+        match=r"upgrade PR #17 was created, but post-creation verification failed.*head did not converge",
+    ) as failure:
+        _publish(repo, base_sha, api, "2026.11.4")
+
+    assert "metadata was not changed" not in str(failure.value)
+    created_sha = api.refs[BRANCH]
+    created_title = _pr_title("2026.11.4")
+    created_body = upgrade_pr_body("2026.11.4", source_sha=base_sha)
+    assert api.prs[0]["title"] == created_title
+    assert api.prs[0]["body"] == created_body
+    assert len(_calls(api, "POST", "git/commits")) == 1
+    assert len(_calls(api, "POST", "git/refs")) == 1
+    assert len(_calls(api, "POST", "pulls")) == 1
+
+    api.stale_reads = 0
+    url = _publish(repo, base_sha, api, "2026.11.4")
+
+    assert url is not None and url.endswith("/pull/17")
+    assert api.refs[BRANCH] == created_sha
+    assert len(api.prs) == 1
+    assert api.prs[0]["title"] == created_title
+    assert api.prs[0]["body"] == created_body
+    assert len(_calls(api, "POST", "git/commits")) == 1
+    assert len(_calls(api, "POST", "git/refs")) == 1
+    assert len(_calls(api, "POST", "pulls")) == 1
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_ref_movement_after_publication_read_prevents_pr_creation(
+    upgrade_repo: tuple[Any, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = LaggingPullRequestAPI(base_sha)
+    api.move_ref_after_published_ref_read = True
+
+    with pytest.raises(
+        PublicationError, match="refusing PR creation POST.*before PR creation POST"
+    ):
+        _publish(repo, base_sha, api, "2026.11.4")
+
+    assert api.refs[BRANCH] == CONFLICT_SHA
+    assert _calls(api, "POST", "git/commits")
+    assert len(_calls(api, "POST", "git/refs")) == 1
+    assert _calls(api, "POST", "pulls") == []
+
+
 def test_temporary_empty_pr_list_rechecks_branch_then_recovers(
     upgrade_repo: tuple[Any, str],
 ) -> None:
@@ -290,7 +380,11 @@ def test_timeout_partial_publication_recovers_without_an_extra_commit(
     assert api.prs[0]["title"] == _pr_title("2026.11.5")
     assert api.prs[0]["body"] == upgrade_pr_body("2026.11.5", source_sha=base_sha)
     assert "Legacy metadata" not in api.prs[0]["body"]
+    assert "2026.11.5" in api.prs[0]["title"]
+    assert base_sha in api.prs[0]["body"]
+    assert "prepared pending its ordinary CI checks" in api.prs[0]["body"]
     assert len(_calls(api, "POST", "git/commits")) == 1
+    assert _calls(api, "POST", "pulls") == []
     assert len(_calls(api, "PATCH", f"git/refs/heads/{BRANCH}")) == 1
     assert len(_calls(api, "PATCH", "pulls/17")) == 1
 
@@ -344,9 +438,7 @@ def test_publisher_final_ref_guard_blocks_metadata_patch_after_convergence(
     repo, base_sha, api = _published_scenario(upgrade_repo)
     api.move_ref_after_pr_read = 1
 
-    with pytest.raises(
-        PublicationError, match="branch changed before PR metadata update"
-    ):
+    with pytest.raises(PublicationError, match="before PR metadata PATCH"):
         _publish(repo, base_sha, api, "2026.11.5")
 
     assert api.refs[BRANCH] == CONFLICT_SHA
@@ -363,7 +455,10 @@ def test_metadata_repair_final_ref_guard_blocks_patch(
     api.prs[0]["body"] = "legacy body"
     api.move_ref_after_pr_read = 4
 
-    with pytest.raises(PublicationError, match="branch changed"):
+    with pytest.raises(
+        PublicationError,
+        match="metadata was not edited.*before PR metadata PATCH",
+    ):
         _publish(repo, base_sha, api, "2026.11.4")
 
     assert api.refs[BRANCH] == CONFLICT_SHA
