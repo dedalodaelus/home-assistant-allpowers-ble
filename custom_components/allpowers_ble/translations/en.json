@@ -7,6 +7,7 @@
     },
     "error": {
       "already_configured": "This Bluetooth address is already configured in another ALLPOWERS BLE entry.",
+      "reconfigure_changed": "This entry changed or was removed while reconfiguration was checking the device. Review its current settings and try again.",
       "device_change_required": "When changing the Bluetooth address, select whether this is the same physical device or a replacement.",
       "registry_conflict": "The target registry identity is already in use. No configuration or registry records were changed.",
       "failed_unload": "The integration could not unload. Restart Home Assistant before reconfiguring; reloading cannot recover this state. No changes were applied.",

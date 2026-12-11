@@ -193,13 +193,18 @@ class LifecycleFakeGattClient:
         self.is_connected = False
 
 
-def _make_entry(address: str, *, title: str) -> MockConfigEntry:
+def _make_entry(
+    address: str,
+    *,
+    title: str,
+    minor_version: int = 1,
+) -> MockConfigEntry:
     device_name = re.sub(r"\s+[0-9A-Fa-f]{4}$", "", title)
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id=address,
         version=1,
-        minor_version=1,
+        minor_version=minor_version,
         title=title,
         data={CONF_ADDRESS: address, "device_name": device_name},
         options=ConnectionOptions().as_dict(),
