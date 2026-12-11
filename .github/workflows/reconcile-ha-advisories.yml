@@ -1,0 +1,60 @@
+name: Reconcile Home Assistant advisory proposals
+
+on:
+  workflow_dispatch:
+    inputs:
+      coordinated-pr-number:
+        description: Merged coordinated Home Assistant upgrade PR
+        required: true
+        type: number
+
+permissions: {}
+
+concurrency:
+  group: reconcile-ha-advisories
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted devel code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: devel
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.14"
+
+      - name: Smoke test reconciliation imports without site packages
+        run: >-
+          python -S -c
+          'from scripts.repository.ha_upgrade.prepare_ha_upgrade import main;
+          from scripts.ha_upgrade.advisories import reconcile_merged_upgrade'
+
+      - name: Mint scoped GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          repositories: home-assistant-allpowers-ble
+          permission-contents: read
+          permission-pull-requests: write
+
+      - name: Verify merged upgrade and reconcile proposals
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BOT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          COORDINATED_PR_NUMBER: ${{ inputs.coordinated-pr-number }}
+        run: python scripts/prepare_ha_upgrade.py reconcile "$COORDINATED_PR_NUMBER"

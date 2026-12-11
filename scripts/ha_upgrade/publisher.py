@@ -20,6 +20,7 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
+from scripts.ha_upgrade.advisories import upgrade_pr_body as _pr_body
 from scripts.ha_upgrade import remote
 from scripts.ha_upgrade.remote import validate_upgrade_pr
 from scripts.repository.ha_upgrade.support_baseline import (
@@ -166,20 +167,6 @@ def _pr_title(version: str) -> str:
     return f"build: coordinate Home Assistant {version} test stack"
 
 
-def _pr_body(version: str) -> str:
-    return (
-        "## Summary\n\n"
-        f"Selects Home Assistant {version} with the matching official pytest-homeassistant "
-        "fixture and synchronizes HA-owned test pins from the selected component manifests. "
-        "It also updates the HACS installation floor, README support statements in both "
-        "languages, and the active support-policy documentation. The selected release "
-        "is the exact tested baseline; later releases are not claimed as tested.\n\n"
-        "Prepared from trusted devel code after dependency resolution, uv pip check, HA drift check, "
-        "pre-commit, fake HA/BLE tests, and real Home Assistant lifecycle tests passed.\n\n"
-        "Review CI on this PR before merging. This workflow does not merge the upgrade automatically.\n"
-    )
-
-
 @dataclass(frozen=True)
 class RemoteState:
     """Validated remote base, automation ref, and associated PR state."""
@@ -220,6 +207,7 @@ def publish_upgrade(
     state = _load_remote_state(api, owner, tested_sha, repository, app_slug)
     if not changed_paths:
         return None
+    body = _pr_body(version, api, repository=repository)
 
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
@@ -227,7 +215,7 @@ def publish_upgrade(
     if _existing_tree_matches(state, version, tree_sha, tested_sha):
         if state.existing_pr is not None:
             return _ensure_pr_metadata(
-                api, state, owner, tested_sha, repository, app_slug, version
+                api, state, owner, tested_sha, repository, app_slug, version, body
             )
         assert state.branch_sha is not None
         _recheck_publication_state(
@@ -239,11 +227,12 @@ def publish_upgrade(
             branch_sha=state.branch_sha,
             repository=repository,
             app_slug=app_slug,
+            body=body,
         )
 
     commit_sha = _create_verified_commit(api, tree_sha, tested_sha, version)
     return _publish_commit_ref_and_pr(
-        api, state, owner, tested_sha, repository, app_slug, version, commit_sha
+        api, state, owner, tested_sha, repository, app_slug, version, commit_sha, body
     )
 
 
@@ -329,13 +318,13 @@ def _ensure_pr_metadata(
     repository: str,
     app_slug: str,
     version: str,
+    body: str,
 ) -> str:
     """Repair stale PR title/body on a retry without redundant metadata writes."""
     assert state.existing_pr is not None
     assert state.existing_number is not None
     assert state.branch_sha is not None
     title = _pr_title(version)
-    body = _pr_body(version)
     if (
         state.existing_pr.get("title") == title
         and state.existing_pr.get("body") == body
@@ -426,6 +415,7 @@ def _publish_commit_ref_and_pr(
     app_slug: str,
     version: str,
     commit_sha: str,
+    body: str,
 ) -> str:
     _recheck_publication_state(
         api,
@@ -465,6 +455,7 @@ def _publish_commit_ref_and_pr(
             branch_sha=commit_sha,
             repository=repository,
             app_slug=app_slug,
+            body=body,
         )
     latest = _pull_request(api, owner, BRANCH)
     if (
@@ -481,7 +472,10 @@ def _publish_commit_ref_and_pr(
         api,
         "PATCH",
         f"pulls/{state.existing_number}",
-        {"title": _pr_title(version), "body": _pr_body(version)},
+        {
+            "title": _pr_title(version),
+            "body": body,
+        },
     )
     assert updated is not None
     validate_upgrade_pr(updated, repository, commit_sha, app_slug, BRANCH, BASE_BRANCH)
@@ -575,6 +569,7 @@ def _create_pr(
     branch_sha: str,
     repository: str,
     app_slug: str,
+    body: str,
 ) -> str:
     response = _api_object(
         api,
@@ -584,7 +579,7 @@ def _create_pr(
             "title": _pr_title(version),
             "head": BRANCH,
             "base": BASE_BRANCH,
-            "body": _pr_body(version),
+            "body": body,
         },
     )
     assert response is not None
