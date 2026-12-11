@@ -44,7 +44,8 @@ async def _handle_due_settings_keepalive(
     if session_generation is not None:
         try:
             await owner.async_send_settings_keepalive(
-                expected_session_generation=session_generation
+                expected_session_generation=session_generation,
+                automatic=True,
             )
         except StateUnavailableError as ex:
             _LOGGER.debug(
