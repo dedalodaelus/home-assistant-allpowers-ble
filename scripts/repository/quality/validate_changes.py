@@ -16,53 +16,19 @@ from .change_runtime import (
     append_paths,
     preserve_hil_report,
 )
+from .change_paths import (
+    CHECK_ORDER,
+    PROFILE_ORDER,
+    RELEASE_PREFIX,
+    WORKFLOW_TESTS,
+    WORKFLOW_TESTS_NOT_APPLICABLE,
+    classify_path,
+)
 from .change_tasks import run_internal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_BASE = "origin/devel"
-DOCS_ONLY = {
-    "README.md",
-    "README.es.md",
-    "CONTRIBUTING.md",
-    "AGENTS.md",
-    ".github/PULL_REQUEST_TEMPLATE.md",
-    "docs/user-guide.md",
-    "docs/user-guide.es.md",
-    "docs/troubleshooting.md",
-    "docs/architecture.md",
-    "docs/architecture/README.md",
-    "docs/architecture/system-architecture.md",
-    "docs/architecture/implementation-architecture.md",
-}
-TRANSLATION_PREFIX = "custom_components/allpowers_ble/translations/"
-HA_ENTITY_FILES = {
-    "custom_components/allpowers_ble/binary_sensor.py",
-    "custom_components/allpowers_ble/entity.py",
-    "custom_components/allpowers_ble/sensor.py",
-}
-HA_CONFIG_PREFIX = "custom_components/allpowers_ble/_config_flow/"
-HIL_PROFILE_FILES = {"scripts/hil/environment.py"}
-AUTOMATION_FILES = {
-    "scripts/repository/automation/generate_pr_body.py",
-    "scripts/repository/automation/pr_body.py",
-}
-RELEASE_PREFIX = "scripts/repository/release/"
-WORKFLOW_FILES = {
-    ".github/workflows/codeql.yml",
-    ".github/workflows/conventional-commits.yml",
-    ".github/workflows/dependency-review.yml",
-    ".github/workflows/hacs.yml",
-    ".github/workflows/hassfest.yml",
-    ".github/workflows/merge-gate.yml",
-    ".github/workflows/prepare-ha-upgrade.yml",
-    ".github/workflows/promote-devel.yml",
-    ".github/workflows/pytest-benchmark.yml",
-    ".github/workflows/quality-audit.yml",
-    ".github/workflows/reconcile-ha-advisories.yml",
-    ".github/workflows/release.yml",
-    ".github/workflows/sync-main-to-devel.yml",
-}
 
 
 @dataclass(frozen=True)
@@ -155,53 +121,6 @@ def collect_changes(
     return target, head, merge, paths
 
 
-def classify_path(path: str) -> str:
-    """Classify one repository path using reviewed allowlists first."""
-    normalized = path.replace("\\", "/")
-    if normalized in DOCS_ONLY:
-        return "DOCS"
-    if normalized.startswith(TRANSLATION_PREFIX) and normalized.endswith(".json"):
-        return "TRANSLATION"
-    if normalized.startswith(".github/workflows/") and normalized.endswith(
-        (".yml", ".yaml")
-    ):
-        if normalized.endswith("ci.yml"):
-            return "FULL"
-        return "WORKFLOW" if normalized in WORKFLOW_FILES else "FULL"
-    if normalized.startswith("tests/") and normalized.endswith(".py"):
-        if (
-            normalized in {"tests/conftest.py"}
-            or "/fixtures/" in normalized
-            or "/support/" in normalized
-        ):
-            return "FULL"
-        return "TEST"
-    if normalized.startswith(
-        "custom_components/allpowers_ble/"
-    ) and normalized.endswith(".py"):
-        if any(
-            normalized.startswith(prefix)
-            for prefix in (
-                "custom_components/allpowers_ble/protocol/",
-                "custom_components/allpowers_ble/device_client/",
-                "custom_components/allpowers_ble/transport/",
-            )
-        ):
-            return "FULL"
-        if normalized in HA_ENTITY_FILES or normalized.endswith("/config_flow.py"):
-            return "HA"
-        if normalized.startswith(HA_CONFIG_PREFIX):
-            return "HA"
-        return "FULL"
-    if normalized.startswith("scripts/") and normalized.endswith(".py"):
-        if normalized in HIL_PROFILE_FILES:
-            return "HIL"
-        if normalized in AUTOMATION_FILES or normalized.startswith(RELEASE_PREFIX):
-            return "AUTOMATION"
-        return "FULL"
-    return "FULL"
-
-
 def _checks_for(
     profiles: set[str],
     paths: tuple[str, ...],
@@ -212,7 +131,10 @@ def _checks_for(
     if force_full or "FULL" in profiles:
         return tuple(CHECKS[name] for name in dict.fromkeys(FULL_CHECKS))
     selected = [
-        name for profile in profiles for name in PROFILE_CHECKS.get(profile, ())
+        name
+        for profile in PROFILE_ORDER
+        if profile in profiles
+        for name in PROFILE_CHECKS.get(profile, ())
     ]
     if "AUTOMATION" in profiles and any(
         path.startswith(RELEASE_PREFIX) for path in paths
@@ -222,7 +144,8 @@ def _checks_for(
         )
     if "HA" in profiles and any("config_flow" in path for path in paths):
         selected.append("config-flow")
-    ordered = list(dict.fromkeys(selected))
+    order = {name: index for index, name in enumerate(CHECK_ORDER)}
+    ordered = sorted(dict.fromkeys(selected), key=lambda name: order[name])
     checks: list[Check] = []
     for name in ordered:
         check = _specialize_check(name, paths, root=root)
@@ -243,9 +166,22 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
         "ha-real",
         "hil-related",
     }:
+        if name == "test-real-ha" and not any(
+            path.startswith("tests/homeassistant/") for path in paths
+        ):
+            return None
+        if name == "test-related" and not any(
+            path.startswith("tests/") and not path.startswith("tests/homeassistant/")
+            for path in paths
+        ):
+            return None
         tests = _related_tests(name, paths, root=root)
         if not tests:
-            return None
+            if name == "workflow-tests" and _workflow_tests_are_inapplicable(paths):
+                return None
+            raise ValidationError(
+                f"required test mapping for {name} produced no tests; use FULL"
+            )
         return Check(
             check.name,
             (
@@ -261,9 +197,15 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
         )
     existing = tuple(path for path in paths if (root / path).is_file())
     if name == "pre-commit-changed":
-        return Check(check.name, (*check.command, *existing), check.reason)
+        return (
+            Check(check.name, (*check.command, *existing), check.reason)
+            if existing
+            else None
+        )
     if name in {"ruff-changed", "format-changed", "mypy-changed", "pylint-changed"}:
         python_paths = tuple(path for path in existing if path.endswith(".py"))
+        if not python_paths:
+            return None
         return Check(
             check.name, (*check.command, *python_paths), check.reason, check.env
         )
@@ -278,15 +220,7 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
     if name == "markdown":
         markdown_paths = tuple(path for path in existing if path.endswith(".md"))
         if not markdown_paths:
-            return Check(
-                check.name,
-                (
-                    "python",
-                    "scripts/validate_repository.py",
-                    "--skip-module-size-check",
-                ),
-                "verify repository links/contracts affected by a deleted document",
-            )
+            return None
         return Check(check.name, (*check.command, *markdown_paths), check.reason)
     return check
 
@@ -299,6 +233,9 @@ def make_plan(
         force_full = True
     target, head, merge, paths = collect_changes(base, cwd=cwd)
     if merge is None:
+        force_full = True
+    deleted = tuple(path for path in paths if not (cwd / path).exists())
+    if deleted:
         force_full = True
     profiles = {classify_path(path) for path in paths}
     if not paths:
@@ -323,31 +260,10 @@ def _related_tests(
 ) -> tuple[str, ...]:
     """Map a workflow/source/test change to the narrowest maintained test suite."""
     candidates: set[str] = set()
-    workflow_tests = {
-        "promote-devel.yml": ("tests/repository/automation/test_promote_devel.py",),
-        "sync-main-to-devel.yml": (
-            "tests/repository/automation/test_sync_main_to_devel.py",
-        ),
-        "prepare-ha-upgrade.yml": (
-            "tests/repository/ha_upgrade/test_prepare_ha_upgrade.py",
-            "tests/repository/ha_upgrade/test_support_baseline.py",
-        ),
-        "reconcile-ha-advisories.yml": (
-            "tests/repository/ha_upgrade/test_ha_upgrade_publisher_review.py",
-        ),
-        "release.yml": (
-            "tests/repository/ci/test_release_archive_ci_contract.py",
-            "tests/repository/ci/test_smoke_release_archive.py",
-        ),
-        "merge-gate.yml": ("tests/_merge_gate",),
-        "quality-audit.yml": ("tests/repository/quality/test_quality_audit.py",),
-        "pytest-benchmark.yml": (
-            "tests/repository/ci/test_pytest_benchmark_contract.py",
-        ),
-    }
     source_tests = {
         "generate_pr_body.py": ("tests/repository/automation/test_pr_body.py",),
         "pr_body.py": ("tests/repository/automation/test_pr_body.py",),
+        "PULL_REQUEST_TEMPLATE.md": ("tests/repository/automation/test_pr_body.py",),
         "build_release.py": (
             "tests/repository/ci/test_release_archive_ci_contract.py",
             "tests/repository/ci/test_smoke_release_archive.py",
@@ -365,7 +281,7 @@ def _related_tests(
     }
     for path in paths:
         if profile in {"workflow-tests", "automation-tests"}:
-            candidates.update(workflow_tests.get(Path(path).name, ()))
+            candidates.update(WORKFLOW_TESTS.get(Path(path).name, ()))
             candidates.update(source_tests.get(Path(path).name, ()))
         elif (
             profile == "test-related"
@@ -381,7 +297,24 @@ def _related_tests(
             candidates.add("tests/homeassistant")
         elif profile == "hil-related":
             candidates.add("tests/hil/cli/test_environment.py")
-    return tuple(sorted(path for path in candidates if (root / path).exists()))
+    missing = tuple(sorted(path for path in candidates if not (root / path).exists()))
+    if missing:
+        raise ValidationError(
+            "required mapped test path is missing: " + ", ".join(missing)
+        )
+    return tuple(sorted(candidates))
+
+
+def _workflow_tests_are_inapplicable(paths: tuple[str, ...]) -> bool:
+    """Return true only for the explicit workflow allowlist without behavior tests."""
+    workflows = tuple(
+        Path(path).name
+        for path in paths
+        if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml"))
+    )
+    return bool(workflows) and all(
+        name in WORKFLOW_TESTS_NOT_APPLICABLE for name in workflows
+    )
 
 
 def _print_plan(plan: Plan) -> None:
@@ -424,10 +357,11 @@ def _print_plan(plan: Plan) -> None:
         )
 
 
-def _run_check(check: Check, *, changed_paths: tuple[str, ...] = ()) -> int:
+def _run_check(check: Check, *, changed_paths: tuple[str, ...] = ()) -> int | None:
     command = _prepare_command(check, changed_paths)
     if command is None:
-        return 0
+        print(f"{check.name}: SKIPPED (no applicable existing changed paths)")
+        return None
     if isinstance(command, int):
         return command
     environment = os.environ.copy()
@@ -491,9 +425,11 @@ def _prepare_command(
 
 def _working_snapshot() -> tuple[bytes, bytes, tuple[tuple[str, bytes], ...]]:
     """Capture tracked and untracked content so autofixes invalidate this run."""
-    staged = _git("diff", "--cached", "--binary")
-    unstaged = _git("diff", "--binary")
-    paths = _nul_paths(_git("ls-files", "--others", "--exclude-standard", "-z"))
+    staged = _git("diff", "--cached", "--binary", cwd=ROOT)
+    unstaged = _git("diff", "--binary", cwd=ROOT)
+    paths = _nul_paths(
+        _git("ls-files", "--others", "--exclude-standard", "-z", cwd=ROOT)
+    )
     untracked = tuple(
         (path, (ROOT / path).read_bytes())
         for path in sorted(paths)
@@ -509,6 +445,8 @@ def run_plan(plan: Plan) -> int:
         return 0
     for check in plan.checks:
         code = _run_check(check, changed_paths=plan.paths)
+        if code is None:
+            continue
         if code:
             print(
                 f"Validation stopped: {check.name} failed with status {code}.",
@@ -549,7 +487,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if getattr(options, mode):
             return run_internal(f"--{mode.replace('_', '-')}")
     try:
-        plan = make_plan(options.base, force_full=options.full)
+        plan = make_plan(options.base, force_full=options.full, cwd=ROOT)
     except ValidationError as ex:
         print(f"Cannot determine a safe validation plan: {ex}", file=sys.stderr)
         return 2

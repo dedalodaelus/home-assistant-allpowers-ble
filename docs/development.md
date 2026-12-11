@@ -31,28 +31,37 @@ committed branch paths with staged, unstaged, and untracked non-ignored paths.
 It uses NUL-delimited Git output, includes deleted paths, and treats both sides
 of a rename as changes. An unavailable baseline selects FULL or fails clearly;
 unmerged index entries fail. Planning makes no network requests and installs no
-packages. Select another already-fetched base with
-`python scripts/validate_changes.py --base REF`; `origin/main` always selects
-FULL. `make check-full` forces the full locally reproducible CI sequence.
+packages. Select another already-fetched base with `make check BASE=REF` or
+`make check-plan BASE=REF`, for example `make check-plan BASE=origin/main`;
+`origin/main` always selects FULL for planning and execution. `make check-full
+BASE=REF` forces the full locally reproducible CI sequence against that fetched
+target.
 
 Profiles are allowlist-first and additive. Ordinary prose-only Markdown runs
-changed-file pre-commit hooks, local Markdown link/heading checks, and document
-contracts without pytest, dependency synchronization, Home Assistant, HIL, or a
-release build. Workflow YAML runs changed-file hooks and the Actionlint release
-pinned in the Dev Container Dockerfile, repository workflow contracts, and mapped workflow behavior tests. CI/release
+changed-file pre-commit hooks, local outgoing and incoming Markdown link/heading
+checks, and document contracts without pytest, dependency synchronization, Home
+Assistant, HIL, or a release build. Workflow YAML runs changed-file hooks and
+the Actionlint release pinned in the Dev Container Dockerfile, repository
+workflow contracts, and mapped workflow behavior tests. CI/release
 automation and tests run changed-file static checks and their mapped suites.
 Known translation JSON runs syntax and English/Spanish key-parity checks.
 Allowlisted noncritical HA changes run relevant fake/real HA tests and the
 config-flow coverage gate when applicable. HIL tooling runs relevant HIL tests,
 metadata validation, and CLI smoke as applicable. BLE protocol/transport,
 connection/write safety, shared fixtures/configuration, dependency inputs,
-validation policy, unknown paths, and main promotion changes use FULL.
+validation policy, unknown or deleted paths, and main promotion changes use
+FULL. Only explicit `test_*.py` modules use test-only profiles; shared test
+helpers, fixtures, `conftest.py`, and package initializers use FULL. Changes to
+the machine-consumed PR template run its consumer tests.
 
 For mixed changes the checks are unioned and FULL dominates. The plan prints
 the base/merge/head SHAs, every changed path and classification, exact commands,
 reasons, and major omitted lanes. `make check` runs each selected check once,
-reports elapsed time, stops on the first failure, and returns nonzero. A missing
-tool, empty test selection, or failed check is not a pass. It has no persistent
+reports elapsed time, stops on the first failure, and returns nonzero. Mixed
+profiles use a fixed prerequisite order. An inapplicable check is reported as
+SKIPPED, distinct from a passing check. Missing required test mappings fail
+closed. A missing tool, empty required test selection, or failed check is not a
+pass. It has no persistent
 result cache; run it again after changing relevant content or the environment.
 If pre-commit fixes files, the run stops so the new content can be reviewed,
 signed, and checked again. For final evidence, use a clean signed commit tree and

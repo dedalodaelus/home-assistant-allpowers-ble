@@ -167,7 +167,7 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
 
 
 def validate_changed_markdown(paths: list[str]) -> list[str]:
-    """Check local links and required headings in explicitly changed documents."""
+    """Check changed document links and repository-wide incoming references."""
     errors: list[str] = []
     for relative in paths:
         path = (ROOT / relative).resolve()
@@ -205,7 +205,64 @@ def validate_changed_markdown(paths: list[str]) -> list[str]:
                     continue
                 if normalize_markdown_anchor(fragment) not in linked:
                     errors.append(f"broken markdown fragment in {relative}: {target}")
+    validate_markdown_links_and_headings(errors)
+    _validate_incoming_changed_markdown_links(paths, errors)
     return errors
+
+
+def _validate_incoming_changed_markdown_links(
+    paths: list[str], errors: list[str]
+) -> None:
+    """Check known local docs links that point into changed documents."""
+    changed_targets = {
+        (ROOT / relative).resolve(): relative
+        for relative in paths
+        if (ROOT / relative).is_file()
+    }
+    sources = (
+        *ROOT.glob("*.md"),
+        *ROOT.glob("docs/**/*.md"),
+        *ROOT.glob(".github/**/*.md"),
+    )
+    for source in sources:
+        if source.resolve() in changed_targets:
+            continue
+        try:
+            source_text = source.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            errors.append(
+                f"failed reading Markdown source {source.relative_to(ROOT)}: {error}"
+            )
+            continue
+        for match in MARKDOWN_LINK.finditer(source_text):
+            target = match.group(1).strip()
+            if not target or target.startswith(("http://", "https://", "mailto:", "<")):
+                continue
+            link_path, fragment = split_link_target(target)
+            if link_path.startswith("#"):
+                continue
+            resolved = (
+                (source.parent / link_path).resolve() if link_path else source.resolve()
+            )
+            changed_relative = changed_targets.get(resolved)
+            if changed_relative is None:
+                continue
+            if not resolved.is_file():
+                errors.append(
+                    f"broken incoming markdown link in {source.relative_to(ROOT)}: {target}"
+                )
+                continue
+            if fragment:
+                try:
+                    anchors = heading_set(resolved.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError) as error:
+                    errors.append(f"failed reading Markdown target {target}: {error}")
+                    continue
+                if normalize_markdown_anchor(fragment) not in anchors:
+                    errors.append(
+                        "broken incoming markdown fragment in "
+                        f"{source.relative_to(ROOT)}: {target}"
+                    )
 
 
 def main(arguments: list[str] | None = None) -> int:

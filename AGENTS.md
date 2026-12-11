@@ -74,14 +74,19 @@ in a follow-up pull request.
   reproducible CI sequence. Unknown paths, shared test/build/validation
   configuration, dependencies, critical BLE/write-safety changes, and main
   promotions select FULL. Do not add a blocking pre-push hook.
-- Keep the selector conservative and allowlist-first. It includes committed
+- Keep the selector conservative and allowlist-first. Actual `test_*.py` modules
+  have explicit related-suite mappings; test support, fixtures, `conftest.py`,
+  package initializers, and ambiguous test paths select FULL. The PR template
+  selects its consuming automation tests. Any deleted path selects FULL so
+  deletion-only and mixed-delete changes retain global invariants. It includes committed
   changes since the target merge base plus staged, unstaged, and untracked
   non-ignored files; deletions and both sides of renames affect classification.
   Missing/unreliable baselines or unmerged paths fail or select FULL. Planning
   does not fetch or install dependencies. Do not add persistent validation
   caches or arbitrary skip options. A changed relevant input requires its check
   to run again; an autofixing pre-commit hook invalidates the run.
-- The profiles combine for mixed changes, with FULL dominating: prose-only
+- The profiles combine in a fixed prerequisite order for mixed changes, with
+  FULL dominating: prose-only
   Markdown runs affected pre-commit hooks, local document contracts, and link
   checks; workflow YAML runs changed-file hooks, pinned Actionlint, workflow
   contracts, and mapped automation tests; CI/release automation runs changed

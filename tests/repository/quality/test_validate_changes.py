@@ -59,22 +59,7 @@ def _commit(root: Path, message: str) -> None:
 
 
 def _plan(root: Path, base: str = "origin/devel") -> changes.Plan:
-    target, head, merge, paths = changes.collect_changes(base, cwd=root)
-    profiles = {changes.classify_path(path) for path in paths}
-    if merge is None:
-        profiles.add("FULL")
-    if not paths:
-        profiles = {"NONE"}
-    return changes.Plan(
-        base,
-        target,
-        head,
-        merge,
-        paths,
-        tuple(sorted(profiles)),
-        changes._checks_for(profiles, paths, force_full=merge is None, root=root),
-        tuple((path, changes.classify_path(path)) for path in paths),
-    )
+    return changes.make_plan(base, cwd=root)
 
 
 def _check_names(plan: changes.Plan) -> set[str]:
@@ -116,7 +101,7 @@ def test_collects_staged_unstaged_untracked_and_deleted_paths(tmp_path: Path) ->
     assert set(paths) == {"README.md", "docs/user-guide.md", "obsolete.py"}
 
 
-def test_deleted_document_still_selects_repository_link_contract(
+def test_deleted_document_selects_full_and_preserves_global_invariants(
     tmp_path: Path,
 ) -> None:
     root = _repository(tmp_path)
@@ -129,12 +114,9 @@ def test_deleted_document_still_selects_repository_link_contract(
     plan = _plan(root)
 
     assert plan.paths == ("README.md",)
-    markdown_check = next(check for check in plan.checks if check.name == "markdown")
-    assert markdown_check.command == (
-        "python",
-        "scripts/validate_repository.py",
-        "--skip-module-size-check",
-    )
+    assert "FULL" in plan.profiles
+    assert "pre-commit-all" in _check_names(plan)
+    assert "unit-remaining" in _check_names(plan)
 
 
 def test_rename_from_critical_protocol_path_stays_full(tmp_path: Path) -> None:
@@ -172,6 +154,11 @@ def test_documentation_profile_has_no_unrelated_lanes(tmp_path: Path) -> None:
 
 def test_mixed_profiles_union_checks_without_duplicates(tmp_path: Path) -> None:
     root = _repository(tmp_path)
+    mapped_test = root / "tests/repository/automation/test_promote_devel.py"
+    mapped_test.parent.mkdir(parents=True, exist_ok=True)
+    mapped_test.write_text("def test_fixture(): pass\n", encoding="utf-8")
+    _commit(root, "seed mapped test")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
     workflow = root / ".github/workflows/promote-devel.yml"
     workflow.parent.mkdir(parents=True)
     workflow.write_text("name: promotion\n", encoding="utf-8")
@@ -190,6 +177,270 @@ def test_mixed_profiles_union_checks_without_duplicates(tmp_path: Path) -> None:
     assert names.count("pre-commit-changed") == 1
     assert {"markdown", "translation", "actionlint", "workflow-contracts"} <= set(names)
     assert "unit-remaining" not in names and "real-ha" not in names
+    assert names == sorted(names, key=changes.CHECK_ORDER.index)
+
+
+def test_mixed_check_order_is_stable_across_python_hash_seeds() -> None:
+    script = (
+        "from scripts.repository.quality.validate_changes import _checks_for; "
+        "profiles={'DOCS','TRANSLATION','WORKFLOW'}; "
+        "paths=('README.md', 'custom_components/allpowers_ble/translations/es.json', "
+        "'.github/workflows/promote-devel.yml'); "
+        "print(','.join(c.name for c in _checks_for(profiles, paths, "
+        "force_full=False)))"
+    )
+    outputs = []
+    for seed in ("1", "12", "314159"):
+        result = subprocess.run(
+            (sys.executable, "-c", script),
+            cwd=changes.ROOT,
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        outputs.append(result.stdout)
+    assert outputs[0] == outputs[1] == outputs[2]
+
+
+def test_shared_test_infrastructure_selects_full_in_real_git_repo(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    helper = root / "tests/_support/client_state.py"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("STATE = 1\n", encoding="utf-8")
+    _commit(root, "change shared fixture")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.paths == ("tests/_support/client_state.py",)
+    assert plan.profiles == ("FULL",)
+    assert "pre-commit-all" in _check_names(plan)
+    assert "unit-remaining" in _check_names(plan)
+
+
+def test_pull_request_template_runs_consuming_test_and_rejects_broken_marker(
+    tmp_path: Path,
+) -> None:
+    from scripts.repository.automation.pr_body import render_pr_body
+
+    root = _repository(tmp_path)
+    template = root / ".github/PULL_REQUEST_TEMPLATE.md"
+    template.parent.mkdir(parents=True)
+    source = (changes.ROOT / ".github/PULL_REQUEST_TEMPLATE.md").read_text(
+        encoding="utf-8"
+    )
+    broken = source.replace("<!-- pr-body:validation -->", "<!-- validation -->")
+    template.write_text(broken, encoding="utf-8")
+    mapped_test = root / "tests/repository/automation/test_pr_body.py"
+    mapped_test.parent.mkdir(parents=True)
+    mapped_test.write_text("def test_template_contract(): pass\n", encoding="utf-8")
+    _commit(root, "break PR template marker")
+
+    plan = changes.make_plan(cwd=root)
+    automation = next(
+        check for check in plan.checks if check.name == "automation-tests"
+    )
+    body = {
+        "title": "ci: sample",
+        "summary": "Sample.",
+        "issue": "#490",
+        "safety_impact": "None.",
+        "validation": "Passed.",
+        "hardware_results": "Not run.",
+        "checked": {},
+    }
+    with pytest.raises(ValueError, match="missing body markers: validation"):
+        render_pr_body(broken, body)
+
+    assert changes.classify_path(".github/PULL_REQUEST_TEMPLATE.md") == "AUTOMATION"
+    assert "tests/repository/automation/test_pr_body.py" in automation.command
+
+
+def test_missing_expected_workflow_test_mapping_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    workflow = root / ".github/workflows/promote-devel.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: promotion\n", encoding="utf-8")
+    _commit(root, "workflow update")
+    monkeypatch.delitem(changes.WORKFLOW_TESTS, "promote-devel.yml")
+
+    with pytest.raises(changes.ValidationError, match="required test mapping"):
+        changes.make_plan(cwd=root)
+
+
+def test_missing_mapped_test_file_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    workflow = root / ".github/workflows/promote-devel.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: promotion\n", encoding="utf-8")
+    _commit(root, "workflow update")
+    monkeypatch.setitem(
+        changes.WORKFLOW_TESTS,
+        "promote-devel.yml",
+        ("tests/repository/automation/test_missing.py",),
+    )
+
+    with pytest.raises(changes.ValidationError, match="required mapped test path"):
+        changes.make_plan(cwd=root)
+
+
+def test_public_cli_runs_production_planner_and_base_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repository(tmp_path)
+    (root / "README.md").write_text("# sample\n", encoding="utf-8")
+    _commit(root, "docs")
+    _git(root, "update-ref", "refs/remotes/origin/main", "origin/devel")
+    monkeypatch.setattr(changes, "ROOT", root)
+
+    assert changes.main(["--base", "origin/devel", "--plan"]) == 0
+    narrow = capsys.readouterr().out
+    assert "base: origin/devel" in narrow
+    assert "profiles: DOCS" in narrow
+    checks = narrow.split("checks:\n", 1)[1].split("\nomitted", 1)[0]
+    assert "pytest" not in checks
+
+    assert changes.main(["--base", "origin/main", "--plan"]) == 0
+    full = capsys.readouterr().out
+    assert "base: origin/main" in full
+    assert "FULL" in full
+    assert "unit-remaining" in full
+
+
+def test_make_targets_pass_base_for_plan_and_execution() -> None:
+    for target in ("check-plan", "check", "check-full"):
+        result = subprocess.run(
+            ("make", "--dry-run", target, "BASE=origin/main"),
+            cwd=changes.ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert '--base "origin/main"' in result.stdout
+
+
+def test_planned_narrow_checks_run_child_processes_and_propagate_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    (root / "README.md").write_text("# docs\n", encoding="utf-8")
+    _commit(root, "docs")
+    monkeypatch.setattr(changes, "ROOT", root)
+    marker = tmp_path / "hook-ran"
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "pre-commit-changed",
+        changes.Check(
+            "pre-commit-changed",
+            (
+                sys.executable,
+                "-c",
+                f"from pathlib import Path; Path({str(marker)!r}).touch()",
+            ),
+            "controlled hook process",
+        ),
+    )
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "markdown",
+        changes.Check(
+            "markdown",
+            (sys.executable, "-c", "raise SystemExit(7)"),
+            "controlled markdown failure",
+        ),
+    )
+    plan = changes.make_plan(cwd=root)
+
+    assert changes.run_plan(plan) == 7
+    assert marker.is_file()
+    assert "pre-commit-changed: PASS" in capsys.readouterr().out
+
+
+def test_mixed_plan_runs_real_checks_in_stable_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    readme = root / "README.md"
+    readme.write_text("# docs\n", encoding="utf-8")
+    translation = root / "custom_components/allpowers_ble/translations/es.json"
+    translation.parent.mkdir(parents=True)
+    translation.write_text("{}\n", encoding="utf-8")
+    _commit(root, "mixed docs and translation")
+    monkeypatch.setattr(changes, "ROOT", root)
+    marker = tmp_path / "mixed-checks-ran"
+    child = (
+        sys.executable,
+        "-c",
+        f"from pathlib import Path; Path({str(marker)!r}).touch()",
+    )
+    for name in ("pre-commit-changed", "markdown", "translation"):
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(name, child, "controlled validation child"),
+        )
+
+    plan = changes.make_plan(cwd=root)
+
+    assert tuple(check.name for check in plan.checks) == (
+        "pre-commit-changed",
+        "markdown",
+        "translation",
+    )
+    assert changes.run_plan(plan) == 0
+    assert marker.is_file()
+
+
+def test_full_fallback_plan_propagates_real_child_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    (root / "new-policy.toml").write_text("x = 1\n", encoding="utf-8")
+    _commit(root, "unknown policy")
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "dependency",
+        changes.Check(
+            "dependency",
+            (sys.executable, "-c", "raise SystemExit(9)"),
+            "controlled full-profile failure",
+        ),
+    )
+
+    plan = changes.make_plan(cwd=root)
+
+    assert "FULL" in plan.profiles
+    assert changes.run_plan(plan) == 9
+
+
+def test_deleted_markdown_plus_modified_document_selects_full(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    deleted = root / "README.md"
+    deleted.write_text("# docs\n", encoding="utf-8")
+    modified = root / "docs/troubleshooting.md"
+    modified.parent.mkdir(parents=True)
+    modified.write_text("# Troubleshooting\n", encoding="utf-8")
+    _commit(root, "add docs baseline")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    deleted.unlink()
+    modified.write_text("# Troubleshooting\n\nChanged.\n", encoding="utf-8")
+    _commit(root, "modify and delete docs")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert set(plan.paths) == {"README.md", "docs/troubleshooting.md"}
+    assert "FULL" in plan.profiles
+    assert "unit-remaining" in _check_names(plan)
 
 
 def test_documentation_profile_runs_real_hooks_and_link_check() -> None:
@@ -219,6 +470,28 @@ def test_markdown_contract_detects_broken_local_link(
     errors = markdown.validate_changed_markdown(["README.md"])
 
     assert "broken local markdown link in README.md: missing.md#target" in errors
+
+
+def test_changed_guide_checks_incoming_readme_fragment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(markdown, "ROOT", tmp_path)
+    for relative, headings in markdown.REQUIRED_MARKDOWN_HEADINGS.items():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = "\n".join(sorted(headings))
+        if relative == "README.md":
+            content += "\n[Installation](docs/user-guide.md#installation)"
+        if relative == "docs/user-guide.md":
+            content += "\n## Setup"
+        path.write_text(content + "\n", encoding="utf-8")
+
+    errors = markdown.validate_changed_markdown(["docs/user-guide.md"])
+
+    assert (
+        "broken markdown fragment in README.md: docs/user-guide.md#installation"
+        in errors
+    )
 
 
 def test_translation_contract_detects_missing_key(
@@ -317,6 +590,17 @@ def test_runner_reports_missing_tool_as_failure() -> None:
     )
 
     assert changes._run_check(check) == 127
+
+
+def test_inapplicable_changed_file_check_is_reported_as_skipped(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    check = changes.Check(
+        "ruff-changed", ("ruff", "check"), "not applicable to Markdown"
+    )
+
+    assert changes._run_check(check, changed_paths=("README.md",)) is None
+    assert "SKIPPED" in capsys.readouterr().out
 
 
 def test_transaction_safety_report_is_preserved_before_cleanup(
@@ -472,6 +756,22 @@ def test_workflow_profile_maps_automation_tests_without_integration_lanes() -> N
     ),
 )
 def test_shared_inputs_and_validation_policy_select_full(path: str) -> None:
+    assert changes.classify_path(path) == "FULL"
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "tests/helpers.py",
+        "tests/ha_stubs.py",
+        "tests/_support/client_state.py",
+        "tests/_config_flow/support.py",
+        "tests/hil/cli/conftest.py",
+        "tests/homeassistant/_lifecycle/conftest.py",
+        "tests/repository/quality/__init__.py",
+    ),
+)
+def test_shared_and_non_test_modules_select_full(path: str) -> None:
     assert changes.classify_path(path) == "FULL"
 
 

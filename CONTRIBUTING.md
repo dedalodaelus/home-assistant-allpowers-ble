@@ -321,20 +321,26 @@ make check
 
 `make check-plan` is read-only. By default it compares the cumulative branch
 diff to `origin/devel`, including committed, staged, unstaged, and untracked
-non-ignored paths. Use `python scripts/validate_changes.py --base REF` to choose
-another fetched target. Promotions targeting `origin/main` always select FULL.
-Unknown paths, shared fixtures/configuration, dependencies, validation-policy
-changes, and BLE/write-safety paths conservatively select the full local CI
-profile. Mixed changes union their checks; FULL dominates. `make check-full`
-forces all locally reproducible CI checks regardless of the path profile.
+non-ignored paths. Set `BASE=REF` on `make check-plan` or `make check` to use
+another fetched target, for example `make check-plan BASE=origin/main`.
+Promotions targeting `origin/main` always select FULL. Unknown paths, deleted
+paths, shared fixtures/configuration, dependencies, validation-policy changes,
+and BLE/write-safety paths conservatively select the full local CI profile.
+Mixed changes union their checks in a stable prerequisite order; FULL dominates.
+`make check-full` forces all locally reproducible CI checks regardless of the
+path profile.
 
 The full profile uses the CI Pylint invocation:
 `PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests`.
 
 Profiles keep global pre-commit invariants, local contracts, and relevant tests
 while omitting unrelated suites. Workflow-only changes use the Actionlint
-release pinned by the Dev Container image, plus repository workflow contracts and
-mapped automation tests. Other environments must provide the same pinned
+release pinned by the Dev Container image, plus repository workflow contracts
+and mapped automation tests. Changes to `.github/PULL_REQUEST_TEMPLATE.md` run
+its consumer contract tests. Only actual `test_*.py` modules select a test-only
+profile; helpers, fixtures, `conftest.py`, package initializers, and ambiguous
+test paths select FULL. Markdown checks validate incoming links from required
+repository documents. Other environments must provide the same pinned
 Actionlint release on `PATH`. The selector does not install dependencies or
 interpret workflow YAML as a CI engine. It reuses the synchronized Python 3.14
 test environment; dependency changes select FULL and require dependency checks.
