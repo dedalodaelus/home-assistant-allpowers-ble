@@ -11,6 +11,7 @@ import yaml
 from scripts.repository.automation import merge_gate
 from scripts.repository.automation.merge_gate import (
     REQUIRED_CHECKS,
+    REQUIRED_CHECK_CONCLUSIONS,
     REQUIRED_EVIDENCE_IDS,
     REQUIRED_WORKFLOWS,
     GateError,
@@ -272,6 +273,20 @@ class FakeClock:
         self.value = 1801.0
 
 
+def _assert_gate_fails(api: FakeApi, match: str, *, timeout: bool = False) -> None:
+    clock = FakeClock()
+    with pytest.raises(GateError, match=match):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            log=lambda _message: None,
+            now=clock.now,
+            sleep=clock.sleep_to_timeout if timeout else clock.sleep_to_missing_grace,
+        )
+
+
 @pytest.mark.parametrize("first_runs", [[], "pending"])
 def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
@@ -295,38 +310,72 @@ def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> N
     assert messages[-1] == "All required checks completed successfully."
 
 
-@pytest.mark.parametrize("conclusion", ["neutral", "skipped"])
-def test_accepted_terminal_conclusions_remain_allowed(conclusion: str) -> None:
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "neutral", "skipped"])
+def test_non_success_conclusions_block_each_required_check(
+    check_name: str, conclusion: str
+) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    aggregate = REQUIRED_CHECKS[0]
     api.runs = [
-        {**run, "conclusion": "success" if run["name"] == aggregate else conclusion}
+        {
+            **run,
+            "conclusion": conclusion
+            if run["name"] == check_name
+            else run["conclusion"],
+        }
         for run in api.runs
     ]
     for jobs in api.workflow_jobs.values():
-        jobs[0]["conclusion"] = (
-            "success" if jobs[0]["name"] == aggregate else conclusion
-        )
-
-    assert _run(api)[-1] == "All required checks completed successfully."
-
-
-@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "neutral", "skipped"])
-def test_non_success_ci_aggregate_blocks_merge(conclusion: str) -> None:
-    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    aggregate = REQUIRED_CHECKS[0]
-    for run in api.runs:
-        if run["name"] == aggregate:
-            run["conclusion"] = conclusion
-    for jobs in api.workflow_jobs.values():
-        if jobs[0]["name"] == aggregate:
+        if jobs[0]["name"] == check_name:
             jobs[0]["conclusion"] = conclusion
 
     with pytest.raises(
         GateError,
-        match="Required checks failed:.*Python, tests, and release validation",
+        match=f"Required checks failed:.*{check_name}",
     ):
         _run(api)
+
+
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+def test_missing_required_check_does_not_pass(check_name: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    api.runs = [run for run in api.runs if run["name"] != check_name]
+    _assert_gate_fails(api, f"Missing required checks after 10 minutes:.*{check_name}")
+
+
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+def test_pending_required_check_does_not_pass(check_name: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run = next(run for run in api.runs if run["name"] == check_name)
+    run_id = int(run["details_url"].split("/runs/")[1].split("/")[0])
+    run["status"] = "in_progress"
+    api.workflow_runs[run_id]["status"] = "in_progress"
+    job = api.workflow_jobs[(run_id, 1)][0]
+    job["status"] = "in_progress"
+    job["conclusion"] = None
+    _assert_gate_fails(api, "Timeout waiting for required checks", timeout=True)
+
+
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+def test_stale_attempt_cannot_satisfy_each_required_check(check_name: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run = next(run for run in api.runs if run["name"] == check_name)
+    run_id = int(run["details_url"].split("/runs/")[1].split("/")[0])
+    api.workflow_runs[run_id]["run_attempt"] = 2
+    stale_job = dict(api.workflow_jobs[(run_id, 1)][0])
+    api.workflow_jobs[(run_id, 2)] = [stale_job]
+    _assert_gate_fails(api, f"Missing required checks after 10 minutes:.*{check_name}")
+
+
+def test_required_check_policy_is_explicit_and_success_only() -> None:
+    assert set(REQUIRED_CHECK_CONCLUSIONS) == {
+        *REQUIRED_CHECKS,
+        "HIL qualification (opt-in)",
+    }
+    assert all(
+        conclusions == frozenset({"success"})
+        for conclusions in REQUIRED_CHECK_CONCLUSIONS.values()
+    )
 
 
 def test_green_checks_from_push_event_do_not_satisfy_gate() -> None:
@@ -543,6 +592,25 @@ def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
             "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{hil_id}",
         }
     )
+    hil_run = api.runs[-1]
+    hil_job = api.workflow_jobs[(hil_id, 1)][0]
+    for conclusion in ("failure", "cancelled", "neutral", "skipped"):
+        hil_run["conclusion"] = conclusion
+        hil_job["conclusion"] = conclusion
+        with pytest.raises(
+            GateError,
+            match=r"Required checks failed:.*HIL qualification \(opt-in\)",
+        ):
+            run_gate(
+                _event(api),
+                api,
+                OWNER,
+                REPO,
+                require_hil_stable=True,
+                log=lambda _message: None,
+            )
+    hil_run["conclusion"] = "success"
+    hil_job["conclusion"] = "success"
     run_gate(
         _event(api),
         api,

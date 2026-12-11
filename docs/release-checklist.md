@@ -9,6 +9,10 @@
 - Branch protection/ruleset requires exactly one status check: `Merge gate`.
 - `Merge gate` transitively enforces CI, HACS, Hassfest, title, dependency review,
   and CodeQL checks.
+- Every applicable required check must have a successful conclusion tied to the
+  current PR revision and workflow attempt. `neutral`, `skipped`, missing, and
+  pending results do not pass; the optional HIL check is required only for
+  non-draft PRs to `main` when `REQUIRE_HIL_STABLE_GATE=true`.
 - Workflow permissions allow Release Please to create pull requests and releases.
 - All third-party GitHub Actions are pinned to full immutable commit SHAs with
   version comments and updated via Dependabot pull requests.
