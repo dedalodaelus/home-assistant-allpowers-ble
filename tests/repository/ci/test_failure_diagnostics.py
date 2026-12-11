@@ -486,39 +486,64 @@ def test_actual_pytest_junit_phases_reach_summary_entrypoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Generated JUnit distinguishes collection, fixture setup, and call failures."""
-    test_file = tmp_path / "test_observed.py"
+    repository_root = Path(__file__).resolve().parents[3]
+    parent = repository_root / ".pytest-tmp-failure-diagnostics" / tmp_path.name
+    isolated_root = parent / "isolated"
+    isolated_root.mkdir(parents=True)
+    # If pytest searches above its configured root, this conftest makes the
+    # subprocess fail before collection. This reproduces the CI temp layout,
+    # where pytest basetemp/cache directories live inside the checkout.
+    (parent / "conftest.py").write_text(
+        "raise RuntimeError('parent conftest must not be loaded')\n", encoding="utf-8"
+    )
+    (parent / "pytest.py").write_text(
+        "raise RuntimeError('parent PYTHONPATH must not be used')\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--definitely-invalid-parent-option")
+    monkeypatch.setenv("PYTHONPATH", str(parent))
+    config = isolated_root / "pytest.ini"
+    config.write_text("[pytest]\n", encoding="utf-8")
+    test_file = isolated_root / "test_observed.py"
     test_file.write_text(scenario, encoding="utf-8")
-    report = tmp_path / "junit.xml"
-    base = tmp_path / "basetemp"
-    cache = tmp_path / "cache"
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            str(test_file),
-            f"--junitxml={report}",
-            f"--basetemp={base}",
-            "-o",
-            f"cache_dir={cache}",
-            "-q",
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-        },
+    report = isolated_root / "junit.xml"
+    base = isolated_root / "basetemp"
+    cache = isolated_root / "cache"
+    child_env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("PYTEST_") and key not in {"PYTHONHOME", "PYTHONPATH"}
+    }
+    child_env.update(
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
     )
     try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                str(test_file),
+                "-c",
+                str(config),
+                "--strict-config",
+                f"--junitxml={report}",
+                f"--basetemp={base}",
+                "-o",
+                f"cache_dir={cache}",
+                "-q",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            cwd=isolated_root,
+            env=child_env,
+        )
         assert completed.returncode == expected_returncode, (
             completed.stdout + completed.stderr
         )
         if expected_phase == "test-fixture-setup-or-teardown-error":
-            assert not (tmp_path / "body-ran").exists()
+            assert not (isolated_root / "body-ran").exists()
         if expected_phase == "executed-test-failure":
             assert "assert False" in report.read_text(encoding="utf-8")
 
@@ -537,6 +562,4 @@ def test_actual_pytest_junit_phases_reach_summary_entrypoint(
     finally:
         import shutil
 
-        for disposable in (base, cache):
-            if disposable.exists():
-                shutil.rmtree(disposable)
+        shutil.rmtree(parent, ignore_errors=True)
