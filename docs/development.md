@@ -138,12 +138,18 @@ run a duplicate test suite before opening the PR.
 Before publishing, the workflow rechecks `devel`, the
 automation ref, and PR identity; after changing the ref, it confirms the new
 head before editing PR metadata. GitHub may briefly return the previous PR head
-after the ref update, so the publisher retries that read for up to five seconds
-at half-second intervals while the PR repository, author, branch, base, and
-number still match. It checks the branch ref during each stale-head retry and
-again before editing metadata. A timeout fails with the expected and observed
-head SHAs; a later dispatch can recover the verified branch commit and repair
-PR metadata without creating another commit. These checks detect stale and most
+after the ref update, so the publisher retries that read for a five-second
+polling budget at half-second intervals while the PR repository, author,
+branch, base, and number still match. Each REST request can itself take up to 30
+seconds, so total elapsed time can exceed five seconds and a matching response
+may be accepted after the polling deadline. It checks the branch ref during
+each stale or temporarily empty PR-list response and immediately before editing
+metadata. If the branch moves at the final guard, the error reports its observed
+SHA and states that metadata was not changed, while allowing that the branch
+may already have been published. A timeout identifies the expected PR and head SHAs and makes clear
+that the branch was published while metadata was not changed by that attempt; a
+later dispatch can recover the verified branch commit and repair PR metadata
+without creating another commit. These checks detect stale and most
 concurrent changes, but the REST ref update has no atomic compare-and-swap, so an
 external writer can race between the final check and the update. The serialized
 workflow is the exclusive writer while a proposal is bot-owned and untouched.

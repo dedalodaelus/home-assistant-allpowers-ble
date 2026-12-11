@@ -20,8 +20,8 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
-from scripts.ha_upgrade.advisories import upgrade_pr_body as _pr_body
 from scripts.ha_upgrade import remote
+from scripts.ha_upgrade.advisories import upgrade_pr_body as _pr_body
 from scripts.ha_upgrade.remote import (
     validate_upgrade_pr,
     validate_upgrade_pr_identity,
@@ -214,7 +214,6 @@ def publish_upgrade(
     if not changed_paths:
         return None
     body = _pr_body(version, api, repository=repository, source_sha=source_sha)
-
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
     )
@@ -358,6 +357,7 @@ def _ensure_pr_metadata(
         repository,
         app_slug,
     )
+    require_published_branch_sha(api, BRANCH, state.branch_sha)
     updated = _api_object(
         api,
         "PATCH",

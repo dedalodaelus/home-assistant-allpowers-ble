@@ -356,7 +356,11 @@ def wait_for_published_upgrade_pr(
     while True:
         prs = _pull_request(api, owner, branch)
         if len(prs) > 1:
-            raise PublicationError("multiple open PRs use the automation branch")
+            raise PublicationError(
+                f"multiple open PRs use the automation branch for expected PR #{expected_number}"
+                if expected_number is not None
+                else "multiple open PRs use the automation branch"
+            )
         if prs:
             pr = prs[0]
             number = validate_upgrade_pr_identity(
@@ -378,15 +382,30 @@ def wait_for_published_upgrade_pr(
             )
             if current_sha != branch_sha:
                 raise PublicationError(
-                    "automation branch changed during PR reconciliation: "
+                    f"automation branch changed during PR #{expected_number or 'creation'} reconciliation: "
+                    f"expected {branch_sha}, observed {current_sha}"
+                )
+        else:
+            # A temporarily empty list can be another stale read model. Keep
+            # reconciling only while the published branch still has our SHA.
+            ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
+            assert ref is not None
+            current_sha = _sha(
+                _object(ref.get("object"), "automation branch ref").get("sha"),
+                "automation branch ref",
+            )
+            if current_sha != branch_sha:
+                raise PublicationError(
+                    f"automation branch changed while reconciling PR #{expected_number or 'creation'}: "
                     f"expected {branch_sha}, observed {current_sha}"
                 )
         remaining = deadline - _monotonic()
         if remaining <= 0:
             raise PublicationError(
-                "upgrade PR head did not converge after branch publication: "
+                f"upgrade PR #{expected_number or 'creation'} head did not converge after branch publication: "
                 f"expected {branch_sha}, observed {observed_sha} after "
-                f"{PR_HEAD_READ_TIMEOUT_SECONDS:g}s"
+                f"{PR_HEAD_READ_TIMEOUT_SECONDS:g}s polling budget; branch was published, "
+                "but PR metadata was not changed by this operation"
             )
         _sleep(min(PR_HEAD_READ_INTERVAL_SECONDS, remaining))
 
@@ -436,5 +455,7 @@ def require_published_branch_sha(
     )
     if observed != expected_sha:
         raise PublicationError(
-            f"automation branch changed during publication: expected {expected_sha}, observed {observed}"
+            "automation branch changed before PR metadata update: "
+            f"expected {expected_sha}, observed {observed}; "
+            "the branch may have been published, but PR metadata was not changed"
         )
