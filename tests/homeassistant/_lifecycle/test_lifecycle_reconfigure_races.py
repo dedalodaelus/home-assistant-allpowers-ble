@@ -89,14 +89,6 @@ async def _release_and_await_tasks(
     )
 
 
-async def _drain_ha_tasks(tasks: list[asyncio.Task[Any]]) -> None:
-    """Drain tasks scheduled by a flow, with a bound for unexpected reloads."""
-    if tasks:
-        await asyncio.wait_for(asyncio.gather(*tasks), FLOW_WAIT_TIMEOUT)
-    else:
-        await asyncio.wait_for(asyncio.sleep(0), FLOW_WAIT_TIMEOUT)
-
-
 async def _wait_for_runtime_address(entry: Any, address: str) -> None:
     """Wait until HA has finished reloading the entry onto its new address."""
     changed = asyncio.Event()
@@ -383,22 +375,9 @@ async def test_loaded_competing_reconfigurations_only_create_one_runtime_owner(
             )
 
         writes_before_loser = non_status_writes()
-        loser_tasks: list[asyncio.Task[Any]] = []
-        original_create_task = hass.async_create_task
-
-        def record_loser_task(
-            target_task: Any,
-            name: str | None = None,
-            eager_start: bool = True,
-        ) -> asyncio.Task[Any]:
-            task = original_create_task(target_task, name, eager_start)
-            loser_tasks.append(task)
-            return task
-
-        monkeypatch.setattr(hass, "async_create_task", record_loser_task)
         releases[1].set()
         second_result = await asyncio.wait_for(second_task, FLOW_WAIT_TIMEOUT)
-        await _drain_ha_tasks(loser_tasks)
+        await asyncio.wait_for(hass.async_block_till_done(), timeout=FLOW_WAIT_TIMEOUT)
 
         assert first_result["type"] == "abort"
         assert first_result["reason"] == "reconfigure_successful"
