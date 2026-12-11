@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -165,6 +166,63 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                     )
 
 
+def validate_changed_markdown(paths: list[str]) -> list[str]:
+    """Check local links and required headings in explicitly changed documents."""
+    errors: list[str] = []
+    for relative in paths:
+        path = (ROOT / relative).resolve()
+        try:
+            path.relative_to(ROOT)
+            markdown = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError, ValueError) as ex:
+            errors.append(f"cannot read changed Markdown {relative}: {ex}")
+            continue
+        anchors = heading_set(markdown)
+        for heading in REQUIRED_MARKDOWN_HEADINGS.get(relative, set()):
+            if heading not in set(markdown.splitlines()):
+                errors.append(f"{relative} missing required heading: {heading}")
+        for match in MARKDOWN_LINK.finditer(markdown):
+            target = match.group(1).strip()
+            if not target or target.startswith(("http://", "https://", "mailto:", "<")):
+                continue
+            link_path, fragment = split_link_target(target)
+            if link_path.startswith("#"):
+                fragment = link_path[1:] + (f"-{fragment}" if fragment else "")
+                link_path = ""
+            resolved = path if not link_path else (path.parent / link_path).resolve()
+            if not resolved.is_file():
+                errors.append(f"broken local markdown link in {relative}: {target}")
+                continue
+            if fragment:
+                try:
+                    linked = (
+                        anchors
+                        if resolved == path
+                        else heading_set(resolved.read_text(encoding="utf-8"))
+                    )
+                except (OSError, UnicodeDecodeError) as ex:
+                    errors.append(f"failed reading Markdown target {target}: {ex}")
+                    continue
+                if normalize_markdown_anchor(fragment) not in linked:
+                    errors.append(f"broken markdown fragment in {relative}: {target}")
+    return errors
+
+
+def main(arguments: list[str] | None = None) -> int:
+    """Validate links in changed Markdown files without network crawling."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--files", nargs="+", required=True)
+    options = parser.parse_args(arguments)
+    errors = validate_changed_markdown(options.files)
+    if errors:
+        print("Markdown validation failed:")
+        for error in errors:
+            print(f"- {error}")
+        return 1
+    print(f"Markdown validation passed for {len(options.files)} changed file(s)")
+    return 0
+
+
 def _validate_quality_row(row_number: int, raw_row: str, errors: list[str]) -> None:
     cells = [cell.strip() for cell in raw_row.strip("|").split("|")]
     if len(cells) != len(QUALITY_TABLE_COLUMNS):
@@ -255,3 +313,7 @@ def validate_quality_readiness_contract(errors: list[str]) -> None:
 
     for row_number, raw_row in enumerate(table_lines[2:], start=1):
         _validate_quality_row(row_number, raw_row, errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

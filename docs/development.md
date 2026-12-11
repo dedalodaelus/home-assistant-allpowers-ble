@@ -15,6 +15,66 @@ pre-commit install
 The custom integration itself does not install a separate protocol package. At
 runtime it uses the Bleak and retry connector versions supplied by Home Assistant.
 
+## Change-aware local validation
+
+Fetch the branch the PR targets, inspect the selected checks, then execute the
+plan against a clean committed tree:
+
+```bash
+git fetch origin devel
+make check-plan
+make check
+```
+
+The selector compares the merge base of `origin/devel` and `HEAD`, then unions
+committed branch paths with staged, unstaged, and untracked non-ignored paths.
+It uses NUL-delimited Git output, includes deleted paths, and treats both sides
+of a rename as changes. An unavailable baseline selects FULL or fails clearly;
+unmerged index entries fail. Planning makes no network requests and installs no
+packages. Select another already-fetched base with
+`python scripts/validate_changes.py --base REF`; `origin/main` always selects
+FULL. `make check-full` forces the full locally reproducible CI sequence.
+
+Profiles are allowlist-first and additive. Ordinary prose-only Markdown runs
+changed-file pre-commit hooks, local Markdown link/heading checks, and document
+contracts without pytest, dependency synchronization, Home Assistant, HIL, or a
+release build. Workflow YAML runs changed-file hooks and the Actionlint release
+pinned in the Dev Container Dockerfile, repository workflow contracts, and mapped workflow behavior tests. CI/release
+automation and tests run changed-file static checks and their mapped suites.
+Known translation JSON runs syntax and English/Spanish key-parity checks.
+Allowlisted noncritical HA changes run relevant fake/real HA tests and the
+config-flow coverage gate when applicable. HIL tooling runs relevant HIL tests,
+metadata validation, and CLI smoke as applicable. BLE protocol/transport,
+connection/write safety, shared fixtures/configuration, dependency inputs,
+validation policy, unknown paths, and main promotion changes use FULL.
+
+For mixed changes the checks are unioned and FULL dominates. The plan prints
+the base/merge/head SHAs, every changed path and classification, exact commands,
+reasons, and major omitted lanes. `make check` runs each selected check once,
+reports elapsed time, stops on the first failure, and returns nonzero. A missing
+tool, empty test selection, or failed check is not a pass. It has no persistent
+result cache; run it again after changing relevant content or the environment.
+If pre-commit fixes files, the run stops so the new content can be reviewed,
+signed, and checked again. For final evidence, use a clean signed commit tree and
+report local checks separately from hosted results. Required hosted CI, exact
+head SHA validation, branch protection, promotion checks, and human merge review
+are unchanged. Selective local validation does not claim full coverage or
+physical device behavior.
+
+One timing sample in this Dev Container (Python 3.14.10, Actionlint 1.7.12)
+measured the selected checks for a `CONTRIBUTING.md` edit at 2.5 seconds and a
+`hacs.yml` workflow edit at 7.9 seconds. For comparison, the full profile's
+reported per-check durations summed to 275.2 seconds. That full-profile run
+replays the command sequence formerly required for every local change; it was
+measured after this selector was added, not captured as a historical before
+run. These are single-run check durations, not a controlled benchmark or total
+wall-clock comparison; cache and process startup state affect them.
+
+The Dev Container image supplies Actionlint from the official release with an
+architecture-specific SHA-256 check. Outside that image, install the same pinned
+release before validating workflow changes. This is a standalone
+external tool; the repository does not build or maintain a Go toolchain.
+
 ## Coordinated test-stack upgrades
 
 Dependabot excludes every package in the managed `requirements_test.txt` block

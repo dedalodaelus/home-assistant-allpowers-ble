@@ -1,6 +1,17 @@
-FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
+ARG PYTHON_BASE_IMAGE_TAG=python:3.14-slim-bookworm
+ARG PYTHON_BASE_IMAGE_SHA256=945c2676dc2b18e0c1f16879244122c57c0ffede60006bf3df159c507a31bcae
+FROM ${PYTHON_BASE_IMAGE_TAG}@sha256:${PYTHON_BASE_IMAGE_SHA256}
 
 ARG TARGETARCH
+ARG ACTIONLINT_VERSION=1.7.12
+ARG ACTIONLINT_AMD64_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+ARG ACTIONLINT_ARM64_SHA256=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+ARG GITHUB_CLI_VERSION=2.106.0
+ARG GITHUB_CLI_KEYRING_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
+ARG UV_VERSION=0.13.5
+ARG CODEX_VERSION=0.172.0
+ARG CODEX_AMD64_SHA256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
+ARG CODEX_ARM64_SHA256=0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
@@ -12,11 +23,26 @@ RUN apt-get update \
         unzip \
     && rm -rf /var/lib/apt/lists/*
 
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) actionlint_sha256="${ACTIONLINT_AMD64_SHA256}" ;; \
+        arm64) actionlint_sha256="${ACTIONLINT_ARM64_SHA256}" ;; \
+        *) echo "Unsupported Actionlint architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    actionlint_archive="actionlint_${ACTIONLINT_VERSION}_linux_${TARGETARCH}.tar.gz"; \
+    curl --fail --silent --show-error --location \
+        "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${actionlint_archive}" \
+        --output "/tmp/${actionlint_archive}"; \
+    echo "${actionlint_sha256}  /tmp/${actionlint_archive}" | sha256sum --check --status; \
+    tar -xzf "/tmp/${actionlint_archive}" -C /tmp actionlint; \
+    install -m 0755 /tmp/actionlint /usr/local/bin/actionlint; \
+    rm -f "/tmp/${actionlint_archive}" /tmp/actionlint
+
 RUN install -d -m 0755 /usr/share/keyrings \
     && curl --fail --silent --show-error --location \
         https://cli.github.com/packages/githubcli-archive-keyring.gpg \
         --output /tmp/githubcli-archive-keyring.gpg \
-    && echo '6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b  /tmp/githubcli-archive-keyring.gpg' \
+    && echo "${GITHUB_CLI_KEYRING_SHA256}  /tmp/githubcli-archive-keyring.gpg" \
         | sha256sum --check --status \
     && install -m 0644 /tmp/githubcli-archive-keyring.gpg \
         /usr/share/keyrings/githubcli-archive-keyring.gpg \
@@ -24,21 +50,21 @@ RUN install -d -m 0755 /usr/share/keyrings \
     && echo "deb [arch=${architecture} signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
         > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update \
-    && apt-get install --no-install-recommends -y gh=2.106.0 \
+    && apt-get install --no-install-recommends -y "gh=${GITHUB_CLI_VERSION}" \
     && rm -rf /var/lib/apt/lists/* /tmp/githubcli-archive-keyring.gpg
 
 RUN python -m venv /opt/uv \
-    && /opt/uv/bin/python -m pip install --no-cache-dir "uv==0.13.5"
+    && /opt/uv/bin/python -m pip install --no-cache-dir "uv==${UV_VERSION}"
 
 RUN set -eu; \
     case "$TARGETARCH" in \
-        amd64) codex_target=x86_64-unknown-linux-musl; codex_sha256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392 ;; \
-        arm64) codex_target=aarch64-unknown-linux-musl; codex_sha256=0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e ;; \
+        amd64) codex_target=x86_64-unknown-linux-musl; codex_sha256="${CODEX_AMD64_SHA256}" ;; \
+        arm64) codex_target=aarch64-unknown-linux-musl; codex_sha256="${CODEX_ARM64_SHA256}" ;; \
         *) echo "Unsupported Codex architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     codex_archive="codex-${codex_target}.tar.gz"; \
     curl --fail --silent --show-error --location \
-        "https://github.com/openai/codex/releases/download/rust-v0.172.0/${codex_archive}" \
+        "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/${codex_archive}" \
         --output "/tmp/${codex_archive}"; \
     echo "${codex_sha256}  /tmp/${codex_archive}" | sha256sum --check --status; \
     tar -xzf "/tmp/${codex_archive}" -C /tmp; \

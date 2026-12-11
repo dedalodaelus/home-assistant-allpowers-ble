@@ -1,0 +1,457 @@
+"""Behavioral tests for change-aware validation planning and execution."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+from pathlib import Path
+
+import pytest
+
+from scripts.repository.quality import change_runtime
+from scripts.repository.quality import validate_changes as changes
+from scripts.repository.quality import validate_markdown_contracts as markdown
+from scripts.repository.quality import validate_repository
+from scripts.repository.quality import validate_workflow_contracts
+
+
+def _git(root: Path, *args: str) -> str:
+    result = subprocess.run(
+        ("git", *args),
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+        env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull},
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def _repository(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "--quiet")
+    _git(root, "config", "user.name", "Validation Test")
+    _git(root, "config", "user.email", "validation@example.invalid")
+    (root / "seed.txt").write_text("base\n", encoding="utf-8")
+    protocol = root / "custom_components/allpowers_ble/protocol/frame.py"
+    protocol.parent.mkdir(parents=True)
+    protocol.write_text("FRAME = 1\n", encoding="utf-8")
+    _git(root, "add", "seed.txt")
+    _git(root, "add", "custom_components/allpowers_ble/protocol/frame.py")
+    _git(root, "commit", "--quiet", "-m", "base")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    _git(root, "switch", "--quiet", "-c", "feature")
+    return root
+
+
+def _commit(root: Path, message: str) -> None:
+    _git(root, "add", "--all")
+    _git(root, "commit", "--quiet", "-m", message)
+
+
+def _plan(root: Path, base: str = "origin/devel") -> changes.Plan:
+    target, head, merge, paths = changes.collect_changes(base, cwd=root)
+    profiles = {changes.classify_path(path) for path in paths}
+    if merge is None:
+        profiles.add("FULL")
+    if not paths:
+        profiles = {"NONE"}
+    return changes.Plan(
+        base,
+        target,
+        head,
+        merge,
+        paths,
+        tuple(sorted(profiles)),
+        changes._checks_for(profiles, paths, force_full=merge is None, root=root),
+        tuple((path, changes.classify_path(path)) for path in paths),
+    )
+
+
+def _check_names(plan: changes.Plan) -> set[str]:
+    return {check.name for check in plan.checks}
+
+
+def test_collects_all_commits_not_only_latest(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / ".github/workflows/hacs.yml").parent.mkdir(parents=True)
+    (root / ".github/workflows/hacs.yml").write_text("name: HACS\n", encoding="utf-8")
+    _commit(root, "workflow update")
+    (root / "README.md").write_text("# Documentation\n", encoding="utf-8")
+    _commit(root, "docs update")
+
+    plan = _plan(root)
+
+    assert plan.paths == (".github/workflows/hacs.yml", "README.md")
+    assert set(plan.profiles) == {"DOCS", "WORKFLOW"}
+    assert {"actionlint", "markdown", "workflow-contracts"} <= _check_names(plan)
+    assert "pytest" not in " ".join(
+        " ".join(check.command) for check in plan.checks if check.name == "test-related"
+    )
+
+
+def test_collects_staged_unstaged_untracked_and_deleted_paths(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "README.md").write_text("# staged\n", encoding="utf-8")
+    _git(root, "add", "README.md")
+    (root / "README.md").write_text("# unstaged\n", encoding="utf-8")
+    (root / "docs").mkdir()
+    (root / "docs/user-guide.md").write_text("# untracked\n", encoding="utf-8")
+    (root / "obsolete.py").write_text("pass\n", encoding="utf-8")
+    _git(root, "add", "obsolete.py")
+    _git(root, "commit", "--quiet", "-m", "add obsolete")
+    (root / "obsolete.py").unlink()
+
+    _, _, _, paths = changes.collect_changes("origin/devel", cwd=root)
+
+    assert set(paths) == {"README.md", "docs/user-guide.md", "obsolete.py"}
+
+
+def test_deleted_document_still_selects_repository_link_contract(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    readme = root / "README.md"
+    readme.write_text("# readme\n", encoding="utf-8")
+    _git(root, "add", "README.md")
+    _git(root, "commit", "--quiet", "-m", "add readme")
+    readme.unlink()
+
+    plan = _plan(root)
+
+    assert plan.paths == ("README.md",)
+    markdown_check = next(check for check in plan.checks if check.name == "markdown")
+    assert markdown_check.command == (
+        "python",
+        "scripts/validate_repository.py",
+        "--skip-module-size-check",
+    )
+
+
+def test_rename_from_critical_protocol_path_stays_full(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    critical = root / "custom_components/allpowers_ble/protocol/frame.py"
+    destination = root / "README.md"
+    destination.write_text(critical.read_text(encoding="utf-8"), encoding="utf-8")
+    critical.unlink()
+    _commit(root, "rename protocol to docs")
+
+    plan = _plan(root)
+
+    assert "custom_components/allpowers_ble/protocol/frame.py" in plan.paths
+    assert "README.md" in plan.paths
+    assert "FULL" in plan.profiles
+    assert "unit-remaining" in _check_names(plan)
+
+
+def test_documentation_profile_has_no_unrelated_lanes(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "README.md").write_text("# Text\n", encoding="utf-8")
+    _commit(root, "docs")
+
+    plan = _plan(root)
+    names = _check_names(plan)
+
+    assert names == {"pre-commit-changed", "markdown"}
+    assert not any(
+        "pytest" in check.command or "homeassistant" in check.command
+        for check in plan.checks
+    )
+    markdown_check = next(check for check in plan.checks if check.name == "markdown")
+    assert markdown_check.command[-1] == "README.md"
+
+
+def test_mixed_profiles_union_checks_without_duplicates(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    workflow = root / ".github/workflows/promote-devel.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: promotion\n", encoding="utf-8")
+    readme = root / "README.md"
+    readme.write_text("# help\n", encoding="utf-8")
+    translation = root / "custom_components/allpowers_ble/translations/es.json"
+    translation.parent.mkdir(parents=True)
+    translation.write_text("{}\n", encoding="utf-8")
+    _commit(root, "mixed docs workflow translation")
+
+    plan = _plan(root)
+    names = [check.name for check in plan.checks]
+
+    assert set(plan.profiles) == {"DOCS", "TRANSLATION", "WORKFLOW"}
+    assert len(names) == len(set(names))
+    assert names.count("pre-commit-changed") == 1
+    assert {"markdown", "translation", "actionlint", "workflow-contracts"} <= set(names)
+    assert "unit-remaining" not in names and "real-ha" not in names
+
+
+def test_documentation_profile_runs_real_hooks_and_link_check() -> None:
+    hook = changes.Check(
+        "pre-commit-changed",
+        changes.CHECKS["pre-commit-changed"].command,
+        "docs fixture",
+    )
+    markdown_check = changes.Check(
+        "markdown",
+        (*changes.CHECKS["markdown"].command, "README.md"),
+        "docs fixture",
+    )
+
+    assert changes._run_check(hook, changed_paths=("README.md",)) == 0
+    assert changes._run_check(markdown_check) == 0
+
+
+def test_markdown_contract_detects_broken_local_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(markdown, "ROOT", tmp_path)
+    (tmp_path / "README.md").write_text(
+        "[missing](missing.md#target)\n", encoding="utf-8"
+    )
+
+    errors = markdown.validate_changed_markdown(["README.md"])
+
+    assert "broken local markdown link in README.md: missing.md#target" in errors
+
+
+def test_translation_contract_detects_missing_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "integration"
+    translations = root / "translations"
+    translations.mkdir(parents=True)
+    (root / "strings.json").write_text('{"title": {"name": "x"}}', encoding="utf-8")
+    (translations / "en.json").write_text('{"title": {"name": "x"}}', encoding="utf-8")
+    (translations / "es.json").write_text('{"title": {}}', encoding="utf-8")
+    monkeypatch.setattr(validate_repository, "INTEGRATION_DIR", root)
+    errors: list[str] = []
+
+    validate_repository.validate_translations(errors)
+
+    assert errors == ["es translation missing keys: [('title', 'name')]"]
+
+
+def test_workflow_contract_detects_broken_benchmark_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workflow = tmp_path / ".github/workflows/pytest-benchmark.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: broken workflow\n", encoding="utf-8")
+    monkeypatch.setattr(validate_workflow_contracts, "ROOT", tmp_path)
+    errors: list[str] = []
+
+    validate_workflow_contracts._validate_pytest_benchmark_contract(errors)
+
+    assert any("pytest benchmark" in error for error in errors)
+
+
+def test_unknown_paths_select_full(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "new-policy.toml").write_text("x = 1\n", encoding="utf-8")
+    _commit(root, "unknown policy")
+
+    plan = _plan(root)
+
+    assert "FULL" in plan.profiles
+    assert "real-ha" in _check_names(plan)
+    assert "build-release" in _check_names(plan)
+
+
+def test_main_base_forces_full_even_for_docs(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    _git(root, "update-ref", "refs/remotes/origin/main", "origin/devel")
+    (root / "README.md").write_text("# text\n", encoding="utf-8")
+    _commit(root, "docs")
+
+    plan = changes.make_plan("origin/main", cwd=root)
+
+    assert "FULL" in plan.profiles
+    assert "unit-remaining" in _check_names(plan)
+
+
+def test_missing_base_fails_clearly(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+
+    with pytest.raises(changes.ValidationError, match="rev-parse"):
+        changes.collect_changes("origin/missing", cwd=root)
+
+
+def test_missing_merge_base_selects_full(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    unrelated = root / "unrelated"
+    unrelated.mkdir()
+    _git(unrelated, "init", "--quiet")
+    _git(unrelated, "config", "user.name", "Validation Test")
+    _git(unrelated, "config", "user.email", "validation@example.invalid")
+    (unrelated / "seed.txt").write_text("other\n", encoding="utf-8")
+    _git(unrelated, "add", "seed.txt")
+    _git(unrelated, "commit", "--quiet", "-m", "unrelated")
+    _git(root, "fetch", str(unrelated), "+HEAD:refs/remotes/origin/devel")
+
+    plan = changes.make_plan("origin/devel", cwd=root)
+
+    assert plan.merge_base is None
+    assert "FULL" in plan.profiles
+
+
+def test_runner_propagates_real_subprocess_failure() -> None:
+    check = changes.Check(
+        "failing-child",
+        (sys.executable, "-c", "raise SystemExit(7)"),
+        "runner regression",
+    )
+
+    assert changes._run_check(check) == 7
+
+
+def test_runner_reports_missing_tool_as_failure() -> None:
+    check = changes.Check(
+        "missing-tool", ("no-such-validation-tool-490",), "tool required"
+    )
+
+    assert changes._run_check(check) == 127
+
+
+def test_transaction_safety_report_is_preserved_before_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "repo"
+    report = root / ".pytest-tmp-transaction-safety/private/report.json"
+    report.parent.mkdir(parents=True)
+    report.write_text("{}\n", encoding="utf-8")
+    evidence = tmp_path / "evidence"
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setattr(change_runtime.tempfile, "mkdtemp", lambda **_: str(evidence))
+    monkeypatch.setattr(
+        changes.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=0),
+    )
+    check = changes.Check(
+        "transaction-safety",
+        ("simulate",),
+        "preservation regression",
+        cleanup_paths=(".pytest-tmp-transaction-safety",),
+    )
+
+    assert changes._run_check(check) == 0
+
+    assert (evidence / "transaction-safety/private/report.json").read_text(
+        encoding="utf-8"
+    ) == "{}\n"
+    assert not (root / ".pytest-tmp-transaction-safety").exists()
+    assert str(evidence / "transaction-safety") in capsys.readouterr().out
+
+
+def test_precommit_autofix_invalidates_the_validation_run() -> None:
+    artifact = f".issue490-autofix-{os.getpid()}.txt"
+    check = changes.Check(
+        "pre-commit-fixture",
+        (
+            sys.executable,
+            "-c",
+            f"from pathlib import Path; Path({artifact!r}).write_text('changed')",
+        ),
+        "detect changed checkout",
+    )
+    try:
+        assert changes._run_check(check) == 1
+    finally:
+        (changes.ROOT / artifact).unlink(missing_ok=True)
+
+
+def test_actionlint_accepts_repository_workflows_and_rejects_bad_fixture(
+    tmp_path: Path,
+) -> None:
+    executable = subprocess.run(
+        ("actionlint", "--version"), text=True, capture_output=True, check=False
+    )
+    assert executable.returncode == 0, executable.stderr
+    assert executable.stdout.startswith(
+        change_runtime.pinned_actionlint_version(changes.ROOT) + "\n"
+    )
+    workflows = tuple(
+        str(path.relative_to(changes.ROOT))
+        for path in sorted((changes.ROOT / ".github/workflows").glob("*.y*ml"))
+    )
+    valid = subprocess.run(("actionlint", *workflows), cwd=changes.ROOT, check=False)
+    assert valid.returncode == 0
+
+    broken = tmp_path / "broken.yml"
+    broken.write_text(
+        "name: fixture\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - run: echo '${{ steps.missing.outputs.value }}'\n",
+        encoding="utf-8",
+    )
+    invalid = subprocess.run(
+        ("actionlint", str(broken)), text=True, capture_output=True, check=False
+    )
+    assert invalid.returncode != 0
+
+
+def test_workflow_profile_maps_automation_tests_without_integration_lanes() -> None:
+    paths = (".github/workflows/promote-devel.yml",)
+    checks = changes._checks_for({"WORKFLOW"}, paths, force_full=False)
+    commands = {check.name: check.command for check in checks}
+
+    assert "actionlint" in commands
+    assert (
+        "tests/repository/automation/test_promote_devel.py"
+        in commands["workflow-tests"]
+    )
+    assert not {
+        "unit-remaining",
+        "real-ha",
+        "transaction-safety",
+        "build-release",
+    } & set(commands)
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "tests/conftest.py",
+        "requirements_test.txt",
+        "custom_components/allpowers_ble/manifest.json",
+        "scripts/repository/quality/validate_changes.py",
+        ".github/workflows/ci.yml",
+    ),
+)
+def test_shared_inputs_and_validation_policy_select_full(path: str) -> None:
+    assert changes.classify_path(path) == "FULL"
+
+
+def test_no_matching_changes_has_no_checks(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+
+    plan = _plan(root)
+
+    assert plan.paths == ()
+    assert plan.profiles == ("NONE",)
+    assert plan.checks == ()
+
+
+def test_path_allowlist_is_conservative() -> None:
+    assert changes.classify_path("docs/development.md") == "FULL"
+    assert (
+        changes.classify_path("custom_components/allpowers_ble/manifest.json") == "FULL"
+    )
+    assert (
+        changes.classify_path("custom_components/allpowers_ble/translations/es.json")
+        == "TRANSLATION"
+    )
+    assert changes.classify_path(".github/workflows/ci.yml") == "FULL"
+    assert changes.classify_path(".github/workflows/hacs.yml") == "WORKFLOW"
+    assert changes.classify_path("custom_components/allpowers_ble/sensor.py") == "HA"
+    assert (
+        changes.classify_path("custom_components/allpowers_ble/config_flow.py") == "HA"
+    )
+    assert changes.classify_path("custom_components/allpowers_ble/button.py") == "FULL"
+    assert changes.classify_path("scripts/hil/environment.py") == "HIL"
+    assert changes.classify_path("scripts/hil/transaction_safety.py") == "FULL"
+    assert (
+        changes.classify_path("scripts/repository/release/build_release.py")
+        == "AUTOMATION"
+    )
