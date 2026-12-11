@@ -58,8 +58,10 @@ jobs:
       - name: Create isolated Python 3.14 environment
         id: create_environment
         run: |
-          uv venv --python 3.14 .venv
+          uv venv --python "$(command -v python)" .venv
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+          python_version=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
+          echo "python-version=$python_version" >> "$GITHUB_OUTPUT"
 
       - name: Resolve selected Home Assistant release on runner Python
         id: resolve_ha
@@ -75,6 +77,7 @@ jobs:
           HA_VERSION: ${{ inputs.ha-version }}
         run: >-
           uv pip install --python .venv/bin/python
+          "homeassistant==${HA_VERSION}"
           "pytest-homeassistant[bluetooth]==${HA_VERSION}"
 
       - name: Synchronize coordinated requirements
@@ -170,7 +173,7 @@ jobs:
           UPGRADE_STEP_MINT_TOKEN: ${{ steps.app-token.outcome }}
           UPGRADE_STEP_PUBLISH_UPGRADE: ${{ steps.publish_upgrade.outcome }}
           UPGRADE_HA_VERSION: ${{ inputs.ha-version }}
-          UPGRADE_PYTHON_VERSION: ${{ steps.setup_python.outputs.python-version }}
+          UPGRADE_PYTHON_VERSION: ${{ steps.create_environment.outputs.python-version }}
           UPGRADE_FAKE_JUNIT: ${{ runner.temp }}/pytest-upgrade-unit.xml
           UPGRADE_REAL_HA_JUNIT: ${{ runner.temp }}/pytest-upgrade-homeassistant.xml
         run: python -m scripts.repository.ci.failure_diagnostics preparation

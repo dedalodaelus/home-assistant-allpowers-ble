@@ -240,6 +240,66 @@ def test_preparation_summary_sanitizes_invalid_version_inputs() -> None:
     assert "forged" not in summary
 
 
+@pytest.mark.parametrize(
+    ("failed_step", "failed_phase", "blocked_phase", "passed_phase"),
+    [
+        (
+            "resolve_ha",
+            "ha-package-resolution",
+            "official-fixture-resolution",
+            None,
+        ),
+        (
+            "resolve_fixture",
+            "official-fixture-resolution",
+            "managed-dependency-preparation",
+            "ha-package-resolution",
+        ),
+    ],
+)
+def test_preparation_entrypoint_reports_resolution_failures_and_blocks_later_phases(
+    failed_step: str,
+    failed_phase: str,
+    blocked_phase: str,
+    passed_phase: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure_index = next(
+        index
+        for index, (key, _, _) in enumerate(PREPARATION_STEPS)
+        if key == failed_step
+    )
+    for index, (key, _, _) in enumerate(PREPARATION_STEPS):
+        outcome = (
+            "success"
+            if index < failure_index
+            else "failure"
+            if index == failure_index
+            else "skipped"
+        )
+        monkeypatch.setenv(f"UPGRADE_STEP_{key.upper()}", outcome)
+    summary_path = tmp_path / "preparation.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+    monkeypatch.setenv("UPGRADE_HA_VERSION", "2026.11.3")
+    monkeypatch.setenv("UPGRADE_PYTHON_VERSION", "3.14.10")
+
+    assert main("preparation") == 0
+    summary = summary_path.read_text(encoding="utf-8")
+
+    assert f"`{failed_phase}` — **failed**" in summary
+    assert f"`{blocked_phase}` — **blocked / not run**" in summary
+    assert "`dependency-and-policy-validation` — **blocked / not run**" in summary
+    assert "`simulated-unit-transport` — **blocked / not run**" in summary
+    assert "`real-ha-lifecycle` — **blocked / not run**" in summary
+    assert "do not infer a root cause" in summary
+    assert "is not installed" not in summary
+    assert "requires Python" not in summary
+    if passed_phase is not None:
+        assert f"`{passed_phase}` — **passed**" in summary
+
+
 def test_collection_error_is_distinguished_from_an_executed_real_ha_failure(
     tmp_path: Path,
 ) -> None:
@@ -332,11 +392,33 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
         '"pytest-homeassistant[bluetooth]==${HA_VERSION}"'
         in preparation_by_id["resolve_fixture"]["run"]
     )
-    assert step_ids.index("sync_requirements") < step_ids.index(
-        "install_test_requirements"
+    assert (
+        '"homeassistant==${HA_VERSION}"' in preparation_by_id["resolve_fixture"]["run"]
+    )
+    assert (
+        step_ids.index("resolve_ha")
+        < step_ids.index("resolve_fixture")
+        < step_ids.index("sync_requirements")
+        < step_ids.index("install_test_requirements")
+    )
+    assert (
+        summary["env"]["UPGRADE_STEP_RESOLVE_HA"] == "${{ steps.resolve_ha.outcome }}"
+    )
+    assert (
+        summary["env"]["UPGRADE_STEP_RESOLVE_FIXTURE"]
+        == "${{ steps.resolve_fixture.outcome }}"
+    )
+    environment_command = preparation_by_id["create_environment"]["run"]
+    assert 'uv venv --python "$(command -v python)" .venv' in environment_command
+    assert (
+        'echo "python-version=$python_version" >> "$GITHUB_OUTPUT"'
+        in environment_command
     )
     assert "UPGRADE_HA_VERSION" in summary["env"]
-    assert "UPGRADE_PYTHON_VERSION" in summary["env"]
+    assert (
+        summary["env"]["UPGRADE_PYTHON_VERSION"]
+        == "${{ steps.create_environment.outputs.python-version }}"
+    )
     assert summary_index > next(
         index
         for index, step in enumerate(preparation)

@@ -108,23 +108,8 @@ def _validate_workflow_commands(
     ]
     if checkout_refs != ["devel"]:
         errors.append("HA upgrade workflow must check out trusted devel code")
+    _validate_environment_contract(named_steps, run_commands, publisher_text, errors)
     environment_step_name = "Create isolated Python 3.14 environment"
-    environment_step = named_steps.get(environment_step_name)
-    environment_command = (
-        environment_step.get("run", "") if isinstance(environment_step, dict) else ""
-    )
-    create_venv = "uv venv --python 3.14 .venv"
-    register_venv_path = 'echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"'
-    if (
-        not isinstance(environment_command, str)
-        or create_venv not in environment_command
-        or register_venv_path not in environment_command
-        or environment_command.index(create_venv)
-        > environment_command.index(register_venv_path)
-    ):
-        errors.append(
-            "HA upgrade workflow must register .venv/bin in GITHUB_PATH after creation"
-        )
     environment_index = next(
         (
             index
@@ -178,6 +163,57 @@ def _validate_workflow_commands(
             errors.append(
                 "HA upgrade pytest basetemp directories must be under RUNNER_TEMP"
             )
+
+
+def _validate_environment_contract(
+    named_steps: dict[str, dict[str, Any]],
+    run_commands: str,
+    publisher_text: str,
+    errors: list[str],
+) -> None:
+    environment_step_name = "Create isolated Python 3.14 environment"
+    environment_step = named_steps.get(environment_step_name)
+    environment_command = (
+        environment_step.get("run", "") if isinstance(environment_step, dict) else ""
+    )
+    create_venv = 'uv venv --python "$(command -v python)" .venv'
+    register_venv_path = 'echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"'
+    if (
+        not isinstance(environment_command, str)
+        or create_venv not in environment_command
+        or register_venv_path not in environment_command
+        or environment_command.index(create_venv)
+        > environment_command.index(register_venv_path)
+    ):
+        errors.append(
+            "HA upgrade workflow must register .venv/bin in GITHUB_PATH after creation"
+        )
+    if not isinstance(environment_command, str) or (
+        'echo "python-version=$python_version" >> "$GITHUB_OUTPUT"'
+        not in environment_command
+    ):
+        errors.append("HA upgrade workflow must record the created venv Python version")
+    fixture_step = named_steps.get(
+        "Resolve matching official pytest-homeassistant fixture", {}
+    )
+    fixture_command = fixture_step.get("run", "")
+    if (
+        not isinstance(fixture_command, str)
+        or '"homeassistant==${HA_VERSION}"' not in fixture_command
+    ):
+        errors.append(
+            "HA upgrade workflow must preserve the selected HA pin while resolving its fixture"
+        )
+    summary_step = named_steps.get("Summarize preparation phases", {})
+    summary_env = summary_step.get("env", {})
+    if (
+        not isinstance(summary_env, dict)
+        or summary_env.get("UPGRADE_PYTHON_VERSION")
+        != "${{ steps.create_environment.outputs.python-version }}"
+    ):
+        errors.append(
+            "HA upgrade diagnostics must report the created venv Python version"
+        )
     for required in (
         "uv pip check",
         '"pytest-homeassistant[bluetooth]==${HA_VERSION}"',

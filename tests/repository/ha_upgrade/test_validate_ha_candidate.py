@@ -118,9 +118,9 @@ def test_upgrade_workflow_rejects_write_permissions_on_default_token() -> None:
 @pytest.mark.parametrize(
     "replacement",
     [
-        "          uv venv --python 3.14 .venv\n",
+        '          uv venv --python "$(command -v python)" .venv\n',
         '          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n'
-        "          uv venv --python 3.14 .venv\n",
+        '          uv venv --python "$(command -v python)" .venv\n',
     ],
     ids=("missing-registration", "registration-before-creation"),
 )
@@ -132,8 +132,10 @@ def test_upgrade_workflow_rejects_missing_or_early_venv_path_registration(
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     correct_setup = (
-        "          uv venv --python 3.14 .venv\n"
+        '          uv venv --python "$(command -v python)" .venv\n'
         '          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n'
+        "          python_version=$(.venv/bin/python -c 'import platform; print(platform.python_version())')\n"
+        '          echo "python-version=$python_version" >> "$GITHUB_OUTPUT"\n'
     )
     workflow = workflow.replace(correct_setup, replacement)
 

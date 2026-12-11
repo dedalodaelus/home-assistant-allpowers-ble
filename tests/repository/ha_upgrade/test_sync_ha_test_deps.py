@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+from hashlib import sha256
 from pathlib import Path
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+import zipfile
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from scripts.repository.ci import failure_diagnostics
 from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
 from scripts.repository.ha_upgrade import support_baseline as baseline
 
@@ -33,6 +43,45 @@ def _write_support_tree(root: Path, version: str) -> None:
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+
+
+def _write_wheel(
+    wheelhouse: Path,
+    requirement_text: str,
+    *,
+    dependencies: tuple[str, ...] = (),
+) -> None:
+    requirement = Requirement(requirement_text)
+    version = next(iter(requirement.specifier)).version
+    name = canonicalize_name(requirement.name)
+    wheel_name = name.replace("-", "_")
+    dist_info = f"{wheel_name}-{version}.dist-info"
+    metadata_lines = [
+        "Metadata-Version: 2.1",
+        f"Name: {requirement.name}",
+        f"Version: {version}",
+    ]
+    if "bluetooth" in requirement.extras:
+        metadata_lines.append("Provides-Extra: bluetooth")
+    metadata_lines.extend(f"Requires-Dist: {item}" for item in dependencies)
+    contents = {
+        f"{dist_info}/METADATA": ("\n".join(metadata_lines) + "\n").encode(),
+        f"{dist_info}/WHEEL": (
+            b"Wheel-Version: 1.0\nGenerator: focused-test\n"
+            b"Root-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+    }
+    record_lines = []
+    for path, data in contents.items():
+        digest = base64.urlsafe_b64encode(sha256(data).digest()).decode().rstrip("=")
+        record_lines.append(f"{path},sha256={digest},{len(data)}")
+    record_lines.append(f"{dist_info}/RECORD,,")
+    contents[f"{dist_info}/RECORD"] = ("\n".join(record_lines) + "\n").encode()
+    wheelhouse.mkdir(parents=True, exist_ok=True)
+    wheel_path = wheelhouse / f"{wheel_name}-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel_path, "w") as archive:
+        for path, data in contents.items():
+            archive.writestr(path, data)
 
 
 def test_manifest_pins_are_read_from_selected_components() -> None:
@@ -145,6 +194,154 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == updated
     assert "Synchronized HA 2026.11.3" in capsys.readouterr().out
+
+
+def test_generated_stack_survives_real_offline_resolver_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    uv = shutil.which("uv")
+    assert uv is not None, "uv is required by the repository test environment"
+    selected_version = "2026.10.4"
+    expected = _expected("old", ha_version=selected_version)
+    requirements = tmp_path / "requirements_test.txt"
+    requirements.write_text(sync.render_stack_block({}) + "\n", encoding="utf-8")
+    _write_support_tree(tmp_path, selected_version)
+    monkeypatch.setattr(
+        sync,
+        "installed_version",
+        lambda name: (
+            selected_version
+            if name in {sync.HA_DISTRIBUTION, sync.FIXTURE_DISTRIBUTION}
+            else pytest.fail(f"unexpected distribution lookup for {name}")
+        ),
+    )
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
+    monkeypatch.setattr(
+        sync,
+        "components_root_for_ha",
+        lambda: FIXTURES / "old" / "components",
+    )
+
+    assert (
+        sync.main(
+            [
+                "--sync",
+                "--ha-version",
+                selected_version,
+                "--requirements",
+                str(requirements),
+            ]
+        )
+        == 0
+    )
+    generated_requirements = requirements.read_text(encoding="utf-8")
+    assert sync.validate_requirements_text(generated_requirements, expected) == []
+    generated_support = {
+        path: (tmp_path / path).read_bytes() for path in baseline.SUPPORT_PATHS
+    }
+
+    wheelhouse = tmp_path / "wheelhouse"
+    for requirement in expected.values():
+        _write_wheel(wheelhouse, requirement)
+    _write_wheel(wheelhouse, "bleak==3.1.0")
+    _write_wheel(
+        wheelhouse,
+        "test-conflictor==1.0",
+        dependencies=("bleak==3.1.0",),
+    )
+    control_requirements = tmp_path / "control-requirements.txt"
+    control_requirements.write_text(generated_requirements, encoding="utf-8")
+    requirements.write_text(
+        generated_requirements + "test-conflictor==1.0\n", encoding="utf-8"
+    )
+    conflict_file_contents = requirements.read_bytes()
+    assert (
+        sync.validate_requirements_text(
+            requirements.read_text(encoding="utf-8"), expected
+        )
+        == []
+    )
+    venv = tmp_path / "resolver-venv"
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    venv_result = subprocess.run(
+        [
+            uv,
+            "venv",
+            "--offline",
+            "--no-project",
+            "--python",
+            sys.executable,
+            str(venv),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+    assert venv_result.returncode == 0, venv_result.stdout + venv_result.stderr
+
+    def resolve(path: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                uv,
+                "pip",
+                "install",
+                "--dry-run",
+                "--offline",
+                "--no-index",
+                "--find-links",
+                str(wheelhouse),
+                "--python",
+                str(venv / "bin" / "python"),
+                "-r",
+                str(path),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=30,
+        )
+
+    control_result = resolve(control_requirements)
+    assert control_result.returncode == 0, control_result.stdout + control_result.stderr
+    conflict_result = resolve(requirements)
+    assert conflict_result.returncode != 0
+    assert "bleak" in (conflict_result.stdout + conflict_result.stderr).lower()
+    assert requirements.read_bytes() == conflict_file_contents
+    assert sync.render_stack_block(expected) in requirements.read_text(encoding="utf-8")
+    assert {
+        path: (tmp_path / path).read_bytes() for path in baseline.SUPPORT_PATHS
+    } == generated_support
+
+    summary_path = tmp_path / "preparation-summary.md"
+    failure_index = next(
+        index
+        for index, (key, _, _) in enumerate(failure_diagnostics.PREPARATION_STEPS)
+        if key == "install_test_requirements"
+    )
+    for index, (key, _, _) in enumerate(failure_diagnostics.PREPARATION_STEPS):
+        outcome = (
+            "success"
+            if index < failure_index
+            else "failure"
+            if index == failure_index
+            else "skipped"
+        )
+        monkeypatch.setenv(f"UPGRADE_STEP_{key.upper()}", outcome)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+    monkeypatch.setenv("UPGRADE_HA_VERSION", selected_version)
+    monkeypatch.setenv(
+        "UPGRADE_PYTHON_VERSION", ".".join(map(str, sys.version_info[:3]))
+    )
+
+    assert failure_diagnostics.main("preparation") == 0
+    summary = summary_path.read_text(encoding="utf-8")
+    assert "`managed-dependency-preparation` — **passed**" in summary
+    assert "`dependency-and-policy-validation` — **failed**" in summary
+    assert "`simulated-unit-transport` — **blocked / not run**" in summary
+    assert "`real-ha-lifecycle` — **blocked / not run**" in summary
 
 
 def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
@@ -464,6 +661,107 @@ def test_missing_official_fixture_has_a_distinct_preparation_error(
 
     with pytest.raises(sync.SyncError, match="pytest-homeassistant is not installed"):
         sync.installed_version(sync.FIXTURE_DISTRIBUTION)
+
+
+@pytest.mark.parametrize(
+    ("ha_requires_python", "fixture_requires_python", "fixture_missing", "error_parts"),
+    [
+        (
+            ">=3",
+            ">=3",
+            True,
+            (
+                "official pytest-homeassistant fixture matching HA 2026.11.3",
+                "not installed",
+            ),
+        ),
+        (
+            "<3",
+            ">=3",
+            False,
+            (
+                "homeassistant==2026.11.3",
+                "requires Python <3",
+                "runner is using Python",
+            ),
+        ),
+        (
+            ">=3",
+            "<3",
+            False,
+            (
+                "pytest-homeassistant==2026.11.3",
+                "requires Python <3",
+                "runner is using Python",
+            ),
+        ),
+    ],
+    ids=("missing-fixture", "incompatible-ha-python", "incompatible-fixture-python"),
+)
+def test_sync_cli_reports_prerequisite_blockers_without_partial_writes(
+    ha_requires_python: str,
+    fixture_requires_python: str,
+    fixture_missing: bool,
+    error_parts: tuple[str, ...],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    selected_version = "2026.11.3"
+    requirements = tmp_path / "requirements_test.txt"
+    original = _requirements_text(_expected("old", ha_version="2026.10.4"))
+    requirements.write_text(original, encoding="utf-8")
+    _write_support_tree(tmp_path, "2026.10.4")
+    protected_before = {
+        path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    }
+    distributions = {
+        sync.HA_DISTRIBUTION: SimpleNamespace(
+            version=selected_version,
+            metadata={"Requires-Python": ha_requires_python},
+        ),
+        sync.FIXTURE_DISTRIBUTION: SimpleNamespace(
+            version=selected_version,
+            metadata={"Requires-Python": fixture_requires_python},
+        ),
+    }
+
+    def distribution(name: str) -> SimpleNamespace:
+        if name == sync.FIXTURE_DISTRIBUTION and fixture_missing:
+            raise sync.metadata.PackageNotFoundError(name)
+        if name not in distributions:
+            pytest.fail(f"unexpected distribution lookup for {name}")
+        return distributions[name]
+
+    monkeypatch.setattr(sync.metadata, "distribution", distribution)
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
+    monkeypatch.setattr(
+        sync,
+        "components_root_for_ha",
+        lambda: pytest.fail(
+            "component manifests must not be read after a prerequisite failure"
+        ),
+    )
+
+    result = sync.main(
+        [
+            "--sync",
+            "--ha-version",
+            selected_version,
+            "--requirements",
+            str(requirements),
+        ]
+    )
+
+    assert result == 1
+    captured = capsys.readouterr()
+    error = captured.err
+    for expected in error_parts:
+        assert expected in error
+    assert "Synchronized HA" not in captured.out
+    assert {
+        path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    } == protected_before
 
 
 def test_incompatible_runner_python_reports_package_and_supported_range() -> None:
