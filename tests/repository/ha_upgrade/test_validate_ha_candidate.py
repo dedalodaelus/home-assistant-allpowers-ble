@@ -144,19 +144,38 @@ def test_upgrade_workflow_rejects_missing_or_early_venv_path_registration(
     assert any("register .venv/bin in GITHUB_PATH after creation" in e for e in errors)
 
 
-def test_upgrade_workflow_keeps_pytest_temporary_files_outside_checkout() -> None:
+def test_upgrade_workflow_does_not_run_duplicate_compatibility_checks() -> None:
     workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
         encoding="utf-8"
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     workflow = workflow.replace(
-        '--basetemp="$RUNNER_TEMP/pytest-tmp-upgrade-unit"',
-        "--basetemp=.pytest-tmp-upgrade-unit",
+        "      - name: Confirm only managed baseline files changed\n",
+        "      - name: Run real Home Assistant lifecycle tests\n"
+        "        run: pytest tests/homeassistant\n"
+        "      - name: Confirm only managed baseline files changed\n",
     )
 
     errors = validate_upgrade_workflow(workflow, ci)
 
-    assert "HA upgrade pytest basetemp directories must be under RUNNER_TEMP" in errors
+    assert any("leave full compatibility checks" in error for error in errors)
+
+
+def test_upgrade_workflow_leaves_full_stack_resolution_to_pr_ci() -> None:
+    workflow = Path(".github/workflows/prepare-ha-upgrade.yml").read_text(
+        encoding="utf-8"
+    )
+    ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    workflow = workflow.replace(
+        "      - name: Confirm only managed baseline files changed\n",
+        "      - name: Resolve full test stack\n"
+        "        run: uv pip install --python .venv/bin/python -r requirements_test.txt\n"
+        "      - name: Confirm only managed baseline files changed\n",
+    )
+
+    errors = validate_upgrade_workflow(workflow, ci)
+
+    assert any("full test-stack resolution" in error for error in errors)
 
 
 def test_upgrade_workflow_has_one_ha_version_input_and_matching_fixture() -> None:
@@ -234,7 +253,7 @@ def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
     ("step_name", "gate"),
     [
         ("Validate explicit version inputs", "if: always()"),
-        ("Run real Home Assistant lifecycle tests", "continue-on-error: true"),
+        ("Confirm only managed baseline files changed", "continue-on-error: true"),
         ("Create or update coordinated upgrade PR", "if: always()"),
     ],
 )

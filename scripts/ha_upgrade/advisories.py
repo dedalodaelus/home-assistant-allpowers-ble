@@ -229,8 +229,11 @@ def upgrade_pr_body(
     api: GitHubAPIProtocol | None = None,
     *,
     repository: str = REPOSITORY,
+    source_sha: str,
 ) -> str:
-    """Render the coordinated publisher body with validated advisory links."""
+    """Render a prepared proposal body with validated advisory links."""
+    if re.fullmatch(r"[0-9a-f]{40}", source_sha) is None:
+        raise PublicationError("source/preparation base must be a full Git SHA")
     summary = (
         describe_proposals(api, version, repository=repository)
         if api is not None
@@ -242,10 +245,11 @@ def upgrade_pr_body(
         "fixture and synchronizes HA-owned test pins from the selected component manifests. "
         "It also updates the HACS installation floor, README support statements in both "
         "languages, and the active support-policy documentation. The selected release "
-        "is the exact tested baseline; later releases are not claimed as tested.\n\n"
-        "Prepared from trusted devel code after dependency resolution, uv pip check, HA drift check, "
-        "pre-commit, fake HA/BLE tests, and real Home Assistant lifecycle tests passed.\n\n"
-        "Review CI on this PR before merging. This workflow does not merge the upgrade automatically.\n\n"
+        "is the selected preparation target; compatibility is determined by the ordinary PR checks.\n\n"
+        f"Prepared from trusted `devel` source/preparation base `{source_sha}`. The generated files "
+        "passed generation and managed-path validation. The PR is prepared pending its ordinary CI "
+        "checks; this preparation does not claim that dependency resolution, static analysis, or tests passed.\n\n"
+        "Review the required PR checks before merging. This workflow never merges automatically.\n\n"
         "## Advisory Dependabot proposals\n\n"
         f"{summary}\n"
         "These links are informational; the explicit selected target above remains authoritative.\n"

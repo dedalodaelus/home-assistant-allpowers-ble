@@ -26,13 +26,13 @@ def _publish(version: str) -> str | None:
     )
 
     repository = os.environ.get("GITHUB_REPOSITORY")
-    tested_sha = os.environ.get("TESTED_BASE_SHA")
+    source_sha = os.environ.get("PREPARATION_BASE_SHA")
     token = os.environ.get("GH_TOKEN")
     app_slug = os.environ.get("BOT_APP_SLUG")
     if not repository:
         raise PublicationError("GITHUB_REPOSITORY is required")
-    if not tested_sha:
-        raise PublicationError("TESTED_BASE_SHA is required")
+    if not source_sha:
+        raise PublicationError("PREPARATION_BASE_SHA is required")
     if not token:
         raise PublicationError("GH_TOKEN from the GitHub App token step is required")
     if not app_slug:
@@ -40,7 +40,7 @@ def _publish(version: str) -> str | None:
             "BOT_APP_SLUG from the GitHub App token step is required"
         )
     try:
-        return publish_upgrade(version, tested_sha, repository, token, app_slug)
+        return publish_upgrade(version, source_sha, repository, token, app_slug)
     except PublisherError as err:
         raise PublicationError(str(err)) from err
 

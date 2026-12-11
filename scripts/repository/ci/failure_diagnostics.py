@@ -10,35 +10,21 @@ import xml.etree.ElementTree as ET
 
 PREPARATION_STEPS = (
     ("checkout", "runner-setup", "Check out trusted devel code"),
-    ("record_source", "preparation-inputs", "Record source revision"),
+    ("record_source", "preparation-inputs", "Record exact preparation base SHA"),
     ("validate_version", "preparation-inputs", "Validate selected HA release"),
     ("setup_python", "runner-setup", "Set up Python"),
     ("setup_uv", "runner-setup", "Set up uv"),
     ("create_environment", "runner-setup", "Create isolated Python environment"),
     (
-        "resolve_ha",
-        "ha-package-resolution",
-        "Resolve selected Home Assistant release on runner Python",
-    ),
-    (
-        "resolve_fixture",
-        "official-fixture-resolution",
-        "Resolve matching official pytest-homeassistant fixture",
+        "resolve_generation_inputs",
+        "generation-prerequisites",
+        "Resolve selected Home Assistant and official fixture for generation",
     ),
     (
         "sync_requirements",
         "managed-dependency-preparation",
         "Synchronize coordinated requirements",
     ),
-    (
-        "install_test_requirements",
-        "dependency-and-policy-validation",
-        "Install, resolve, and validate the selected test stack",
-    ),
-    ("pre_commit", "static-analysis", "Run pre-commit hooks"),
-    ("validate_generated", "static-analysis", "Validate generated upgrade"),
-    ("fake_tests", "simulated-unit-transport", "Run fake HA/BLE tests"),
-    ("real_ha_tests", "real-ha-lifecycle", "Run real Home Assistant tests"),
     (
         "confirm_paths",
         "prepared-change-validation",
@@ -244,8 +230,7 @@ def render_preparation_summary(
     run_url: str,
     ha_version: str | None = None,
     python_version: str | None = None,
-    fake_junit: Path | None = None,
-    real_ha_junit: Path | None = None,
+    source_sha: str | None = None,
 ) -> list[str]:
     """Summarize explicit workflow-step outcomes and available pytest evidence."""
     rows = ["## HA upgrade preparation diagnostics", ""]
@@ -263,7 +248,12 @@ def render_preparation_summary(
             else "unavailable"
         )
         rows.append(f"- Runner Python: `{safe_python_version}`.")
-    if ha_version is not None or python_version is not None:
+    if source_sha is not None:
+        safe_source_sha = (
+            source_sha if re.fullmatch(r"[0-9a-f]{40}", source_sha) else "unavailable"
+        )
+        rows.append(f"- Exact source/preparation base SHA: `{safe_source_sha}`.")
+    if ha_version is not None or python_version is not None or source_sha is not None:
         rows.append("")
     failed = False
     all_successful = True
@@ -281,37 +271,19 @@ def render_preparation_summary(
             status = "unknown / not reported"
         rows.append(f"- `{phase}` — **{status}**: {label} (`{outcome}`).")
 
-        report_path = {
-            "fake_tests": fake_junit,
-            "real_ha_tests": real_ha_junit,
-        }.get(key)
-        if outcome == "failure" and report_path is not None:
-            evidence = _test_report(report_path)
-            if isinstance(evidence, tuple):
-                test_phase, identity = evidence
-                rows.append(f"  - Observed `{test_phase}`: `{identity}`.")
-            elif evidence == "no-test-failure-recorded":
-                rows.append(
-                    "  - The valid JUnit report records no testcase failure; inspect the original workflow logs for the failed step."
-                )
-            elif evidence == "failure-count-without-testcase-detail":
-                rows.append(
-                    "  - JUnit failure counts are present without testcase detail; inspect the original workflow logs."
-                )
-            else:
-                rows.append(
-                    "  - JUnit detail unavailable; the report is missing or malformed."
-                )
-
     rows.extend(
         [
             "",
+            "This dispatch prepares generated files; it does not run full-stack compatibility resolution, static analysis, or tests. If a PR was published, its ordinary CI is the compatibility gate.",
             "Use the workflow run for the original step logs; the phase labels describe observed step outcomes and do not infer a root cause.",
             f"[Open workflow run]({run_url})",
         ]
     )
     if all_successful:
-        rows.insert(1, "Preparation steps completed successfully.")
+        rows.insert(
+            1,
+            "Preparation completed; any published PR remains pending ordinary CI compatibility checks.",
+        )
     return rows
 
 
@@ -402,23 +374,12 @@ def main(kind: str) -> int:
             key: os.environ.get(f"UPGRADE_STEP_{key.upper()}", "")
             for key, _, _ in PREPARATION_STEPS
         }
-        fake_junit = (
-            Path(os.environ["UPGRADE_FAKE_JUNIT"])
-            if os.environ.get("UPGRADE_FAKE_JUNIT")
-            else None
-        )
-        real_junit = (
-            Path(os.environ["UPGRADE_REAL_HA_JUNIT"])
-            if os.environ.get("UPGRADE_REAL_HA_JUNIT")
-            else None
-        )
         lines = render_preparation_summary(
             outcomes,
             run_url=run_url,
             ha_version=os.environ.get("UPGRADE_HA_VERSION"),
             python_version=os.environ.get("UPGRADE_PYTHON_VERSION"),
-            fake_junit=fake_junit,
-            real_ha_junit=real_junit,
+            source_sha=os.environ.get("UPGRADE_SOURCE_SHA"),
         )
     elif kind == "ci":
         outcomes = {

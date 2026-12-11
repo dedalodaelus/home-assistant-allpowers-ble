@@ -120,14 +120,8 @@ def _validate_workflow_commands(
     )
     if environment_index is not None:
         for name in (
-            "Resolve selected Home Assistant release on runner Python",
-            "Resolve matching official pytest-homeassistant fixture",
+            "Resolve selected Home Assistant and official fixture for generation",
             "Synchronize coordinated requirements",
-            "Install full selected test requirements and verify resolution",
-            "Run pre-commit hooks",
-            "Validate generated upgrade",
-            "Run fake HA/BLE tests",
-            "Run real Home Assistant lifecycle tests",
             "Confirm only managed baseline files changed",
             "Mint scoped GitHub App publication token",
             "Create or update coordinated upgrade PR",
@@ -158,11 +152,14 @@ def _validate_workflow_commands(
         errors.append("HA upgrade workflow must validate a plain HA version input")
     if "FIXTURE_VERSION" in run_commands or "--fixture-version" in run_commands:
         errors.append("HA upgrade workflow must derive the fixture version from HA")
-    for temp_dir in ("pytest-tmp-upgrade-unit", "pytest-tmp-upgrade-homeassistant"):
-        if f'--basetemp="$RUNNER_TEMP/{temp_dir}"' not in run_commands:
-            errors.append(
-                "HA upgrade pytest basetemp directories must be under RUNNER_TEMP"
-            )
+    if "pytest " in run_commands or "pre-commit" in run_commands:
+        errors.append(
+            "HA upgrade dispatch must leave tests and static analysis to ordinary PR CI"
+        )
+    if "uv pip check" in run_commands or "-r requirements_test.txt" in run_commands:
+        errors.append(
+            "HA upgrade dispatch must leave full test-stack resolution to ordinary PR CI"
+        )
 
 
 def _validate_environment_contract(
@@ -194,7 +191,7 @@ def _validate_environment_contract(
     ):
         errors.append("HA upgrade workflow must record the created venv Python version")
     fixture_step = named_steps.get(
-        "Resolve matching official pytest-homeassistant fixture", {}
+        "Resolve selected Home Assistant and official fixture for generation", {}
     )
     fixture_command = fixture_step.get("run", "")
     if (
@@ -202,7 +199,7 @@ def _validate_environment_contract(
         or '"homeassistant==${HA_VERSION}"' not in fixture_command
     ):
         errors.append(
-            "HA upgrade workflow must preserve the selected HA pin while resolving its fixture"
+            "HA upgrade workflow must resolve the selected HA pin and matching fixture for generation"
         )
     summary_step = named_steps.get("Summarize preparation phases", {})
     summary_env = summary_step.get("env", {})
@@ -214,8 +211,15 @@ def _validate_environment_contract(
         errors.append(
             "HA upgrade diagnostics must report the created venv Python version"
         )
+    if (
+        not isinstance(summary_env, dict)
+        or summary_env.get("UPGRADE_SOURCE_SHA")
+        != "${{ steps.source-base.outputs.sha }}"
+    ):
+        errors.append(
+            "HA upgrade diagnostics must report the exact preparation base SHA"
+        )
     for required in (
-        "uv pip check",
         '"pytest-homeassistant[bluetooth]==${HA_VERSION}"',
         '--sync --ha-version "$HA_VERSION"',
         '"homeassistant==${HA_VERSION}"',
@@ -234,7 +238,7 @@ def _validate_environment_contract(
         'CANDIDATE_REQUIREMENTS = "requirements/ha-candidate/requirements.txt"',
         "validate_support_texts",
         "UPGRADE_PATHS",
-        '"parents": [tested_sha]',
+        '"parents": [source_sha]',
         'verification.get("verified") is not True',
         "if current_sha != old_branch_sha:",
         "if not changed_paths:",
@@ -266,14 +270,8 @@ def _validate_workflow_publication(
     )
     before_publication = (
         "Validate explicit version inputs",
-        "Resolve selected Home Assistant release on runner Python",
-        "Resolve matching official pytest-homeassistant fixture",
+        "Resolve selected Home Assistant and official fixture for generation",
         "Synchronize coordinated requirements",
-        "Install full selected test requirements and verify resolution",
-        "Run pre-commit hooks",
-        "Validate generated upgrade",
-        "Run fake HA/BLE tests",
-        "Run real Home Assistant lifecycle tests",
         "Confirm only managed baseline files changed",
     )
     token_step = "Mint scoped GitHub App publication token"
@@ -291,6 +289,18 @@ def _validate_workflow_publication(
         for name in (*before_publication, token_step)
     ):
         errors.append("HA upgrade validation must pass before publishing the PR")
+    for duplicate_check in (
+        "Install full selected test requirements and verify resolution",
+        "Run pre-commit hooks",
+        "Validate generated upgrade",
+        "Run fake HA/BLE tests",
+        "Run real Home Assistant lifecycle tests",
+    ):
+        if duplicate_check in named_steps:
+            errors.append(
+                "HA upgrade dispatch must leave full compatibility checks to ordinary PR CI: "
+                f"{duplicate_check}"
+            )
     for name in critical_names:
         step = named_steps.get(name)
         if not isinstance(step, dict):
@@ -363,13 +373,15 @@ def validate_upgrade_workflow(
         errors.append(
             "HA upgrade workflow must not publish with GITHUB_TOKEN or git push"
         )
-    tested_sha_step = named_steps.get("Record tested devel SHA")
+    source_sha_step = named_steps.get("Record exact preparation base SHA")
     if (
-        not isinstance(tested_sha_step, dict)
-        or tested_sha_step.get("id") != "tested-base"
-        or "git rev-parse HEAD" not in str(tested_sha_step.get("run", ""))
+        not isinstance(source_sha_step, dict)
+        or source_sha_step.get("id") != "source-base"
+        or "git rev-parse HEAD" not in str(source_sha_step.get("run", ""))
     ):
-        errors.append("HA upgrade workflow must record the exact tested devel SHA")
+        errors.append(
+            "HA upgrade workflow must record the exact source/preparation base SHA"
+        )
     _validate_workflow_commands(
         steps, named_steps, run_commands, publisher_text, errors
     )

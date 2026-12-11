@@ -12,10 +12,12 @@ import pytest
 
 from scripts.repository.ci.failure_diagnostics import (
     CI_JOBS,
+    JOB_PHASES,
     PREPARATION_STEPS,
     main,
     render_ci_summary,
     render_preparation_summary,
+    render_job_summary,
 )
 
 
@@ -44,17 +46,12 @@ def _passing_junit(path: Path) -> Path:
     return path
 
 
-def test_dependency_preparation_failure_blocks_tests_without_calling_them_failures() -> (
+def test_generation_failure_blocks_publication_without_claiming_compatibility_failure() -> (
     None
 ):
     outcomes = _successful_preparation()
     outcomes.update(
         sync_requirements="failure",
-        install_test_requirements="skipped",
-        pre_commit="skipped",
-        validate_generated="skipped",
-        fake_tests="skipped",
-        real_ha_tests="skipped",
         confirm_paths="skipped",
         mint_token="skipped",
         publish_upgrade="skipped",
@@ -65,9 +62,11 @@ def test_dependency_preparation_failure_blocks_tests_without_calling_them_failur
     )
 
     assert "`managed-dependency-preparation` — **failed**" in summary
-    assert "`simulated-unit-transport` — **blocked / not run**" in summary
-    assert "`real-ha-lifecycle` — **blocked / not run**" in summary
-    assert "functional test failure" not in summary
+    assert "`prepared-change-validation` — **blocked / not run**" in summary
+    assert (
+        "does not run full-stack compatibility resolution, static analysis, or tests"
+        in summary
+    )
     assert "https://example/run" in summary
 
 
@@ -105,10 +104,10 @@ def test_multiple_junit_failure_phases_are_all_reported(tmp_path: Path) -> None:
         "message='assertion'/></testcase></testsuite>",
         encoding="utf-8",
     )
-    outcomes = _successful_preparation()
-    outcomes.update(real_ha_tests="failure")
+    outcomes = {phase: "success" for phase in JOB_PHASES["real_ha_tests"]}
+    outcomes["tests"] = "failure"
     summary = "\n".join(
-        render_preparation_summary(outcomes, run_url="run", real_ha_junit=report)
+        render_job_summary("real_ha_tests", outcomes, run_url="run", junit=report)
     )
 
     assert "multiple-test-failure-phases" in summary
@@ -167,20 +166,12 @@ def test_missing_or_malformed_junit_is_reported_as_unavailable(
     assert "valid JUnit records no testcase failure" not in summary
 
 
-def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_blocks_tests() -> (
-    None
-):
+def test_generation_prerequisite_failure_blocks_publication() -> None:
     outcomes = _successful_preparation()
     outcomes.update(
         create_environment="failure",
-        resolve_ha="skipped",
-        resolve_fixture="skipped",
+        resolve_generation_inputs="skipped",
         sync_requirements="skipped",
-        install_test_requirements="skipped",
-        pre_commit="skipped",
-        validate_generated="skipped",
-        fake_tests="skipped",
-        real_ha_tests="skipped",
         confirm_paths="skipped",
         mint_token="skipped",
         publish_upgrade="skipped",
@@ -188,27 +179,7 @@ def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_b
 
     environment_summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
     assert "`runner-setup` — **failed**" in environment_summary
-    assert "`ha-package-resolution` — **blocked / not run**" in environment_summary
-    assert (
-        "`official-fixture-resolution` — **blocked / not run**" in environment_summary
-    )
-    assert "`real-ha-lifecycle` — **blocked / not run**" in environment_summary
-
-    outcomes = _successful_preparation()
-    outcomes.update(
-        install_test_requirements="failure",
-        pre_commit="skipped",
-        validate_generated="skipped",
-        fake_tests="skipped",
-        real_ha_tests="skipped",
-        confirm_paths="skipped",
-        mint_token="skipped",
-        publish_upgrade="skipped",
-    )
-    conflict_summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
-    assert "`managed-dependency-preparation` — **passed**" in conflict_summary
-    assert "`dependency-and-policy-validation` — **failed**" in conflict_summary
-    assert "`simulated-unit-transport` — **blocked / not run**" in conflict_summary
+    assert "`generation-prerequisites` — **blocked / not run**" in environment_summary
 
 
 def test_preparation_summary_identifies_selected_release_and_runner_python() -> None:
@@ -218,11 +189,13 @@ def test_preparation_summary_identifies_selected_release_and_runner_python() -> 
             run_url="run",
             ha_version="2026.11.3",
             python_version="3.14.2",
+            source_sha="a" * 40,
         )
     )
 
     assert "Selected HA release: `2026.11.3`" in summary
     assert "Runner Python: `3.14.2`" in summary
+    assert f"Exact source/preparation base SHA: `{'a' * 40}`" in summary
 
 
 def test_preparation_summary_sanitizes_invalid_version_inputs() -> None:
@@ -232,28 +205,24 @@ def test_preparation_summary_sanitizes_invalid_version_inputs() -> None:
             run_url="run",
             ha_version="2026.11.3\n## forged",
             python_version="unknown",
+            source_sha="not-a-sha\n## forged",
         )
     )
 
     assert "Selected HA release: `invalid input`" in summary
     assert "Runner Python: `unavailable`" in summary
     assert "forged" not in summary
+    assert "source/preparation base SHA: `unavailable`" in summary
 
 
 @pytest.mark.parametrize(
     ("failed_step", "failed_phase", "blocked_phase", "passed_phase"),
     [
         (
-            "resolve_ha",
-            "ha-package-resolution",
-            "official-fixture-resolution",
-            None,
-        ),
-        (
-            "resolve_fixture",
-            "official-fixture-resolution",
+            "resolve_generation_inputs",
+            "generation-prerequisites",
             "managed-dependency-preparation",
-            "ha-package-resolution",
+            None,
         ),
     ],
 )
@@ -290,17 +259,12 @@ def test_preparation_entrypoint_reports_resolution_failures_and_blocks_later_pha
 
     assert f"`{failed_phase}` — **failed**" in summary
     assert f"`{blocked_phase}` — **blocked / not run**" in summary
-    assert "`dependency-and-policy-validation` — **blocked / not run**" in summary
-    assert "`simulated-unit-transport` — **blocked / not run**" in summary
-    assert "`real-ha-lifecycle` — **blocked / not run**" in summary
     assert "do not infer a root cause" in summary
-    assert "is not installed" not in summary
-    assert "requires Python" not in summary
     if passed_phase is not None:
         assert f"`{passed_phase}` — **passed**" in summary
 
 
-def test_collection_error_is_distinguished_from_an_executed_real_ha_failure(
+def test_normal_ci_distinguishes_collection_from_an_executed_real_ha_failure(
     tmp_path: Path,
 ) -> None:
     collection_report = _junit(
@@ -309,17 +273,12 @@ def test_collection_error_is_distinguished_from_an_executed_real_ha_failure(
         "collection failure",
         "ModuleNotFoundError while importing test module",
     )
-    outcomes = _successful_preparation()
-    outcomes.update(
-        real_ha_tests="failure",
-        confirm_paths="skipped",
-        mint_token="skipped",
-        publish_upgrade="skipped",
-    )
+    outcomes = {phase: "success" for phase in JOB_PHASES["real_ha_tests"]}
+    outcomes["tests"] = "failure"
 
     collection_summary = "\n".join(
-        render_preparation_summary(
-            outcomes, run_url="run", real_ha_junit=collection_report
+        render_job_summary(
+            "real_ha_tests", outcomes, run_url="run", junit=collection_report
         )
     )
     assert "Observed `test-collection`" in collection_summary
@@ -329,8 +288,8 @@ def test_collection_error_is_distinguished_from_an_executed_real_ha_failure(
         tmp_path / "assertion.xml", "failure", "assertion", "expected value"
     )
     assertion_summary = "\n".join(
-        render_preparation_summary(
-            outcomes, run_url="run", real_ha_junit=assertion_report
+        render_job_summary(
+            "real_ha_tests", outcomes, run_url="run", junit=assertion_report
         )
     )
     assert "Observed `executed-test-failure`" in assertion_summary
@@ -341,11 +300,11 @@ def test_unknown_outcomes_remain_unknown_and_ci_job_failures_do_not_guess_causes
     None
 ):
     outcomes = _successful_preparation()
-    outcomes["resolve_fixture"] = "unexpected"
+    outcomes["resolve_generation_inputs"] = "unexpected"
     summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
     assert (
-        "`official-fixture-resolution` — **unknown / not reported**: Resolve matching"
-        " official pytest-homeassistant fixture (`unknown`)."
+        "`generation-prerequisites` — **unknown / not reported**: Resolve selected"
+        " Home Assistant and official fixture for generation (`unknown`)."
     ) in summary
 
     ci_outcomes = {key: "success" for key, _ in CI_JOBS}
@@ -377,7 +336,7 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
     assert summary["if"] == "always()"
     step_ids = [step["id"] for step in preparation if step.get("id")]
     assert len(step_ids) == len(set(step_ids))
-    step_id_aliases = {"record_source": "tested-base", "mint_token": "app-token"}
+    step_id_aliases = {"record_source": "source-base", "mint_token": "app-token"}
     assert {step_id_aliases.get(key, key) for key, _, _ in PREPARATION_STEPS} <= set(
         step_ids
     )
@@ -385,29 +344,22 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
         f"UPGRADE_STEP_{key.upper()}" in summary["env"]
         for key, _, _ in PREPARATION_STEPS
     )
-    assert "--junitxml=" in preparation_by_id["fake_tests"]["run"]
-    assert "--junitxml=" in preparation_by_id["real_ha_tests"]["run"]
-    assert '"homeassistant==${HA_VERSION}"' in preparation_by_id["resolve_ha"]["run"]
+    generation_run = preparation_by_id["resolve_generation_inputs"]["run"]
+    assert '"pytest-homeassistant[bluetooth]==${HA_VERSION}"' in generation_run
+    assert '"homeassistant==${HA_VERSION}"' in generation_run
     assert (
-        '"pytest-homeassistant[bluetooth]==${HA_VERSION}"'
-        in preparation_by_id["resolve_fixture"]["run"]
-    )
-    assert (
-        '"homeassistant==${HA_VERSION}"' in preparation_by_id["resolve_fixture"]["run"]
-    )
-    assert (
-        step_ids.index("resolve_ha")
-        < step_ids.index("resolve_fixture")
+        step_ids.index("resolve_generation_inputs")
         < step_ids.index("sync_requirements")
-        < step_ids.index("install_test_requirements")
+        < step_ids.index("confirm_paths")
+        < step_ids.index("app-token")
+        < step_ids.index("publish_upgrade")
     )
     assert (
-        summary["env"]["UPGRADE_STEP_RESOLVE_HA"] == "${{ steps.resolve_ha.outcome }}"
+        summary["env"]["UPGRADE_STEP_RESOLVE_GENERATION_INPUTS"]
+        == "${{ steps.resolve_generation_inputs.outcome }}"
     )
-    assert (
-        summary["env"]["UPGRADE_STEP_RESOLVE_FIXTURE"]
-        == "${{ steps.resolve_fixture.outcome }}"
-    )
+    assert not any("pytest " in step.get("run", "") for step in preparation)
+    assert not any("pre-commit" in step.get("run", "") for step in preparation)
     environment_command = preparation_by_id["create_environment"]["run"]
     assert 'uv venv --python "$(command -v python)" .venv' in environment_command
     assert (
@@ -418,6 +370,9 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
     assert (
         summary["env"]["UPGRADE_PYTHON_VERSION"]
         == "${{ steps.create_environment.outputs.python-version }}"
+    )
+    assert (
+        summary["env"]["UPGRADE_SOURCE_SHA"] == "${{ steps.source-base.outputs.sha }}"
     )
     assert summary_index > next(
         index
@@ -570,12 +525,12 @@ def test_actual_pytest_junit_phases_reach_summary_entrypoint(
         summary_path = tmp_path / "summary.md"
         monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
         monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
-        for key, _, _ in PREPARATION_STEPS:
-            monkeypatch.setenv(f"UPGRADE_STEP_{key.upper()}", "success")
-        monkeypatch.setenv("UPGRADE_STEP_REAL_HA_TESTS", "failure")
-        monkeypatch.setenv("UPGRADE_REAL_HA_JUNIT", str(report))
+        for phase in JOB_PHASES["real_ha_tests"]:
+            monkeypatch.setenv(f"CI_PHASE_{phase.upper()}", "success")
+        monkeypatch.setenv("CI_PHASE_TESTS", "failure")
+        monkeypatch.setenv("CI_JUNIT", str(report))
 
-        assert main("preparation") == 0
+        assert main("real_ha_tests") == 0
         summary = summary_path.read_text(encoding="utf-8")
         assert f"Observed `{expected_phase}`" in summary
         assert "fixture setup secret" not in summary

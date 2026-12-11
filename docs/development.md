@@ -109,27 +109,37 @@ To prepare a coordinated upgrade, use **Actions → Prepare coordinated Home
 Assistant upgrade → Run workflow** on `main`, entering the explicit HA version.
 The workflow derives the official fixture version from that selection, checks
 out trusted `devel` code, creates an isolated Python 3.14 environment, resolves
-the matching HA and fixture normally,
-reuses `scripts/sync_ha_test_deps.py`, synchronizes the managed pins and advisory
-baseline, then runs `uv pip check`, the drift and repository checks, pre-commit,
-fake HA/BLE tests, and real HA lifecycle tests. Resolver or test failures stop
-before the branch or PR is updated. After all checks pass, the workflow mints a
-short-lived token for the repository's dedicated GitHub App. Configure the
+the matching HA and fixture needed for authoritative manifest generation, and
+reuses `scripts/sync_ha_test_deps.py` to prepare managed pins and support text.
+It confirms generated paths before minting a short-lived token for the
+repository's dedicated GitHub App and publishing the prepared PR. Configure the
 repository variable `BOT_APP_CLIENT_ID` and secret `BOT_APP_PRIVATE_KEY`; the
 App installation should be restricted to this repository and have only
 `contents:write` and `pull-requests:write` permissions. The private key remains
 in GitHub Actions secrets and is never written to the checkout or logs.
 
-The workflow records the exact `devel` SHA it tested. It asks GitHub's Git
-Database API to create the commit without a local signing key, requires the
-API's `verification.verified` result before moving the automation ref, and
-builds the tree from that tested commit with changes limited to the explicit
-managed baseline files. Before publishing, the workflow rechecks `devel`, the
+The workflow records the exact `devel` source/preparation base SHA. It builds
+the tree from that source commit with changes limited to the explicit managed
+baseline files. GitHub's Git Database API creates the commit with that exact
+parent, and the publisher requires the API's `verification.verified` result
+before moving the automation ref. The generated PR body and workflow summary identify the
+selected HA release and source SHA, and mark the proposal prepared pending
+ordinary PR CI. Preparation does not claim that full-stack resolution, static
+analysis, or compatibility tests passed. Normal `pull_request` CI is the
+mandatory compatibility gate; resolver, collection, lint/type, and behavioral
+failures stay visible on that PR and block its merge gate. The dispatch does not
+run a duplicate test suite before opening the PR.
+
+Before publishing, the workflow rechecks `devel`, the
 automation ref, and PR identity; after changing the ref, it confirms the new
 head before editing PR metadata. These checks detect stale and most concurrent
 changes, but the REST ref update has no atomic compare-and-swap, so an external
-writer can race between the final check and the update. The fixed branch must
-remain exclusively owned by this serialized workflow. A ref update can succeed
+writer can race between the final check and the update. The serialized workflow
+is the exclusive writer while a proposal is bot-owned and untouched. A rerun
+refreshes only the expected verified, one-commit bot proposal. If an agent or
+maintainer has added a commit or unexpected file, the publisher preserves the
+branch and reports the existing PR URL and reason; resolve that PR explicitly
+with the maintainer instead of rerunning over the work. A ref update can succeed
 while a later PR metadata update fails; a retry repairs stale PR metadata
 without creating another commit. The token action is pinned to an immutable
 release commit. It creates or refreshes one
@@ -156,6 +166,12 @@ a separately scoped App token can close pull requests. GitHub does not provide
 an atomic compare-and-close operation, so the workflow revalidates each proposal
 immediately before requesting closure.
 Proposal links in the coordinated PR are advisory and never select the target.
+
+An agent-assisted upgrade may leave agent commits on the automation branch after
+merge. Keep that branch while its PR or fixes are active. Once the PR is merged
+and no follow-up work remains, the maintainer may delete the retained branch;
+the next upgrade can then create the branch again. Do not delete an unmerged
+proposal or active agent work.
 
 The dispatch workflows must first be present on default branch `main` to appear
 in the Actions UI. Their code runs from trusted `devel` and does not execute a

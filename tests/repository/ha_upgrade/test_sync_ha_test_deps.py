@@ -14,7 +14,6 @@ import zipfile
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from scripts.repository.ci import failure_diagnostics
 from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
 from scripts.repository.ha_upgrade import support_baseline as baseline
 
@@ -313,35 +312,6 @@ def test_generated_stack_survives_real_offline_resolver_conflict(
     assert {
         path: (tmp_path / path).read_bytes() for path in baseline.SUPPORT_PATHS
     } == generated_support
-
-    summary_path = tmp_path / "preparation-summary.md"
-    failure_index = next(
-        index
-        for index, (key, _, _) in enumerate(failure_diagnostics.PREPARATION_STEPS)
-        if key == "install_test_requirements"
-    )
-    for index, (key, _, _) in enumerate(failure_diagnostics.PREPARATION_STEPS):
-        outcome = (
-            "success"
-            if index < failure_index
-            else "failure"
-            if index == failure_index
-            else "skipped"
-        )
-        monkeypatch.setenv(f"UPGRADE_STEP_{key.upper()}", outcome)
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
-    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
-    monkeypatch.setenv("UPGRADE_HA_VERSION", selected_version)
-    monkeypatch.setenv(
-        "UPGRADE_PYTHON_VERSION", ".".join(map(str, sys.version_info[:3]))
-    )
-
-    assert failure_diagnostics.main("preparation") == 0
-    summary = summary_path.read_text(encoding="utf-8")
-    assert "`managed-dependency-preparation` — **passed**" in summary
-    assert "`dependency-and-policy-validation` — **failed**" in summary
-    assert "`simulated-unit-transport` — **blocked / not run**" in summary
-    assert "`real-ha-lifecycle` — **blocked / not run**" in summary
 
 
 def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(

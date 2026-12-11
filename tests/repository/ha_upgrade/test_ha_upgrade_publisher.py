@@ -285,7 +285,7 @@ class FakeGitHubAPI:
             pr["head"]["repo"]["full_name"] = head_repo
             pr["user"]["login"] = creator
             pr["title"] = f"build: coordinate Home Assistant {version} test stack"
-            pr["body"] = _pr_body(version)
+            pr["body"] = _pr_body(version, source_sha=self.base_sha)
             self.prs = [pr]
 
     def request(
@@ -541,6 +541,9 @@ def test_valid_verified_commit_creates_only_intended_branch_and_devel_pr(
     created_pr = _calls(api, "POST", "pulls")[0][2]
     assert created_pr["head"] == BRANCH
     assert created_pr["base"] == "devel"
+    assert created_pr["body"] == _pr_body("2026.11.4", source_sha=base_sha)
+    assert base_sha in created_pr["body"]
+    assert "prepared pending its ordinary CI checks" in created_pr["body"]
     assert api.prs[0]["user"]["login"] == BOT
     assert api.prs[0]["head"]["user"]["login"] == OWNER
 
@@ -597,7 +600,7 @@ def test_stale_devel_at_start_aborts_before_creating_commit(
     api = FakeGitHubAPI(base_sha)
     api.refs["devel"] = CONFLICT_SHA
 
-    with pytest.raises(PublicationError, match="moved after validation"):
+    with pytest.raises(PublicationError, match="moved after preparation"):
         _publish(repo, base_sha, api)
 
     assert _calls(api, "POST", "git/commits") == []
@@ -676,7 +679,7 @@ def test_retry_repairs_pr_metadata_after_branch_update_succeeded(
     assert (
         api.prs[0]["title"] == "build: coordinate Home Assistant 2026.11.5 test stack"
     )
-    assert api.prs[0]["body"] == _pr_body("2026.11.5")
+    assert api.prs[0]["body"] == _pr_body("2026.11.5", source_sha=base_sha)
     assert len(_calls(api, "POST", "git/commits")) == 1
     assert len(_calls(api, "PATCH", "pulls/17")) == 2
 

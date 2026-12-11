@@ -12,6 +12,7 @@ from scripts.ha_upgrade.publisher import (
 )
 from tests.repository.ha_upgrade.test_ha_upgrade_publisher import (
     APP_SLUG,
+    BRANCH_SHA,
     BRANCH_TREE,
     NEW_COMMIT_SHA,
     NEW_TREE_SHA,
@@ -112,7 +113,7 @@ def _install_actual_legacy_pr(api: FakeGitHubAPI, version: str) -> None:
     pr["number"] = 529
     pr["html_url"] = f"https://github.com/{REPOSITORY}/pull/529"
     pr["title"] = f"build: coordinate Home Assistant {version} test stack"
-    pr["body"] = _pr_body(version)
+    pr["body"] = _pr_body(version, source_sha=LEGACY_PARENT_SHA)
     api.prs = [pr]
 
 
@@ -175,7 +176,7 @@ def test_local_unmanaged_markdown_edit_is_not_included_in_automation_commit(
 
     with pytest.raises(
         PublicationError,
-        match="support files contain changes beyond the tested baseline",
+        match="support files contain changes beyond the selected preparation baseline",
     ):
         _publish(repo, base_sha, api, "2026.11.5")
 
@@ -243,8 +244,83 @@ def test_local_stale_support_document_is_refused_before_github_calls(
 
     with pytest.raises(
         PublicationError,
-        match="support files contain changes beyond the tested baseline",
+        match="support files contain changes beyond the selected preparation baseline",
     ):
         _publish(repo, base_sha, api, "2026.11.5")
 
     assert api.events == []
+
+
+def test_agent_commit_on_existing_pr_is_preserved_and_reported(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.5")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch()
+    agent_sha = "a" * 40
+    agent_tree_sha = "b" * 40
+    agent_file = b"agent regression fix\n"
+    agent_entry = api._entry(agent_file)
+    api.blobs[agent_entry["sha"]] = agent_file
+    api.trees[agent_tree_sha] = {
+        **api.trees[BRANCH_TREE],
+        "tests/repository/ha_upgrade/test_agent_fix.py": agent_entry,
+    }
+    api.commits[agent_sha] = {
+        "sha": agent_sha,
+        "author": {"login": "maintainer"},
+        "parents": [{"sha": BRANCH_SHA}],
+        "commit": {
+            "message": "test: cover prepared proposal CI failure",
+            "verification": {"verified": True},
+            "tree": {"sha": agent_tree_sha},
+        },
+    }
+    api.branch_sha = agent_sha
+    api.refs[BRANCH] = agent_sha
+    api.prs[0]["head"]["sha"] = agent_sha
+
+    with pytest.raises(
+        PublicationError,
+        match=r"not authored by the configured bot; preserving existing upgrade PR .*pull/17",
+    ):
+        _publish(repo, base_sha, api, "2026.11.5")
+
+    assert api.refs[BRANCH] == agent_sha
+    assert api.prs[0]["head"]["sha"] == agent_sha
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_merged_noop_then_subsequent_upgrade_reuses_cleaned_pr_lifecycle(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, initial_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(initial_sha)
+
+    first_url = _publish(repo, initial_sha, api, "2026.11.4")
+    assert first_url is not None
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "merge coordinated Home Assistant baseline")
+    merged_sha = _git(repo, "rev-parse", "HEAD")
+    api.advance_devel(merged_sha, "2026.11.4")
+    api.prs.clear()
+
+    noop = _publish(repo, merged_sha, api, "2026.11.4")
+
+    assert noop is None
+    assert api.refs["devel"] == merged_sha
+    assert api.refs[BRANCH] == NEW_COMMIT_SHA
+    assert api.prs == []
+
+    _write_upgrade(repo, "2026.11.5")
+    next_url = _publish(repo, merged_sha, api, "2026.11.5")
+
+    assert next_url is not None and next_url.endswith("/pull/17")
+    next_commit = _calls(api, "POST", "git/commits")[-1][2]
+    assert next_commit["parents"] == [merged_sha]
+    assert api.prs[0]["head"]["sha"] == NEW_COMMIT_SHA
+    assert api.prs[0]["body"] == _pr_body("2026.11.5", source_sha=merged_sha)
