@@ -607,9 +607,10 @@ and creates a reproducible archive with integration files at its root. The scrip
 prints a SHA-256 digest. `--clean` refreshes only the requested archive after a
 complete candidate has been built; it does not remove the output directory or
 unrelated files. Custom outputs must be outside the integration source tree and
-must not use parent traversal (`..`) or a symbolic link in the destination path.
-A failed build keeps any previous archive intact and removes its own temporary
-candidate.
+must end in `.zip`, must not use parent traversal (`..`) or a symbolic link in
+the destination path. The source integration path and tree also cannot contain
+symlinks. A failed build keeps any previous archive intact and removes its own
+temporary candidate.
 
 ## Release process
 

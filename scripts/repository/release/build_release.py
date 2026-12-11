@@ -43,6 +43,8 @@ def _validate_output_path(output: Path) -> Path:
     if ".." in candidate.parts:
         raise ValueError("Release output path must not contain parent traversal")
     candidate = Path(os.path.abspath(candidate))
+    if candidate.suffix.lower() != ".zip":
+        raise ValueError("Release output filename must end in .zip")
 
     for path in (candidate, *candidate.parents):
         if path.is_symlink():
@@ -65,10 +67,20 @@ def _validate_output_path(output: Path) -> Path:
     return candidate
 
 
-def build_release(output: Path, *, clean: bool) -> tuple[Path, str]:
-    """Create the HACS archive and return its path and SHA-256 digest."""
+def _validate_integration_dir() -> None:
+    """Reject a redirected integration root or any symlinked path component."""
+    for path in (INTEGRATION_DIR, *INTEGRATION_DIR.parents):
+        if path.is_symlink():
+            raise RuntimeError(
+                f"Symbolic links are not supported in release source path: {path}"
+            )
     if not INTEGRATION_DIR.is_dir():
         raise FileNotFoundError(f"Integration directory not found: {INTEGRATION_DIR}")
+
+
+def build_release(output: Path, *, clean: bool) -> tuple[Path, str]:
+    """Create the HACS archive and return its path and SHA-256 digest."""
+    _validate_integration_dir()
     output = _validate_output_path(output)
 
     files = iter_release_files()

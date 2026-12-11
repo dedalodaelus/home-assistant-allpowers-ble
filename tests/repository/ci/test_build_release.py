@@ -53,6 +53,31 @@ def test_clean_rebuild_preserves_unrelated_files_and_is_deterministic(
     assert not list(output_dir.glob(".candidate.zip.*.tmp"))
 
 
+@pytest.mark.parametrize("clean", [False, True])
+def test_changed_input_replaces_archive_and_returns_published_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean: bool
+) -> None:
+    source = _make_source(tmp_path)
+    monkeypatch.setattr(release_builder, "INTEGRATION_DIR", source)
+    output_dir = tmp_path / "artifacts"
+    output_dir.mkdir()
+    output = output_dir / "candidate.zip"
+    sentinel = output_dir / "sentinel.txt"
+    sentinel.write_text("keep me", encoding="utf-8")
+
+    _, original_digest = release_builder.build_release(output, clean=True)
+    source.joinpath("strings.json").write_text('{"changed":true}', encoding="utf-8")
+    _, rebuilt_digest = release_builder.build_release(output, clean=clean)
+    published_bytes = output.read_bytes()
+
+    assert rebuilt_digest == hashlib.sha256(published_bytes).hexdigest()
+    assert rebuilt_digest != original_digest
+    with RealZipFile(output) as archive:
+        assert archive.read("strings.json") == b'{"changed":true}'
+    assert sentinel.read_text(encoding="utf-8") == "keep me"
+    assert not list(output_dir.glob(".candidate.zip.*.tmp"))
+
+
 def test_missing_required_input_is_rejected_before_destination_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -134,6 +159,21 @@ def test_symlink_output_is_rejected_without_touching_target(
     assert target.read_bytes() == b"preserve target"
 
 
+def test_non_zip_destination_is_rejected_without_overwriting_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _make_source(tmp_path)
+    monkeypatch.setattr(release_builder, "INTEGRATION_DIR", source)
+    output = tmp_path / "README.md"
+    original = b"do not replace this document"
+    output.write_bytes(original)
+
+    with pytest.raises(ValueError, match=r"must end in \.zip"):
+        release_builder.build_release(output, clean=True)
+
+    assert output.read_bytes() == original
+
+
 def test_symlinked_output_parent_is_rejected_without_writing_outside(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,6 +206,53 @@ def test_source_symlink_is_rejected_before_existing_archive_changes(
 
     assert output.read_bytes() == b"previous archive"
     assert external.read_text(encoding="utf-8") == "SECRET = True\n"
+
+
+def test_symlinked_integration_root_is_rejected_before_existing_archive_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _make_source(tmp_path / "actual")
+    monkeypatch.setattr(release_builder, "INTEGRATION_DIR", source)
+    output = tmp_path / "candidate.zip"
+    release_builder.build_release(output, clean=True)
+    previous_archive = output.read_bytes()
+    linked_source = tmp_path / "linked-integration"
+    linked_source.symlink_to(source, target_is_directory=True)
+    monkeypatch.setattr(release_builder, "INTEGRATION_DIR", linked_source)
+
+    with pytest.raises(
+        RuntimeError, match="Symbolic links are not supported in release source"
+    ):
+        release_builder.build_release(output, clean=True)
+
+    assert output.read_bytes() == previous_archive
+    assert not list(tmp_path.glob(".candidate.zip.*.tmp"))
+
+
+def test_symlinked_source_component_is_rejected_before_existing_archive_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _make_source(tmp_path / "actual")
+    monkeypatch.setattr(release_builder, "INTEGRATION_DIR", source)
+    output = tmp_path / "candidate.zip"
+    release_builder.build_release(output, clean=True)
+    previous_archive = output.read_bytes()
+    alias = tmp_path / "alias"
+    alias.mkdir()
+    (alias / "custom_components").symlink_to(source.parent, target_is_directory=True)
+    monkeypatch.setattr(
+        release_builder,
+        "INTEGRATION_DIR",
+        alias / "custom_components" / "allpowers_ble",
+    )
+
+    with pytest.raises(
+        RuntimeError, match="Symbolic links are not supported in release source"
+    ):
+        release_builder.build_release(output, clean=True)
+
+    assert output.read_bytes() == previous_archive
+    assert not list(tmp_path.glob(".candidate.zip.*.tmp"))
 
 
 def test_zip_failure_keeps_previous_archive_and_removes_only_builder_temp(
