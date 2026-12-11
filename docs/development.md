@@ -70,14 +70,22 @@ head SHA validation, branch protection, promotion checks, and human merge review
 are unchanged. Selective local validation does not claim full coverage or
 physical device behavior.
 
-One timing sample in this Dev Container (Python 3.14.10, Actionlint 1.7.12)
-measured the selected checks for a `CONTRIBUTING.md` edit at 2.5 seconds and a
-`hacs.yml` workflow edit at 7.9 seconds. For comparison, the full profile's
-reported per-check durations summed to 275.2 seconds. That full-profile run
-replays the command sequence formerly required for every local change; it was
-measured after this selector was added, not captured as a historical before
-run. These are single-run check durations, not a controlled benchmark or total
-wall-clock comparison; cache and process startup state affect them.
+Paired wall-clock samples were collected on 2026-12-11 in the same Dev
+Container with Python 3.14.10 and Actionlint 1.7.12. Each selective command ran
+first, followed by the full command, against the same checkout with one
+temporary comment as the only change. Bash's `time` measured the complete
+commands; Actionlint was available at `/tmp/actionlint`.
+
+| Change | Selective command and wall time | Full command and wall time |
+| --- | --- | --- |
+| Markdown comment in `README.md` | `PATH=/tmp:$PATH make check BASE=HEAD` — 2.769 s | `PATH=/tmp:$PATH make check-full BASE=HEAD` — 307.365 s |
+| YAML comment in `.github/workflows/promote-devel.yml` | `PATH=/tmp:$PATH make check BASE=HEAD` — 12.284 s | `PATH=/tmp:$PATH make check-full BASE=HEAD` — 437.807 s |
+
+Both full runs passed all locally reproducible checks. These are one paired
+sample per change type, not a controlled benchmark or a historical before/after
+comparison. Host load varied between samples, as the full-run times show; cache
+state and process startup can also affect elapsed time. Treat the results as
+illustrative measurements from this container, not a performance guarantee.
 
 The Dev Container image supplies Actionlint from the official release with an
 architecture-specific SHA-256 check. Outside that image, install the same pinned
