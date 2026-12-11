@@ -39,7 +39,23 @@ def test_default_image_has_agent_tools_but_no_credentials_or_socket() -> None:
         "FROM ${PYTHON_BASE_IMAGE_TAG}@sha256:${PYTHON_BASE_IMAGE_SHA256}" in dockerfile
     )
     assert dockerfile.count("ARG GITHUB_CLI_VERSION=") == 1
-    assert '"gh=${GITHUB_CLI_VERSION}"' in dockerfile
+    assert dockerfile.count("ARG GITHUB_CLI_AMD64_SHA256=") == 1
+    assert dockerfile.count("ARG GITHUB_CLI_ARM64_SHA256=") == 1
+    assert 'amd64) gh_sha256="${GITHUB_CLI_AMD64_SHA256}" ;;' in dockerfile
+    assert 'arm64) gh_sha256="${GITHUB_CLI_ARM64_SHA256}" ;;' in dockerfile
+    assert 'gh_archive="gh_${GITHUB_CLI_VERSION}_linux_${TARGETARCH}.deb"' in dockerfile
+    assert (
+        "https://github.com/cli/cli/releases/download/v${GITHUB_CLI_VERSION}/${gh_archive}"
+        in dockerfile
+    )
+    gh_verify = 'echo "${gh_sha256}  /tmp/${gh_archive}" | sha256sum --check --status;'
+    gh_install = 'apt-get install --no-install-recommends -y "/tmp/${gh_archive}"'
+    assert gh_verify in dockerfile
+    assert gh_install in dockerfile
+    assert dockerfile.index(gh_verify) < dockerfile.index(gh_install)
+    assert "GITHUB_CLI_KEYRING" not in dockerfile
+    assert "githubcli-archive-keyring" not in dockerfile
+    assert "https://cli.github.com/packages" not in dockerfile
     assert dockerfile.count("ARG UV_VERSION=") == 1
     assert '"uv==${UV_VERSION}"' in dockerfile
     assert dockerfile.count("ARG CODEX_VERSION=") == 1
@@ -52,11 +68,6 @@ def test_default_image_has_agent_tools_but_no_credentials_or_socket() -> None:
     assert "actionlint_${ACTIONLINT_VERSION}_linux_${TARGETARCH}.tar.gz" in dockerfile
     assert (
         "releases/download/v${ACTIONLINT_VERSION}/${actionlint_archive}" in dockerfile
-    )
-    assert dockerfile.count("ARG GITHUB_CLI_KEYRING_SHA256=") == 1
-    assert (
-        '"${GITHUB_CLI_KEYRING_SHA256}  /tmp/githubcli-archive-keyring.gpg"'
-        in dockerfile
     )
     assert dockerfile.count("ARG CODEX_AMD64_SHA256=") == 1
     assert dockerfile.count("ARG CODEX_ARM64_SHA256=") == 1

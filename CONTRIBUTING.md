@@ -173,11 +173,13 @@ environment and recreate it before installing requirements, run:
 bash .devcontainer/bootstrap.sh --recreate
 ```
 
-The Python image is pinned by digest, and the standalone Codex binary is pinned
-by version and SHA-256 for Linux amd64 and arm64. GitHub CLI is installed from
-its signed package repository at a pinned version. Other Debian packages and
-Python dependency transitives are resolved at build/bootstrap time; this is a
-CI-compatible environment, not a fully reproducible image.
+The Python image is pinned by its existing digest, and the standalone Codex
+binary is pinned by version and SHA-256 for Linux amd64 and arm64. GitHub CLI is
+installed from its versioned official release `.deb`; the architecture-specific
+SHA-256 is verified before installation. Actionlint uses the same versioned
+release-asset and checksum pattern. Other Debian packages and Python dependency
+transitives are resolved at build/bootstrap time; this is a CI-compatible
+environment, not a fully reproducible image.
 
 Bootstrap installs pre-commit hooks into the checkout's Git metadata. Use a
 dedicated clone for container development, and rerun `pre-commit install
