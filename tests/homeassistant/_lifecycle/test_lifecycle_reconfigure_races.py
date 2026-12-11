@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from homeassistant.data_entry_flow import UnknownFlow
 from homeassistant.const import CONF_ADDRESS
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble.const import (
@@ -21,10 +22,35 @@ from custom_components.allpowers_ble.const import (
     DOMAIN,
     SERVICE_UUID,
 )
-from tests.homeassistant._lifecycle.support import _make_entry
+from custom_components.allpowers_ble.protocol import (
+    encode_output_control,
+    encode_status_request,
+)
+from tests.homeassistant._lifecycle.support import (
+    LifecycleFakeGattClient,
+    _make_entry,
+)
 
 pytestmark = pytest.mark.homeassistant
 FLOW_WAIT_TIMEOUT = 30
+
+
+class _RecordingLifecycleFakeGattClient(LifecycleFakeGattClient):
+    """Record GATT payloads so probes can be separated from controls."""
+
+    def __init__(self, status_frame: bytes) -> None:
+        super().__init__(status_frame)
+        self.payloads: list[bytes] = []
+
+    async def write_gatt_char(
+        self,
+        characteristic: Any,
+        data: bytes,
+        *,
+        response: bool,
+    ) -> None:
+        self.payloads.append(bytes(data))
+        await super().write_gatt_char(characteristic, data, response=response)
 
 
 async def _wait_for_probe(event: asyncio.Event, task: asyncio.Task[Any]) -> None:
@@ -64,6 +90,25 @@ async def _release_and_await_tasks(
     )
 
 
+async def _wait_for_runtime_address(entry: Any, address: str) -> None:
+    """Wait until HA has finished reloading the entry onto its new address."""
+    changed = asyncio.Event()
+
+    def state_changed() -> None:
+        runtime_data = getattr(entry, "runtime_data", None)
+        client = getattr(runtime_data, "client", None)
+        if entry.state is ConfigEntryState.LOADED and client is not None:
+            if client.address == address:
+                changed.set()
+
+    unsubscribe = entry.async_on_state_change(state_changed)
+    try:
+        state_changed()
+        await asyncio.wait_for(changed.wait(), FLOW_WAIT_TIMEOUT)
+    finally:
+        unsubscribe()
+
+
 def _abort_if_running(hass: HomeAssistant, flow_id: str) -> None:
     """Clean up a test flow when its result did not already finish it."""
     try:
@@ -77,10 +122,13 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
 ) -> None:
-    """The second real HA flow rechecks ownership after both probes suspend."""
+    """Only the winning real HA flow owns and operates the reconfigured target."""
     del enable_custom_integrations
     import custom_components.allpowers_ble.config_flow as flow_module
+    import custom_components.allpowers_ble.client as client_module
 
     target = "11:22:33:44:55:66"
     entries = [
@@ -98,10 +146,36 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
             CONF_REPLACE_DEVICE: True,
         },
     )
+    addresses = [entry.data[CONF_ADDRESS] for entry in entries]
+    target_gatt = _RecordingLifecycleFakeGattClient(status_frame)
+    gatts = {
+        address: _RecordingLifecycleFakeGattClient(status_frame)
+        for address in addresses
+    }
+    gatts[target] = target_gatt
+
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, connectable: SimpleNamespace(address=address),
+    )
+
+    async def establish(*args: Any, **kwargs: Any) -> LifecycleFakeGattClient:
+        del kwargs
+        address = args[1].address
+        return gatts[address]
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    assert await hass.config_entries.async_setup(entries[0].entry_id)
+    assert all(entry.state is ConfigEntryState.LOADED for entry in entries)
+    original_clients = [entry.runtime_data.client for entry in entries]
+    assert [client.address for client in original_clients] == addresses
     second_before = (dict(entries[1].data), entries[1].title, entries[1].unique_id)
+
     scans = [asyncio.Event(), asyncio.Event()]
     releases = [asyncio.Event(), asyncio.Event()]
     probe_index = 0
+    probe_addresses: list[str] = []
     scheduled: list[str] = []
 
     async def request_scan(_hass: HomeAssistant) -> None:
@@ -110,6 +184,7 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
     async def probe(_hass: HomeAssistant, **kwargs: Any) -> None:
         nonlocal probe_index
         assert kwargs["address"] == target
+        probe_addresses.append(kwargs["address"])
         index = probe_index
         probe_index += 1
         scans[index].set()
@@ -130,11 +205,13 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
         ],
     )
     monkeypatch.setattr(flow_module, "async_probe_device", probe)
-    monkeypatch.setattr(
-        hass.config_entries,
-        "async_schedule_reload",
-        lambda entry_id: scheduled.append(entry_id),
-    )
+    original_schedule_reload = hass.config_entries.async_schedule_reload
+
+    def schedule_reload(entry_id: str) -> None:
+        scheduled.append(entry_id)
+        original_schedule_reload(entry_id)
+
+    monkeypatch.setattr(hass.config_entries, "async_schedule_reload", schedule_reload)
 
     flow_ids = []
     for entry in entries:
@@ -163,8 +240,37 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
         tasks.append(second_task)
         await _wait_for_probe(scans[1], second_task)
 
+        winning_reload = asyncio.create_task(
+            _wait_for_runtime_address(entries[0], target)
+        )
+        tasks.append(winning_reload)
         releases[0].set()
         first_result = await asyncio.wait_for(first_task, FLOW_WAIT_TIMEOUT)
+        await winning_reload
+        assert entries[0].state is ConfigEntryState.LOADED
+        assert entries[0].runtime_data.client.address == target
+        assert not gatts[addresses[0]].is_connected
+        assert target_gatt.is_connected
+        assert entries[1].runtime_data.client is original_clients[1]
+        control_signature = encode_output_control(dc=False, ac=False, light=False)[:6]
+
+        def control_write_count() -> int:
+            return sum(
+                payload.startswith(control_signature)
+                for gatt in gatts.values()
+                for payload in gatt.payloads
+            )
+
+        writes_before_loser = control_write_count()
+        assert (
+            sum(
+                payload == encode_status_request()
+                for gatt in gatts.values()
+                for payload in gatt.payloads
+            )
+            > writes_before_loser
+        )
+
         releases[1].set()
         second_result = await asyncio.wait_for(second_task, FLOW_WAIT_TIMEOUT)
 
@@ -181,10 +287,26 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
         assert sum(entry.data[CONF_ADDRESS] == target for entry in domain_entries) == 1
         assert sum(entry.unique_id == target for entry in domain_entries) == 1
         assert scheduled == [entries[0].entry_id]
+        assert entries[1].state is ConfigEntryState.LOADED
+        assert entries[1].runtime_data.client is original_clients[1]
+        assert entries[1].runtime_data.client.address != target
+        assert (
+            sum(
+                entry.state is ConfigEntryState.LOADED
+                and entry.runtime_data.client.address == target
+                for entry in domain_entries
+            )
+            == 1
+        )
+        assert probe_addresses == [target, target]
+        assert control_write_count() == writes_before_loser
     finally:
         await _release_and_await_tasks(releases, tasks)
         for flow_id in flow_ids:
             _abort_if_running(hass, flow_id)
+        for entry in entries:
+            if entry.state is ConfigEntryState.LOADED:
+                await hass.config_entries.async_unload(entry.entry_id)
 
 
 @pytest.mark.asyncio
