@@ -679,9 +679,7 @@ def test_wrong_pr_identity_or_target_refuses_branch_update(
         base=base, head_repo=head_repo, creator=creator, head_sha=head_sha
     )
 
-    with pytest.raises(
-        PublicationError, match="unexpected repository|bot, branch, or base"
-    ):
+    with pytest.raises(PublicationError, match="mismatch|did not converge"):
         _publish(repo, base_sha, api, "2026.11.5")
 
     assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []

@@ -137,11 +137,17 @@ run a duplicate test suite before opening the PR.
 
 Before publishing, the workflow rechecks `devel`, the
 automation ref, and PR identity; after changing the ref, it confirms the new
-head before editing PR metadata. These checks detect stale and most concurrent
-changes, but the REST ref update has no atomic compare-and-swap, so an external
-writer can race between the final check and the update. The serialized workflow
-is the exclusive writer while a proposal is bot-owned and untouched. When the
-source parent, selected version, and generated tree exactly match the existing
+head before editing PR metadata. GitHub may briefly return the previous PR head
+after the ref update, so the publisher retries that read for up to five seconds
+at half-second intervals while the PR repository, author, branch, base, and
+number still match. It checks the branch ref during each stale-head retry and
+again before editing metadata. A timeout fails with the expected and observed
+head SHAs; a later dispatch can recover the verified branch commit and repair
+PR metadata without creating another commit. These checks detect stale and most
+concurrent changes, but the REST ref update has no atomic compare-and-swap, so an
+external writer can race between the final check and the update. The serialized
+workflow is the exclusive writer while a proposal is bot-owned and untouched.
+When the source parent, selected version, and generated tree exactly match the existing
 verified, one-commit bot proposal, a rerun reuses its commit and only repairs
 stale PR metadata if needed. If those values differ, the publisher may replace
 the proposal only after validating that it is still the expected bot-authored,

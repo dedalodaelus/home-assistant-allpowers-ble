@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 from scripts.ha_upgrade.github import (
@@ -13,6 +14,7 @@ from scripts.ha_upgrade.github import (
     _leaf_entries,
     _list,
     _object,
+    _pull_request,
     _pr_url,
     _sha,
     _tree,
@@ -28,6 +30,17 @@ from scripts.repository.ha_upgrade.sync_ha_test_deps import (
     SyncError,
     unmanaged_requirements_text,
 )
+
+PR_HEAD_READ_TIMEOUT_SECONDS = 5.0
+PR_HEAD_READ_INTERVAL_SECONDS = 0.5
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 def preserved_existing_pr_error(
@@ -285,23 +298,143 @@ def validate_upgrade_pr(
     base_branch: str,
 ) -> int:
     """Require the fixed same-repository bot branch and devel target."""
+    number = validate_upgrade_pr_identity(pr, repository, app_slug, branch, base_branch)
+    head = _object(pr.get("head"), "PR head")
+    actual_sha = head.get("sha")
+    if actual_sha != branch_sha:
+        raise PublicationError(
+            f"upgrade PR head SHA mismatch: expected {branch_sha}, observed {actual_sha}"
+        )
+    return number
+
+
+def validate_upgrade_pr_identity(
+    pr: dict[str, object],
+    repository: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> int:
+    """Validate immutable PR identity and target independently of head freshness."""
     head = _object(pr.get("head"), "PR head")
     base = _object(pr.get("base"), "PR base")
     head_repo = _object(head.get("repo"), "PR head repository")
     base_repo = _object(base.get("repo"), "PR base repository")
     creator = _object(pr.get("user"), "PR creator")
-    if (
-        head.get("ref") != branch
-        or head_repo.get("full_name") != repository
-        or base_repo.get("full_name") != repository
-        or base.get("ref") != base_branch
-        or creator.get("login") != f"{app_slug}[bot]"
-        or head.get("sha") != branch_sha
-    ):
-        raise PublicationError(
-            "open upgrade PR has an unexpected repository, bot, branch, or base"
-        )
+    identity = (
+        ("head branch", head.get("ref"), branch),
+        ("head repository", head_repo.get("full_name"), repository),
+        ("base repository", base_repo.get("full_name"), repository),
+        ("base branch", base.get("ref"), base_branch),
+        ("PR creator", creator.get("login"), f"{app_slug}[bot]"),
+    )
+    for label, observed, expected in identity:
+        if observed != expected:
+            raise PublicationError(
+                f"upgrade PR {label} mismatch: expected {expected}, observed {observed}"
+            )
     number = pr.get("number")
     if not isinstance(number, int) or number <= 0:
         raise PublicationError("GitHub returned an invalid upgrade PR number")
     return number
+
+
+def wait_for_published_upgrade_pr(
+    api: GitHubAPIProtocol,
+    owner: str,
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+    *,
+    expected_number: int | None = None,
+) -> dict[str, object]:
+    """Read until the PR view catches up with the branch ref just published."""
+    deadline = _monotonic() + PR_HEAD_READ_TIMEOUT_SECONDS
+    observed_sha = "missing"
+    while True:
+        prs = _pull_request(api, owner, branch)
+        if len(prs) > 1:
+            raise PublicationError("multiple open PRs use the automation branch")
+        if prs:
+            pr = prs[0]
+            number = validate_upgrade_pr_identity(
+                pr, repository, app_slug, branch, base_branch
+            )
+            if expected_number is not None and number != expected_number:
+                raise PublicationError(
+                    f"upgrade PR number changed during publication: expected {expected_number}, observed {number}"
+                )
+            head = _object(pr.get("head"), "PR head")
+            observed_sha = str(head.get("sha", "missing"))
+            if observed_sha == branch_sha:
+                return pr
+            ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
+            assert ref is not None
+            current_sha = _sha(
+                _object(ref.get("object"), "automation branch ref").get("sha"),
+                "automation branch ref",
+            )
+            if current_sha != branch_sha:
+                raise PublicationError(
+                    "automation branch changed during PR reconciliation: "
+                    f"expected {branch_sha}, observed {current_sha}"
+                )
+        remaining = deadline - _monotonic()
+        if remaining <= 0:
+            raise PublicationError(
+                "upgrade PR head did not converge after branch publication: "
+                f"expected {branch_sha}, observed {observed_sha} after "
+                f"{PR_HEAD_READ_TIMEOUT_SECONDS:g}s"
+            )
+        _sleep(min(PR_HEAD_READ_INTERVAL_SECONDS, remaining))
+
+
+def read_current_upgrade_pr(
+    api: GitHubAPIProtocol,
+    owner: str,
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> dict[str, object] | None:
+    """Recover a prior partial publication when only the PR head view lagged."""
+    prs = _pull_request(api, owner, branch)
+    if len(prs) > 1:
+        raise PublicationError("multiple open PRs use the automation branch")
+    if not prs:
+        return None
+    try:
+        number = validate_upgrade_pr_identity(
+            prs[0], repository, app_slug, branch, base_branch
+        )
+        return wait_for_published_upgrade_pr(
+            api,
+            owner,
+            repository,
+            branch_sha,
+            app_slug,
+            branch,
+            base_branch,
+            expected_number=number,
+        )
+    except PublicationError as err:
+        raise preserved_existing_pr_error(err, prs[0]) from err
+
+
+def require_published_branch_sha(
+    api: GitHubAPIProtocol, branch: str, expected_sha: str
+) -> None:
+    """Reject publication if another writer moved the branch during PR polling."""
+    ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
+    assert ref is not None
+    observed = _sha(
+        _object(ref.get("object"), "published branch ref").get("sha"),
+        "published branch ref",
+    )
+    if observed != expected_sha:
+        raise PublicationError(
+            f"automation branch changed during publication: expected {expected_sha}, observed {observed}"
+        )
