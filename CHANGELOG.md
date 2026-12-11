@@ -5,6 +5,28 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.0](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.3.2...1.4.0) (2026-12-11)
+
+
+### Features
+
+* **devcontainer:** add Codex tooling and opt-in signed Git workflow ([#442](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/442)) ([4e0a5dc](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/4e0a5dc356e54db6a8453231e45b8c20c0fb7886))
+* **devcontainer:** add credential-free development base ([#440](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/440)) ([fb371f7](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/fb371f71f8b77f8b7aa7d407f788f9343fab32a5))
+* **ha-upgrade:** diagnose preparation blockers ([#534](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/534)) ([4ed502d](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/4ed502db91fbd39a871211f6973404dbee6c050b))
+* **ha-upgrade:** link and reconcile advisory proposals ([#535](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/535)) ([9a98d1a](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/9a98d1ad8696fe23c95c971590c1b19c07cc7b56))
+* **ha-upgrade:** publish prepared upgrade PRs before compatibility CI ([#541](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/541)) ([d2098a3](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/d2098a39a1e3f7cae0b0a156810ebb77fb311ebf))
+* **ha-upgrade:** synchronize supported HA baseline ([#533](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/533)) ([4ed5e5b](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/4ed5e5bf94fb39e83e59d7992caabfb22ca18451))
+
+
+### Bug Fixes
+
+* **ble:** bound runtime GATT initialization ([#452](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/452)) ([70da117](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/70da117aa0a61d34f56d2fd817d4e2c17227027d))
+* **ci:** expose upgrade venv tools to system hooks ([#508](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/508)) ([c65426d](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/c65426d7ac3adca890a1a475341e352a36f446df))
+* **ci:** publish coordinated HA upgrades with verified GitHub App commits ([#515](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/515)) ([f902909](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/f902909f3daf6eba4f08f6d41c0d52e0b7342005))
+* **ha-upgrade:** retry stale PR head reads after publishing ref ([#560](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/560)) ([2861eca](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/2861ecab88aebff6f1f7f5a2c4d118862255fbbe))
+* **merge-gate:** validate workflow identity for each required check ([#483](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/483)) ([11f2bc2](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/11f2bc29ed5178bc2cf53a7719f7e6e3f0f87af1))
+* **quality:** report duplicate-code findings cross-scope ([#511](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/511)) ([1b2edf4](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/1b2edf4af8562b27c86e54bf42411d0e88af5c46))
+
 ## [1.3.2](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.3.1...1.3.2) (2026-11-30)
 
 
