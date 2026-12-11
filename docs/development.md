@@ -107,6 +107,11 @@ and security updates enabled.
 
 To prepare a coordinated upgrade, use **Actions → Prepare coordinated Home
 Assistant upgrade → Run workflow** on `main`, entering the explicit HA version.
+The dispatch workflow on `main` must match the publisher entry point on live
+`devel`. During rollout, suspend upgrade dispatches after this change reaches
+`devel` and until the matching workflow is promoted to `main`: the old `main`
+workflow passes `TESTED_BASE_SHA`, while the new `devel` publisher requires
+`PREPARATION_BASE_SHA`.
 The workflow derives the official fixture version from that selection, checks
 out trusted `devel` code, creates an isolated Python 3.14 environment, resolves
 the matching HA and fixture needed for authoritative manifest generation, and
@@ -122,10 +127,10 @@ The workflow records the exact `devel` source/preparation base SHA. It builds
 the tree from that source commit with changes limited to the explicit managed
 baseline files. GitHub's Git Database API creates the commit with that exact
 parent, and the publisher requires the API's `verification.verified` result
-before moving the automation ref. The generated PR body and workflow summary identify the
-selected HA release and source SHA, and mark the proposal prepared pending
-ordinary PR CI. Preparation does not claim that full-stack resolution, static
-analysis, or compatibility tests passed. Normal `pull_request` CI is the
+before moving the automation ref. The generated PR body and workflow summary
+identify the selected HA release and source SHA, and mark the proposal prepared
+pending ordinary PR CI. Preparation does not claim that full-stack resolution,
+static analysis, or compatibility tests passed. Normal `pull_request` CI is the
 mandatory compatibility gate; resolver, collection, lint/type, and behavioral
 failures stay visible on that PR and block its merge gate. The dispatch does not
 run a duplicate test suite before opening the PR.
@@ -135,14 +140,18 @@ automation ref, and PR identity; after changing the ref, it confirms the new
 head before editing PR metadata. These checks detect stale and most concurrent
 changes, but the REST ref update has no atomic compare-and-swap, so an external
 writer can race between the final check and the update. The serialized workflow
-is the exclusive writer while a proposal is bot-owned and untouched. A rerun
-refreshes only the expected verified, one-commit bot proposal. If an agent or
-maintainer has added a commit or unexpected file, the publisher preserves the
-branch and reports the existing PR URL and reason; resolve that PR explicitly
-with the maintainer instead of rerunning over the work. A ref update can succeed
-while a later PR metadata update fails; a retry repairs stale PR metadata
-without creating another commit. The token action is pinned to an immutable
-release commit. It creates or refreshes one
+is the exclusive writer while a proposal is bot-owned and untouched. When the
+source parent, selected version, and generated tree exactly match the existing
+verified, one-commit bot proposal, a rerun reuses its commit and only repairs
+stale PR metadata if needed. If those values differ, the publisher may replace
+the proposal only after validating that it is still the expected bot-authored,
+one-commit branch containing only allowed generated changes. An agent or
+maintainer commit, unexpected file, or other ownership/history mismatch is
+preserved and reported with the existing PR URL and reason; resolve that PR
+explicitly with the maintainer instead of rerunning over the work. A ref update
+can succeed while a later PR metadata update fails; a retry repairs stale PR
+metadata. The token action is pinned to an immutable release commit. It creates
+or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
 PR. If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
@@ -168,10 +177,12 @@ immediately before requesting closure.
 Proposal links in the coordinated PR are advisory and never select the target.
 
 An agent-assisted upgrade may leave agent commits on the automation branch after
-merge. Keep that branch while its PR or fixes are active. Once the PR is merged
-and no follow-up work remains, the maintainer may delete the retained branch;
-the next upgrade can then create the branch again. Do not delete an unmerged
-proposal or active agent work.
+merge. A later dispatch validates that branch before checking for a no-op, so it
+will reject and preserve the retained agent commit even when `devel` already has
+the selected version. Keep the branch while its PR or fixes are active. Once the
+PR is merged and no follow-up work remains, the maintainer may delete the
+retained branch; the next upgrade can then create a fresh branch and PR. Do not
+delete an unmerged proposal or active agent work.
 
 The dispatch workflows must first be present on default branch `main` to appear
 in the Actions UI. Their code runs from trusted `devel` and does not execute a

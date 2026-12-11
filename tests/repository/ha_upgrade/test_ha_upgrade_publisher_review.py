@@ -16,6 +16,7 @@ from tests.repository.ha_upgrade.test_ha_upgrade_publisher import (
     BRANCH_TREE,
     NEW_COMMIT_SHA,
     NEW_TREE_SHA,
+    MERGED_TREE_SHA,
     REPOSITORY,
     FakeGitHubAPI,
     _append_unmanaged_readme,
@@ -140,6 +141,22 @@ def test_actual_legacy_upgrade_pr_refreshes_with_managed_support_files(
     assert _calls(api, "POST", "pulls") == []
     assert len(_calls(api, "PATCH", f"git/refs/heads/{BRANCH}")) == 1
     assert len(_calls(api, "PATCH", "pulls/529")) == 1
+
+
+def test_current_upgrade_pr_is_not_recommitted_or_updated(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch(version="2026.11.4")
+
+    url = _publish(repo, base_sha, api, "2026.11.4")
+
+    assert url is not None and url.endswith("/pull/17")
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
 
 
 def test_existing_new_format_branch_rejects_unmanaged_support_edit(
@@ -294,6 +311,33 @@ def test_agent_commit_on_existing_pr_is_preserved_and_reported(
     assert _calls(api, "PATCH", "pulls/17") == []
 
 
+def test_merged_upgrade_with_retained_bot_branch_is_a_noop(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, parent_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    _append_unmanaged_readme(repo, "independent change\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "merge coordinated upgrade")
+    merged_sha = _git(repo, "rev-parse", "HEAD")
+    api = FakeGitHubAPI(parent_sha)
+    api.install_existing_branch(version="2026.11.4", with_pr=False)
+    api.advance_devel(merged_sha, "2026.11.4", readme="independent change\n")
+
+    result = _publish(repo, merged_sha, api, "2026.11.4")
+
+    assert result is None
+    assert api.refs["devel"] == merged_sha
+    assert api.refs[BRANCH] == BRANCH_SHA
+    assert api.prs == []
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "POST", "git/blobs") == []
+    assert _calls(api, "POST", "git/trees") == []
+    assert _calls(api, "POST", "pulls") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
 def test_merged_noop_then_subsequent_upgrade_reuses_cleaned_pr_lifecycle(
     upgrade_repo: tuple[Path, str],
 ) -> None:
@@ -302,25 +346,96 @@ def test_merged_noop_then_subsequent_upgrade_reuses_cleaned_pr_lifecycle(
     api = FakeGitHubAPI(initial_sha)
 
     first_url = _publish(repo, initial_sha, api, "2026.11.4")
-    assert first_url is not None
+    assert first_url is not None and first_url.endswith("/pull/17")
+    first_commit = api.refs[BRANCH]
+    first_tree = api.commits[first_commit]["commit"]["tree"]["sha"]
+
+    agent_sha = "a" * 40
+    agent_tree = "b" * 40
+    agent_path = "tests/repository/ha_upgrade/test_agent_upgrade_fix.py"
+    agent_entry = api._entry(b"agent fix\n")
+    api.blobs[agent_entry["sha"]] = b"agent fix\n"
+    agent_entries = dict(api.trees[first_tree])
+    agent_entries[agent_path] = agent_entry
+    api.trees[agent_tree] = agent_entries
+    api.commits[agent_sha] = {
+        "sha": agent_sha,
+        "author": {"login": "maintainer"},
+        "parents": [{"sha": first_commit}],
+        "commit": {
+            "message": "test: cover prepared upgrade failure",
+            "verification": {"verified": True},
+            "tree": {"sha": agent_tree},
+        },
+    }
+    api.branch_sha = agent_sha
+    api.refs[BRANCH] = agent_sha
+    api.prs[0]["head"]["sha"] = agent_sha
+
+    _write_upgrade(repo, "2026.11.4")
+    (repo / agent_path).parent.mkdir(parents=True, exist_ok=True)
+    (repo / agent_path).write_bytes(b"agent fix\n")
     _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "merge coordinated Home Assistant baseline")
+    _git(repo, "commit", "-m", "merge agent-assisted coordinated baseline")
     merged_sha = _git(repo, "rev-parse", "HEAD")
-    api.advance_devel(merged_sha, "2026.11.4")
+    _advance_api_to_local_source(api, repo, merged_sha)
     api.prs.clear()
 
-    noop = _publish(repo, merged_sha, api, "2026.11.4")
+    writes_before_noop = len(
+        [event for event in api.events if event[0] in {"POST", "PATCH", "DELETE"}]
+    )
+    with pytest.raises(PublicationError, match="not authored by the configured bot"):
+        _publish(repo, merged_sha, api, "2026.11.4")
 
-    assert noop is None
+    writes_after_noop = len(
+        [event for event in api.events if event[0] in {"POST", "PATCH", "DELETE"}]
+    )
+    assert writes_after_noop == writes_before_noop
     assert api.refs["devel"] == merged_sha
-    assert api.refs[BRANCH] == NEW_COMMIT_SHA
+    assert api.refs[BRANCH] == agent_sha
+    assert api.trees[agent_tree][agent_path] == agent_entry
     assert api.prs == []
+
+    api.request("DELETE", f"git/refs/heads/{BRANCH}")
+    assert api.branch_sha is None
+    assert BRANCH not in api.refs
 
     _write_upgrade(repo, "2026.11.5")
     next_url = _publish(repo, merged_sha, api, "2026.11.5")
 
-    assert next_url is not None and next_url.endswith("/pull/17")
-    next_commit = _calls(api, "POST", "git/commits")[-1][2]
-    assert next_commit["parents"] == [merged_sha]
-    assert api.prs[0]["head"]["sha"] == NEW_COMMIT_SHA
+    assert next_url is not None and next_url.endswith("/pull/18")
+    next_commit_sha = api.refs[BRANCH]
+    next_tree_sha = api.commits[next_commit_sha]["commit"]["tree"]["sha"]
+    next_payload = _calls(api, "POST", "git/commits")[-1][2]
+    assert next_payload["parents"] == [merged_sha]
+    assert next_commit_sha != first_commit
+    assert next_tree_sha != first_tree
+    assert api.commits[first_commit]["commit"]["tree"]["sha"] == first_tree
+    assert {
+        path: api.blobs[api.trees[next_tree_sha][path]["sha"]]
+        for path in UPGRADE_MANIFESTS
+    } == _contents("2026.11.5")
+    assert api.prs[0]["number"] == 18
+    assert api.prs[0]["head"]["sha"] == next_commit_sha
     assert api.prs[0]["body"] == _pr_body("2026.11.5", source_sha=merged_sha)
+
+
+def _advance_api_to_local_source(
+    api: FakeGitHubAPI, repo: Path, source_sha: str
+) -> None:
+    """Make the fake devel tree exactly match a locally simulated merge."""
+    paths = _git(repo, "ls-tree", "-r", "--name-only", source_sha).splitlines()
+    contents = {path: (repo / path).read_bytes() for path in paths}
+    entries = {path: api._entry(data) for path, data in contents.items()}
+    api.base_contents = contents
+    for path, entry in entries.items():
+        api.blobs[entry["sha"]] = contents[path]
+    api.trees[MERGED_TREE_SHA] = entries
+    api.commits[source_sha] = {
+        "sha": source_sha,
+        "tree": {"sha": MERGED_TREE_SHA},
+    }
+    api.ancestors.add(source_sha)
+    api.base_sha = source_sha
+    api.base_tree_sha = MERGED_TREE_SHA
+    api.refs["devel"] = source_sha

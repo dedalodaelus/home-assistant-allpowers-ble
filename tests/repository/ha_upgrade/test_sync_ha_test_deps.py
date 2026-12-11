@@ -198,13 +198,37 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
 def test_generated_stack_survives_real_offline_resolver_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.repository.ha_upgrade.test_ha_upgrade_publisher import (
+        BRANCH,
+        FakeGitHubAPI,
+        _git,
+        _publish,
+    )
+    from scripts.repository.ha_upgrade.validate_ha_candidate import (
+        validate_upgrade_paths,
+    )
+
     uv = shutil.which("uv")
     assert uv is not None, "uv is required by the repository test environment"
-    selected_version = "2026.10.4"
-    expected = _expected("old", ha_version=selected_version)
-    requirements = tmp_path / "requirements_test.txt"
-    requirements.write_text(sync.render_stack_block({}) + "\n", encoding="utf-8")
-    _write_support_tree(tmp_path, selected_version)
+    selected_version = "2026.11.3"
+    source_version = "2026.10.4"
+    expected_source = _expected("old", ha_version=source_version)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "devel")
+    _git(repo, "config", "user.name", "Upgrade integration test")
+    _git(repo, "config", "user.email", "upgrade@example.invalid")
+    _git(repo, "config", "commit.gpgsign", "false")
+    requirements = repo / "requirements_test.txt"
+    requirements.write_text(
+        sync.render_stack_block(expected_source) + "\ntest-conflictor==1.0\n",
+        encoding="utf-8",
+    )
+    _write_support_tree(repo, source_version)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "baseline: add unmanaged resolver conflict")
+    source_sha = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.chdir(repo)
     monkeypatch.setattr(
         sync,
         "installed_version",
@@ -218,8 +242,20 @@ def test_generated_stack_survives_real_offline_resolver_conflict(
     monkeypatch.setattr(
         sync,
         "components_root_for_ha",
-        lambda: FIXTURES / "old" / "components",
+        lambda: FIXTURES / "new" / "components",
     )
+
+    api = FakeGitHubAPI(source_sha)
+    source_contents = {
+        path: (repo / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    }
+    api.base_contents.update(source_contents)
+    base_entries = {
+        path: api._entry(content) for path, content in source_contents.items()
+    }
+    api.trees[api.base_tree_sha] = base_entries
+    for path, entry in base_entries.items():
+        api.blobs[entry["sha"]] = source_contents[path]
 
     assert (
         sync.main(
@@ -234,26 +270,45 @@ def test_generated_stack_survives_real_offline_resolver_conflict(
         == 0
     )
     generated_requirements = requirements.read_text(encoding="utf-8")
+    expected = _expected("new", ha_version=selected_version)
     assert sync.validate_requirements_text(generated_requirements, expected) == []
-    generated_support = {
-        path: (tmp_path / path).read_bytes() for path in baseline.SUPPORT_PATHS
-    }
+    changed_paths = _git(repo, "diff", "--name-only", source_sha).splitlines()
+    assert set(changed_paths) == set(baseline.UPGRADE_PATHS)
+    assert validate_upgrade_paths(changed_paths) == []
+
+    proposal_url = _publish(repo, source_sha, api, selected_version)
+    assert proposal_url is not None and proposal_url.endswith("/pull/17")
+    proposal_sha = api.refs[BRANCH]
+    proposal_commit = api.commits[proposal_sha]
+    assert proposal_commit["parents"] == [{"sha": source_sha}]
+    assert proposal_commit["commit"]["verification"]["verified"] is True
+    proposal_tree_sha = proposal_commit["commit"]["tree"]["sha"]
+    proposal_tree = api.trees[proposal_tree_sha]
+    assert {
+        path: api.blobs[proposal_tree[path]["sha"]] for path in baseline.UPGRADE_PATHS
+    } == {path: (repo / path).read_bytes() for path in baseline.UPGRADE_PATHS}
+    proposal_body = api.prs[0]["body"]
+    assert source_sha in proposal_body
+    assert "prepared pending its ordinary CI checks" in proposal_body
+    assert (
+        "does not claim that dependency resolution, static analysis, or tests passed"
+        in proposal_body
+    )
 
     wheelhouse = tmp_path / "wheelhouse"
     for requirement in expected.values():
         _write_wheel(wheelhouse, requirement)
-    _write_wheel(wheelhouse, "bleak==3.1.0")
+    _write_wheel(wheelhouse, "bleak-esphome==4.0.0")
     _write_wheel(
         wheelhouse,
         "test-conflictor==1.0",
-        dependencies=("bleak==3.1.0",),
+        dependencies=("bleak-esphome==4.0.0",),
     )
     control_requirements = tmp_path / "control-requirements.txt"
-    control_requirements.write_text(generated_requirements, encoding="utf-8")
-    requirements.write_text(
-        generated_requirements + "test-conflictor==1.0\n", encoding="utf-8"
+    control_requirements.write_text(
+        generated_requirements.replace("test-conflictor==1.0\n", ""),
+        encoding="utf-8",
     )
-    conflict_file_contents = requirements.read_bytes()
     assert (
         sync.validate_requirements_text(
             requirements.read_text(encoding="utf-8"), expected
@@ -307,11 +362,8 @@ def test_generated_stack_survives_real_offline_resolver_conflict(
     conflict_result = resolve(requirements)
     assert conflict_result.returncode != 0
     assert "bleak" in (conflict_result.stdout + conflict_result.stderr).lower()
-    assert requirements.read_bytes() == conflict_file_contents
-    assert sync.render_stack_block(expected) in requirements.read_text(encoding="utf-8")
-    assert {
-        path: (tmp_path / path).read_bytes() for path in baseline.SUPPORT_PATHS
-    } == generated_support
+    assert api.refs[BRANCH] == proposal_sha
+    assert api.prs[0]["head"]["sha"] == proposal_sha
 
 
 def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
