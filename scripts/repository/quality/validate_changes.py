@@ -144,6 +144,9 @@ def _checks_for(
         )
     if "HA" in profiles and any("config_flow" in path for path in paths):
         selected.append("config-flow")
+    if any(path.startswith("tests/_config_flow/") for path in paths):
+        selected = [name for name in selected if name != "test-related"]
+        selected.append("config-flow")
     order = {name: index for index, name in enumerate(CHECK_ORDER)}
     ordered = sorted(dict.fromkeys(selected), key=lambda name: order[name])
     checks: list[Check] = []
@@ -288,7 +291,7 @@ def _related_tests(
             and path.startswith("tests/")
             and not path.startswith("tests/homeassistant/")
         ):
-            candidates.add(path if (root / path).is_file() else str(Path(path).parent))
+            candidates.add(str(Path(path).parent))
         elif profile == "test-real-ha" and path.startswith("tests/homeassistant/"):
             candidates.add(path if (root / path).is_file() else "tests/homeassistant")
         elif profile == "ha-fake":
@@ -334,12 +337,23 @@ def _print_plan(plan: Plan) -> None:
     selected = {check.name for check in plan.checks}
     if "FULL" not in plan.profiles:
         omissions: list[str] = []
-        if not any(
-            check.command and check.command[0] == "pytest" for check in plan.checks
-        ):
+        pytest_checks = {
+            "workflow-tests",
+            "automation-tests",
+            "test-related",
+            "test-real-ha",
+            "ha-fake",
+            "ha-real",
+            "hil-related",
+            "config-flow",
+        }
+        if not selected & pytest_checks:
             omissions.append("pytest suites (no affected test mapping)")
-        elif "WORKFLOW" in plan.profiles:
-            omissions.append("unrelated BLE integration and real-HA suites")
+        else:
+            if not selected & {"real-ha", "ha-real", "test-real-ha"}:
+                omissions.append("real Home Assistant suite")
+            if "unit-remaining" not in selected:
+                omissions.append("remaining BLE unit suite")
         if not {"hil-related", "hil-metadata", "hil-cli"} & selected:
             omissions.append("HIL validation")
         if not {"build-release", "release-metadata", "archive-smoke"} & selected:

@@ -340,7 +340,12 @@ and mapped automation tests. Changes to `.github/PULL_REQUEST_TEMPLATE.md` run
 its consumer contract tests. Only actual `test_*.py` modules select a test-only
 profile; helpers, fixtures, `conftest.py`, package initializers, and ambiguous
 test paths select FULL. Markdown checks validate incoming links from required
-repository documents. Other environments must provide the same pinned
+repository documents. Test-only changes run the containing suite, and changes
+under `tests/_config_flow` retain the 100% config-flow coverage gate. Only
+read-only entity adapters such as `sensor.py` and `binary_sensor.py` use the
+narrow HA profile; shared entity authorization and all config-flow source files
+select FULL because they can affect output/settings write safety. Other
+environments must provide the same pinned
 Actionlint release on `PATH`. The selector does not install dependencies or
 interpret workflow YAML as a CI engine. It reuses the synchronized Python 3.14
 test environment; dependency changes select FULL and require dependency checks.

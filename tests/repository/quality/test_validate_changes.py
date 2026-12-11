@@ -221,6 +221,136 @@ def test_shared_test_infrastructure_selects_full_in_real_git_repo(
     assert "unit-remaining" in _check_names(plan)
 
 
+@pytest.mark.parametrize(
+    "relative",
+    (
+        "custom_components/allpowers_ble/entity.py",
+        "custom_components/allpowers_ble/config_flow.py",
+        "custom_components/allpowers_ble/_config_flow/options.py",
+        "custom_components/allpowers_ble/_config_flow/reconfigure.py",
+    ),
+)
+def test_write_authorization_paths_select_full_catalog_in_real_git_repo(
+    tmp_path: Path, relative: str
+) -> None:
+    root = _repository(tmp_path)
+    source = root / relative
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("# safety-sensitive change\n", encoding="utf-8")
+    _commit(root, "change HA authorization path")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.paths == (relative,)
+    assert plan.profiles == ("FULL",)
+    assert _check_names(plan) == set(changes.FULL_CHECKS)
+    assert "transaction-safety" in _check_names(plan)
+
+
+def test_read_only_sensor_selects_ha_profile_in_real_git_repo(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    sensor = root / "custom_components/allpowers_ble/sensor.py"
+    sensor.write_text("# read-only sensor change\n", encoding="utf-8")
+    for relative in (
+        "tests/_coordinator_entities",
+        "tests/_config_flow",
+        "tests/homeassistant",
+    ):
+        (root / relative).mkdir(parents=True)
+    _commit(root, "change read-only sensor")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.profiles == ("HA",)
+    assert {"ha-fake", "ha-real"} <= _check_names(plan)
+    assert "FULL" not in plan.profiles
+    assert "transaction-safety" not in _check_names(plan)
+
+
+def test_config_flow_test_change_runs_its_suite_and_coverage_gate(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    suite = root / "tests/_config_flow"
+    suite.mkdir(parents=True)
+    changed = suite / "test_reconfigure.py"
+    changed.write_text("def test_changed(): pass\n", encoding="utf-8")
+    (suite / "test_discovery_options.py").write_text(
+        "def test_sibling(): pass\n", encoding="utf-8"
+    )
+    _commit(root, "seed config-flow test suite")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    changed.write_text("def test_changed(): assert True\n", encoding="utf-8")
+    _commit(root, "change one config-flow test")
+
+    plan = changes.make_plan(cwd=root)
+    checks = {check.name: check.command for check in plan.checks}
+
+    assert plan.paths == ("tests/_config_flow/test_reconfigure.py",)
+    assert plan.profiles == ("TEST",)
+    assert "test-related" not in checks
+    assert checks["config-flow"][1] == "tests/_config_flow"
+    assert "--cov-fail-under=100" in checks["config-flow"]
+
+
+def test_test_only_change_runs_the_containing_suite_in_real_git_repo(
+    tmp_path: Path,
+) -> None:
+    root = _repository(tmp_path)
+    suite = root / "tests/_client_logic"
+    suite.mkdir(parents=True)
+    changed = suite / "test_transactions.py"
+    changed.write_text("def test_changed(): pass\n", encoding="utf-8")
+    (suite / "test_identity.py").write_text(
+        "def test_sibling(): pass\n", encoding="utf-8"
+    )
+    _commit(root, "seed related test suite")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    changed.write_text("def test_changed(): assert True\n", encoding="utf-8")
+    _commit(root, "change one related test")
+
+    plan = changes.make_plan(cwd=root)
+    related = next(check for check in plan.checks if check.name == "test-related")
+
+    assert plan.paths == ("tests/_client_logic/test_transactions.py",)
+    assert related.command[1] == "tests/_client_logic"
+
+
+def test_mixed_workflow_and_ha_plan_reports_real_ha_as_selected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repository(tmp_path)
+    workflow = root / ".github/workflows/promote-devel.yml"
+    workflow.parent.mkdir(parents=True)
+    mapped_test = root / "tests/repository/automation/test_promote_devel.py"
+    mapped_test.parent.mkdir(parents=True)
+    mapped_test.write_text("def test_placeholder(): pass\n", encoding="utf-8")
+    _commit(root, "seed mapped promotion test")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    workflow.write_text("name: promotion\n", encoding="utf-8")
+    sensor = root / "custom_components/allpowers_ble/sensor.py"
+    sensor.write_text("# sensor\n", encoding="utf-8")
+    for relative in (
+        "tests/_coordinator_entities",
+        "tests/_config_flow",
+        "tests/homeassistant",
+    ):
+        path = root / relative
+        path.mkdir(parents=True)
+    _commit(root, "mixed workflow and read-only HA change")
+
+    plan = changes.make_plan(cwd=root)
+    changes._print_plan(plan)
+    output = capsys.readouterr().out
+
+    assert {"HA", "WORKFLOW"} == set(plan.profiles)
+    assert "ha-real" in _check_names(plan)
+    omissions = output.split("omitted (no affected paths in selected profiles):", 1)[1]
+    assert "real Home Assistant suite" not in omissions
+
+
 def test_pull_request_template_runs_consuming_test_and_rejects_broken_marker(
     tmp_path: Path,
 ) -> None:
@@ -798,7 +928,19 @@ def test_path_allowlist_is_conservative() -> None:
     assert changes.classify_path(".github/workflows/hacs.yml") == "WORKFLOW"
     assert changes.classify_path("custom_components/allpowers_ble/sensor.py") == "HA"
     assert (
-        changes.classify_path("custom_components/allpowers_ble/config_flow.py") == "HA"
+        changes.classify_path("custom_components/allpowers_ble/config_flow.py")
+        == "FULL"
+    )
+    assert changes.classify_path("custom_components/allpowers_ble/entity.py") == "FULL"
+    assert (
+        changes.classify_path("custom_components/allpowers_ble/_config_flow/options.py")
+        == "FULL"
+    )
+    assert (
+        changes.classify_path(
+            "custom_components/allpowers_ble/_config_flow/reconfigure.py"
+        )
+        == "FULL"
     )
     assert changes.classify_path("custom_components/allpowers_ble/button.py") == "FULL"
     assert changes.classify_path("scripts/hil/environment.py") == "HIL"

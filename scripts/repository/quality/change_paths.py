@@ -20,10 +20,8 @@ DOCS_ONLY = {
 TRANSLATION_PREFIX = "custom_components/allpowers_ble/translations/"
 HA_ENTITY_FILES = {
     "custom_components/allpowers_ble/binary_sensor.py",
-    "custom_components/allpowers_ble/entity.py",
     "custom_components/allpowers_ble/sensor.py",
 }
-HA_CONFIG_PREFIX = "custom_components/allpowers_ble/_config_flow/"
 HIL_PROFILE_FILES = {"scripts/hil/environment.py"}
 AUTOMATION_FILES = {
     "scripts/repository/automation/generate_pr_body.py",
@@ -147,9 +145,7 @@ def classify_path(path: str) -> str:
             )
         ):
             return "FULL"
-        if normalized in HA_ENTITY_FILES or normalized.endswith("/config_flow.py"):
-            return "HA"
-        if normalized.startswith(HA_CONFIG_PREFIX):
+        if normalized in HA_ENTITY_FILES:
             return "HA"
         return "FULL"
     if normalized.startswith("scripts/") and normalized.endswith(".py"):

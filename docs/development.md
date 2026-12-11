@@ -45,14 +45,17 @@ the Actionlint release pinned in the Dev Container Dockerfile, repository
 workflow contracts, and mapped workflow behavior tests. CI/release
 automation and tests run changed-file static checks and their mapped suites.
 Known translation JSON runs syntax and English/Spanish key-parity checks.
-Allowlisted noncritical HA changes run relevant fake/real HA tests and the
-config-flow coverage gate when applicable. HIL tooling runs relevant HIL tests,
-metadata validation, and CLI smoke as applicable. BLE protocol/transport,
+Only read-only HA entity adapters use the narrow HA profile. Shared entity
+authorization and all config-flow source files use FULL because they include
+write-safety, freshness, or identity decisions. HIL tooling runs relevant HIL
+tests, metadata validation, and CLI smoke as applicable. BLE protocol/transport,
 connection/write safety, shared fixtures/configuration, dependency inputs,
 validation policy, unknown or deleted paths, and main promotion changes use
-FULL. Only explicit `test_*.py` modules use test-only profiles; shared test
-helpers, fixtures, `conftest.py`, and package initializers use FULL. Changes to
-the machine-consumed PR template run its consumer tests.
+FULL. Only explicit `test_*.py` modules use test-only profiles; each runs its
+containing test suite, and changes under `tests/_config_flow` retain the 100%
+config-flow coverage gate. Shared test helpers, fixtures, `conftest.py`, and
+package initializers use FULL. Changes to the machine-consumed PR template run
+its consumer tests.
 
 For mixed changes the checks are unioned and FULL dominates. The plan prints
 the base/merge/head SHAs, every changed path and classification, exact commands,

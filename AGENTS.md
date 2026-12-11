@@ -90,9 +90,11 @@ in a follow-up pull request.
   Markdown runs affected pre-commit hooks, local document contracts, and link
   checks; workflow YAML runs changed-file hooks, pinned Actionlint, workflow
   contracts, and mapped automation tests; CI/release automation runs changed
-  Python lint/type checks and mapped tests; test-only changes run changed tests
-  and their mapped suite; known translations run JSON and key-parity checks;
-  allowlisted noncritical HA and HIL changes run their relevant suites. Use the
+  Python lint/type checks and mapped tests; test-only changes run their
+  containing suite, and config-flow test changes retain the 100% coverage gate;
+  known translations run JSON and key-parity checks; only read-only HA entity
+  adapters stay narrow, while write authorization and config-flow source changes
+  use FULL; HIL changes run their relevant suites. Use the
   exact commands and HA modes in the named check catalog. `make check-full`
   retains dependency synchronization and `uv pip check`, pre-commit, repository
   and HA candidate validation, lint/type checks, coverage gates, real HA,
