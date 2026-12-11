@@ -173,6 +173,7 @@ def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_b
     outcomes = _successful_preparation()
     outcomes.update(
         create_environment="failure",
+        resolve_ha="skipped",
         resolve_fixture="skipped",
         sync_requirements="skipped",
         install_test_requirements="skipped",
@@ -187,7 +188,10 @@ def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_b
 
     environment_summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
     assert "`runner-setup` — **failed**" in environment_summary
-    assert "`dependency-resolution` — **blocked / not run**" in environment_summary
+    assert "`ha-package-resolution` — **blocked / not run**" in environment_summary
+    assert (
+        "`official-fixture-resolution` — **blocked / not run**" in environment_summary
+    )
     assert "`real-ha-lifecycle` — **blocked / not run**" in environment_summary
 
     outcomes = _successful_preparation()
@@ -202,8 +206,98 @@ def test_dependency_conflict_is_reported_as_resolution_and_environment_failure_b
         publish_upgrade="skipped",
     )
     conflict_summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
+    assert "`managed-dependency-preparation` — **passed**" in conflict_summary
     assert "`dependency-and-policy-validation` — **failed**" in conflict_summary
     assert "`simulated-unit-transport` — **blocked / not run**" in conflict_summary
+
+
+def test_preparation_summary_identifies_selected_release_and_runner_python() -> None:
+    summary = "\n".join(
+        render_preparation_summary(
+            _successful_preparation(),
+            run_url="run",
+            ha_version="2026.11.3",
+            python_version="3.14.2",
+        )
+    )
+
+    assert "Selected HA release: `2026.11.3`" in summary
+    assert "Runner Python: `3.14.2`" in summary
+
+
+def test_preparation_summary_sanitizes_invalid_version_inputs() -> None:
+    summary = "\n".join(
+        render_preparation_summary(
+            _successful_preparation(),
+            run_url="run",
+            ha_version="2026.11.3\n## forged",
+            python_version="unknown",
+        )
+    )
+
+    assert "Selected HA release: `invalid input`" in summary
+    assert "Runner Python: `unavailable`" in summary
+    assert "forged" not in summary
+
+
+@pytest.mark.parametrize(
+    ("failed_step", "failed_phase", "blocked_phase", "passed_phase"),
+    [
+        (
+            "resolve_ha",
+            "ha-package-resolution",
+            "official-fixture-resolution",
+            None,
+        ),
+        (
+            "resolve_fixture",
+            "official-fixture-resolution",
+            "managed-dependency-preparation",
+            "ha-package-resolution",
+        ),
+    ],
+)
+def test_preparation_entrypoint_reports_resolution_failures_and_blocks_later_phases(
+    failed_step: str,
+    failed_phase: str,
+    blocked_phase: str,
+    passed_phase: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure_index = next(
+        index
+        for index, (key, _, _) in enumerate(PREPARATION_STEPS)
+        if key == failed_step
+    )
+    for index, (key, _, _) in enumerate(PREPARATION_STEPS):
+        outcome = (
+            "success"
+            if index < failure_index
+            else "failure"
+            if index == failure_index
+            else "skipped"
+        )
+        monkeypatch.setenv(f"UPGRADE_STEP_{key.upper()}", outcome)
+    summary_path = tmp_path / "preparation.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    monkeypatch.setenv("GITHUB_RUN_URL", "https://example/run")
+    monkeypatch.setenv("UPGRADE_HA_VERSION", "2026.11.3")
+    monkeypatch.setenv("UPGRADE_PYTHON_VERSION", "3.14.10")
+
+    assert main("preparation") == 0
+    summary = summary_path.read_text(encoding="utf-8")
+
+    assert f"`{failed_phase}` — **failed**" in summary
+    assert f"`{blocked_phase}` — **blocked / not run**" in summary
+    assert "`dependency-and-policy-validation` — **blocked / not run**" in summary
+    assert "`simulated-unit-transport` — **blocked / not run**" in summary
+    assert "`real-ha-lifecycle` — **blocked / not run**" in summary
+    assert "do not infer a root cause" in summary
+    assert "is not installed" not in summary
+    assert "requires Python" not in summary
+    if passed_phase is not None:
+        assert f"`{passed_phase}` — **passed**" in summary
 
 
 def test_collection_error_is_distinguished_from_an_executed_real_ha_failure(
@@ -250,8 +344,8 @@ def test_unknown_outcomes_remain_unknown_and_ci_job_failures_do_not_guess_causes
     outcomes["resolve_fixture"] = "unexpected"
     summary = "\n".join(render_preparation_summary(outcomes, run_url="run"))
     assert (
-        "`dependency-resolution` — **unknown / not reported**: Resolve Home Assistant"
-        " and official pytest fixture (`unknown`)."
+        "`official-fixture-resolution` — **unknown / not reported**: Resolve matching"
+        " official pytest-homeassistant fixture (`unknown`)."
     ) in summary
 
     ci_outcomes = {key: "success" for key, _ in CI_JOBS}
@@ -293,6 +387,38 @@ def test_workflows_wire_always_run_summaries_before_existing_failure_gates() -> 
     )
     assert "--junitxml=" in preparation_by_id["fake_tests"]["run"]
     assert "--junitxml=" in preparation_by_id["real_ha_tests"]["run"]
+    assert '"homeassistant==${HA_VERSION}"' in preparation_by_id["resolve_ha"]["run"]
+    assert (
+        '"pytest-homeassistant[bluetooth]==${HA_VERSION}"'
+        in preparation_by_id["resolve_fixture"]["run"]
+    )
+    assert (
+        '"homeassistant==${HA_VERSION}"' in preparation_by_id["resolve_fixture"]["run"]
+    )
+    assert (
+        step_ids.index("resolve_ha")
+        < step_ids.index("resolve_fixture")
+        < step_ids.index("sync_requirements")
+        < step_ids.index("install_test_requirements")
+    )
+    assert (
+        summary["env"]["UPGRADE_STEP_RESOLVE_HA"] == "${{ steps.resolve_ha.outcome }}"
+    )
+    assert (
+        summary["env"]["UPGRADE_STEP_RESOLVE_FIXTURE"]
+        == "${{ steps.resolve_fixture.outcome }}"
+    )
+    environment_command = preparation_by_id["create_environment"]["run"]
+    assert 'uv venv --python "$(command -v python)" .venv' in environment_command
+    assert (
+        'echo "python-version=$python_version" >> "$GITHUB_OUTPUT"'
+        in environment_command
+    )
+    assert "UPGRADE_HA_VERSION" in summary["env"]
+    assert (
+        summary["env"]["UPGRADE_PYTHON_VERSION"]
+        == "${{ steps.create_environment.outputs.python-version }}"
+    )
     assert summary_index > next(
         index
         for index, step in enumerate(preparation)

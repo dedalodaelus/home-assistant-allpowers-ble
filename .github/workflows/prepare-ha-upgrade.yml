@@ -58,10 +58,20 @@ jobs:
       - name: Create isolated Python 3.14 environment
         id: create_environment
         run: |
-          uv venv --python 3.14 .venv
+          uv venv --python "$(command -v python)" .venv
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+          python_version=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
+          echo "python-version=$python_version" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve matching Home Assistant and official pytest fixture
+      - name: Resolve selected Home Assistant release on runner Python
+        id: resolve_ha
+        env:
+          HA_VERSION: ${{ inputs.ha-version }}
+        run: >-
+          uv pip install --python .venv/bin/python
+          "homeassistant==${HA_VERSION}"
+
+      - name: Resolve matching official pytest-homeassistant fixture
         id: resolve_fixture
         env:
           HA_VERSION: ${{ inputs.ha-version }}
@@ -151,6 +161,7 @@ jobs:
           UPGRADE_STEP_SETUP_PYTHON: ${{ steps.setup_python.outcome }}
           UPGRADE_STEP_SETUP_UV: ${{ steps.setup_uv.outcome }}
           UPGRADE_STEP_CREATE_ENVIRONMENT: ${{ steps.create_environment.outcome }}
+          UPGRADE_STEP_RESOLVE_HA: ${{ steps.resolve_ha.outcome }}
           UPGRADE_STEP_RESOLVE_FIXTURE: ${{ steps.resolve_fixture.outcome }}
           UPGRADE_STEP_SYNC_REQUIREMENTS: ${{ steps.sync_requirements.outcome }}
           UPGRADE_STEP_INSTALL_TEST_REQUIREMENTS: ${{ steps.install_test_requirements.outcome }}
@@ -161,6 +172,8 @@ jobs:
           UPGRADE_STEP_CONFIRM_PATHS: ${{ steps.confirm_paths.outcome }}
           UPGRADE_STEP_MINT_TOKEN: ${{ steps.app-token.outcome }}
           UPGRADE_STEP_PUBLISH_UPGRADE: ${{ steps.publish_upgrade.outcome }}
+          UPGRADE_HA_VERSION: ${{ inputs.ha-version }}
+          UPGRADE_PYTHON_VERSION: ${{ steps.create_environment.outputs.python-version }}
           UPGRADE_FAKE_JUNIT: ${{ runner.temp }}/pytest-upgrade-unit.xml
           UPGRADE_REAL_HA_JUNIT: ${{ runner.temp }}/pytest-upgrade-homeassistant.xml
         run: python -m scripts.repository.ci.failure_diagnostics preparation

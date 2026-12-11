@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 from scripts.repository.ha_upgrade.version import is_ha_version
@@ -33,6 +34,10 @@ LEGACY_FIXTURE_DISTRIBUTION = "pytest-homeassistant-custom-component"
 
 class SyncError(ValueError):
     """Raised when the selected HA environment and test requirements disagree."""
+
+
+class MissingDistributionError(SyncError):
+    """Raised when an exact HA or fixture distribution is unavailable."""
 
 
 def _validated_version(value: str, *, label: str) -> str:
@@ -268,22 +273,57 @@ def validate_dependabot_ignores(
     missing = sorted(managed_names - ignored)
     extra = sorted(ignored - managed_names)
     if missing:
-        errors.append(
-            f"Dependabot must ignore all managed stack pins; missing {missing}"
-        )
+        errors.append(f"new managed packages need Dependabot ignores; added {missing}")
     if extra:
-        errors.append(f"Dependabot ignores unmanaged packages; remove {extra}")
+        errors.append(f"Dependabot ignores packages no longer managed; removed {extra}")
     return errors
+
+
+def validate_python_compatibility(
+    distribution: str,
+    version: str,
+    requires_python: str | None,
+    *,
+    python_version: str | None = None,
+) -> None:
+    """Reject an installed package whose declared Python range excludes this runner."""
+    if not requires_python:
+        return
+    try:
+        supported = SpecifierSet(requires_python)
+    except InvalidSpecifier as err:
+        raise SyncError(
+            f"{distribution}=={version} has invalid Requires-Python metadata "
+            f"{requires_python!r}"
+        ) from err
+    running = python_version or (
+        f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    )
+    try:
+        parsed_running = Version(running)
+    except InvalidVersion as err:
+        raise SyncError(f"invalid runner Python version {running!r}") from err
+    if parsed_running not in supported:
+        raise SyncError(
+            f"{distribution}=={version} requires Python {requires_python}; "
+            f"runner is using Python {parsed_running}"
+        )
 
 
 def installed_version(distribution: str) -> str:
     """Get an installed distribution version with a useful failure message."""
     try:
-        return metadata.version(distribution)
+        installed = metadata.distribution(distribution)
     except metadata.PackageNotFoundError as err:
-        raise SyncError(
+        raise MissingDistributionError(
             f"{distribution} is not installed in this Python environment"
         ) from err
+    validate_python_compatibility(
+        distribution,
+        installed.version,
+        installed.metadata.get("Requires-Python"),
+    )
+    return installed.version
 
 
 def selected_ha_version_from_requirements(text: str) -> str:
@@ -388,6 +428,31 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def _validate_installed_selection(selected_ha: str) -> None:
+    ensure_legacy_fixture_absent()
+    try:
+        installed_ha = installed_version(HA_DISTRIBUTION)
+    except MissingDistributionError as err:
+        raise SyncError(f"selected HA {selected_ha} is unavailable: {err}") from err
+    try:
+        installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
+    except MissingDistributionError as err:
+        raise SyncError(
+            f"official pytest-homeassistant fixture matching HA "
+            f"{selected_ha} is unavailable: {err}"
+        ) from err
+    if installed_ha != selected_ha:
+        raise SyncError(
+            f"selected HA {selected_ha} is not installed (found {installed_ha}); "
+            "install the selected release before synchronizing"
+        )
+    if installed_fixture != selected_ha:
+        raise SyncError(
+            f"pytest-homeassistant {selected_ha} is not installed "
+            f"(found {installed_fixture}); install the fixture matching HA"
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     try:
@@ -400,20 +465,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
         if args.sync:
-            ensure_legacy_fixture_absent()
-            installed_ha = installed_version(HA_DISTRIBUTION)
-            installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
             selected_ha = _validated_version(args.ha_version, label="Home Assistant")
-            if installed_ha != selected_ha:
-                raise SyncError(
-                    f"selected HA {selected_ha} is not installed (found {installed_ha}); "
-                    "install the selected release before synchronizing"
-                )
-            if installed_fixture != selected_ha:
-                raise SyncError(
-                    f"pytest-homeassistant {selected_ha} is not installed "
-                    f"(found {installed_fixture}); install the fixture matching HA"
-                )
+            _validate_installed_selection(selected_ha)
         else:
             text = args.requirements.read_text(encoding="utf-8")
             try:
@@ -421,8 +474,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             except SyncError as err:
                 raise SyncError(f"{args.requirements}: {err}") from err
             ensure_legacy_fixture_absent()
-            installed_ha = installed_version(HA_DISTRIBUTION)
-            installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
+            try:
+                installed_ha = installed_version(HA_DISTRIBUTION)
+                installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
+            except MissingDistributionError as err:
+                raise SyncError(
+                    f"selected HA {selected_ha} and its official fixture must be "
+                    f"installed before checking: {err}"
+                ) from err
             if installed_ha != selected_ha or installed_fixture != selected_ha:
                 raise SyncError(
                     "installed Home Assistant/pytest-homeassistant versions do not match "
