@@ -120,6 +120,11 @@ sha256sum --check dist/allpowers_ble.zip.sha256
 ```
 
 `manifest.json` must be at archive root and no cache file may be present.
+The builder's `--clean` option replaces only the requested archive after a
+successful build; it leaves other output-directory contents intact. Custom
+destinations must be outside the integration source tree and cannot use parent
+traversal (`..`) or a symbolic link. A failed build must preserve an existing
+archive.
 
 ## Hardware
 
