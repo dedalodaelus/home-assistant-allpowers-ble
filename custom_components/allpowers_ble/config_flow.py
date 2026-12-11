@@ -187,14 +187,26 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle user-initiated config-entry reconfiguration."""
         reconfigure_entry = self._get_reconfigure_entry()
-        pending_transition = CONF_PREVIOUS_REGISTRY_ID in reconfigure_entry.data
-        current_address = str(reconfigure_entry.data.get(CONF_ADDRESS, "")).upper()
-        current_name = str(
-            reconfigure_entry.data.get(CONF_DEVICE_NAME, reconfigure_entry.title)
+        original_entry_state = (
+            dict(reconfigure_entry.data),
+            reconfigure_entry.title,
+            reconfigure_entry.unique_id,
         )
+        original_data, original_title, _original_unique_id = original_entry_state
+        pending_transition = CONF_PREVIOUS_REGISTRY_ID in original_data
+        current_address = str(original_data.get(CONF_ADDRESS, "")).upper()
+        current_name = str(original_data.get(CONF_DEVICE_NAME, original_title))
         errors: dict[str, str] = {}
 
         await bluetooth.async_request_active_scan(self.hass)
+        if user_input is not None and (
+            start_abort_reason := self._reconfigure_start_abort_reason(
+                reconfigure_entry,
+                original_entry_state,
+            )
+        ):
+            return self.async_abort(reason=start_abort_reason)
+
         discovered_devices = self._discover_reconfigure_candidates(reconfigure_entry)
         genuinely_discovered_addresses = set(discovered_devices)
         if current_address and current_address not in discovered_devices:
@@ -237,11 +249,6 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
         elif user_input is not None:
             address = str(user_input[CONF_ADDRESS]).upper()
             device_name = str(user_input[CONF_DEVICE_NAME]).strip() or current_name
-            original_entry_state = (
-                dict(reconfigure_entry.data),
-                reconfigure_entry.title,
-                reconfigure_entry.unique_id,
-            )
             was_discovered = address in genuinely_discovered_addresses
 
             if self._is_address_in_use(reconfigure_entry, address):
@@ -283,6 +290,8 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 else:
                     skip_probe(self.hass, getattr(self, "flow_id", None), address)
+                if not self._is_current_reconfigure_entry(reconfigure_entry):
+                    return self.async_abort(reason="reconfigure_entry_removed")
                 if commit_error := self._post_probe_reconfigure_error(
                     reconfigure_entry,
                     address,
@@ -427,6 +436,22 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
             entry is reconfigure_entry
             for entry in self.hass.config_entries.async_entries(DOMAIN)
         )
+
+    def _reconfigure_start_abort_reason(
+        self,
+        reconfigure_entry: ConfigEntry[Any],
+        original_entry_state: tuple[dict[str, Any], str, str | None],
+    ) -> str | None:
+        """Reject submission after its active scan changed or removed the entry."""
+        if not self._is_current_reconfigure_entry(reconfigure_entry):
+            return "reconfigure_entry_removed"
+        if original_entry_state != (
+            dict(reconfigure_entry.data),
+            reconfigure_entry.title,
+            reconfigure_entry.unique_id,
+        ):
+            return "reconfigure_changed"
+        return None
 
     def _reconfigure_commit_error(
         self,

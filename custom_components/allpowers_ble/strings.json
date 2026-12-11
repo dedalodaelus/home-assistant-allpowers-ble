@@ -3,7 +3,9 @@
     "abort": {
       "no_devices_found": "No compatible connectable ALLPOWERS device was found. Confirm that the device is powered on and visible to a Bluetooth proxy or local adapter.",
       "not_connectable": "The discovery source cannot make active Bluetooth connections. Use a connectable ESPHome Bluetooth proxy or a supported local adapter.",
-      "not_supported": "This ALLPOWERS model uses an unsupported protocol revision."
+      "not_supported": "This ALLPOWERS model uses an unsupported protocol revision.",
+      "reconfigure_changed": "This entry changed while reconfiguration was starting. Reopen reconfiguration to use its current settings.",
+      "reconfigure_entry_removed": "This entry was removed while reconfiguration was starting."
     },
     "error": {
       "already_configured": "This Bluetooth address is already configured in another ALLPOWERS BLE entry.",

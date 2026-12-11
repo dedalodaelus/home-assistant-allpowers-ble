@@ -457,22 +457,21 @@ async def test_reconfigure_revalidates_entry_and_address_after_probe(
         }
     )
 
-    assert result["type"] == "form"
     if interleaving == "duplicate":
+        assert result["type"] == "form"
         assert result["errors"] == {"address": "already_configured"}
         assert entry.data["address"] == ADDRESS
         assert entry.title == "Original station"
         assert entry.unique_id == ADDRESS
     elif interleaving == "changed":
+        assert result["type"] == "form"
         assert result["errors"] == {"base": "reconfigure_changed"}
         assert entry.data["address"] == ADDRESS
         assert entry.title == "Updated concurrently"
         assert entry.unique_id == ADDRESS
     else:
-        assert result["errors"] == {"base": "reconfigure_changed"}
-        assert entry.data["address"] == ADDRESS
-        assert entry.title == "Original station"
-        assert entry.unique_id == ADDRESS
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_entry_removed"
         assert entry not in flow.hass.config_entries.async_entries()
     assert fake_entries.scheduled_reloads == []
 

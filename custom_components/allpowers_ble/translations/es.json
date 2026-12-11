@@ -3,7 +3,9 @@
     "abort": {
       "no_devices_found": "No se encontró ningún dispositivo ALLPOWERS compatible y conectable. Comprueba que esté encendido y visible para un proxy Bluetooth o un adaptador local.",
       "not_connectable": "La fuente de descubrimiento no permite conexiones Bluetooth activas. Usa un proxy Bluetooth ESPHome conectable o un adaptador local compatible.",
-      "not_supported": "Este modelo ALLPOWERS utiliza una revisión de protocolo no compatible."
+      "not_supported": "Este modelo ALLPOWERS utiliza una revisión de protocolo no compatible.",
+      "reconfigure_changed": "Esta entrada cambió al iniciar la reconfiguración. Vuelve a abrir la reconfiguración para usar su configuración actual.",
+      "reconfigure_entry_removed": "Esta entrada se eliminó al iniciar la reconfiguración."
     },
     "error": {
       "already_configured": "Esta dirección Bluetooth ya está configurada en otra entrada de ALLPOWERS BLE.",
