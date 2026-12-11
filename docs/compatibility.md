@@ -4,7 +4,7 @@
 
 <!-- BEGIN HA VERSION POLICY (managed by scripts/sync_ha_test_deps.py) -->
 The project's selected test and support baseline is Home Assistant Core
-**2026.11.3**, recorded in [`hacs.json`](../hacs.json) and
+**2026.12.1**, recorded in [`hacs.json`](../hacs.json) and
 [`requirements_test.txt`](../requirements_test.txt). This exact release is
 the officially tested version; later releases may work but are not claimed
 as tested, and earlier releases are outside declared support. The HACS
