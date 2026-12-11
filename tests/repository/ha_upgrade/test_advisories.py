@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -28,10 +29,8 @@ from tests.repository.ha_upgrade.test_ha_upgrade_publisher import (
 )
 
 APP_SLUG = "allpowers-upgrade-bot"
-TREE_SHA = "a" * 40
-HEAD_SHA = "b" * 40
 BASE_SHA = "c" * 40
-BLOB_SHA = "d" * 40
+UPGRADE_HEAD_SHA = "e" * 40
 
 
 class AdvisoryGitHub:
@@ -43,11 +42,16 @@ class AdvisoryGitHub:
         self.blobs: dict[str, bytes] = {}
         self.trees: dict[str, dict[str, Any]] = {}
         self.commit_trees: dict[str, str] = {}
+        self.proposal_blob_shas: set[str] = set()
+        self.proposal_blob_reads: dict[str, int] = {}
         self.events: list[tuple[str, str, dict[str, object] | None]] = []
         self.merged_pr = self._upgrade_pr(900, "2026.12.1")
         self.gate_conclusion = "success"
         self.selected_version = "2026.12.1"
+        self.devel_sha = BASE_SHA
+        self.on_candidate_blob_read: Any = None
         self._set_devel_baseline(self.selected_version)
+        self._set_upgrade_head(self.selected_version)
 
     @staticmethod
     def _upgrade_pr(number: int, version: str) -> dict[str, Any]:
@@ -60,32 +64,61 @@ class AdvisoryGitHub:
             "user": {"login": f"{APP_SLUG}[bot]"},
             "head": {
                 "ref": "automation/ha-stack-upgrade",
-                "sha": "e" * 40,
+                "sha": UPGRADE_HEAD_SHA,
                 "repo": {"full_name": REPOSITORY},
             },
             "base": {"ref": "devel", "repo": {"full_name": REPOSITORY}},
         }
 
-    def _set_devel_baseline(self, version: str) -> None:
+    def _set_devel_baseline(self, version: str, *, sha: str | None = None) -> None:
         content = (
             "# BEGIN HA TEST STACK\n"
             f"homeassistant=={version}\n"
             f"pytest-homeassistant[bluetooth]=={version}\n"
             "# END HA TEST STACK\n"
         ).encode()
-        self.blobs[BLOB_SHA] = content
-        self.trees[TREE_SHA] = {
-            "sha": TREE_SHA,
+        blob_sha = f"{100 + len(self.blobs):040x}"
+        tree_sha = f"{100 + len(self.trees):040x}"
+        self.blobs[blob_sha] = content
+        self.trees[tree_sha] = {
+            "sha": tree_sha,
             "truncated": False,
             "tree": [
                 {
                     "path": "requirements_test.txt",
                     "mode": "100644",
                     "type": "blob",
-                    "sha": BLOB_SHA,
+                    "sha": blob_sha,
                 }
             ],
         }
+        self.devel_sha = sha or self.devel_sha
+        self.commit_trees[self.devel_sha] = tree_sha
+
+    def _set_upgrade_head(self, version: str, *, sha: str = UPGRADE_HEAD_SHA) -> None:
+        content = (
+            "# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)\n"
+            f"homeassistant=={version}\n"
+            f"pytest-homeassistant[bluetooth]=={version}\n"
+            "# END HA TEST STACK\n"
+        ).encode()
+        blob_sha = f"{20000 + len(self.blobs):040x}"
+        tree_sha = f"{20000 + len(self.trees):040x}"
+        self.blobs[blob_sha] = content
+        self.trees[tree_sha] = {
+            "sha": tree_sha,
+            "truncated": False,
+            "tree": [
+                {
+                    "path": "requirements_test.txt",
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": blob_sha,
+                }
+            ],
+        }
+        self.commit_trees[sha] = tree_sha
+        self.merged_pr["head"]["sha"] = sha
 
     def add_proposal(
         self,
@@ -107,6 +140,7 @@ class AdvisoryGitHub:
             f"homeassistant=={version}\n"
         ).encode()
         self.blobs[blob_sha] = content
+        self.proposal_blob_shas.add(blob_sha)
         proposal_tree = {
             "sha": tree_sha,
             "truncated": False,
@@ -152,7 +186,7 @@ class AdvisoryGitHub:
         parsed = urlparse(path)
         if method == "GET" and parsed.path == "pulls":
             state = parse_qs(parsed.query).get("state", ["open"])[0]
-            return [pr for pr in self.proposals if pr["state"] == state]
+            return deepcopy([pr for pr in self.proposals if pr["state"] == state])
         if (
             method == "GET"
             and parsed.path.startswith("pulls/")
@@ -163,8 +197,8 @@ class AdvisoryGitHub:
         if method == "GET" and parsed.path.startswith("pulls/"):
             number = int(parsed.path.rsplit("/", 1)[1])
             if number == self.merged_pr["number"]:
-                return self.merged_pr
-            return next(pr for pr in self.proposals if pr["number"] == number)
+                return deepcopy(self.merged_pr)
+            return deepcopy(next(pr for pr in self.proposals if pr["number"] == number))
         if method == "GET" and "/check-runs" in parsed.path:
             head_sha = parsed.path.split("/")[1]
             return {
@@ -179,12 +213,14 @@ class AdvisoryGitHub:
                 ]
             }
         if method == "GET" and parsed.path == "git/ref/heads/devel":
-            return {"object": {"sha": BASE_SHA}}
+            return {"object": {"sha": self.devel_sha}}
         if method == "GET" and parsed.path.startswith("git/commits/"):
             sha = parsed.path.rsplit("/", 1)[1]
+            if sha not in self.commit_trees:
+                raise AssertionError(f"unknown immutable commit {sha}")
             return {
                 "sha": sha,
-                "tree": {"sha": self.commit_trees.get(sha, TREE_SHA)},
+                "tree": {"sha": self.commit_trees[sha]},
             }
         if method == "GET" and parsed.path.startswith("git/trees/"):
             sha = parsed.path.rsplit("/", 1)[1]
@@ -194,6 +230,11 @@ class AdvisoryGitHub:
             raise AssertionError(f"missing tree response for {sha}")
         if method == "GET" and parsed.path.startswith("git/blobs/"):
             sha = parsed.path.rsplit("/", 1)[1]
+            if sha in self.proposal_blob_shas:
+                count = self.proposal_blob_reads.get(sha, 0) + 1
+                self.proposal_blob_reads[sha] = count
+                if self.on_candidate_blob_read is not None:
+                    self.on_candidate_blob_read(sha, count)
             return {
                 "encoding": "base64",
                 "content": base64.b64encode(self.blobs[sha]).decode(),
@@ -202,7 +243,7 @@ class AdvisoryGitHub:
             number = int(parsed.path.rsplit("/", 1)[1])
             proposal = next(pr for pr in self.proposals if pr["number"] == number)
             proposal["state"] = str((payload or {})["state"])
-            return proposal
+            return deepcopy(proposal)
         raise AssertionError(f"unexpected API request {method} {path}")
 
 
@@ -218,6 +259,7 @@ class PublisherAdvisoryGitHub(FakeGitHubAPI):
             b"# Advisory only; requirements_test.txt remains authoritative.\n"
             b"homeassistant==2026.12.0\n"
         )
+        self.fail_advisory_read = False
         self.blobs[self.advisory_blob_sha] = self.advisory_content
         self.advisory_pr = {
             "number": 78,
@@ -245,6 +287,9 @@ class PublisherAdvisoryGitHub(FakeGitHubAPI):
     ) -> object | None:
         parsed = urlparse(path)
         if method == "GET" and parsed.path == "pulls" and "head=" not in path:
+            if self.fail_advisory_read:
+                self.events.append((method, path, payload))
+                raise PublicationError("simulated advisory read failure")
             return [self.advisory_pr]
         if method == "GET" and parsed.path == "pulls/78/files":
             return [{"filename": CANDIDATE_PATH, "status": "modified"}]
@@ -338,6 +383,22 @@ def test_generated_upgrade_pr_links_only_validated_advisory_proposals(
     )
 
 
+def test_advisory_read_failure_precedes_all_publisher_writes(
+    publisher_upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = publisher_upgrade_repo
+    _write_upgrade(repo, "2026.12.1")
+    api = PublisherAdvisoryGitHub(base_sha)
+    api.fail_advisory_read = True
+
+    with pytest.raises(PublicationError, match="advisory read failure"):
+        _publish(repo, base_sha, api, "2026.12.1")
+
+    assert api.branch_sha is None
+    assert api.prs == []
+    assert not [event for event in api.events if event[0] in {"POST", "PATCH"}]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "number"),
     [
@@ -400,7 +461,7 @@ def test_unmerged_upgrade_and_mismatched_devel_baseline_cannot_close_proposals()
     assert api.proposals[0]["state"] == "open"
 
     api.merged_pr["merged"] = True
-    api._set_devel_baseline("2026.11.3")
+    api._set_devel_baseline("2026.11.3", sha="9" * 40)
     with pytest.raises(PublicationError, match="does not match"):
         reconcile_merged_upgrade(api, 900, APP_SLUG)
     assert api.proposals[0]["state"] == "open"
@@ -416,6 +477,130 @@ def test_failed_merge_gate_cannot_close_an_obsolete_proposal() -> None:
         reconcile_merged_upgrade(api, 900, APP_SLUG)
     assert api.proposals[0]["state"] == "open"
     assert not [event for event in api.events if event[0] == "PATCH"]
+
+
+def test_renamed_merged_pr_cannot_authorize_a_different_head_selection() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(60, "2026.12.0")
+    api._set_upgrade_head("2026.12.0", sha="2" * 40)
+
+    with pytest.raises(PublicationError, match="title does not match"):
+        reconcile_merged_upgrade(api, 900, APP_SLUG)
+
+    assert api.proposals[0]["state"] == "open"
+    assert not [event for event in api.events if event[0] == "PATCH"]
+
+
+def _revise_proposal_head(api: AdvisoryGitHub, number: int, version: str) -> None:
+    proposal = next(item for item in api.proposals if item["number"] == number)
+    head_sha = f"{number + 9000:040x}"
+    blob_sha = f"{number + 10000:040x}"
+    tree_sha = f"{number + 11000:040x}"
+    api.blobs[blob_sha] = f"homeassistant=={version}\n".encode()
+    api.proposal_blob_shas.add(blob_sha)
+    api.trees[tree_sha] = {
+        "sha": tree_sha,
+        "truncated": False,
+        "tree": [
+            {
+                "path": CANDIDATE_PATH,
+                "mode": "100644",
+                "type": "blob",
+                "sha": blob_sha,
+            }
+        ],
+    }
+    api.commit_trees[head_sha] = tree_sha
+    proposal["head"]["sha"] = head_sha
+
+
+@pytest.mark.parametrize("change", ["newer", "ineligible"])
+def test_changed_proposal_snapshot_is_not_closed(change: str) -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(61, "2026.12.0")
+    proposal = api.proposals[0]
+    original_blob_sha = next(iter(api.proposal_blob_shas))
+
+    def update_during_revalidation(sha: str, count: int) -> None:
+        if sha != original_blob_sha or count != 2:
+            return
+        if change == "newer":
+            _revise_proposal_head(api, 61, "2026.12.2")
+        else:
+            proposal["labels"] = [{"name": "dependencies"}]
+
+    api.on_candidate_blob_read = update_during_revalidation
+
+    messages = reconcile_merged_upgrade(api, 900, APP_SLUG)
+
+    assert proposal["state"] == "open"
+    assert any("changed advisory proposal #61" in item for item in messages)
+    assert not [event for event in api.events if event[0] == "PATCH"]
+
+
+def test_devel_commit_change_during_revalidation_prevents_closure() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(62, "2026.12.0")
+    proposal_blob_sha = next(iter(api.proposal_blob_shas))
+
+    def move_devel_during_revalidation(sha: str, count: int) -> None:
+        if sha == proposal_blob_sha and count == 2:
+            api._set_devel_baseline("2026.12.2", sha="9" * 40)
+
+    api.on_candidate_blob_read = move_devel_during_revalidation
+
+    with pytest.raises(PublicationError, match="devel baseline changed"):
+        reconcile_merged_upgrade(api, 900, APP_SLUG)
+
+    assert api.proposals[0]["state"] == "open"
+    assert not [event for event in api.events if event[0] == "PATCH"]
+
+
+class WriteOnlyAdvisoryAPI:
+    """Credential-bound test double that rejects any non-PATCH request."""
+
+    def __init__(self, state: AdvisoryGitHub) -> None:
+        self.state = state
+        self.events: list[tuple[str, str, dict[str, object] | None]] = []
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, object] | None = None,
+        *,
+        missing_ok: bool = False,
+    ) -> object | None:
+        assert method == "PATCH"
+        self.events.append((method, path, payload))
+        number = int(path.rsplit("/", 1)[1])
+        proposal = next(
+            item for item in self.state.proposals if item["number"] == number
+        )
+        proposal["state"] = str((payload or {})["state"])
+        return deepcopy(proposal)
+
+
+def test_reconciliation_uses_separate_read_and_write_clients() -> None:
+    read_api = AdvisoryGitHub()
+    read_api.add_proposal(63, "2026.12.0")
+    read_api.add_proposal(64, "2026.12.2")
+    write_api = WriteOnlyAdvisoryAPI(read_api)
+
+    reconcile_merged_upgrade(read_api, 900, APP_SLUG, write_api=write_api)
+
+    assert read_api.proposals[0]["state"] == "closed"
+    assert read_api.proposals[1]["state"] == "open"
+    assert not [event for event in read_api.events if event[0] == "PATCH"]
+    assert [event[1] for event in write_api.events] == ["pulls/63"]
+
+
+def test_deleted_fork_dependabot_history_is_ignored_before_repo_dereference() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(65, "2026.12.0", state="closed")
+    api.proposals[0]["head"]["repo"] = None
+
+    assert list_advisory_proposals(api, state="closed") == []
 
 
 def test_reconciliation_workflow_uses_manual_trusted_devel_and_scoped_permissions() -> (

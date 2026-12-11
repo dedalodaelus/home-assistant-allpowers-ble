@@ -207,6 +207,7 @@ def publish_upgrade(
     state = _load_remote_state(api, owner, tested_sha, repository, app_slug)
     if not changed_paths:
         return None
+    body = _pr_body(version, api, repository=repository)
 
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
@@ -214,7 +215,7 @@ def publish_upgrade(
     if _existing_tree_matches(state, version, tree_sha, tested_sha):
         if state.existing_pr is not None:
             return _ensure_pr_metadata(
-                api, state, owner, tested_sha, repository, app_slug, version
+                api, state, owner, tested_sha, repository, app_slug, version, body
             )
         assert state.branch_sha is not None
         _recheck_publication_state(
@@ -226,11 +227,12 @@ def publish_upgrade(
             branch_sha=state.branch_sha,
             repository=repository,
             app_slug=app_slug,
+            body=body,
         )
 
     commit_sha = _create_verified_commit(api, tree_sha, tested_sha, version)
     return _publish_commit_ref_and_pr(
-        api, state, owner, tested_sha, repository, app_slug, version, commit_sha
+        api, state, owner, tested_sha, repository, app_slug, version, commit_sha, body
     )
 
 
@@ -316,13 +318,13 @@ def _ensure_pr_metadata(
     repository: str,
     app_slug: str,
     version: str,
+    body: str,
 ) -> str:
     """Repair stale PR title/body on a retry without redundant metadata writes."""
     assert state.existing_pr is not None
     assert state.existing_number is not None
     assert state.branch_sha is not None
     title = _pr_title(version)
-    body = _pr_body(version, api, repository=repository)
     if (
         state.existing_pr.get("title") == title
         and state.existing_pr.get("body") == body
@@ -413,6 +415,7 @@ def _publish_commit_ref_and_pr(
     app_slug: str,
     version: str,
     commit_sha: str,
+    body: str,
 ) -> str:
     _recheck_publication_state(
         api,
@@ -452,6 +455,7 @@ def _publish_commit_ref_and_pr(
             branch_sha=commit_sha,
             repository=repository,
             app_slug=app_slug,
+            body=body,
         )
     latest = _pull_request(api, owner, BRANCH)
     if (
@@ -470,7 +474,7 @@ def _publish_commit_ref_and_pr(
         f"pulls/{state.existing_number}",
         {
             "title": _pr_title(version),
-            "body": _pr_body(version, api, repository=repository),
+            "body": body,
         },
     )
     assert updated is not None
@@ -565,6 +569,7 @@ def _create_pr(
     branch_sha: str,
     repository: str,
     app_slug: str,
+    body: str,
 ) -> str:
     response = _api_object(
         api,
@@ -574,7 +579,7 @@ def _create_pr(
             "title": _pr_title(version),
             "head": BRANCH,
             "base": BASE_BRANCH,
-            "body": _pr_body(version, api, repository=repository),
+            "body": body,
         },
     )
     assert response is not None

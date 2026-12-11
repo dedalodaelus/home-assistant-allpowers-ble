@@ -16,6 +16,10 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
+from scripts.repository.ha_upgrade.sync_ha_test_deps import (
+    SyncError,
+    selected_ha_version_from_requirements,
+)
 
 REPOSITORY = "dedalodaelus/home-assistant-allpowers-ble"
 BASE_BRANCH = "devel"
@@ -136,15 +140,25 @@ def _verified_proposal(
     number = pr.get("number")
     state = pr.get("state")
     user = _object(pr.get("user"), "advisory PR author")
-    head = _object(pr.get("head"), "advisory PR head")
-    base = _object(pr.get("base"), "advisory PR base")
-    head_repo = _object(head.get("repo"), "advisory PR head repository")
-    base_repo = _object(base.get("repo"), "advisory PR base repository")
+    if user.get("login") != "dependabot[bot]":
+        return None
+    head_value = pr.get("head")
+    base_value = pr.get("base")
+    if not isinstance(head_value, dict) or not isinstance(base_value, dict):
+        return None
+    head = head_value
+    base = base_value
+    head_repo_value = head.get("repo")
+    base_repo_value = base.get("repo")
+    # Dependabot PRs from deleted forks can remain in closed history.
+    if not isinstance(head_repo_value, dict) or not isinstance(base_repo_value, dict):
+        return None
+    head_repo = head_repo_value
+    base_repo = base_repo_value
     if (
         not isinstance(number, int)
         or number <= 0
         or state not in {"open", "closed"}
-        or user.get("login") != "dependabot[bot]"
         or head_repo.get("full_name") != repository
         or base_repo.get("full_name") != repository
         or base.get("ref") != BASE_BRANCH
@@ -242,7 +256,7 @@ def upgrade_pr_body(
     )
 
 
-def _selected_baseline(api: GitHubAPIProtocol) -> HARelease:
+def _baseline_snapshot(api: GitHubAPIProtocol) -> tuple[str, HARelease]:
     ref = _api_object(api, "GET", "git/ref/heads/devel")
     assert ref is not None
     object_value = _object(ref.get("object"), "devel ref")
@@ -259,7 +273,56 @@ def _selected_baseline(api: GitHubAPIProtocol) -> HARelease:
     fixture = re.findall(r"(?m)^pytest-homeassistant\[bluetooth\]==([^\s;]+)\s*$", text)
     if len(active) != 1 or fixture != active:
         raise PublicationError("devel HA and official fixture pins do not match")
-    return _proposal_version(active[0])
+    return commit_sha, _proposal_version(active[0])
+
+
+def _version_from_commit(api: GitHubAPIProtocol, commit_sha: str) -> HARelease:
+    commit = _api_object(api, "GET", f"git/commits/{commit_sha}")
+    assert commit is not None
+    if commit.get("sha") != commit_sha:
+        raise PublicationError("coordinated upgrade head changed while inspecting it")
+    tree = _object(commit.get("tree"), "coordinated upgrade head tree")
+    _, entries = _tree(api, _sha(tree.get("sha"), "coordinated upgrade head tree"))
+    entry = entries.get("requirements_test.txt")
+    if entry is None or entry.get("type") != "blob":
+        raise PublicationError("coordinated upgrade head has no requirements manifest")
+    try:
+        version = selected_ha_version_from_requirements(_blob_text(api, entry["sha"]))
+    except SyncError as err:
+        raise PublicationError(
+            "coordinated upgrade head has invalid HA/fixture requirements"
+        ) from err
+    return _proposal_version(version)
+
+
+def _same_proposal_metadata(
+    validated: dict[str, object], current: dict[str, object]
+) -> bool:
+    """Compare all mutable identity fields used to validate an advisory PR."""
+    try:
+        old_head = _object(validated.get("head"), "validated advisory head")
+        new_head = _object(current.get("head"), "current advisory head")
+        old_head_repo = _object(old_head.get("repo"), "validated advisory head repo")
+        new_head_repo = _object(new_head.get("repo"), "current advisory head repo")
+        old_base = _object(validated.get("base"), "validated advisory base")
+        new_base = _object(current.get("base"), "current advisory base")
+        old_base_repo = _object(old_base.get("repo"), "validated advisory base repo")
+        new_base_repo = _object(new_base.get("repo"), "current advisory base repo")
+        return (
+            validated.get("number") == current.get("number")
+            and validated.get("state") == current.get("state")
+            and _object(validated.get("user"), "validated advisory author").get("login")
+            == _object(current.get("user"), "current advisory author").get("login")
+            and old_head.get("sha") == new_head.get("sha")
+            and old_head.get("ref") == new_head.get("ref")
+            and old_head_repo.get("full_name") == new_head_repo.get("full_name")
+            and old_base.get("ref") == new_base.get("ref")
+            and old_base.get("sha") == new_base.get("sha")
+            and old_base_repo.get("full_name") == new_base_repo.get("full_name")
+            and _labels(validated) == _labels(current)
+        )
+    except PublicationError:
+        return False
 
 
 def _require_successful_merge_gate(api: GitHubAPIProtocol, head_sha: str) -> None:
@@ -289,17 +352,12 @@ def _require_successful_merge_gate(api: GitHubAPIProtocol, head_sha: str) -> Non
         )
 
 
-def reconcile_merged_upgrade(
+def _validated_merged_selection(
     api: GitHubAPIProtocol,
-    coordinated_pr_number: int,
+    pr: dict[str, object],
     app_slug: str,
-    *,
-    repository: str = REPOSITORY,
-    write_api: GitHubAPIProtocol | None = None,
-) -> list[str]:
-    """Close only validated same/older proposals after verifying merged baseline."""
-    pr = _api_object(api, "GET", f"pulls/{coordinated_pr_number}")
-    assert pr is not None
+    repository: str,
+) -> tuple[HARelease, tuple[str, HARelease]]:
     if pr.get("state") != "closed" or pr.get("merged") is not True:
         raise PublicationError("coordinated upgrade PR is not confirmed merged")
     head = _object(pr.get("head"), "coordinated upgrade head")
@@ -326,8 +384,30 @@ def reconcile_merged_upgrade(
         raise PublicationError("coordinated upgrade has no confirmed merge time")
     _require_successful_merge_gate(api, head_sha)
     selected = _proposal_version(match.group(1))
-    if _selected_baseline(api) != selected:
+    if _version_from_commit(api, head_sha) != selected:
+        raise PublicationError(
+            "coordinated upgrade title does not match its immutable HA/fixture pins"
+        )
+    baseline_snapshot = _baseline_snapshot(api)
+    if baseline_snapshot[1] != selected:
         raise PublicationError("devel selected baseline does not match the merged PR")
+    return selected, baseline_snapshot
+
+
+def reconcile_merged_upgrade(
+    api: GitHubAPIProtocol,
+    coordinated_pr_number: int,
+    app_slug: str,
+    *,
+    repository: str = REPOSITORY,
+    write_api: GitHubAPIProtocol | None = None,
+) -> list[str]:
+    """Close only validated same/older proposals after verifying merged baseline."""
+    pr = _api_object(api, "GET", f"pulls/{coordinated_pr_number}")
+    assert pr is not None
+    selected, baseline_snapshot = _validated_merged_selection(
+        api, pr, app_slug, repository
+    )
 
     proposals = list_advisory_proposals(api, repository=repository, state="open")
     # Also inspect closed proposals so Dependabot's own closure is an idempotent no-op.
@@ -364,9 +444,17 @@ def reconcile_merged_upgrade(
         if latest.version > selected:
             messages.append(f"Kept newer proposal #{latest.number} ({latest.version}).")
             continue
-        if _selected_baseline(api) != selected:
+        final_pr = _api_object(api, "GET", f"pulls/{latest.number}")
+        assert final_pr is not None
+        if not _same_proposal_metadata(latest_pr, final_pr):
+            messages.append(f"Left changed advisory proposal #{latest.number} open.")
+            continue
+        if final_pr.get("state") != "open":
+            messages.append(f"Observed no-longer-open advisory #{latest.number}.")
+            continue
+        if _baseline_snapshot(api) != baseline_snapshot:
             raise PublicationError(
-                "devel selected baseline changed during proposal reconciliation"
+                "devel baseline changed during proposal reconciliation"
             )
         result = _api_object(
             write_api or api,
