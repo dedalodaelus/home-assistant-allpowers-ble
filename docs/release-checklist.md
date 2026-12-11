@@ -13,6 +13,12 @@
   current PR revision and workflow attempt. `neutral`, `skipped`, missing, and
   pending results do not pass; the optional HIL check is required only for
   non-draft PRs to `main` when `REQUIRE_HIL_STABLE_GATE=true`.
+- The HIL check binds evidence to the PR revision and workflow attempt, but does
+  not record whether strict mode was enabled for that run. If maintainers enable
+  `REQUIRE_HIL_STABLE_GATE` while a qualifying PR is already open, rerun HIL in
+  strict mode and rerun Merge gate before relying on its result as strict
+  qualification. A prior green metadata-validation run may have completed while
+  the setting was disabled.
 - Workflow permissions allow Release Please to create pull requests and releases.
 - All third-party GitHub Actions are pinned to full immutable commit SHAs with
   version comments and updated via Dependabot pull requests.

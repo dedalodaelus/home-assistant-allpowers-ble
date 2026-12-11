@@ -11,7 +11,6 @@ import yaml
 from scripts.repository.automation import merge_gate
 from scripts.repository.automation.merge_gate import (
     REQUIRED_CHECKS,
-    REQUIRED_CHECK_CONCLUSIONS,
     REQUIRED_EVIDENCE_IDS,
     REQUIRED_WORKFLOWS,
     GateError,
@@ -273,7 +272,13 @@ class FakeClock:
         self.value = 1801.0
 
 
-def _assert_gate_fails(api: FakeApi, match: str, *, timeout: bool = False) -> None:
+def _assert_gate_fails(
+    api: FakeApi,
+    match: str,
+    *,
+    timeout: bool = False,
+    require_hil_stable: bool = False,
+) -> None:
     clock = FakeClock()
     with pytest.raises(GateError, match=match):
         run_gate(
@@ -284,7 +289,60 @@ def _assert_gate_fails(api: FakeApi, match: str, *, timeout: bool = False) -> No
             log=lambda _message: None,
             now=clock.now,
             sleep=clock.sleep_to_timeout if timeout else clock.sleep_to_missing_grace,
+            require_hil_stable=require_hil_stable,
         )
+
+
+def _add_hil_check(
+    api: FakeApi,
+    *,
+    run_attempt: int = 1,
+    job_attempt: int = 1,
+    status: str = "completed",
+    conclusion: str | None = "success",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    hil_id = 999
+    name = "HIL qualification (opt-in)"
+    template_id = next(iter(api.workflow_runs))
+    template_run = api.workflow_runs[template_id]
+    api.workflow_runs[hil_id] = {
+        **template_run,
+        "id": hil_id,
+        "workflow_id": hil_id,
+        "run_number": 999,
+        "run_attempt": run_attempt,
+        "status": status,
+        "display_title": str(template_run["display_title"]).replace(
+            "w=ci j=quality", "w=hil j=qualification"
+        ),
+    }
+    workflow_name = REQUIRED_WORKFLOWS[name]
+    api.workflows[hil_id] = {
+        **api.workflows[template_id],
+        "name": workflow_name,
+        "path": merge_gate.WORKFLOW_PATHS[workflow_name],
+    }
+    job = {
+        **api.workflow_jobs[(template_id, 1)][0],
+        "id": 10999,
+        "run_id": hil_id,
+        "run_attempt": job_attempt,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "check_run_url": f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{hil_id}",
+    }
+    api.workflow_jobs[(hil_id, run_attempt)] = [job]
+    run = {
+        **api.runs[0],
+        "id": hil_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{hil_id}",
+    }
+    api.runs.append(run)
+    return run, job
 
 
 @pytest.mark.parametrize("first_runs", [[], "pending"])
@@ -365,17 +423,6 @@ def test_stale_attempt_cannot_satisfy_each_required_check(check_name: str) -> No
     stale_job = dict(api.workflow_jobs[(run_id, 1)][0])
     api.workflow_jobs[(run_id, 2)] = [stale_job]
     _assert_gate_fails(api, f"Missing required checks after 10 minutes:.*{check_name}")
-
-
-def test_required_check_policy_is_explicit_and_success_only() -> None:
-    assert set(REQUIRED_CHECK_CONCLUSIONS) == {
-        *REQUIRED_CHECKS,
-        "HIL qualification (opt-in)",
-    }
-    assert all(
-        conclusions == frozenset({"success"})
-        for conclusions in REQUIRED_CHECK_CONCLUSIONS.values()
-    )
 
 
 def test_green_checks_from_push_event_do_not_satisfy_gate() -> None:
@@ -522,6 +569,9 @@ def test_draft_still_fails_policy_but_skips_check_polling_when_valid() -> None:
 
 
 def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
+    devel_api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run_gate(_event(devel_api), devel_api, OWNER, REPO, require_hil_stable=True)
+
     api = FakeApi(
         base_ref="main",
         head_ref="devel",
@@ -532,68 +582,13 @@ def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
     api.contents[(HEAD_SHA, "CHANGELOG.md")] = api.contents[(BASE_SHA, "CHANGELOG.md")]
     assert _run(api)[-1] == "All required checks completed successfully."
 
-    clock = FakeClock()
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            require_hil_stable=True,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
-
-    hil_id = 999
-    association = {
-        "number": PR_NUMBER,
-        "base": {"sha": BASE_SHA},
-        "head": {"sha": HEAD_SHA},
-    }
-    api.workflow_runs[hil_id] = {
-        "event": "pull_request",
-        "id": hil_id,
-        "workflow_id": hil_id,
-        "run_number": 999,
-        "run_attempt": 1,
-        "status": "completed",
-        "head_sha": api.head_sha,
-        "display_title": (
-            f"evidence w=hil j=qualification pr={PR_NUMBER} r={OWNER}/{REPO} "
-            f"b={api.base_sha} h={api.head_sha} s={TESTED_SHA}"
-        ),
-    }
-    api.workflows[hil_id] = {
-        "name": REQUIRED_WORKFLOWS["HIL qualification (opt-in)"],
-        "path": merge_gate.WORKFLOW_PATHS[
-            REQUIRED_WORKFLOWS["HIL qualification (opt-in)"]
-        ],
-    }
-    api.workflow_jobs[(hil_id, 1)] = [
-        {
-            "id": 10999,
-            "run_id": hil_id,
-            "run_attempt": 1,
-            "name": "HIL qualification (opt-in)",
-            "status": "completed",
-            "conclusion": "success",
-            "check_run_url": f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{hil_id}",
-        }
-    ]
-    api.runs.append(
-        {
-            "id": hil_id,
-            "name": "HIL qualification (opt-in)",
-            "head_sha": api.head_sha,
-            "status": "completed",
-            "conclusion": "success",
-            "pull_requests": [association],
-            "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{hil_id}",
-        }
+    _assert_gate_fails(
+        api,
+        "Missing required checks after 10 minutes:.*HIL qualification",
+        require_hil_stable=True,
     )
-    hil_run = api.runs[-1]
-    hil_job = api.workflow_jobs[(hil_id, 1)][0]
+
+    hil_run, hil_job = _add_hil_check(api)
     for conclusion in ("failure", "cancelled", "neutral", "skipped"):
         hil_run["conclusion"] = conclusion
         hil_job["conclusion"] = conclusion
@@ -601,23 +596,37 @@ def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
             GateError,
             match=r"Required checks failed:.*HIL qualification \(opt-in\)",
         ):
-            run_gate(
-                _event(api),
-                api,
-                OWNER,
-                REPO,
-                require_hil_stable=True,
-                log=lambda _message: None,
-            )
+            run_gate(_event(api), api, OWNER, REPO, require_hil_stable=True)
     hil_run["conclusion"] = "success"
     hil_job["conclusion"] = "success"
-    run_gate(
-        _event(api),
+    run_gate(_event(api), api, OWNER, REPO, require_hil_stable=True)
+
+    hil_run["conclusion"] = hil_job["conclusion"] = "skipped"
+    _run(api)
+
+    hil_run["status"] = "in_progress"
+    hil_run["conclusion"] = None
+    api.workflow_runs[999]["status"] = "in_progress"
+    hil_job["status"] = "in_progress"
+    hil_job["conclusion"] = None
+    _assert_gate_fails(
         api,
-        OWNER,
-        REPO,
+        "Timeout waiting for required checks",
+        timeout=True,
         require_hil_stable=True,
-        log=lambda _message: None,
+    )
+
+    hil_run["status"] = "completed"
+    hil_run["conclusion"] = "success"
+    api.workflow_runs[999]["status"] = "completed"
+    api.workflow_runs[999]["run_attempt"] = 2
+    hil_job["status"] = "completed"
+    hil_job["conclusion"] = "success"
+    api.workflow_jobs[(999, 2)] = [dict(hil_job)]
+    _assert_gate_fails(
+        api,
+        "Missing required checks after 10 minutes:.*HIL qualification",
+        require_hil_stable=True,
     )
 
 
