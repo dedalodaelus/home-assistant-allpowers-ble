@@ -23,7 +23,6 @@ from custom_components.allpowers_ble.const import (
     SERVICE_UUID,
 )
 from custom_components.allpowers_ble.protocol import (
-    encode_output_control,
     encode_status_request,
 )
 from tests.homeassistant._lifecycle.support import (
@@ -90,6 +89,14 @@ async def _release_and_await_tasks(
     )
 
 
+async def _drain_ha_tasks(tasks: list[asyncio.Task[Any]]) -> None:
+    """Drain tasks scheduled by a flow, with a bound for unexpected reloads."""
+    if tasks:
+        await asyncio.wait_for(asyncio.gather(*tasks), FLOW_WAIT_TIMEOUT)
+    else:
+        await asyncio.wait_for(asyncio.sleep(0), FLOW_WAIT_TIMEOUT)
+
+
 async def _wait_for_runtime_address(entry: Any, address: str) -> None:
     """Wait until HA has finished reloading the entry onto its new address."""
     changed = asyncio.Event()
@@ -122,13 +129,10 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
-    bluetooth_callbacks: list[tuple[Any, Any]],
-    status_frame: bytes,
 ) -> None:
-    """Only the winning real HA flow owns and operates the reconfigured target."""
+    """A losing pending-transition entry retains its registry markers."""
     del enable_custom_integrations
     import custom_components.allpowers_ble.config_flow as flow_module
-    import custom_components.allpowers_ble.client as client_module
 
     target = "11:22:33:44:55:66"
     entries = [
@@ -146,6 +150,121 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
             CONF_REPLACE_DEVICE: True,
         },
     )
+    second_before = (dict(entries[1].data), entries[1].title, entries[1].unique_id)
+    scans = [asyncio.Event(), asyncio.Event()]
+    releases = [asyncio.Event(), asyncio.Event()]
+    probe_index = 0
+    probe_addresses: list[str] = []
+    scheduled: list[str] = []
+
+    async def request_scan(_hass: HomeAssistant) -> None:
+        return None
+
+    async def probe(_hass: HomeAssistant, **kwargs: Any) -> None:
+        nonlocal probe_index
+        assert kwargs["address"] == target
+        probe_addresses.append(kwargs["address"])
+        index = probe_index
+        probe_index += 1
+        scans[index].set()
+        await releases[index].wait()
+
+    monkeypatch.setattr(
+        flow_module.bluetooth, "async_request_active_scan", request_scan
+    )
+    monkeypatch.setattr(
+        flow_module.bluetooth,
+        "async_discovered_service_info",
+        lambda _hass, connectable: [
+            SimpleNamespace(
+                address=target,
+                name="ALLPOWERS R600",
+                service_uuids=[SERVICE_UUID],
+            )
+        ],
+    )
+    monkeypatch.setattr(flow_module, "async_probe_device", probe)
+    monkeypatch.setattr(
+        hass.config_entries,
+        "async_schedule_reload",
+        lambda entry_id: scheduled.append(entry_id),
+    )
+
+    flow_ids = []
+    for entry in entries:
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "reconfigure", "entry_id": entry.entry_id},
+        )
+        assert result["type"] == "form"
+        flow_ids.append(result["flow_id"])
+
+    submitted = {
+        CONF_ADDRESS: target,
+        CONF_DEVICE_NAME: "Shared target",
+        CONF_DEVICE_CHANGE: "same_device",
+    }
+    tasks: list[asyncio.Task[Any]] = []
+    try:
+        first_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(flow_ids[0], submitted)
+        )
+        tasks.append(first_task)
+        await _wait_for_probe(scans[0], first_task)
+        second_task = hass.async_create_task(
+            hass.config_entries.flow.async_configure(flow_ids[1], submitted)
+        )
+        tasks.append(second_task)
+        await _wait_for_probe(scans[1], second_task)
+
+        releases[0].set()
+        first_result = await asyncio.wait_for(first_task, FLOW_WAIT_TIMEOUT)
+        assert entries[1].data[CONF_REGISTRY_ID] == "pending-target"
+        assert entries[1].data[CONF_PREVIOUS_REGISTRY_ID] == "stable-source"
+        assert entries[1].data[CONF_REPLACE_DEVICE] is True
+        releases[1].set()
+        second_result = await asyncio.wait_for(second_task, FLOW_WAIT_TIMEOUT)
+
+        assert first_result["type"] == "abort"
+        assert first_result["reason"] == "reconfigure_successful"
+        assert second_result["type"] == "form"
+        assert second_result["errors"] == {CONF_ADDRESS: "already_configured"}
+        assert entries[0].data[CONF_ADDRESS] == target
+        assert entries[0].unique_id == target
+        assert entries[1].data == second_before[0]
+        assert entries[1].title == second_before[1]
+        assert entries[1].unique_id == second_before[2]
+        domain_entries = hass.config_entries.async_entries(DOMAIN)
+        assert sum(entry.data[CONF_ADDRESS] == target for entry in domain_entries) == 1
+        assert sum(entry.unique_id == target for entry in domain_entries) == 1
+        assert scheduled == [entries[0].entry_id]
+        assert probe_addresses == [target, target]
+    finally:
+        await _release_and_await_tasks(releases, tasks)
+        for flow_id in flow_ids:
+            _abort_if_running(hass, flow_id)
+
+
+@pytest.mark.asyncio
+async def test_loaded_competing_reconfigurations_only_create_one_runtime_owner(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+) -> None:
+    """Only the winning loaded-entry flow owns and operates the target."""
+    del enable_custom_integrations
+    import custom_components.allpowers_ble.config_flow as flow_module
+    import custom_components.allpowers_ble.client as client_module
+
+    target = "11:22:33:44:55:66"
+    entries = [
+        _make_entry("AA:BB:CC:DD:EE:FF", title="Station One"),
+        _make_entry("22:33:44:55:66:77", title="Station Two"),
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
     addresses = [entry.data[CONF_ADDRESS] for entry in entries]
     target_gatt = _RecordingLifecycleFakeGattClient(status_frame)
     gatts = {
@@ -252,27 +371,34 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
         assert not gatts[addresses[0]].is_connected
         assert target_gatt.is_connected
         assert entries[1].runtime_data.client is original_clients[1]
-        control_signature = encode_output_control(dc=False, ac=False, light=False)[:6]
+        assert encode_status_request() in target_gatt.payloads
 
-        def control_write_count() -> int:
-            return sum(
-                payload.startswith(control_signature)
+        def non_status_writes() -> tuple[tuple[int, bytes], ...]:
+            status_request = encode_status_request()
+            return tuple(
+                (id(gatt), payload)
                 for gatt in gatts.values()
                 for payload in gatt.payloads
+                if payload != status_request
             )
 
-        writes_before_loser = control_write_count()
-        assert (
-            sum(
-                payload == encode_status_request()
-                for gatt in gatts.values()
-                for payload in gatt.payloads
-            )
-            > writes_before_loser
-        )
+        writes_before_loser = non_status_writes()
+        loser_tasks: list[asyncio.Task[Any]] = []
+        original_create_task = hass.async_create_task
 
+        def record_loser_task(
+            target_task: Any,
+            name: str | None = None,
+            eager_start: bool = True,
+        ) -> asyncio.Task[Any]:
+            task = original_create_task(target_task, name, eager_start)
+            loser_tasks.append(task)
+            return task
+
+        monkeypatch.setattr(hass, "async_create_task", record_loser_task)
         releases[1].set()
         second_result = await asyncio.wait_for(second_task, FLOW_WAIT_TIMEOUT)
+        await _drain_ha_tasks(loser_tasks)
 
         assert first_result["type"] == "abort"
         assert first_result["reason"] == "reconfigure_successful"
@@ -299,7 +425,7 @@ async def test_competing_reconfigurations_only_commit_one_target_address(
             == 1
         )
         assert probe_addresses == [target, target]
-        assert control_write_count() == writes_before_loser
+        assert non_status_writes() == writes_before_loser
     finally:
         await _release_and_await_tasks(releases, tasks)
         for flow_id in flow_ids:
