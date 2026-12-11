@@ -3,10 +3,13 @@
     "abort": {
       "no_devices_found": "No compatible connectable ALLPOWERS device was found. Confirm that the device is powered on and visible to a Bluetooth proxy or local adapter.",
       "not_connectable": "The discovery source cannot make active Bluetooth connections. Use a connectable ESPHome Bluetooth proxy or a supported local adapter.",
-      "not_supported": "This ALLPOWERS model uses an unsupported protocol revision."
+      "not_supported": "This ALLPOWERS model uses an unsupported protocol revision.",
+      "reconfigure_changed": "This entry changed while reconfiguration was starting. Reopen reconfiguration to use its current settings.",
+      "reconfigure_entry_removed": "This entry was removed while reconfiguration was starting."
     },
     "error": {
       "already_configured": "This Bluetooth address is already configured in another ALLPOWERS BLE entry.",
+      "reconfigure_changed": "This entry changed or was removed while reconfiguration was checking the device. Review its current settings and try again.",
       "device_change_required": "When changing the Bluetooth address, select whether this is the same physical device or a replacement.",
       "registry_conflict": "The target registry identity is already in use. No configuration or registry records were changed.",
       "failed_unload": "The integration could not unload. Restart Home Assistant before reconfiguring; reloading cannot recover this state. No changes were applied.",

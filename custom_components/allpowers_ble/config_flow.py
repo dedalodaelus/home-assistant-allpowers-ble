@@ -187,14 +187,26 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Handle user-initiated config-entry reconfiguration."""
         reconfigure_entry = self._get_reconfigure_entry()
-        pending_transition = CONF_PREVIOUS_REGISTRY_ID in reconfigure_entry.data
-        current_address = str(reconfigure_entry.data.get(CONF_ADDRESS, "")).upper()
-        current_name = str(
-            reconfigure_entry.data.get(CONF_DEVICE_NAME, reconfigure_entry.title)
+        original_entry_state = (
+            dict(reconfigure_entry.data),
+            reconfigure_entry.title,
+            reconfigure_entry.unique_id,
         )
+        original_data, original_title, _original_unique_id = original_entry_state
+        pending_transition = CONF_PREVIOUS_REGISTRY_ID in original_data
+        current_address = str(original_data.get(CONF_ADDRESS, "")).upper()
+        current_name = str(original_data.get(CONF_DEVICE_NAME, original_title))
         errors: dict[str, str] = {}
 
         await bluetooth.async_request_active_scan(self.hass)
+        if user_input is not None and (
+            start_abort_reason := self._reconfigure_start_abort_reason(
+                reconfigure_entry,
+                original_entry_state,
+            )
+        ):
+            return self.async_abort(reason=start_abort_reason)
+
         discovered_devices = self._discover_reconfigure_candidates(reconfigure_entry)
         genuinely_discovered_addresses = set(discovered_devices)
         if current_address and current_address not in discovered_devices:
@@ -278,14 +290,15 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 else:
                     skip_probe(self.hass, getattr(self, "flow_id", None), address)
-                if unload_error := async_unload_block_reason(
-                    self.hass, reconfigure_entry
+                if not self._is_current_reconfigure_entry(reconfigure_entry):
+                    return self.async_abort(reason="reconfigure_entry_removed")
+                if commit_error := self._post_probe_reconfigure_error(
+                    reconfigure_entry,
+                    address,
+                    original_entry_state,
+                    abort_reason,
                 ):
-                    errors["base"] = unload_error
-                elif abort_reason is not None:
-                    errors["base"] = abort_reason
-                elif self._probe_error is not None:
-                    errors["base"] = self._probe_error
+                    errors[commit_error[0]] = commit_error[1]
                 else:
                     entry_title, data_updates, update_error = (
                         build_reconfigure_entry_updates(
@@ -413,6 +426,72 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
             ):
                 return True
         return False
+
+    def _is_current_reconfigure_entry(
+        self,
+        reconfigure_entry: ConfigEntry[Any],
+    ) -> bool:
+        """Reject a flow whose entry was removed while its probe was pending."""
+        return any(
+            entry is reconfigure_entry
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+        )
+
+    def _reconfigure_start_abort_reason(
+        self,
+        reconfigure_entry: ConfigEntry[Any],
+        original_entry_state: tuple[dict[str, Any], str, str | None],
+    ) -> str | None:
+        """Reject submission after its active scan changed or removed the entry."""
+        if not self._is_current_reconfigure_entry(reconfigure_entry):
+            return "reconfigure_entry_removed"
+        if original_entry_state != (
+            dict(reconfigure_entry.data),
+            reconfigure_entry.title,
+            reconfigure_entry.unique_id,
+        ):
+            return "reconfigure_changed"
+        return None
+
+    def _reconfigure_commit_error(
+        self,
+        reconfigure_entry: ConfigEntry[Any],
+        address: str,
+        original_entry_state: tuple[dict[str, Any], str, str | None],
+    ) -> tuple[str, str] | None:
+        """Revalidate entry state and address ownership at the commit boundary."""
+        if not self._is_current_reconfigure_entry(reconfigure_entry) or (
+            original_entry_state
+            != (
+                dict(reconfigure_entry.data),
+                reconfigure_entry.title,
+                reconfigure_entry.unique_id,
+            )
+        ):
+            return "base", "reconfigure_changed"
+        if self._is_address_in_use(reconfigure_entry, address):
+            return CONF_ADDRESS, "already_configured"
+        return None
+
+    def _post_probe_reconfigure_error(
+        self,
+        reconfigure_entry: ConfigEntry[Any],
+        address: str,
+        original_entry_state: tuple[dict[str, Any], str, str | None],
+        abort_reason: str | None,
+    ) -> tuple[str, str] | None:
+        """Apply post-probe lifecycle, outcome, and commit-boundary checks."""
+        if unload_error := async_unload_block_reason(self.hass, reconfigure_entry):
+            return "base", unload_error
+        if abort_reason is not None:
+            return "base", abort_reason
+        if self._probe_error is not None:
+            return "base", self._probe_error
+        return self._reconfigure_commit_error(
+            reconfigure_entry,
+            address,
+            original_entry_state,
+        )
 
     async def _async_probe_and_create(
         self,
