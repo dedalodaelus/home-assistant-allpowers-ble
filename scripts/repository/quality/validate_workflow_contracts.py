@@ -8,6 +8,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 DEPENDABOT_TARGET_BRANCH = re.compile(r"^\s*target-branch:\s*(\S+)\s*$", re.MULTILINE)
 RELEASE_MAIN_PUSH_BRANCH = re.compile(
@@ -167,6 +169,74 @@ def _validate_merge_gate_contract(errors: list[str]) -> None:
     ci = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
     if "pytest tests/_merge_gate" not in ci:
         errors.append("CI must execute the Merge gate behavior tests")
+
+
+def _validate_ci_post_merge_contract(errors: list[str]) -> None:
+    """Keep push validation on both permanent branches and PR evidence distinct."""
+    source = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
+    if not source:
+        return
+    try:
+        workflow = yaml.load(source, Loader=yaml.BaseLoader)
+    except yaml.YAMLError as ex:
+        errors.append(f"CI workflow is not valid YAML: {ex}")
+        return
+    if not isinstance(workflow, dict):
+        errors.append("CI workflow must contain a YAML mapping")
+        return
+
+    triggers = workflow.get("on")
+    if not isinstance(triggers, dict):
+        errors.append("CI workflow must retain push and pull_request triggers")
+        return
+    push = triggers.get("push")
+    branches = push.get("branches") if isinstance(push, dict) else None
+    if not isinstance(branches, list) or not {"main", "devel"} <= set(branches):
+        errors.append("CI push trigger must include both main and devel branches")
+    if "pull_request" not in triggers:
+        errors.append("CI workflow must retain its pull_request trigger")
+
+    run_name = workflow.get("run-name")
+    if not isinstance(run_name, str) or not all(
+        marker in run_name
+        for marker in (
+            "evidence w=ci j=quality pr=${{ github.event.pull_request.number }}",
+            "s=${{ github.sha }}",
+            "github.event_name == 'push'",
+            "event=push branch={0}",
+            "github.ref_name",
+        )
+    ):
+        errors.append(
+            "CI run-name must preserve PR evidence and identify push event, branch, and SHA"
+        )
+
+    jobs = workflow.get("jobs")
+    if not isinstance(jobs, dict):
+        errors.append("CI workflow must define its ordinary validation jobs")
+        return
+    required_jobs = {
+        "quality",
+        "short_validation",
+        "unit_tests",
+        "real_ha_tests",
+        "release_validation",
+    }
+    if not required_jobs <= jobs.keys():
+        errors.append("CI must retain all ordinary validation jobs for devel pushes")
+        return
+    aggregate = jobs.get("quality_aggregate")
+    if not isinstance(aggregate, dict):
+        errors.append("CI must retain the required aggregate validation job")
+        return
+    needs = aggregate.get("needs")
+    if not isinstance(needs, list) or not required_jobs <= set(needs):
+        errors.append("CI aggregate must require every ordinary validation job")
+    if aggregate.get("name") != "Python, tests, and release validation":
+        errors.append("CI must preserve the required aggregate check name")
+
+    if "--cov-branch" not in source or "--cov-fail-under=100" not in source:
+        errors.append("CI must retain the config-flow line/branch coverage gate")
 
 
 def _validate_sync_contract(errors: list[str], workflow: str) -> None:
@@ -360,6 +430,7 @@ def validate_branch_workflow_contract(
     )
     if sync:
         _validate_sync_contract(errors, sync)
+    _validate_ci_post_merge_contract(errors)
     _validate_quality_workflow_contract(errors)
     _validate_pytest_benchmark_contract(errors)
 

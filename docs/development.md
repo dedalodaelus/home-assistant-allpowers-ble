@@ -754,6 +754,46 @@ The workflow file must reach default `main` before push events or manual
 dispatches can invoke it. First deployment and live trigger/check behavior remain
 unverified until that reviewed deployment occurs.
 
+### Validating the integrated `devel` revision
+
+The ordinary **CI** workflow runs on pushes to both `main` and `devel`, and on
+pull requests. For a push, it checks out and validates the pushed revision; its
+run name identifies the event, branch, and exact SHA. It runs the existing
+quality, short validation, unit, real Home Assistant, and release validation
+jobs and their required aggregate. Push evidence is separate from PR evidence:
+it does not satisfy the PR Merge gate, which continues to require checks tied to
+the exact PR, base, head, and tested merge revision.
+
+After every ordinary PR or reviewed return sync is merged into `devel`, open
+Actions and filter the **CI** workflow to branch `devel`. Confirm that the latest
+run is for the current `devel` HEAD, has event `push`, records that exact SHA,
+and completed successfully. A successful run for an earlier revision does not
+validate the current branch tip. A newer push can cancel a superseded run; that
+old cancellation is not a failure of the newer revision, which still needs its
+own completed successful run. Do not merge unrelated changes or promote
+`devel` while the current revision's run is missing, pending, cancelled, or
+failed.
+
+If the current run fails, inspect its logs and integrate a focused correction
+through the existing reviewed PR checks. That corrective PR is the necessary
+exception to the stop-on-failure procedure. After it is merged, wait for the
+corrected `devel` HEAD's own successful push run before resuming unrelated
+merges or promotion. A rerun of an older revision does not validate the current
+HEAD.
+
+GitHub can send native Actions failure notifications from
+[notification settings](https://github.com/settings/notifications). Configure
+the desired failure notifications for the account that needs them; delivery
+depends on that account's preferences and the triggering account. Treat a
+notification as a prompt to inspect Actions, not as evidence that the branch is
+healthy. The Actions workflow and branch filters remain the manual fallback.
+
+This detects regressions after integration; it does not eliminate stale
+pre-merge evidence as a cause of integration, add a merge-time block, or lock
+`devel` while a post-merge run is pending. The stop procedure is manual, and CI
+can detect only failures covered by its existing checks. Revisit this tradeoff
+if concurrent integration or repeated post-merge regressions increase.
+
 ## Installed release archive smoke
 
 After building a release candidate and writing its checksum, exercise the
