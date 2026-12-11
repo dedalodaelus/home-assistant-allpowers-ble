@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 from scripts.ha_upgrade.github import (
@@ -13,6 +14,7 @@ from scripts.ha_upgrade.github import (
     _leaf_entries,
     _list,
     _object,
+    _pull_request,
     _pr_url,
     _sha,
     _tree,
@@ -28,6 +30,17 @@ from scripts.repository.ha_upgrade.sync_ha_test_deps import (
     SyncError,
     unmanaged_requirements_text,
 )
+
+PR_HEAD_READ_TIMEOUT_SECONDS = 5.0
+PR_HEAD_READ_INTERVAL_SECONDS = 0.5
+
+
+def _monotonic() -> float:
+    return time.monotonic()
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
 
 
 def preserved_existing_pr_error(
@@ -285,23 +298,244 @@ def validate_upgrade_pr(
     base_branch: str,
 ) -> int:
     """Require the fixed same-repository bot branch and devel target."""
+    number = validate_upgrade_pr_identity(pr, repository, app_slug, branch, base_branch)
+    head = _object(pr.get("head"), "PR head")
+    actual_sha = head.get("sha")
+    if actual_sha != branch_sha:
+        raise PublicationError(
+            f"upgrade PR head SHA mismatch: expected {branch_sha}, observed {actual_sha}"
+        )
+    return number
+
+
+def validate_upgrade_pr_identity(
+    pr: dict[str, object],
+    repository: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> int:
+    """Validate immutable PR identity and target independently of head freshness."""
     head = _object(pr.get("head"), "PR head")
     base = _object(pr.get("base"), "PR base")
     head_repo = _object(head.get("repo"), "PR head repository")
     base_repo = _object(base.get("repo"), "PR base repository")
     creator = _object(pr.get("user"), "PR creator")
-    if (
-        head.get("ref") != branch
-        or head_repo.get("full_name") != repository
-        or base_repo.get("full_name") != repository
-        or base.get("ref") != base_branch
-        or creator.get("login") != f"{app_slug}[bot]"
-        or head.get("sha") != branch_sha
-    ):
-        raise PublicationError(
-            "open upgrade PR has an unexpected repository, bot, branch, or base"
-        )
+    identity = (
+        ("head branch", head.get("ref"), branch),
+        ("head repository", head_repo.get("full_name"), repository),
+        ("base repository", base_repo.get("full_name"), repository),
+        ("base branch", base.get("ref"), base_branch),
+        ("PR creator", creator.get("login"), f"{app_slug}[bot]"),
+    )
+    for label, observed, expected in identity:
+        if observed != expected:
+            raise PublicationError(
+                f"upgrade PR {label} mismatch: expected {expected}, observed {observed}"
+            )
     number = pr.get("number")
     if not isinstance(number, int) or number <= 0:
         raise PublicationError("GitHub returned an invalid upgrade PR number")
     return number
+
+
+def wait_for_published_upgrade_pr(
+    api: GitHubAPIProtocol,
+    owner: str,
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+    *,
+    expected_number: int | None = None,
+) -> dict[str, object]:
+    """Read until the PR view catches up with the branch ref just published."""
+    deadline = _monotonic() + PR_HEAD_READ_TIMEOUT_SECONDS
+    observed_sha = "missing"
+    while True:
+        prs = _pull_request(api, owner, branch)
+        if len(prs) > 1:
+            raise PublicationError(
+                f"multiple open PRs use the automation branch for expected PR #{expected_number}"
+                if expected_number is not None
+                else "multiple open PRs use the automation branch"
+            )
+        if prs:
+            pr = prs[0]
+            number = validate_upgrade_pr_identity(
+                pr, repository, app_slug, branch, base_branch
+            )
+            if expected_number is not None and number != expected_number:
+                raise PublicationError(
+                    f"upgrade PR number changed during publication: expected {expected_number}, observed {number}"
+                )
+            head = _object(pr.get("head"), "PR head")
+            observed_sha = str(head.get("sha", "missing"))
+            if observed_sha == branch_sha:
+                return pr
+            ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
+            assert ref is not None
+            current_sha = _sha(
+                _object(ref.get("object"), "automation branch ref").get("sha"),
+                "automation branch ref",
+            )
+            if current_sha != branch_sha:
+                raise PublicationError(
+                    f"automation branch changed during PR #{expected_number or 'creation'} reconciliation: "
+                    f"expected {branch_sha}, observed {current_sha}"
+                )
+        else:
+            # A temporarily empty list can be another stale read model. Keep
+            # reconciling only while the published branch still has our SHA.
+            ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
+            assert ref is not None
+            current_sha = _sha(
+                _object(ref.get("object"), "automation branch ref").get("sha"),
+                "automation branch ref",
+            )
+            if current_sha != branch_sha:
+                raise PublicationError(
+                    f"automation branch changed while reconciling PR #{expected_number or 'creation'}: "
+                    f"expected {branch_sha}, observed {current_sha}"
+                )
+        remaining = deadline - _monotonic()
+        if remaining <= 0:
+            raise PublicationError(
+                f"upgrade PR #{expected_number or 'creation'} head did not converge after branch publication: "
+                f"expected {branch_sha}, observed {observed_sha} after "
+                f"{PR_HEAD_READ_TIMEOUT_SECONDS:g}s polling budget"
+            )
+        _sleep(min(PR_HEAD_READ_INTERVAL_SECONDS, remaining))
+
+
+def read_current_upgrade_pr(
+    api: GitHubAPIProtocol,
+    owner: str,
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> dict[str, object] | None:
+    """Recover a prior partial publication when only the PR head view lagged."""
+    prs = _pull_request(api, owner, branch)
+    if len(prs) > 1:
+        raise PublicationError("multiple open PRs use the automation branch")
+    if not prs:
+        return None
+    try:
+        number = validate_upgrade_pr_identity(
+            prs[0], repository, app_slug, branch, base_branch
+        )
+        return wait_for_published_upgrade_pr(
+            api,
+            owner,
+            repository,
+            branch_sha,
+            app_slug,
+            branch,
+            base_branch,
+            expected_number=number,
+        )
+    except PublicationError as err:
+        raise preserved_existing_pr_error(err, prs[0]) from err
+
+
+def require_published_branch_sha(
+    api: GitHubAPIProtocol,
+    branch: str,
+    expected_sha: str,
+    *,
+    stage: str = "PR metadata PATCH",
+) -> None:
+    """Require the expected branch SHA immediately before the requested stage."""
+    ref = _api_object(api, "GET", f"git/ref/heads/{branch}")
+    assert ref is not None
+    observed = _sha(
+        _object(ref.get("object"), "published branch ref").get("sha"),
+        "published branch ref",
+    )
+    if observed != expected_sha:
+        raise PublicationError(
+            f"automation branch SHA mismatch before {stage}: "
+            f"expected {expected_sha}, observed {observed}"
+        )
+
+
+def verify_created_upgrade_pr(
+    api: GitHubAPIProtocol,
+    response: dict[str, object],
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> str:
+    """Verify a PR after POST, reporting that its submitted metadata may exist."""
+    number = response.get("number")
+    pr_context = (
+        f"upgrade PR #{number} was created"
+        if isinstance(number, int) and number > 0
+        else "the PR creation POST succeeded and a PR may exist"
+    )
+    try:
+        number = validate_upgrade_pr_identity(
+            response, repository, app_slug, branch, base_branch
+        )
+        published = wait_for_published_upgrade_pr(
+            api,
+            repository.split("/", 1)[0],
+            repository,
+            branch_sha,
+            app_slug,
+            branch,
+            base_branch,
+            expected_number=number,
+        )
+        require_published_branch_sha(
+            api, branch, branch_sha, stage="post-creation verification"
+        )
+        published_url = _pr_url(published)
+    except PublicationError as err:
+        raise PublicationError(
+            f"{pr_context}, but post-creation verification failed for expected "
+            f"branch SHA {branch_sha}: {err}; submitted PR metadata may remain, "
+            "and no rollback was attempted"
+        ) from err
+    return published_url
+
+
+def create_upgrade_pr(
+    api: GitHubAPIProtocol,
+    title: str,
+    body: str,
+    repository: str,
+    branch_sha: str,
+    app_slug: str,
+    branch: str,
+    base_branch: str,
+) -> str:
+    """Guard, create, and verify a PR with stage-aware partial-create errors."""
+    try:
+        require_published_branch_sha(api, branch, branch_sha, stage="PR creation POST")
+    except PublicationError as err:
+        raise PublicationError(
+            f"refusing PR creation POST; no PR was created by this attempt: {err}"
+        ) from err
+    try:
+        response = _api_object(
+            api,
+            "POST",
+            "pulls",
+            {"title": title, "head": branch, "base": base_branch, "body": body},
+        )
+    except PublicationError as err:
+        raise PublicationError(
+            f"PR creation POST outcome is uncertain for expected branch SHA "
+            f"{branch_sha}; a PR may already exist: {err}; no rollback was attempted"
+        ) from err
+    assert response is not None
+    return verify_created_upgrade_pr(
+        api, response, repository, branch_sha, app_slug, branch, base_branch
+    )
