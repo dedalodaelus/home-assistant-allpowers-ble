@@ -100,6 +100,15 @@ Config-flow readiness has an additional strict gate: CI runs
 - Dependabot for Python packages and GitHub Actions.
 - Conventional pull-request titles.
 
+The merge gate requires a `success` conclusion from every applicable required
+check. `neutral` and `skipped` do not satisfy the gate; missing or pending
+evidence continues to wait and fails closed if it does not become successful.
+The title workflow may be omitted from the external check lookup only when the
+PR title was edited in the triggering event, because the merge-gate workflow
+validates that edited title itself. HIL is required only for a non-draft PR to
+`main` when `REQUIRE_HIL_STABLE_GATE=true`, and its result must also be
+`success`.
+
 ## Reliability practices
 
 - Config flow and unique IDs prevent duplicate device entries.
