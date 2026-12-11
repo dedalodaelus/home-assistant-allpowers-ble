@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from time import monotonic
 from typing import Any
 
 import pytest
@@ -9,30 +10,27 @@ import pytest
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
-
+from tests._client_runtime.support import (
+    IterationStop,
+    _emit_fake_notification,
+    _encode_current_settings_control,
+    _keepalive_retry_deadline_is_clear,
+    _last_wait_is_positive,
+    _make_fake_notification_handler,
+    _pending_settings_transaction_is_clear,
+    _pending_settings_transaction_is_present,
+    _settings_blocked_version_is_clear,
+    connect_client_with_fake_transport,
+    connect_fake,
+    fake_notification_characteristic,
+    make_client,
+)
 from tests.ha_stubs import (
     FakeBleakError,
     FakeCharacteristic,
     FakeClient,
 )
 from tests.helpers import settings
-
-
-from tests._client_runtime.support import (
-    IterationStop,
-    _pending_settings_transaction_is_clear,
-    _pending_settings_transaction_is_present,
-    _settings_blocked_version_is_clear,
-    _encode_current_settings_control,
-    _emit_fake_notification,
-    fake_notification_characteristic,
-    _keepalive_retry_deadline_is_clear,
-    _last_wait_is_positive,
-    _make_fake_notification_handler,
-    connect_client_with_fake_transport,
-    connect_fake,
-    make_client,
-)
 
 
 @pytest.mark.asyncio
@@ -684,3 +682,40 @@ async def test_volix_keepalive_recovery_requires_current_revision_evidence(
         assert fake.writes == []
         assert fake.disconnect_calls == 1
         assert not client._connected
+
+
+class ReturnStop:
+    """Event-like object whose wait completes and then stops the loop."""
+
+    def __init__(self) -> None:
+        self.stopped = False
+
+    def is_set(self) -> bool:
+        return self.stopped
+
+    async def wait(self) -> None:
+        self.stopped = True
+
+
+@pytest.mark.asyncio
+async def test_maintenance_stop_disconnected_and_keepalive_not_due() -> None:
+    stopped = make_client()
+    stopped._stop_event = ReturnStop()  # type: ignore[assignment]
+    await stopped._maintenance_loop()
+
+    disconnected = make_client()
+    disconnected._stop_event = IterationStop()  # type: ignore[assignment]
+    await disconnected._maintenance_loop()
+
+    options = ConnectionOptions(settings_keepalive=True)
+    not_due = make_client(options)
+    not_due._connected = True
+    not_due._connected_monotonic = monotonic()
+    not_due._last_packet_monotonic = monotonic()
+    not_due._last_status_request_monotonic = monotonic()
+    not_due._settings = settings()
+    not_due._settings_monotonic = monotonic()
+    not_due._last_settings_keepalive_monotonic = monotonic()
+    not_due._initial_settings_keepalive_pending = False
+    not_due._stop_event = IterationStop()  # type: ignore[assignment]
+    await not_due._maintenance_loop()

@@ -2,7 +2,9 @@
 
 import asyncio
 from typing import Any, cast
+
 import pytest
+
 from custom_components.allpowers_ble.hil.trace import (
     clear_entry_capture,
     ws_start,
@@ -26,9 +28,9 @@ async def test_transaction_evidence_distinguishes_submit_and_confirm(
     monkeypatch: Any, notification_builder: Any, status_frame: Any
 ) -> None:
     from custom_components.allpowers_ble.protocol import StateUnavailableError
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -82,9 +84,9 @@ async def test_transaction_evidence_distinguishes_submit_and_confirm(
 async def test_late_matching_status_cannot_resurrect_timed_out_transaction(
     monkeypatch: Any, status_frame: Any
 ) -> None:
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -114,7 +116,7 @@ async def test_late_matching_status_cannot_resurrect_timed_out_transaction(
 
 def test_pending_trace_finalizer_is_read_only_and_skips_confirmed() -> None:
     from custom_components.allpowers_ble.client import TransactionPhase
-    from tests.test_client_runtime import make_client
+    from tests._client_runtime.support import make_client
 
     client = make_client()
     _finalize_capture(client, cast(Any, _capture_of(client)))
@@ -146,8 +148,8 @@ async def test_interleaved_status_and_controls_join_exact_frame_id(
     monkeypatch: Any,
 ) -> None:
     from custom_components.allpowers_ble.protocol import encode_status_request
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -197,9 +199,9 @@ async def test_interleaved_status_and_controls_join_exact_frame_id(
 async def test_new_run_inherits_pending_transaction_without_replaying_tx(
     monkeypatch: Any, kind: Any, status_frame: Any, notification_builder: Any
 ) -> None:
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     hass, connection, _ = _api_case()
     client = make_client()
@@ -301,9 +303,9 @@ async def test_new_run_inherits_pending_transaction_without_replaying_tx(
 async def test_new_capture_marks_untraced_pending_write_as_unattributed(
     monkeypatch: Any, status_frame: Any
 ) -> None:
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     hass, connection, _ = _api_case()
     client = make_client()
@@ -360,7 +362,7 @@ async def test_attaching_trace_skips_already_confirmed_transaction() -> None:
         PendingOutputTransaction,
         TransactionPhase,
     )
-    from tests.test_client_runtime import make_client
+    from tests._client_runtime.support import make_client
 
     client = make_client()
     client._pending_output_transaction = PendingOutputTransaction(
@@ -385,8 +387,8 @@ async def test_gatt_setup_first_write_failure_preserves_original_generation(
     monkeypatch: Any,
 ) -> None:
     from custom_components.allpowers_ble import client as client_module
+    from tests._client_runtime.support import Services, make_client
     from tests.ha_stubs import FakeBleakError, FakeClient, FakeDevice
-    from tests.test_client_runtime import Services, make_client
 
     client = make_client()
     capture = new_capture()
@@ -460,8 +462,8 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
         TransactionPhase,
     )
     from custom_components.allpowers_ble.protocol import StateUnavailableError
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -544,7 +546,7 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
 @pytest.mark.asyncio
 async def test_optional_control_and_invalid_timeout_reject_before_gatt() -> None:
     from custom_components.allpowers_ble.protocol import StateUnavailableError
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -567,7 +569,7 @@ async def test_optional_control_and_invalid_timeout_reject_before_gatt() -> None
 @pytest.mark.asyncio
 async def test_disabled_trace_does_not_add_pre_write_guard_observations() -> None:
     from custom_components.allpowers_ble.protocol import StateUnavailableError
-    from tests.test_client_runtime import connect_fake, make_client
+    from tests._client_runtime.support import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -596,9 +598,9 @@ async def test_trace_inflight_matching_rx_cannot_confirm_failed_gatt_write(
     monkeypatch: Any, notification_builder: Any, kind: Any, outcome: Any
 ) -> None:
     """Only a successfully returned GATT call may make an early match terminal."""
+    from tests._client_logic.support import _settings, _status
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.ha_stubs import FakeCharacteristic
-    from tests.test_client_logic import _settings, _status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)
@@ -721,8 +723,8 @@ async def test_all_attempted_gatt_failures_have_one_safe_terminal_error(
 ) -> None:
     """A failed/cancelled session must never emit write_ok or change retry policy."""
     from custom_components.allpowers_ble.client import NotConnectedError
+    from tests._client_runtime.support import connect_fake, make_client
     from tests.helpers import status
-    from tests.test_client_runtime import connect_fake, make_client
 
     client = make_client()
     fake = connect_fake(client)

@@ -1,0 +1,71 @@
+"""Entity availability and command-error boundary regressions."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, cast
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+
+from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble import entity, select
+from custom_components.allpowers_ble.protocol import StateUnavailableError
+from tests.helpers import configured_entry
+
+
+@pytest.mark.asyncio
+async def test_base_entity_availability_and_eco_error_wrapping() -> None:
+    entry, client, _, _ = configured_entry()
+    dynamic_entry = cast(Any, entry)
+    assert entity.AllpowersStatusEntity(dynamic_entry, "status").available
+    assert entity.AllpowersSettingsEntity(dynamic_entry, "settings").available
+    assert entity.AllpowersOutputControlEntity(dynamic_entry, "ac_output").available
+    assert entity.AllpowersSettingsControlEntity(dynamic_entry, "eco_mode").available
+    assert entity.feature_is_production_authorized(
+        entry.runtime_data.coordinator, "settings_keepalive"
+    )
+    assert not entity.feature_is_production_authorized(
+        entry.runtime_data.coordinator, "unrecognized_feature"
+    )
+
+    eco = select.AllpowersEcoTimeoutSelect(cast(Any, entry))
+    client.errors["set_eco_timeout"] = StateUnavailableError("stale settings")
+    with pytest.raises(HomeAssistantError) as error_info:
+        await eco.async_select_option("one_hour")
+    assert getattr(error_info.value, "translation_key", None) == "command_stale_state"
+    assert isinstance(error_info.value.__cause__, StateUnavailableError)
+
+
+@pytest.mark.asyncio
+async def test_entity_command_error_boundary_preserves_cancellation() -> None:
+    entry, client, _, _ = configured_entry()
+    work_mode = select.AllpowersWorkModeSelect(cast(Any, entry))
+    cast(Any, client.errors)["set_work_mode"] = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await work_mode.async_select_option("fast")
+
+
+def test_translated_command_error_legacy_runtime_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class LegacyHomeAssistantError(RuntimeError):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            if kwargs:
+                raise TypeError("legacy")
+            super().__init__(*args)
+
+    monkeypatch.setattr(entity, "HomeAssistantError", LegacyHomeAssistantError)
+    error = entity._translated_command_error("command_transport")
+    assert isinstance(error, LegacyHomeAssistantError)
+    assert str(error) == "command_transport"
+
+
+def test_raise_command_error_branches_for_cancelled_and_transport_base() -> None:
+    with pytest.raises(asyncio.CancelledError):
+        entity.raise_command_error(cast(Any, asyncio.CancelledError()))
+
+    with pytest.raises(HomeAssistantError) as error_info:
+        entity.raise_command_error(client_module.AllpowersClientError("ble failure"))
+    assert getattr(error_info.value, "translation_key", None) == "command_transport"
+    assert isinstance(error_info.value.__cause__, client_module.AllpowersClientError)

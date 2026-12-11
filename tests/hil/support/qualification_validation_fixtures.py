@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
 import hashlib
 import json
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from scripts import validate_hil_qualification as validator
+from scripts.hil import qualification_validation as validator
 
 
 def _digest_manifest(root: Path, evidence: list[str]) -> dict[str, str]:

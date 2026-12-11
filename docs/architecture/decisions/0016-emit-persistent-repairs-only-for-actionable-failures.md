@@ -70,7 +70,7 @@ alert spam for transient conditions.
   - [custom_components/allpowers_ble/translations/en.json](../../../custom_components/allpowers_ble/translations/en.json)
   - [custom_components/allpowers_ble/translations/es.json](../../../custom_components/allpowers_ble/translations/es.json)
 - Tests:
-  - [tests/test_repairs.py](../../../tests/test_repairs.py)
+  - [tests/_integration/test_repairs.py](../../../tests/_integration/test_repairs.py)
   - [tests/homeassistant/test_repairs.py](../../../tests/homeassistant/test_repairs.py)
 
 Boundary of evidence: this proves Repairs policy behavior for current thresholds

@@ -2,11 +2,15 @@
 
 ## Home Assistant version
 
-The project's declared support minimum and current real-Core test baseline are
-Home Assistant Core **2026.11.3**, recorded in [`hacs.json`](../hacs.json) and
-[`requirements_test.txt`](../requirements_test.txt). Earlier Core releases are
-outside the project's declared support policy; this does not assert that they
-are technically incompatible.
+<!-- BEGIN HA VERSION POLICY (managed by scripts/sync_ha_test_deps.py) -->
+The project's selected test and support baseline is Home Assistant Core
+**2026.11.3**, recorded in [`hacs.json`](../hacs.json) and
+[`requirements_test.txt`](../requirements_test.txt). This exact release is
+the officially tested version; later releases may work but are not claimed
+as tested, and earlier releases are outside declared support. The HACS
+minimum is an installation floor, not a compatibility guarantee for every
+later release.
+<!-- END HA VERSION POLICY -->
 
 The read-only HIL preflight CLI has a separate **2026.8+** requirement for its
 remote registry contract; see the [HIL CLI guide](hil-cli.md). That tool-specific

@@ -212,8 +212,8 @@ def _bronze_probe_fake_api(
     fake_ble: Any,
     real_write: Any,
 ) -> tuple[Any, Any, list[float]]:
-    from custom_components.allpowers_ble.hil.trace import Capture
     from custom_components.allpowers_ble.hil.client import HilClientTracer
+    from custom_components.allpowers_ble.hil.trace import Capture
     from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 
     elapsed_sleep = [0.0]
@@ -668,7 +668,7 @@ def test_bronze_protocol_probe_requires_status_data_through_public_export(
     from argparse import Namespace
     from datetime import UTC, datetime
 
-    from tests.test_client_logic import _connected_client
+    from tests._client_logic.support import _connected_client
 
     run_id = "0123456789abcdef"
     status_request = bytes.fromhex("a565b1000106010000000000")

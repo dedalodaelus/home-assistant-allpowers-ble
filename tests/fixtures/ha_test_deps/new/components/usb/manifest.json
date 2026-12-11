@@ -2,7 +2,8 @@
   "domain": "usb",
   "name": "USB",
   "requirements": [
-    "aiousbwatcher==1.2.0",
-    "serialx==1.15.1"
+    "usbwatcher==1.2.0",
+    "serialx-next==1.15.1",
+    "usbserial==2.0.0"
   ]
 }

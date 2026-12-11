@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-import tests.hil.support.qualification_fixtures as fixture_module
-
 from scripts.hil import cli
 from scripts.hil._qualification.context import resolve_root
-from scripts.validate_hil_qualification import validate_matrix
+from scripts.hil.qualification_validation import validate_matrix
 from scripts.hil.tiers import evaluate_tiers
+
+import tests.hil.support.qualification_fixtures as fixture_module
 
 
 def test_validation_and_evaluation_isolate_complete_bronze_evidence_roots(

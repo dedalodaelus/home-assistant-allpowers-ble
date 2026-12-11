@@ -20,7 +20,7 @@ from custom_components.allpowers_ble.hil.client import (
 )
 from custom_components.allpowers_ble.hil.trace import Capture
 from custom_components.allpowers_ble.protocol import encode_status_request
-from tests.test_client_runtime import make_client
+from tests._client_runtime.support import make_client
 
 
 def _capture() -> Capture:

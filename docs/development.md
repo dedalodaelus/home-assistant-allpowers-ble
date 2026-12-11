@@ -27,14 +27,25 @@ update too. The block is generated from the selected Home Assistant release's
 these components' direct requirements; Home Assistant core and transitive
 dependencies remain resolver-managed.
 
-The selected baseline is HA `2026.11.3` with
-`pytest-homeassistant[bluetooth]==2026.11.3`.
+<!-- BEGIN SELECTED HA BASELINE (managed by scripts/sync_ha_test_deps.py) -->
+The selected baseline is Home Assistant `2026.11.3` with
+`pytest-homeassistant[bluetooth]==2026.11.3`. This exact HA release is the
+project's officially tested and supported version. Later releases may work but
+are not claimed as tested; older releases are outside declared support. The
+HACS minimum is an installation floor, not a compatibility guarantee for later
+releases.
+
+[HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+<!-- END SELECTED HA BASELINE -->
+
+Maintainers select releases manually, normally the latest patch of the previous
+monthly release series. This is guidance, not an automatic selection or a hard
+calendar restriction.
 The official plugin loads automatically and must not be installed alongside
 `pytest-homeassistant-custom-component`. The `-p no:respx` pytest option disables
 respx's separate plugin while keeping the `respx` API available to tests.
-The [HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
-specifies the matching release, automatic plugin loading, and the prohibition
-on installing the overlapping legacy plugin.
+The fixture documentation specifies the matching release, automatic plugin
+loading, and the prohibition on installing the overlapping legacy plugin.
 The suite installs the `bluetooth` extra because real HA tests import the
 Bluetooth component, whose dependency chain includes the supervisor package.
 The synchronizer also pins HA-owned Bluetooth, ESPHome, and USB component
@@ -57,6 +68,11 @@ uv pip check --python "$(command -v python)"
 python scripts/sync_ha_test_deps.py --check
 USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant
 ```
+
+When using `--requirements PATH` for an isolated synchronization, the directory
+containing `PATH` is the root for every managed support declaration. Put a
+complete copy of the managed baseline tree beside that requirements file; the
+command does not update support files in the repository checkout on its behalf.
 
 Review the generated diff against those exact installed manifests, then run the
 ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
@@ -91,48 +107,114 @@ and security updates enabled.
 
 To prepare a coordinated upgrade, use **Actions → Prepare coordinated Home
 Assistant upgrade → Run workflow** on `main`, entering the explicit HA version.
+The dispatch workflow on `main` must match the publisher entry point on live
+`devel`. During rollout, suspend upgrade dispatches after this change reaches
+`devel` and until the matching workflow is promoted to `main`: the old `main`
+workflow passes `TESTED_BASE_SHA`, while the new `devel` publisher requires
+`PREPARATION_BASE_SHA`.
 The workflow derives the official fixture version from that selection, checks
 out trusted `devel` code, creates an isolated Python 3.14 environment, resolves
-the matching HA and fixture normally,
-reuses `scripts/sync_ha_test_deps.py`, synchronizes the managed pins and advisory
-baseline, then runs `uv pip check`, the drift and repository checks, pre-commit,
-fake HA/BLE tests, and real HA lifecycle tests. Resolver or test failures stop
-before the branch or PR is updated. After all checks pass, the workflow mints a
-short-lived token for the repository's dedicated GitHub App. Configure the
+the matching HA and fixture needed for authoritative manifest generation, and
+reuses `scripts/sync_ha_test_deps.py` to prepare managed pins and support text.
+It confirms generated paths before minting a short-lived token for the
+repository's dedicated GitHub App and publishing the prepared PR. Configure the
 repository variable `BOT_APP_CLIENT_ID` and secret `BOT_APP_PRIVATE_KEY`; the
 App installation should be restricted to this repository and have only
 `contents:write` and `pull-requests:write` permissions. The private key remains
 in GitHub Actions secrets and is never written to the checkout or logs.
 
-The workflow records the exact `devel` SHA it tested. It asks GitHub's Git
-Database API to create the commit without a local signing key, requires the
-API's `verification.verified` result before moving the automation ref, and
-builds the tree from that tested commit with changes limited to the two
-coordinated manifests. Before publishing, the workflow rechecks `devel`, the
+The workflow records the exact `devel` source/preparation base SHA. It builds
+the tree from that source commit with changes limited to the explicit managed
+baseline files. GitHub's Git Database API creates the commit with that exact
+parent, and the publisher requires the API's `verification.verified` result
+before moving the automation ref. The generated PR body and workflow summary
+identify the selected HA release and source SHA, and mark the proposal prepared
+pending ordinary PR CI. Preparation does not claim that full-stack resolution,
+static analysis, or compatibility tests passed. Normal `pull_request` CI is the
+mandatory compatibility gate; resolver, collection, lint/type, and behavioral
+failures stay visible on that PR and block its merge gate. The dispatch does not
+run a duplicate test suite before opening the PR.
+
+Before publishing, the workflow rechecks `devel`, the
 automation ref, and PR identity; after changing the ref, it confirms the new
 head before editing PR metadata. These checks detect stale and most concurrent
 changes, but the REST ref update has no atomic compare-and-swap, so an external
-writer can race between the final check and the update. The fixed branch must
-remain exclusively owned by this serialized workflow. A ref update can succeed
-while a later PR metadata update fails; a retry repairs stale PR metadata
-without creating another commit. The token action is pinned to an immutable
-release commit. It creates or refreshes one
+writer can race between the final check and the update. The serialized workflow
+is the exclusive writer while a proposal is bot-owned and untouched. When the
+source parent, selected version, and generated tree exactly match the existing
+verified, one-commit bot proposal, a rerun reuses its commit and only repairs
+stale PR metadata if needed. If those values differ, the publisher may replace
+the proposal only after validating that it is still the expected bot-authored,
+one-commit branch containing only allowed generated changes. An agent or
+maintainer commit, unexpected file, or other ownership/history mismatch is
+preserved and reported with the existing PR URL and reason; resolve that PR
+explicitly with the maintainer instead of rerunning over the work. A ref update
+can succeed while a later PR metadata update fails; a retry repairs stale PR
+metadata. The token action is pinned to an immutable release commit. It creates
+or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
-PR. If a dispatch finds the requested manifests already selected on `devel`, it
+PR. If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
 an existing PR. This includes the case where a merge leaves the automation
 branch behind. Review the upgrade diff and CI before merging. After the
-coordinated upgrade merges, close any obsolete informational proposal.
+coordinated upgrade merges, run **Actions → Reconcile Home Assistant advisory
+proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
+Its code comes from trusted `devel`; it verifies the PR was opened by the
+upgrade App from the fixed automation branch and that current `devel` selects
+the same Home Assistant and official fixture versions. It reads Dependabot
+proposal metadata and the candidate manifest from the commit tree at each PR
+head without checking out or running proposal code. The workflow closes only
+validated Dependabot
+proposals for the selected or an older version. It reports already-closed
+proposals as no-ops, leaves newer and unrelated PRs open, and can be rerun
+safely. Preparation failures, failed CI, unmerged upgrades, or a mismatched
+`devel` baseline do not close proposals. The close is a separate manual action
+after merge; it also requires a successful `Gate all required checks` result on
+the coordinated PR head. A read-only workflow token inspects PR and check state;
+a separately scoped App token can close pull requests. GitHub does not provide
+an atomic compare-and-close operation, so the workflow revalidates each proposal
+immediately before requesting closure.
+Proposal links in the coordinated PR are advisory and never select the target.
 
-The dispatch workflow must first be present on default branch `main` to appear in
-the Actions UI. Its code runs from trusted `devel` and does not execute a
-Dependabot PR. The workflow's default token has contents read permission; only
-the short-lived App token receives the two write permissions. The generated PR
+An agent-assisted upgrade may leave agent commits on the automation branch after
+merge. A later dispatch validates that branch before checking for a no-op, so it
+will reject and preserve the retained agent commit even when `devel` already has
+the selected version. Keep the branch while its PR or fixes are active. Once the
+PR is merged and no follow-up work remains, the maintainer may delete the
+retained branch; the next upgrade can then create a fresh branch and PR. Do not
+delete an unmerged proposal or active agent work.
+
+The dispatch workflows must first be present on default branch `main` to appear
+in the Actions UI. Their code runs from trusted `devel` and does not execute a
+Dependabot PR. The preparation workflow's default token has contents read
+permission; its short-lived App token receives contents and pull-request write
+permissions. The reconciliation workflow's default token has contents,
+pull-request, and check read permissions; its App token receives contents read
+and pull-request write permissions. The generated PR
 still requires normal CI and manual review; the workflow never enables
 auto-merge. Preparing the branch successfully is not a substitute for those PR
 checks. A successful local simulation of the GitHub API cannot establish that
 GitHub will sign the commit; the hosted dispatch must confirm a Verified commit
 after this workflow reaches `main` and the App is configured.
+
+### Triage a Home Assistant upgrade run
+
+Start with the **HA upgrade preparation diagnostics** step summary. It reports
+the observed phase and step outcome and links to the original Actions run. Open
+the failed step's log for resolver output, package/version details, or the
+preparation error. A failed dependency preparation or resolution step followed
+by blocked/not-run test steps is an environment or dependency result; it is not
+a BLE or Home Assistant behavior failure. Unknown outcomes stay unknown until
+the logs provide evidence.
+
+For a generated upgrade PR, start with the **CI lane diagnostics** summary in
+the required **Python, tests, and release validation** run. Follow the run link
+to the failed job and inspect its first failed step. The lane name identifies
+which job failed, not its root cause. In the manual preparation workflow, when
+pytest produces a JUnit report, its summary distinguishes collection errors from
+executed test failures and includes the test reference. Keep the aggregate check
+and Merge Gate red until the failing phase is resolved; after changing a commit,
+rerun all CI jobs so their evidence belongs to the same attempt.
 
 ## Fast unit suite
 
@@ -310,14 +392,14 @@ The first unit-suite attempt inherited an SSH signing key from the local Git
 configuration, which is absent in this container; the completed run isolated
 Git's system and global configuration for its temporary repository fixtures.
 Agent commits continue to require a verified signature.
-Structural fixtures in `tests/test_ruff_policy.py` exercise all three globally
+Structural fixtures in `tests/repository/quality/test_ruff_policy.py` exercise all three globally
 selected rules at 20/15/80, verify compliant boundaries, verify integration
 and scripts violations, and confirm test-scope advisory behavior. Exact
 thresholds and test-only ignores are defined in `pyproject.toml`.
 
 The previously adopted rule families remain enforced by the existing
 `ruff check` command, which covers all three owned source trees. Controlled
-stdin fixtures in `tests/test_ruff_policy.py` exercise the configured rules and
+stdin fixtures in `tests/repository/quality/test_ruff_policy.py` exercise the configured rules and
 their thresholds and scope. Existing `F401` remains active. No workflow,
 dependency, formatter, or existing lint rule was removed. Static lint does not
 establish BLE safety or physical behavior.

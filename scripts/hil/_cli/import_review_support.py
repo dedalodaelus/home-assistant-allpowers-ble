@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import common as _common
-from .preflight import _shell_join, _shell_quote
+from scripts.repository.automation.pr_body import render_pr_body
 
 from .. import importer
-from scripts.pr_body import render_pr_body
+from . import common as _common
+from .preflight import _shell_join, _shell_quote
 
 
 def _public_bronze_summary(archive_path: _common.Path) -> tuple[str, str, bool, bool]:

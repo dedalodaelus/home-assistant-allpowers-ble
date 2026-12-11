@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from time import monotonic
 from typing import Any
-from collections.abc import Callable
 
 import pytest
 from bleak.backends.device import BLEDevice
@@ -12,6 +12,8 @@ from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from scripts.hil import cli
+from scripts.hil.api import HAAPIError
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import const as const_module
@@ -23,11 +25,9 @@ from custom_components.allpowers_ble.hil.probe import (
     TTL,
     async_register,
 )
-from scripts.hil import cli
-from scripts.hil.api import HAAPIError
-from tests.ha_stubs import FakeClient, FakeDevice
+from tests._client_runtime.client_runtime_probe_support import ProbeClientWithStopNotify
 from tests._client_runtime.support import AutoStatusClient, Services
-from tests.client_runtime_probe_support import ProbeClientWithStopNotify
+from tests.ha_stubs import FakeClient, FakeDevice
 
 pytestmark = pytest.mark.homeassistant
 

@@ -25,38 +25,46 @@ jobs:
       contents: read
     steps:
       - name: Check out trusted devel code
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: devel
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Record tested devel SHA
-        id: tested-base
+      - name: Record exact preparation base SHA
+        id: source-base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
+        id: setup_python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.14"
 
       - name: Set up uv
+        id: setup_uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.5"
           enable-cache: false
 
       - name: Validate explicit version inputs
+        id: validate_version
         env:
           HA_VERSION: ${{ inputs.ha-version }}
         run: python scripts/prepare_ha_upgrade.py validate-version "$HA_VERSION"
 
       - name: Create isolated Python 3.14 environment
+        id: create_environment
         run: |
-          uv venv --python 3.14 .venv
+          uv venv --python "$(command -v python)" .venv
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+          python_version=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
+          echo "python-version=$python_version" >> "$GITHUB_OUTPUT"
 
-      - name: Resolve matching Home Assistant and official pytest fixture
+      - name: Resolve selected Home Assistant and official fixture for generation
+        id: resolve_generation_inputs
         env:
           HA_VERSION: ${{ inputs.ha-version }}
         run: >-
@@ -65,54 +73,15 @@ jobs:
           "pytest-homeassistant[bluetooth]==${HA_VERSION}"
 
       - name: Synchronize coordinated requirements
+        id: sync_requirements
         env:
           HA_VERSION: ${{ inputs.ha-version }}
         run: |
           .venv/bin/python scripts/sync_ha_test_deps.py \
             --sync --ha-version "$HA_VERSION"
-          HA_VERSION="$HA_VERSION" .venv/bin/python - <<'PY'
-          import os
-          from pathlib import Path
-          Path("requirements/ha-candidate/requirements.txt").write_text(
-              "# Advisory only; requirements_test.txt remains the selected HA baseline.\n"
-              f"homeassistant=={os.environ['HA_VERSION']}\n",
-              encoding="utf-8",
-          )
-          PY
 
-      - name: Install full selected test requirements and verify resolution
-        run: |
-          uv pip install --python .venv/bin/python -r requirements_test.txt
-          uv pip check --python .venv/bin/python
-          .venv/bin/python scripts/sync_ha_test_deps.py --check
-          .venv/bin/python scripts/validate_ha_candidate.py
-
-      - name: Run pre-commit hooks
-        run: .venv/bin/pre-commit run --all-files
-
-      - name: Validate generated upgrade
-        run: |
-          .venv/bin/python scripts/validate_repository.py
-          .venv/bin/ruff check custom_components scripts tests
-          .venv/bin/ruff format --check custom_components scripts tests
-
-      - name: Run fake HA/BLE tests
-        env:
-          USE_REAL_HOMEASSISTANT: "0"
-        run: >-
-          .venv/bin/pytest --ignore=tests/homeassistant
-          --basetemp="$RUNNER_TEMP/pytest-tmp-upgrade-unit"
-          -o cache_dir=.pytest_cache-upgrade-unit
-
-      - name: Run real Home Assistant lifecycle tests
-        env:
-          USE_REAL_HOMEASSISTANT: "1"
-        run: >-
-          .venv/bin/pytest tests/homeassistant
-          --basetemp="$RUNNER_TEMP/pytest-tmp-upgrade-homeassistant"
-          -o cache_dir=.pytest_cache-upgrade-homeassistant
-
-      - name: Confirm only coordinated manifests changed
+      - name: Confirm only managed baseline files changed
+        id: confirm_paths
         run: .venv/bin/python scripts/validate_ha_candidate.py --check-upgrade-paths
 
       - name: Mint scoped GitHub App publication token
@@ -126,10 +95,31 @@ jobs:
           permission-pull-requests: write
 
       - name: Create or update coordinated upgrade PR
+        id: publish_upgrade
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BOT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           HA_VERSION: ${{ inputs.ha-version }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          TESTED_BASE_SHA: ${{ steps.tested-base.outputs.sha }}
+          PREPARATION_BASE_SHA: ${{ steps.source-base.outputs.sha }}
         run: python scripts/prepare_ha_upgrade.py publish "$HA_VERSION"
+
+      - name: Summarize preparation phases
+        if: always()
+        env:
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          UPGRADE_STEP_CHECKOUT: ${{ steps.checkout.outcome }}
+          UPGRADE_STEP_RECORD_SOURCE: ${{ steps.source-base.outcome }}
+          UPGRADE_STEP_VALIDATE_VERSION: ${{ steps.validate_version.outcome }}
+          UPGRADE_STEP_SETUP_PYTHON: ${{ steps.setup_python.outcome }}
+          UPGRADE_STEP_SETUP_UV: ${{ steps.setup_uv.outcome }}
+          UPGRADE_STEP_CREATE_ENVIRONMENT: ${{ steps.create_environment.outcome }}
+          UPGRADE_STEP_RESOLVE_GENERATION_INPUTS: ${{ steps.resolve_generation_inputs.outcome }}
+          UPGRADE_STEP_SYNC_REQUIREMENTS: ${{ steps.sync_requirements.outcome }}
+          UPGRADE_STEP_CONFIRM_PATHS: ${{ steps.confirm_paths.outcome }}
+          UPGRADE_STEP_MINT_TOKEN: ${{ steps.app-token.outcome }}
+          UPGRADE_STEP_PUBLISH_UPGRADE: ${{ steps.publish_upgrade.outcome }}
+          UPGRADE_HA_VERSION: ${{ inputs.ha-version }}
+          UPGRADE_PYTHON_VERSION: ${{ steps.create_environment.outputs.python-version }}
+          UPGRADE_SOURCE_SHA: ${{ steps.source-base.outputs.sha }}
+        run: python -m scripts.repository.ci.failure_diagnostics preparation

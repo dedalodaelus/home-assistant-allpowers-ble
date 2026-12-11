@@ -1,15 +1,18 @@
 """Trace projection, schema, and route binding contracts."""
 
 from __future__ import annotations
-from scripts.hil._qualification import context as qualification_context
+
 import hashlib
 import json
+import zipfile
 from pathlib import Path
 from typing import Any, TypedDict
-import zipfile
+
 import pytest
+from scripts.hil._qualification import context as qualification_context
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import verify_public_archive
+
 from tests.hil.support.guided_setting_archive import _guided_setting_review_archive
 from tests.hil.support.import_archive_fixtures import _rewrite_capture_archive
 
@@ -134,7 +137,7 @@ def test_public_guided_output_evidence_requires_two_restored_cycles() -> None:
 def test_reconnect_capture_is_bound_to_source_status_frame(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification as validation
+    from scripts.hil import qualification_validation as validation
 
     monkeypatch.setattr(qualification_context, "DEFAULT_ROOT", tmp_path)
     trace_sha = "a" * 64
@@ -537,7 +540,7 @@ def test_public_guided_trace_binds_sanitized_events_and_frames() -> None:
 def test_schema_v3_validates_normalized_frame_against_imported_artifact_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts import validate_hil_qualification as validation
+    from scripts.hil import qualification_validation as validation
     from scripts.hil.evidence import _public_tier_artifact
 
     frame = bytearray.fromhex("a56500b10101000200")

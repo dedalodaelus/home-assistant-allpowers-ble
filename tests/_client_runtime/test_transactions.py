@@ -13,20 +13,10 @@ from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
-
-from tests.ha_stubs import (
-    FakeBleakError,
-    FakeCharacteristic,
-    FakeClient,
-)
-from tests.helpers import settings, status
-
-
 from tests._client_runtime.support import (
     IterationStop,
     _emit_fake_disconnect,
     _emit_fake_notification,
-    fake_notification_characteristic,
     _make_fake_disconnected_callback,
     _make_fake_notification_handler,
     _runtime_ready_is_set,
@@ -34,8 +24,15 @@ from tests._client_runtime.support import (
     _session_notification_count,
     _set_client_transport,
     connect_fake,
+    fake_notification_characteristic,
     make_client,
 )
+from tests.ha_stubs import (
+    FakeBleakError,
+    FakeCharacteristic,
+    FakeClient,
+)
+from tests.helpers import settings, status
 
 
 @pytest.mark.asyncio
@@ -433,3 +430,16 @@ async def test_maintenance_status_request_and_ble_error(
 
     monkeypatch.setattr(requester, "async_request_status", fail_request)
     await requester._maintenance_loop()
+
+
+@pytest.mark.asyncio
+async def test_delayed_refresh_propagates_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    monkeypatch.setattr(client_module, "COMMAND_REFRESH_DELAY", 100)
+    task = asyncio.create_task(client._delayed_status_refresh())
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task

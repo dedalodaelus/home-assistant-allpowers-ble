@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import base64
+import re
 from dataclasses import dataclass
 from pathlib import Path
-import re
 
 from scripts.ha_upgrade.github import (
     GitHubAPI,
@@ -20,22 +20,27 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
-from scripts.ha_upgrade.remote import validate_branch_commit, validate_upgrade_pr
-
-UPGRADE_MANIFESTS = (
-    "requirements_test.txt",
-    "requirements/ha-candidate/requirements.txt",
+from scripts.ha_upgrade.advisories import upgrade_pr_body as _pr_body
+from scripts.ha_upgrade import remote
+from scripts.ha_upgrade.remote import validate_upgrade_pr
+from scripts.repository.ha_upgrade.support_baseline import (
+    SUPPORT_PATHS,
+    UPGRADE_PATHS,
+    synchronize_support_texts,
 )
+from scripts.repository.ha_upgrade.version import HA_VERSION_PATTERN
+
+UPGRADE_MANIFESTS = UPGRADE_PATHS
 BRANCH = "automation/ha-stack-upgrade"
 BASE_BRANCH = "devel"
-VERSION_PATTERN = re.compile(r"[0-9]+(?:\.[0-9]+){2}(?:[a-zA-Z0-9.+-]*)")
+VERSION_PATTERN = HA_VERSION_PATTERN
 
 
-def _read_local_changes(version: str) -> dict[str, bytes]:
+def _read_local_changes(version: str, source_sha: str) -> dict[str, bytes]:
     """Return changed manifest bytes and reject every other worktree change."""
     validate_version(version)
     root = Path.cwd()
-    from scripts.git import run_git_process
+    from scripts._shared.git import run_git_process
 
     changed = run_git_process(
         ["diff", "--no-renames", "--name-only", "-z", "HEAD"],
@@ -62,7 +67,7 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     unexpected = sorted(paths - set(UPGRADE_MANIFESTS))
     if unexpected:
         raise PublicationError(
-            f"worktree changed files outside upgrade manifests: {unexpected}"
+            f"worktree changed files outside managed baseline: {unexpected}"
         )
 
     contents: dict[str, bytes] = {}
@@ -72,6 +77,7 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
             raise PublicationError(f"upgrade manifest is missing or unsafe: {path}")
         contents[path] = file_path.read_bytes()
     active = contents["requirements_test.txt"].decode("utf-8")
+    remote.validate_tested_requirements(source_sha, root, active)
     candidate = contents["requirements/ha-candidate/requirements.txt"].decode("utf-8")
     active_lines = [line.strip() for line in active.splitlines()]
     expected_active = {
@@ -90,6 +96,29 @@ def _read_local_changes(version: str) -> dict[str, bytes]:
     if candidate_lines != [f"homeassistant=={version}"]:
         raise PublicationError(
             "candidate manifest does not match the requested HA version"
+        )
+    source_support: dict[str, str] = {}
+    for path in SUPPORT_PATHS:
+        result = run_git_process(
+            ["show", f"{source_sha}:{path}"],
+            cwd=root,
+            check=True,
+            text=True,
+            timeout=10,
+        )
+        if not isinstance(result.stdout, str):
+            raise PublicationError("Git returned a non-text support declaration")
+        source_support[path] = result.stdout
+    expected_support = synchronize_support_texts(source_support, version)
+    support_texts = {path: contents[path].decode("utf-8") for path in SUPPORT_PATHS}
+    if support_texts != expected_support:
+        raise PublicationError(
+            "managed support files contain changes beyond the selected preparation baseline: "
+            + ", ".join(
+                path
+                for path in SUPPORT_PATHS
+                if support_texts[path] != expected_support[path]
+            )
         )
     return contents
 
@@ -138,17 +167,6 @@ def _pr_title(version: str) -> str:
     return f"build: coordinate Home Assistant {version} test stack"
 
 
-def _pr_body(version: str) -> str:
-    return (
-        "## Summary\n\n"
-        f"Selects Home Assistant {version} with the matching official pytest-homeassistant "
-        "fixture and synchronizes HA-owned test pins from the selected component manifests.\n\n"
-        "Prepared from trusted devel code after dependency resolution, uv pip check, HA drift check, "
-        "pre-commit, fake HA/BLE tests, and real Home Assistant lifecycle tests passed.\n\n"
-        "Review CI on this PR before merging. This workflow does not merge the upgrade automatically.\n"
-    )
-
-
 @dataclass(frozen=True)
 class RemoteState:
     """Validated remote base, automation ref, and associated PR state."""
@@ -165,7 +183,7 @@ class RemoteState:
 
 def publish_upgrade(
     version: str,
-    tested_sha: str,
+    source_sha: str,
     repository: str,
     token: str,
     app_slug: str,
@@ -174,7 +192,7 @@ def publish_upgrade(
 ) -> str | None:
     """Create one verified commit and safely create/update its fixed bot PR."""
     validate_version(version)
-    tested_sha = _sha(tested_sha, "tested base")
+    source_sha = _sha(source_sha, "preparation base")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise PublicationError("GITHUB_REPOSITORY must be owner/repository")
     if re.fullmatch(r"[a-z0-9-]+", app_slug) is None:
@@ -182,25 +200,33 @@ def publish_upgrade(
     if not token:
         raise PublicationError("a short-lived GitHub App token is required")
     api = api or GitHubAPI(repository, token)
-    _require_tested_checkout(tested_sha)
-    contents = _read_local_changes(version)
+    remote.require_preparation_checkout(source_sha)
+    contents = _read_local_changes(version, source_sha)
     changed_paths = _changed_manifest_paths(contents)
     owner = repository.split("/", 1)[0]
-    state = _load_remote_state(api, owner, tested_sha, repository, app_slug)
+    state = _load_remote_state(api, owner, source_sha, repository, app_slug)
     if not changed_paths:
         return None
+    body = _pr_body(version, api, repository=repository, source_sha=source_sha)
 
     tree_sha, _ = _new_tree(
         api, state.base_tree_sha, state.base_entries, contents, changed_paths
     )
-    if _existing_tree_matches(state, version, tree_sha, tested_sha):
+    if remote.existing_upgrade_tree_matches(
+        state.prior_commit,
+        state.prior_version,
+        state.prior_parent_sha,
+        version,
+        tree_sha,
+        source_sha,
+    ):
         if state.existing_pr is not None:
             return _ensure_pr_metadata(
-                api, state, owner, tested_sha, repository, app_slug, version
+                api, state, owner, source_sha, repository, app_slug, version, body
             )
         assert state.branch_sha is not None
         _recheck_publication_state(
-            api, owner, tested_sha, state.branch_sha, None, repository, app_slug
+            api, owner, source_sha, state.branch_sha, None, repository, app_slug
         )
         return _create_pr(
             api,
@@ -208,34 +234,28 @@ def publish_upgrade(
             branch_sha=state.branch_sha,
             repository=repository,
             app_slug=app_slug,
+            body=body,
         )
 
-    commit_sha = _create_verified_commit(api, tree_sha, tested_sha, version)
+    commit_sha = _create_verified_commit(api, tree_sha, source_sha, version)
     return _publish_commit_ref_and_pr(
-        api, state, owner, tested_sha, repository, app_slug, version, commit_sha
+        api, state, owner, source_sha, repository, app_slug, version, commit_sha, body
     )
-
-
-def _require_tested_checkout(tested_sha: str) -> None:
-    if _git_head() != tested_sha:
-        raise PublicationError(
-            "checked-out devel SHA differs from the SHA used for validation"
-        )
 
 
 def _load_remote_state(
     api: GitHubAPIProtocol,
     owner: str,
-    tested_sha: str,
+    source_sha: str,
     repository: str,
     app_slug: str,
 ) -> RemoteState:
     base_ref = _api_object(api, "GET", f"git/ref/heads/{BASE_BRANCH}")
     assert base_ref is not None
     base_object = _object(base_ref.get("object"), "devel ref")
-    if _sha(base_object.get("sha"), "devel ref") != tested_sha:
-        raise PublicationError("devel moved after validation; rerun the workflow")
-    base_commit = _api_object(api, "GET", f"git/commits/{tested_sha}")
+    if _sha(base_object.get("sha"), "devel ref") != source_sha:
+        raise PublicationError("devel moved after preparation; rerun the workflow")
+    base_commit = _api_object(api, "GET", f"git/commits/{source_sha}")
     assert base_commit is not None
     base_tree_sha = _sha(
         _object(base_commit.get("tree"), "devel tree").get("sha"), "devel tree"
@@ -271,13 +291,28 @@ def _load_remote_state(
     prior_version: str | None = None
     prior_parent_sha: str | None = None
     if branch_sha is not None:
-        prior_commit, prior_version, prior_parent_sha = validate_branch_commit(
-            api, branch_sha, tested_sha, app_slug, UPGRADE_MANIFESTS, VERSION_PATTERN
-        )
         if existing_pr is not None:
-            existing_number = validate_upgrade_pr(
-                existing_pr, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
+            try:
+                existing_number = remote.validate_upgrade_pr(
+                    existing_pr, repository, branch_sha, app_slug, BRANCH, BASE_BRANCH
+                )
+            except PublicationError as err:
+                raise remote.preserved_existing_pr_error(err, existing_pr) from err
+        try:
+            prior_commit, prior_version, prior_parent_sha = (
+                remote.validate_branch_commit(
+                    api,
+                    branch_sha,
+                    source_sha,
+                    app_slug,
+                    UPGRADE_MANIFESTS,
+                    VERSION_PATTERN,
+                )
             )
+        except PublicationError as err:
+            if existing_pr is None:
+                raise
+            raise remote.preserved_existing_pr_error(err, existing_pr) from err
     return RemoteState(
         base_tree_sha,
         base_entries,
@@ -294,17 +329,17 @@ def _ensure_pr_metadata(
     api: GitHubAPIProtocol,
     state: RemoteState,
     owner: str,
-    tested_sha: str,
+    source_sha: str,
     repository: str,
     app_slug: str,
     version: str,
+    body: str,
 ) -> str:
     """Repair stale PR title/body on a retry without redundant metadata writes."""
     assert state.existing_pr is not None
     assert state.existing_number is not None
     assert state.branch_sha is not None
     title = _pr_title(version)
-    body = _pr_body(version)
     if (
         state.existing_pr.get("title") == title
         and state.existing_pr.get("body") == body
@@ -313,7 +348,7 @@ def _ensure_pr_metadata(
     _recheck_publication_state(
         api,
         owner,
-        tested_sha,
+        source_sha,
         state.branch_sha,
         state.existing_number,
         repository,
@@ -332,33 +367,17 @@ def _ensure_pr_metadata(
     return _pr_url(updated)
 
 
-def _existing_tree_matches(
-    state: RemoteState, version: str, tree_sha: str, tested_sha: str
-) -> bool:
-    if (
-        state.prior_commit is None
-        or state.prior_version != version
-        or state.prior_parent_sha is None
-    ):
-        return False
-    prior_tree = _sha(
-        _object(state.prior_commit.get("tree"), "automation commit tree").get("sha"),
-        "automation tree",
-    )
-    return state.prior_parent_sha == tested_sha and prior_tree == tree_sha
-
-
 def _create_verified_commit(
     api: GitHubAPIProtocol,
     tree_sha: str,
-    tested_sha: str,
+    source_sha: str,
     version: str,
 ) -> str:
     commit = _api_object(
         api,
         "POST",
         "git/commits",
-        {"message": _pr_title(version), "tree": tree_sha, "parents": [tested_sha]},
+        {"message": _pr_title(version), "tree": tree_sha, "parents": [source_sha]},
     )
     assert commit is not None
     commit_sha = _sha(commit.get("sha"), "new commit")
@@ -375,9 +394,11 @@ def _create_verified_commit(
         or _sha(
             _object(parents[0], "new commit parent").get("sha"), "new commit parent"
         )
-        != tested_sha
+        != source_sha
     ):
-        raise PublicationError("GitHub created a commit with the wrong parent")
+        raise PublicationError(
+            "GitHub created a commit with the wrong preparation base parent"
+        )
     verification = _object(commit.get("verification"), "new commit verification")
     if verification.get("verified") is not True:
         raise PublicationError(
@@ -390,16 +411,17 @@ def _publish_commit_ref_and_pr(
     api: GitHubAPIProtocol,
     state: RemoteState,
     owner: str,
-    tested_sha: str,
+    source_sha: str,
     repository: str,
     app_slug: str,
     version: str,
     commit_sha: str,
+    body: str,
 ) -> str:
     _recheck_publication_state(
         api,
         owner,
-        tested_sha,
+        source_sha,
         state.branch_sha,
         state.existing_number,
         repository,
@@ -434,6 +456,7 @@ def _publish_commit_ref_and_pr(
             branch_sha=commit_sha,
             repository=repository,
             app_slug=app_slug,
+            body=body,
         )
     latest = _pull_request(api, owner, BRANCH)
     if (
@@ -450,26 +473,18 @@ def _publish_commit_ref_and_pr(
         api,
         "PATCH",
         f"pulls/{state.existing_number}",
-        {"title": _pr_title(version), "body": _pr_body(version)},
+        {
+            "title": _pr_title(version),
+            "body": body,
+        },
     )
     assert updated is not None
     validate_upgrade_pr(updated, repository, commit_sha, app_slug, BRANCH, BASE_BRANCH)
     return _pr_url(updated)
 
 
-def _git_head() -> str:
-    from scripts.git import run_git_process
-
-    result = run_git_process(
-        ["rev-parse", "HEAD"], cwd=Path.cwd(), check=True, text=True, timeout=5
-    )
-    if not isinstance(result.stdout, str):
-        raise PublicationError("Git returned a non-text HEAD SHA")
-    return _sha(result.stdout.strip(), "checked-out HEAD")
-
-
 def _changed_manifest_paths(contents: dict[str, bytes]) -> set[str]:
-    from scripts.git import run_git_process
+    from scripts._shared.git import run_git_process
 
     changed: set[str] = set()
     for path, raw in contents.items():
@@ -490,7 +505,7 @@ def _changed_manifest_paths(contents: dict[str, bytes]) -> set[str]:
 def _recheck_publication_state(
     api: GitHubAPIProtocol,
     owner: str,
-    tested_sha: str,
+    source_sha: str,
     old_branch_sha: str | None,
     existing_number: int | None,
     repository: str,
@@ -500,7 +515,7 @@ def _recheck_publication_state(
     assert base_ref is not None
     if (
         _sha(_object(base_ref.get("object"), "devel ref").get("sha"), "devel ref")
-        != tested_sha
+        != source_sha
     ):
         raise PublicationError(
             "devel moved during publication; no branch ref was changed"
@@ -544,6 +559,7 @@ def _create_pr(
     branch_sha: str,
     repository: str,
     app_slug: str,
+    body: str,
 ) -> str:
     response = _api_object(
         api,
@@ -553,7 +569,7 @@ def _create_pr(
             "title": _pr_title(version),
             "head": BRANCH,
             "base": BASE_BRANCH,
-            "body": _pr_body(version),
+            "body": body,
         },
     )
     assert response is not None
