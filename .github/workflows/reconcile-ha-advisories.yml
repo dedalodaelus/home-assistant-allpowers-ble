@@ -35,6 +35,12 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Smoke test reconciliation imports without site packages
+        run: >-
+          python -S -c
+          'from scripts.repository.ha_upgrade.prepare_ha_upgrade import main;
+          from scripts.ha_upgrade.advisories import reconcile_merged_upgrade'
+
       - name: Mint scoped GitHub App token
         id: app-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0

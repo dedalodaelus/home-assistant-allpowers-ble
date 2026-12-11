@@ -16,10 +16,6 @@ from scripts.ha_upgrade.github import (
     _sha,
     _tree,
 )
-from scripts.repository.ha_upgrade.sync_ha_test_deps import (
-    SyncError,
-    selected_ha_version_from_requirements,
-)
 
 REPOSITORY = "dedalodaelus/home-assistant-allpowers-ble"
 BASE_BRANCH = "devel"
@@ -257,10 +253,7 @@ def upgrade_pr_body(
 
 
 def _baseline_snapshot(api: GitHubAPIProtocol) -> tuple[str, HARelease]:
-    ref = _api_object(api, "GET", "git/ref/heads/devel")
-    assert ref is not None
-    object_value = _object(ref.get("object"), "devel ref")
-    commit_sha = _sha(object_value.get("sha"), "devel ref")
+    commit_sha = _devel_ref_sha(api)
     commit = _api_object(api, "GET", f"git/commits/{commit_sha}")
     assert commit is not None
     tree = _object(commit.get("tree"), "devel tree")
@@ -268,12 +261,27 @@ def _baseline_snapshot(api: GitHubAPIProtocol) -> tuple[str, HARelease]:
     entry = entries.get("requirements_test.txt")
     if entry is None or entry.get("type") != "blob":
         raise PublicationError("devel has no selected requirements manifest")
-    text = _blob_text(api, entry["sha"])
-    active = re.findall(r"(?m)^homeassistant==([^\s;]+)\s*$", text)
-    fixture = re.findall(r"(?m)^pytest-homeassistant\[bluetooth\]==([^\s;]+)\s*$", text)
-    if len(active) != 1 or fixture != active:
-        raise PublicationError("devel HA and official fixture pins do not match")
-    return commit_sha, _proposal_version(active[0])
+    version = _requirements_version(_blob_text(api, entry["sha"]), "devel")
+    return commit_sha, version
+
+
+def _devel_ref_sha(api: GitHubAPIProtocol) -> str:
+    ref = _api_object(api, "GET", "git/ref/heads/devel")
+    assert ref is not None
+    object_value = _object(ref.get("object"), "devel ref")
+    return _sha(object_value.get("sha"), "devel ref")
+
+
+def _requirements_version(text: str, source: str) -> HARelease:
+    active = re.findall(r"(?m)^homeassistant==([^\s;#]+)\s*$", text)
+    fixture = re.findall(
+        r"(?m)^pytest-homeassistant\[bluetooth\]==([^\s;#]+)\s*$", text
+    )
+    if len(active) != 1 or len(fixture) != 1 or fixture != active:
+        raise PublicationError(
+            f"{source} HA and official fixture pins must match exactly"
+        )
+    return _proposal_version(active[0])
 
 
 def _version_from_commit(api: GitHubAPIProtocol, commit_sha: str) -> HARelease:
@@ -286,13 +294,9 @@ def _version_from_commit(api: GitHubAPIProtocol, commit_sha: str) -> HARelease:
     entry = entries.get("requirements_test.txt")
     if entry is None or entry.get("type") != "blob":
         raise PublicationError("coordinated upgrade head has no requirements manifest")
-    try:
-        version = selected_ha_version_from_requirements(_blob_text(api, entry["sha"]))
-    except SyncError as err:
-        raise PublicationError(
-            "coordinated upgrade head has invalid HA/fixture requirements"
-        ) from err
-    return _proposal_version(version)
+    return _requirements_version(
+        _blob_text(api, entry["sha"]), "coordinated upgrade head"
+    )
 
 
 def _same_proposal_metadata(
@@ -444,6 +448,10 @@ def reconcile_merged_upgrade(
         if latest.version > selected:
             messages.append(f"Kept newer proposal #{latest.number} ({latest.version}).")
             continue
+        if _devel_ref_sha(api) != baseline_snapshot[0]:
+            raise PublicationError(
+                "devel baseline changed during proposal reconciliation"
+            )
         final_pr = _api_object(api, "GET", f"pulls/{latest.number}")
         assert final_pr is not None
         if not _same_proposal_metadata(latest_pr, final_pr):
@@ -452,10 +460,6 @@ def reconcile_merged_upgrade(
         if final_pr.get("state") != "open":
             messages.append(f"Observed no-longer-open advisory #{latest.number}.")
             continue
-        if _baseline_snapshot(api) != baseline_snapshot:
-            raise PublicationError(
-                "devel baseline changed during proposal reconciliation"
-            )
         result = _api_object(
             write_api or api,
             "PATCH",

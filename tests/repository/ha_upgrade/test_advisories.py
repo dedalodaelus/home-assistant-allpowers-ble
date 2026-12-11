@@ -50,6 +50,8 @@ class AdvisoryGitHub:
         self.selected_version = "2026.12.1"
         self.devel_sha = BASE_SHA
         self.on_candidate_blob_read: Any = None
+        self.devel_ref_reads = 0
+        self.on_devel_ref_read: Any = None
         self._set_devel_baseline(self.selected_version)
         self._set_upgrade_head(self.selected_version)
 
@@ -213,6 +215,9 @@ class AdvisoryGitHub:
                 ]
             }
         if method == "GET" and parsed.path == "git/ref/heads/devel":
+            self.devel_ref_reads += 1
+            if self.on_devel_ref_read is not None:
+                self.on_devel_ref_read(self.devel_ref_reads)
             return {"object": {"sha": self.devel_sha}}
         if method == "GET" and parsed.path.startswith("git/commits/"):
             sha = parsed.path.rsplit("/", 1)[1]
@@ -556,6 +561,24 @@ def test_devel_commit_change_during_revalidation_prevents_closure() -> None:
     assert not [event for event in api.events if event[0] == "PATCH"]
 
 
+def test_proposal_update_during_final_devel_check_is_seen_before_close() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(66, "2026.12.0")
+
+    def update_during_final_devel_check(read_count: int) -> None:
+        if read_count == 2:
+            _revise_proposal_head(api, 66, "2026.12.2")
+            api.on_devel_ref_read = None
+
+    api.on_devel_ref_read = update_during_final_devel_check
+
+    messages = reconcile_merged_upgrade(api, 900, APP_SLUG)
+
+    assert api.proposals[0]["state"] == "open"
+    assert any("changed advisory proposal #66" in item for item in messages)
+    assert not [event for event in api.events if event[0] == "PATCH"]
+
+
 class WriteOnlyAdvisoryAPI:
     """Credential-bound test double that rejects any non-PATCH request."""
 
@@ -623,3 +646,16 @@ def test_reconciliation_workflow_uses_manual_trusted_devel_and_scoped_permission
     assert "ref: devel" in workflow_source
     assert "permission-contents: read" in workflow_source
     assert "permission-pull-requests: write" in workflow_source
+    steps = job["steps"]
+    smoke_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("name") == "Smoke test reconciliation imports without site packages"
+    )
+    token_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("name") == "Mint scoped GitHub App token"
+    )
+    assert "python -S" in steps[smoke_index]["run"]
+    assert smoke_index < token_index
