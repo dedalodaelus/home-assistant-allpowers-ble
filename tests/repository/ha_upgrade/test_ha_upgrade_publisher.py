@@ -389,14 +389,16 @@ class FakeGitHubAPI:
                         )
                     ).encode()
                 ).hexdigest()
-                tree_sha = self.created_trees.get(signature)
-                if tree_sha is None:
+                existing_tree_sha = self.created_trees.get(signature)
+                if existing_tree_sha is None:
                     tree_sha = (
                         NEW_TREE_SHA
                         if not self.created_trees
                         else hashlib.sha1(signature.encode()).hexdigest()
                     )
                     self.created_trees[signature] = tree_sha
+                else:
+                    tree_sha = existing_tree_sha
                 assert tree_sha not in self.trees or self.trees[tree_sha] == entries
                 self.trees[tree_sha] = entries
             return {"sha": tree_sha}

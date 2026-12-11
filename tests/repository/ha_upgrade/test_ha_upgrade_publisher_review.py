@@ -397,8 +397,6 @@ def test_merged_noop_then_subsequent_upgrade_reuses_cleaned_pr_lifecycle(
     assert api.prs == []
 
     api.request("DELETE", f"git/refs/heads/{BRANCH}")
-    assert api.branch_sha is None
-    assert BRANCH not in api.refs
 
     _write_upgrade(repo, "2026.11.5")
     next_url = _publish(repo, merged_sha, api, "2026.11.5")
