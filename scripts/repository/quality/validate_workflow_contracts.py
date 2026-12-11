@@ -171,20 +171,7 @@ def _validate_merge_gate_contract(errors: list[str]) -> None:
         errors.append("CI must execute the Merge gate behavior tests")
 
 
-def _validate_ci_post_merge_contract(errors: list[str]) -> None:
-    """Keep push validation on both permanent branches and PR evidence distinct."""
-    source = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
-    if not source:
-        return
-    try:
-        workflow = yaml.load(source, Loader=yaml.BaseLoader)
-    except yaml.YAMLError as ex:
-        errors.append(f"CI workflow is not valid YAML: {ex}")
-        return
-    if not isinstance(workflow, dict):
-        errors.append("CI workflow must contain a YAML mapping")
-        return
-
+def _validate_ci_triggers(errors: list[str], workflow: dict[str, Any]) -> None:
     triggers = workflow.get("on")
     if not isinstance(triggers, dict):
         errors.append("CI workflow must retain push and pull_request triggers")
@@ -196,22 +183,77 @@ def _validate_ci_post_merge_contract(errors: list[str]) -> None:
     if "pull_request" not in triggers:
         errors.append("CI workflow must retain its pull_request trigger")
 
-    run_name = workflow.get("run-name")
+
+def _validate_ci_run_name(errors: list[str], run_name: Any) -> None:
+    required_markers = (
+        "evidence w=ci j=quality pr=${{ github.event.pull_request.number }}",
+        "r=${{ github.repository }}",
+        "b=${{ github.event.pull_request.base.sha }}",
+        "h=${{ github.event.pull_request.head.sha }}",
+        "s=${{ github.sha }}",
+        "github.event_name == 'push'",
+        "event=push branch={0}",
+        "github.ref_name",
+    )
     if not isinstance(run_name, str) or not all(
-        marker in run_name
-        for marker in (
-            "evidence w=ci j=quality pr=${{ github.event.pull_request.number }}",
-            "s=${{ github.sha }}",
-            "github.event_name == 'push'",
-            "event=push branch={0}",
-            "github.ref_name",
-        )
+        marker in run_name for marker in required_markers
     ):
         errors.append(
             "CI run-name must preserve PR evidence and identify push event, branch, and SHA"
         )
 
-    jobs = workflow.get("jobs")
+
+def _validate_ci_config_flow_step(errors: list[str], step: dict[str, Any]) -> None:
+    if "if" in step:
+        errors.append("CI config-flow step must run for pushes and pull requests")
+    if str(step.get("continue-on-error", "")).lower() == "true":
+        errors.append("CI config-flow step must not ignore test failures")
+    run = step.get("run")
+    if not isinstance(run, str) or not all(
+        marker in run
+        for marker in (
+            "pytest tests/_config_flow",
+            "--cov=custom_components.allpowers_ble.config_flow",
+            "--cov=custom_components.allpowers_ble._config_flow.options",
+            "--cov=custom_components.allpowers_ble._config_flow.reconfigure",
+        )
+    ):
+        errors.append(
+            "CI config-flow step must run the complete config-flow test suite"
+        )
+    elif "--cov-branch" not in run:
+        errors.append("CI config-flow step must retain branch coverage enforcement")
+    elif "--cov-fail-under=100" not in run:
+        errors.append("CI config-flow step must retain 100% line and branch coverage")
+    env = step.get("env")
+    if not isinstance(env, dict) or env.get("USE_REAL_HOMEASSISTANT") != "0":
+        errors.append("CI config-flow step must retain its fake Home Assistant mode")
+
+
+def _validate_ci_config_flow_contract(errors: list[str], jobs: dict[str, Any]) -> None:
+    short_validation = jobs.get("short_validation")
+    if not isinstance(short_validation, dict):
+        errors.append("CI must retain the short validation job")
+        return
+    if "if" in short_validation:
+        errors.append("CI short_validation job must run for pushes and pull requests")
+    steps = short_validation.get("steps")
+    config_flow_steps = (
+        [
+            step
+            for step in steps
+            if isinstance(step, dict) and step.get("id") == "config_flow_tests"
+        ]
+        if isinstance(steps, list)
+        else []
+    )
+    if len(config_flow_steps) != 1:
+        errors.append("CI short validation must define one config_flow_tests step")
+        return
+    _validate_ci_config_flow_step(errors, config_flow_steps[0])
+
+
+def _validate_ci_jobs(errors: list[str], jobs: Any) -> None:
     if not isinstance(jobs, dict):
         errors.append("CI workflow must define its ordinary validation jobs")
         return
@@ -234,9 +276,25 @@ def _validate_ci_post_merge_contract(errors: list[str]) -> None:
         errors.append("CI aggregate must require every ordinary validation job")
     if aggregate.get("name") != "Python, tests, and release validation":
         errors.append("CI must preserve the required aggregate check name")
+    _validate_ci_config_flow_contract(errors, jobs)
 
-    if "--cov-branch" not in source or "--cov-fail-under=100" not in source:
-        errors.append("CI must retain the config-flow line/branch coverage gate")
+
+def _validate_ci_post_merge_contract(errors: list[str]) -> None:
+    """Keep push validation on both permanent branches and PR evidence distinct."""
+    source = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
+    if not source:
+        return
+    try:
+        workflow = yaml.load(source, Loader=yaml.BaseLoader)
+    except yaml.YAMLError as ex:
+        errors.append(f"CI workflow is not valid YAML: {ex}")
+        return
+    if not isinstance(workflow, dict):
+        errors.append("CI workflow must contain a YAML mapping")
+        return
+    _validate_ci_triggers(errors, workflow)
+    _validate_ci_run_name(errors, workflow.get("run-name"))
+    _validate_ci_jobs(errors, workflow.get("jobs"))
 
 
 def _validate_sync_contract(errors: list[str], workflow: str) -> None:
