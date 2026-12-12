@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -9,15 +10,23 @@ from coverage import Coverage
 from scripts.repository.ci.ci_job_aggregate import (
     CoverageAggregationError,
     combine_unit_coverage,
+    main,
     validate_unit_shards,
 )
 
 
 def _junit(path: Path, name: str, *, skipped: bool = False) -> None:
-    skip = "<skipped />" if skipped else ""
+    _junit_cases(path, [(name, skipped)])
+
+
+def _junit_cases(path: Path, cases: Sequence[tuple[str, bool]]) -> None:
+    testcase_xml = "".join(
+        f"<testcase classname='sample' name='{name}'>"
+        f"{'<skipped />' if skipped else ''}</testcase>"
+        for name, skipped in cases
+    )
     path.write_text(
-        "<testsuites><testsuite><testcase classname='sample' "
-        f"name='{name}'>{skip}</testcase></testsuite></testsuites>",
+        f"<testsuites><testsuite>{testcase_xml}</testsuite></testsuites>",
         encoding="utf-8",
     )
 
@@ -67,6 +76,106 @@ def test_missing_shard_database_or_junit_report_fails_closed(tmp_path: Path) -> 
 
     with pytest.raises(CoverageAggregationError, match="Missing unit shard artifact"):
         validate_unit_shards(results)
+
+
+def test_empty_shard_artifact_fails_closed(tmp_path: Path) -> None:
+    results = _results_dir(tmp_path / "results")
+    (results / "junit-remaining.xml").write_text("", encoding="utf-8")
+
+    with pytest.raises(CoverageAggregationError, match="Missing unit shard artifact"):
+        validate_unit_shards(results)
+
+
+def test_malformed_junit_report_fails_closed(tmp_path: Path) -> None:
+    results = _results_dir(tmp_path / "results")
+    (results / "junit-hil-review.xml").write_text("<testsuites>", encoding="utf-8")
+
+    with pytest.raises(CoverageAggregationError, match="Invalid JUnit report"):
+        validate_unit_shards(results)
+
+
+_SUCCESSFUL_RESULTS = (
+    "quality=success",
+    "short_validation=success",
+    "unit_tests=success",
+    "real_ha_tests=success",
+    "release_validation=success",
+)
+
+
+@pytest.mark.parametrize(
+    ("first_cases", "second_cases"),
+    [
+        ([("duplicate", False), ("duplicate", False)], [("other", False)]),
+        ([("other", False)], [("duplicate", False), ("duplicate", False)]),
+        ([("duplicate", False), ("duplicate", True)], [("other", False)]),
+        ([("duplicate", False)], [("duplicate", False)]),
+        ([("duplicate", False)], [("duplicate", True)]),
+    ],
+)
+def test_duplicate_identity_variants_and_cross_shard_duplicates_fail(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    first_cases: Sequence[tuple[str, bool]],
+    second_cases: Sequence[tuple[str, bool]],
+) -> None:
+    source, config, results = _coverage_fixture(tmp_path)
+    _coverage_data(results / ".coverage.hil-review", source, "first")
+    _coverage_data(results / ".coverage.remaining", source, "second")
+    _junit_cases(results / "junit-hil-review.xml", first_cases)
+    _junit_cases(results / "junit-remaining.xml", second_cases)
+    output = tmp_path / "coverage.xml"
+
+    result = main(
+        [
+            "--coverage-results-dir",
+            str(results),
+            "--coverage-output",
+            str(output),
+            "--coverage-config",
+            str(config),
+            *_SUCCESSFUL_RESULTS,
+        ]
+    )
+
+    assert result == 1
+    assert "duplicate testcase identities" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_cli_accepts_unique_parametrized_cases_and_legitimate_skip(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, config, results = _coverage_fixture(tmp_path)
+    _coverage_data(results / ".coverage.hil-review", source, "first")
+    _coverage_data(results / ".coverage.remaining", source, "second")
+    _junit_cases(
+        results / "junit-hil-review.xml",
+        [("test_case[value_a]", False), ("test_case[value_b]", True)],
+    )
+    _junit(results / "junit-remaining.xml", "test_other")
+    output = tmp_path / "coverage.xml"
+
+    result = main(
+        [
+            "--coverage-results-dir",
+            str(results),
+            "--coverage-output",
+            str(output),
+            "--coverage-config",
+            str(config),
+            *_SUCCESSFUL_RESULTS,
+        ]
+    )
+
+    assert result == 0
+    captured = capsys.readouterr()
+    assert captured.out == (
+        f"All CI jobs passed.\nCombined coverage report written to {output}.\n"
+    )
+    assert not captured.err
+    assert output.is_file()
 
 
 def test_duplicate_junit_testcase_identity_across_shards_fails_closed(
