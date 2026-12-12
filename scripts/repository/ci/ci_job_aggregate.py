@@ -51,8 +51,8 @@ def validate_job_results(arguments: Sequence[str]) -> None:
         raise ValueError("Required CI jobs did not succeed: " + ", ".join(failed))
 
 
-def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
-    """Read testcase identities and skip state from one JUnit report."""
+def _junit_cases(path: Path) -> Counter[tuple[str, str]]:
+    """Read canonical testcase identities, preserving duplicates and skip variants."""
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as error:
@@ -61,7 +61,6 @@ def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
         (
             case.attrib.get("classname", ""),
             case.attrib.get("name", ""),
-            case.find("skipped") is not None,
         )
         for case in root.iter("testcase")
     )
@@ -71,7 +70,12 @@ def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
 
 
 def validate_unit_shards(results_dir: Path) -> None:
-    """Require shard artifacts and validate their JUnit union."""
+    """Require shard artifacts and validate unique identities in their JUnit union.
+
+    This checks the cases present in the reports; without an independent
+    collection inventory, it does not prove that the reports contain every
+    expected testcase.
+    """
     for shard in UNIT_SHARDS:
         for artifact in (
             results_dir / f".coverage.{shard}",
@@ -85,9 +89,7 @@ def validate_unit_shards(results_dir: Path) -> None:
     shard_identities: Counter[tuple[str, str]] = Counter()
     for shard in UNIT_SHARDS:
         cases = _junit_cases(results_dir / f"junit-{shard}.xml")
-        shard_identities.update(
-            {identity[:2]: count for identity, count in cases.items()}
-        )
+        shard_identities.update(cases)
     duplicates = [
         identity for identity, count in shard_identities.items() if count != 1
     ]

@@ -529,6 +529,15 @@ gate, HIL metadata validation, and standalone HIL CLI smoke check. Pytest runs
 have separate coverage/cache paths and remove their own temporary and cache
 directories after each invocation.
 
+The aggregate rejects repeated `(classname, name)` identities within or across
+the available shard JUnit reports, including duplicates split between executed
+and skipped states. This proves uniqueness only for cases present in those
+reports. The workflow does not currently provide an independent collected-test
+inventory to the aggregate, so this check does not prove that the union contains
+every expected testcase. The same-revision comparison above is evidence for that
+measured comparison only; final per-run inventory comparison remains tracked by
+#391.
+
 The merge-gate and config-flow suites still run in both Short validation and the
 remaining unit shard. Deduplicating them needs a follow-up that transfers their
 JUnit evidence and, for config-flow, combines its coverage into the global
