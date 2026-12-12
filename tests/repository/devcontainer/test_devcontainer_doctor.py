@@ -59,9 +59,17 @@ def test_doctor_agent_mode_fails_when_a_credential_prerequisite_is_missing() -> 
 
 
 def test_doctor_uses_installed_stack_metadata_when_uv_check_passes(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The real validator distinguishes healthy and incompatible stacks."""
+    venv = tmp_path / ".venvs" / "allpowers-test"
+    monkeypatch.setattr(doctor.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(doctor.sys, "executable", str(venv / "bin" / "python"))
+    monkeypatch.setattr(doctor.sys, "prefix", str(venv))
+    monkeypatch.setattr(doctor.sys, "base_prefix", "/usr/local")
+    monkeypatch.setenv("VIRTUAL_ENV", str(venv))
     monkeypatch.setattr(doctor, "_version", lambda _command: "1.2.3")
     monkeypatch.setattr(
         doctor,
