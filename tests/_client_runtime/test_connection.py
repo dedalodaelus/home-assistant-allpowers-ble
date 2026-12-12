@@ -215,7 +215,7 @@ async def test_connection_loop_bounds_retries_under_repeated_same_route_ads(
 ) -> None:
     client = make_client(ConnectionOptions(reconnect_max_delay=10))
     clock = [100.0]
-    route = SimpleNamespace(
+    route: Any = SimpleNamespace(
         address=client.address,
         details={"source": "proxy-a"},
     )

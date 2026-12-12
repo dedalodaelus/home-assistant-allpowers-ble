@@ -629,8 +629,8 @@ async def test_retry_wait_is_woken_when_a_route_reappears_or_changes() -> None:
         address=client.address,
         details={"source": "proxy-a"},
     )
-    selected_route: list[object | None] = [route]
-    client._device_provider = lambda address: selected_route[0]  # type: ignore[assignment]
+    selected_route: list[Any | None] = [route]
+    client._device_provider = lambda address: selected_route[0]
     info = SimpleNamespace(name=client.advertised_name, rssi=-50)
     client.update_advertisement(info)
     generation = client._retry_route_generation
