@@ -365,7 +365,7 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     assert client._retry_after_advertisement_generation == 2
     assert client._active_session_generation == generation_two
     assert client._client is second
-    assert client._connected_route is current_route
+    assert client._connected_route == current_route
     assert client._status is current_status
     assert client._ready_event.is_set()
 
