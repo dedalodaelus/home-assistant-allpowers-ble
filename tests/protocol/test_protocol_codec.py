@@ -285,25 +285,13 @@ def test_encode_settings_vector(settings_frame: bytes) -> None:
 
 def _assert_settings_update_encoding(
     current: SettingsData,
-    update: Callable[[], SettingsData],
+    original_snapshot: SettingsData,
+    target: SettingsData,
     *,
     expected_flags: int,
     expected_timeout: int,
     context: str,
 ) -> None:
-    original_snapshot = (
-        current.eco_enabled,
-        current.work_mode,
-        current.car_charger_enabled,
-        current.eco_timeout_hours,
-        current.hardware_version,
-        current.firmware_version,
-        current.raw_flags,
-        current.raw_hardware_version,
-        current.raw_firmware_version,
-    )
-    target = update()
-
     assert target.raw_flags == expected_flags, context
     assert target.eco_enabled is bool(expected_flags & 0x01), context
     mode_value = (expected_flags >> 1) & 0x03
@@ -311,10 +299,14 @@ def _assert_settings_update_encoding(
     assert target.work_mode is expected_mode, context
     assert target.car_charger_enabled is bool(expected_flags & 0x10), context
     assert target.eco_timeout_hours == expected_timeout, context
-    assert target.hardware_version == current.hardware_version, context
-    assert target.firmware_version == current.firmware_version, context
-    assert target.raw_hardware_version == current.raw_hardware_version, context
-    assert target.raw_firmware_version == current.raw_firmware_version, context
+    assert target.hardware_version == original_snapshot.hardware_version, context
+    assert target.firmware_version == original_snapshot.firmware_version, context
+    assert target.raw_hardware_version == original_snapshot.raw_hardware_version, (
+        context
+    )
+    assert target.raw_firmware_version == original_snapshot.raw_firmware_version, (
+        context
+    )
 
     expected_prefix = bytes(
         (0xA5, 0x65, 0x00, 0xB1, 0x01, 0x02, 0x02, expected_flags, expected_timeout)
@@ -324,17 +316,7 @@ def _assert_settings_update_encoding(
         expected_checksum ^= value
     expected_frame = expected_prefix + bytes((expected_checksum,))
     assert encode_settings_control(target) == expected_frame, context
-    assert (
-        current.eco_enabled,
-        current.work_mode,
-        current.car_charger_enabled,
-        current.eco_timeout_hours,
-        current.hardware_version,
-        current.firmware_version,
-        current.raw_flags,
-        current.raw_hardware_version,
-        current.raw_firmware_version,
-    ) == original_snapshot, context
+    assert current == original_snapshot, context
 
 
 def test_settings_updates_exhaustively_preserve_untouched_bits() -> None:
@@ -351,15 +333,25 @@ def test_settings_updates_exhaustively_preserve_untouched_bits() -> None:
             raw_hardware_version=0x03,
             raw_firmware_version=0x11,
         )
+        original_snapshot = SettingsData(
+            eco_enabled=current.eco_enabled,
+            work_mode=current.work_mode,
+            car_charger_enabled=current.car_charger_enabled,
+            eco_timeout_hours=current.eco_timeout_hours,
+            hardware_version=current.hardware_version,
+            firmware_version=current.firmware_version,
+            raw_flags=current.raw_flags,
+            raw_hardware_version=current.raw_hardware_version,
+            raw_firmware_version=current.raw_firmware_version,
+        )
 
         for enabled in (False, True):
             expected_flags = (raw_flags & ~0x01) | int(enabled)
             context = f"raw=0x{raw_flags:02X}, eco_enabled={enabled}"
             _assert_settings_update_encoding(
                 current,
-                lambda enabled=enabled, current=current: updated_settings(
-                    current, eco_enabled=enabled
-                ),
+                original_snapshot,
+                updated_settings(current, eco_enabled=enabled),
                 expected_flags=expected_flags,
                 expected_timeout=2,
                 context=context,
@@ -374,9 +366,8 @@ def test_settings_updates_exhaustively_preserve_untouched_bits() -> None:
             context = f"raw=0x{raw_flags:02X}, work_mode={mode.name}"
             _assert_settings_update_encoding(
                 current,
-                lambda mode=mode, current=current: updated_settings(
-                    current, work_mode=mode
-                ),
+                original_snapshot,
+                updated_settings(current, work_mode=mode),
                 expected_flags=expected_flags,
                 expected_timeout=2,
                 context=context,
@@ -387,9 +378,8 @@ def test_settings_updates_exhaustively_preserve_untouched_bits() -> None:
             context = f"raw=0x{raw_flags:02X}, car_charger_enabled={enabled}"
             _assert_settings_update_encoding(
                 current,
-                lambda enabled=enabled, current=current: updated_settings(
-                    current, car_charger_enabled=enabled
-                ),
+                original_snapshot,
+                updated_settings(current, car_charger_enabled=enabled),
                 expected_flags=expected_flags,
                 expected_timeout=2,
                 context=context,
@@ -399,9 +389,8 @@ def test_settings_updates_exhaustively_preserve_untouched_bits() -> None:
             context = f"raw=0x{raw_flags:02X}, eco_timeout_hours={timeout}"
             _assert_settings_update_encoding(
                 current,
-                lambda timeout=timeout, current=current: updated_settings(
-                    current, eco_timeout_hours=timeout
-                ),
+                original_snapshot,
+                updated_settings(current, eco_timeout_hours=timeout),
                 expected_flags=raw_flags,
                 expected_timeout=timeout,
                 context=context,
