@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import importlib
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 import pytest
+from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
 
 doctor = importlib.import_module("scripts.repository.devcontainer.devcontainer_doctor")
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_doctor_base_mode_does_not_run_optional_credential_checks() -> None:
@@ -19,7 +25,6 @@ def test_doctor_base_mode_does_not_run_optional_credential_checks() -> None:
     with (
         patch.object(doctor, "_check", return_value=True) as check,
         patch.object(doctor, "_agent_checks") as agent_checks,
-        patch.object(doctor, "validate_installed_stack", return_value="2026.11.3"),
     ):
         assert doctor.main([]) == 0
 
@@ -47,17 +52,16 @@ def test_doctor_agent_mode_fails_when_a_credential_prerequisite_is_missing() -> 
             "_run",
             return_value=doctor.subprocess.CompletedProcess([], 0, "", ""),
         ),
-        patch.object(doctor, "validate_installed_stack", return_value="2026.11.3"),
     ):
         assert doctor.main(["--agent"]) == 1
 
     assert len(checks) == 12
 
 
-def test_doctor_fails_when_managed_stack_is_incompatible_even_if_uv_check_passes(
+def test_doctor_uses_installed_stack_metadata_when_uv_check_passes(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Generic dependency health does not replace selected-stack validation."""
+    """The real validator distinguishes healthy and incompatible stacks."""
     monkeypatch.setattr(doctor, "_version", lambda _command: "1.2.3")
     monkeypatch.setattr(
         doctor,
@@ -70,16 +74,65 @@ def test_doctor_fails_when_managed_stack_is_incompatible_even_if_uv_check_passes
         ),
     )
 
-    def incompatible(_requirements: str) -> str:
-        raise doctor.SyncError("bleak: expected bleak==3.0.2, observed 2.9.0")
+    requirements_text = sync.DEFAULT_REQUIREMENTS.read_text(encoding="utf-8")
+    lines = requirements_text.splitlines()
+    start, end = sync._block_bounds(lines)
+    versions = {
+        canonicalize_name(requirement.name): next(iter(requirement.specifier)).version
+        for requirement in (
+            Requirement(raw.strip())
+            for raw in lines[start + 1 : end]
+            if raw.strip() and not raw.lstrip().startswith("#")
+        )
+    }
+    bleak = canonicalize_name("bleak")
 
-    monkeypatch.setattr(doctor, "validate_installed_stack", incompatible)
+    def distribution(name: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            version=versions[canonicalize_name(name)],
+            metadata={"Requires-Python": ">=3"},
+        )
 
+    def missing_legacy_fixture(name: str) -> None:
+        if canonicalize_name(name) == canonicalize_name(
+            sync.LEGACY_FIXTURE_DISTRIBUTION
+        ):
+            raise sync.metadata.PackageNotFoundError(name)
+        pytest.fail(f"unexpected version lookup for {name}")
+
+    monkeypatch.setattr(sync.metadata, "distribution", distribution)
+    monkeypatch.setattr(sync.metadata, "version", missing_legacy_fixture)
+
+    assert doctor.main([]) == 0
+    healthy_output = capsys.readouterr().out
+    assert "OK dependency health: uv pip check passes" in healthy_output
+    assert "OK managed HA test stack" in healthy_output
+
+    versions[bleak] = "99.0"
     assert doctor.main([]) == 1
-    output = capsys.readouterr().out
-    assert "OK dependency health: uv pip check passes" in output
-    assert "MISSING managed HA test stack" in output
-    assert "expected bleak==3.0.2, observed 2.9.0" in output
+    incompatible_output = capsys.readouterr().out
+    assert "OK dependency health: uv pip check passes" in incompatible_output
+    assert "MISSING managed HA test stack" in incompatible_output
+    assert "expected bleak==" in incompatible_output
+    assert "observed 99.0" in incompatible_output
+
+
+def test_doctor_entrypoint_reports_missing_stack_checker_dependencies() -> None:
+    """The standard-library doctor still reports readiness when site packages are absent."""
+    result = subprocess.run(
+        [sys.executable, "-S", "-m", "scripts.devcontainer_doctor"],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode == 1
+    assert "OK Python: Python 3.14" in result.stdout
+    assert "MISSING managed HA test stack" in result.stdout
+    assert "rerun Dev Container bootstrap" in result.stdout
+    assert "Traceback" not in result.stderr
 
 
 def test_agent_diagnostics_do_not_print_command_output_or_token(

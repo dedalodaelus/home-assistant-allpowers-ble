@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from packaging.requirements import Requirement
@@ -79,6 +80,94 @@ def _install_fake_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "components_root_for_ha",
         lambda: FIXTURES / "new" / "components",
     )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "status", "diagnostics"),
+    (
+        ("matching", 0, ("component manifest pins are synchronized",)),
+        ("wrong-version", 1, ("bleak: expected bleak==", "observed 99.0")),
+        ("missing", 1, ("bleak: expected bleak==", "observed missing")),
+        ("incompatible-python", 1, ("bleak==", "requires Python <3")),
+        ("declaration-drift", 1, ("bleak: expected bleak==", "found bleak==99.0")),
+    ),
+    ids=(
+        "matching",
+        "wrong-version",
+        "missing",
+        "incompatible-python",
+        "declaration-drift",
+    ),
+)
+def test_actual_check_cli_validates_component_distribution_metadata(
+    scenario: str,
+    status: int,
+    diagnostics: tuple[str, ...],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The real CLI detects installed and declared component-stack failures read-only."""
+    expected = sync.expected_stack(
+        FIXTURES / "old" / "components", ha_version="2026.10.4"
+    )
+    bleak = canonicalize_name("bleak")
+    declared = dict(expected)
+    if scenario == "declaration-drift":
+        declared[bleak] = "bleak==99.0"
+
+    requirements = tmp_path / "requirements_test.txt"
+    requirements.write_text(sync.render_stack_block(declared), encoding="utf-8")
+    _copy_managed_files(tmp_path, "2026.10.4")
+    versions = {
+        name: next(iter(Requirement(requirement).specifier)).version
+        for name, requirement in declared.items()
+    }
+    incompatible_python: set[str] = set()
+    if scenario == "wrong-version":
+        versions[bleak] = "99.0"
+    elif scenario == "missing":
+        versions.pop(bleak)
+    elif scenario == "incompatible-python":
+        incompatible_python.add(bleak)
+
+    def distribution(name: str) -> SimpleNamespace:
+        normalized = canonicalize_name(name)
+        if normalized not in versions:
+            raise sync.metadata.PackageNotFoundError(name)
+        return SimpleNamespace(
+            version=versions[normalized],
+            metadata={
+                "Requires-Python": "<3" if normalized in incompatible_python else ">=3"
+            },
+        )
+
+    def missing_legacy_fixture(name: str) -> None:
+        if canonicalize_name(name) == canonicalize_name(
+            sync.LEGACY_FIXTURE_DISTRIBUTION
+        ):
+            raise sync.metadata.PackageNotFoundError(name)
+        pytest.fail(f"unexpected version lookup for {name}")
+
+    monkeypatch.setattr(sync.metadata, "distribution", distribution)
+    monkeypatch.setattr(sync.metadata, "version", missing_legacy_fixture)
+    monkeypatch.setattr(
+        sync,
+        "components_root_for_ha",
+        lambda: FIXTURES / "old" / "components",
+    )
+    before = {path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS}
+
+    result = sync.main(["--check", "--requirements", str(requirements)])
+
+    assert result == status
+    output = capsys.readouterr()
+    diagnostic = output.out if status == 0 else output.err
+    for expected_diagnostic in diagnostics:
+        assert expected_diagnostic in diagnostic
+    assert {
+        path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS
+    } == before
 
 
 def test_actual_sync_entrypoint_updates_all_declarations_idempotently(
