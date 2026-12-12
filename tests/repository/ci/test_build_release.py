@@ -17,6 +17,10 @@ REQUIRED_SOURCE_FILES = {
     "strings.json": "{}",
     "nested/module.py": "VALUE = 1\n",
 }
+REQUIRED_NOTICE_FILES = {
+    "LICENSE": "license notice\n",
+    "THIRD_PARTY_NOTICES.md": "third-party notices\n",
+}
 
 
 def _make_source(root: Path, files: dict[str, str] | None = None) -> Path:
@@ -25,6 +29,8 @@ def _make_source(root: Path, files: dict[str, str] | None = None) -> Path:
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(contents, encoding="utf-8")
+    for name, contents in REQUIRED_NOTICE_FILES.items():
+        (root / name).write_text(contents, encoding="utf-8")
     return source
 
 
@@ -49,7 +55,10 @@ def test_clean_rebuild_preserves_unrelated_files_and_is_deterministic(
     assert unrelated.read_text(encoding="utf-8") == "keep me"
     assert unrelated.parent.is_dir()
     with RealZipFile(output) as archive:
-        assert archive.namelist() == sorted(REQUIRED_SOURCE_FILES)
+        expected_names = set(REQUIRED_SOURCE_FILES) | set(REQUIRED_NOTICE_FILES)
+        assert archive.namelist() == sorted(expected_names)
+        for name, contents in REQUIRED_NOTICE_FILES.items():
+            assert archive.read(name) == contents.encode()
     assert not list(output_dir.glob(".candidate.zip.*.tmp"))
 
 
@@ -112,6 +121,24 @@ def test_missing_input_does_not_create_output_parent(
         release_builder.build_release(output, clean=True)
 
     assert not output.parent.exists()
+
+
+@pytest.mark.parametrize("missing_name", sorted(REQUIRED_NOTICE_FILES))
+def test_missing_notice_is_rejected_before_destination_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_name: str
+) -> None:
+    source = _make_source(tmp_path)
+    monkeypatch.setattr(release_builder, "INTEGRATION_DIR", source)
+    (tmp_path / missing_name).unlink()
+    output = tmp_path / "artifacts" / "candidate.zip"
+    output.parent.mkdir()
+    output.write_bytes(b"previous archive")
+
+    with pytest.raises(RuntimeError, match="missing required file"):
+        release_builder.build_release(output, clean=True)
+
+    assert output.read_bytes() == b"previous archive"
+    assert not list(output.parent.glob(".candidate.zip.*.tmp"))
 
 
 @pytest.mark.parametrize("clean", [False, True])

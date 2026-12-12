@@ -25,6 +25,7 @@ MAX_INTEGRATION_FILES = 256
 MAX_INTEGRATION_ENTRIES = 1024
 MAX_INTEGRATION_FILE_BYTES = 2 * 1024 * 1024
 MAX_INTEGRATION_TOTAL_BYTES = 8 * 1024 * 1024
+RELEASE_NOTICE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 
 
 def observed(value: str | int | float | bool, source: str) -> dict[str, Any]:
@@ -79,6 +80,8 @@ def local_manifest_version() -> str | None:
 
 def _scan_local_tree(
     root: Path,
+    *,
+    additional_entries: int = 0,
 ) -> tuple[
     dict[Path, tuple[int, ...]], dict[Path, tuple[tuple[str, tuple[int, ...]], ...]]
 ]:
@@ -102,7 +105,7 @@ def _scan_local_tree(
         with os.scandir(current) as iterator:
             for entry in iterator:
                 entries_seen += 1
-                if entries_seen > MAX_INTEGRATION_ENTRIES:
+                if entries_seen + additional_entries > MAX_INTEGRATION_ENTRIES:
                     raise OSError("too many integration entries")
                 row, child, total_bytes = _scan_local_entry(
                     current, entry, files, total_bytes
@@ -153,10 +156,34 @@ def _local_integration_snapshot() -> tuple[str, list[Path]] | None:
     """Return one stable bounded fingerprint and its exact included file set."""
     root = ROOT / "custom_components/allpowers_ble"
     try:
-        files, directories = _scan_local_tree(root)
+        files, directories = _scan_local_tree(
+            root, additional_entries=len(RELEASE_NOTICE_FILES)
+        )
+        fingerprint_inputs = [
+            (path.relative_to(root).as_posix(), path, identity)
+            for path, identity in files.items()
+        ]
+        total_bytes = sum(identity[3] for identity in files.values())
+        included_paths = {relative for relative, _, _ in fingerprint_inputs}
+        for name in RELEASE_NOTICE_FILES:
+            if name in included_paths:
+                return None
+            path = ROOT / name
+            metadata = path.lstat()
+            identity = _file_identity(metadata)
+            if not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
+                return None
+            if metadata.st_size > MAX_INTEGRATION_FILE_BYTES:
+                return None
+            total_bytes += metadata.st_size
+            if total_bytes > MAX_INTEGRATION_TOTAL_BYTES:
+                return None
+            fingerprint_inputs.append((name, path, identity))
+            included_paths.add(name)
+        if len(fingerprint_inputs) > MAX_INTEGRATION_FILES:
+            return None
         digest = hashlib.sha256()
-        for path in sorted(files, key=lambda item: item.relative_to(root).as_posix()):
-            expected = files[path]
+        for relative, path, expected in sorted(fingerprint_inputs):
             descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
             with os.fdopen(descriptor, "rb") as stream:
                 before = _file_identity(os.fstat(stream.fileno()))
@@ -170,16 +197,24 @@ def _local_integration_snapshot() -> tuple[str, list[Path]] | None:
                 or _file_identity(path.lstat()) != expected
             ):
                 return None
-            digest.update(path.relative_to(root).as_posix().encode("utf-8"))
+            digest.update(relative.encode("utf-8"))
             digest.update(b"\0")
             digest.update(content)
             digest.update(b"\0")
-        current_files, current_directories = _scan_local_tree(root)
+        current_files, current_directories = _scan_local_tree(
+            root, additional_entries=len(RELEASE_NOTICE_FILES)
+        )
         if current_files != files or current_directories != directories:
             return None
-        return digest.hexdigest(), sorted(
-            files, key=lambda item: item.relative_to(root).as_posix()
-        )
+        for name in RELEASE_NOTICE_FILES:
+            path = ROOT / name
+            if _file_identity(path.lstat()) != next(
+                entry_identity
+                for relative, candidate, entry_identity in fingerprint_inputs
+                if relative == name and candidate == path
+            ):
+                return None
+        return digest.hexdigest(), [path for _, path, _ in fingerprint_inputs]
     except OSError, ValueError:
         return None
 
@@ -204,14 +239,25 @@ def _file_identity(metadata: os.stat_result) -> tuple[int, ...]:
 def _checkout_clean(paths: list[Path]) -> bool:
     try:
         tracked = run_git_process(
-            ["ls-files", "--", "custom_components/allpowers_ble"],
+            [
+                "ls-files",
+                "--",
+                "custom_components/allpowers_ble",
+                *RELEASE_NOTICE_FILES,
+            ],
             cwd=ROOT,
             text=True,
             timeout=2,
             check=True,
         )
         result = run_git_process(
-            ["status", "--porcelain", "--", "custom_components/allpowers_ble"],
+            [
+                "status",
+                "--porcelain",
+                "--",
+                "custom_components/allpowers_ble",
+                *RELEASE_NOTICE_FILES,
+            ],
             cwd=ROOT,
             text=True,
             timeout=2,
@@ -249,7 +295,7 @@ def integration_build(
     )
     if local_fingerprint and remote_valid and remote_fingerprint != local_fingerprint:
         match = "mismatch"
-        reason = "installed integration files differ from checkout"
+        reason = "installed integration files differ from checkout/package"
     elif not remote_valid:
         match = "unverified"
         reason = "installed fingerprint endpoint unavailable or invalid"

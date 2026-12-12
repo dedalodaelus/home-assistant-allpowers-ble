@@ -289,8 +289,8 @@ async def test_installed_build_fingerprint_matches_extracted_archive(
     assert result["success"] is True
     assert result["result"]["fingerprint"] == runner_fingerprint
 
-    manifest = package_dir / "manifest.json"
-    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    license_path = package_dir / "LICENSE"
+    license_path.write_bytes(license_path.read_bytes() + b"\n")
     assert environment.local_integration_fingerprint() == runner_fingerprint
 
     await ws.send_json_auto_id({"type": "allpowers_ble/hil/build"})
@@ -300,7 +300,8 @@ async def test_installed_build_fingerprint_matches_extracted_archive(
     assert installed_fingerprint != runner_fingerprint
 
     mismatch = environment.integration_build(
-        json.loads(manifest.read_text(encoding="utf-8")), installed_fingerprint
+        json.loads((package_dir / "manifest.json").read_text(encoding="utf-8")),
+        installed_fingerprint,
     )
     assert mismatch["build_match"] == "mismatch"
     assert mismatch["installed_commit"]["value"] is None
