@@ -752,8 +752,23 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
 @pytest.mark.asyncio
 async def test_retry_wait_enforces_route_floor_after_jitter_expires() -> None:
     client = make_client()
-    client._retry_route_generation = 1
     client._retry_not_before_monotonic = monotonic() + 0.04
+
+    class RouteAppearsDuringClear:
+        appeared = False
+
+        def clear(self) -> None:
+            if not self.appeared:
+                self.appeared = True
+                client._retry_route_generation += 1
+
+        async def wait(self) -> None:
+            await asyncio.Event().wait()
+
+        def set(self) -> None:
+            return None
+
+    client._advertisement_event = RouteAppearsDuringClear()  # type: ignore[assignment]
 
     started = monotonic()
     assert await client._wait_for_retry_trigger(
