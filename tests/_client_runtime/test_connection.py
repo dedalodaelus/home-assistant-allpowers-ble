@@ -606,8 +606,13 @@ async def test_connect_once_disconnects_when_gatt_validation_fails(
 @pytest.mark.asyncio
 async def test_disconnect_failure_retains_transport_ownership() -> None:
     class ErrorDisconnectClient(FakeClient):
+        failures_remaining = 1
+
         async def disconnect(self) -> None:
-            raise FakeBleakError("disconnect failed")
+            if self.failures_remaining:
+                self.failures_remaining -= 1
+                raise FakeBleakError("disconnect failed")
+            await super().disconnect()
 
     client = make_client()
     fake = ErrorDisconnectClient()
