@@ -19,10 +19,11 @@ def test_doctor_base_mode_does_not_run_optional_credential_checks() -> None:
     with (
         patch.object(doctor, "_check", return_value=True) as check,
         patch.object(doctor, "_agent_checks") as agent_checks,
+        patch.object(doctor, "validate_installed_stack", return_value="2026.11.3"),
     ):
         assert doctor.main([]) == 0
 
-    assert check.call_count == 11
+    assert check.call_count == 12
     agent_checks.assert_not_called()
 
 
@@ -46,10 +47,39 @@ def test_doctor_agent_mode_fails_when_a_credential_prerequisite_is_missing() -> 
             "_run",
             return_value=doctor.subprocess.CompletedProcess([], 0, "", ""),
         ),
+        patch.object(doctor, "validate_installed_stack", return_value="2026.11.3"),
     ):
         assert doctor.main(["--agent"]) == 1
 
-    assert len(checks) == 11
+    assert len(checks) == 12
+
+
+def test_doctor_fails_when_managed_stack_is_incompatible_even_if_uv_check_passes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Generic dependency health does not replace selected-stack validation."""
+    monkeypatch.setattr(doctor, "_version", lambda _command: "1.2.3")
+    monkeypatch.setattr(
+        doctor,
+        "_run",
+        lambda arguments, **_kwargs: _completed(
+            arguments,
+            stdout="test-branch\n"
+            if arguments == ("git", "branch", "--show-current")
+            else "",
+        ),
+    )
+
+    def incompatible(_requirements: str) -> str:
+        raise doctor.SyncError("bleak: expected bleak==3.0.2, observed 2.9.0")
+
+    monkeypatch.setattr(doctor, "validate_installed_stack", incompatible)
+
+    assert doctor.main([]) == 1
+    output = capsys.readouterr().out
+    assert "OK dependency health: uv pip check passes" in output
+    assert "MISSING managed HA test stack" in output
+    assert "expected bleak==3.0.2, observed 2.9.0" in output
 
 
 def test_agent_diagnostics_do_not_print_command_output_or_token(
