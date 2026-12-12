@@ -71,6 +71,7 @@ def _handle_status_packet(
             owner._output_blocked_until_version = owner._status_version + 1
         owner._pending_output_transaction = output_decision.transaction
     owner._ready_event.set()
+    owner._readiness_changed_event.set()
     owner._hil_status_event.set()
     owner._mark_functionally_healthy(
         owner._active_session_generation,

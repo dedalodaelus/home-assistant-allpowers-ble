@@ -1,6 +1,7 @@
 """Real Home Assistant lifecycle tests: entities."""
 
 from __future__ import annotations
+import asyncio
 from dataclasses import replace
 from collections.abc import Callable
 from time import monotonic
@@ -67,6 +68,179 @@ async def test_command_errors_surface_via_real_service_call(
 
     assert getattr(error.value, "translation_domain", None) == DOMAIN
     assert getattr(error.value, "translation_key", None) == "command_timeout"
+
+
+@pytest.mark.asyncio
+async def test_real_setup_waits_for_current_session_readiness(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    notification_builder: Callable[[int, bytes], bytes],
+) -> None:
+    """Setup rechecks live GATT readiness after cleanup of an A disconnect."""
+    del enable_custom_integrations
+    import custom_components.allpowers_ble.client as client_module
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    real_client_type = client_module.AllpowersBLEClient
+    clients: list[AllpowersBLEClient] = []
+    recovery_tasks: list[asyncio.Task[None]] = []
+    readiness_wait_started = asyncio.Event()
+    first_waiter_started = asyncio.Event()
+    second_waiter_started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    release_session_b = asyncio.Event()
+    original_wait = asyncio.wait
+    original_gather = asyncio.gather
+    waiter_calls = 0
+
+    async def observed_wait(*args: Any, **kwargs: Any) -> Any:
+        nonlocal waiter_calls
+        waiters = args[0]
+        if {task.get_name() for task in waiters} == {
+            "allpowers-readiness-change",
+            "allpowers-readiness-terminal",
+            "allpowers-readiness-stop",
+        }:
+            waiter_calls += 1
+            if waiter_calls == 1:
+                first_waiter_started.set()
+            elif waiter_calls == 2:
+                second_waiter_started.set()
+        return await original_wait(*args, **kwargs)
+
+    async def gated_gather(
+        *tasks: asyncio.Future[Any], return_exceptions: bool = False
+    ) -> list[Any]:
+        if {cast(asyncio.Task[Any], task).get_name() for task in tasks} == {
+            "allpowers-readiness-change",
+            "allpowers-readiness-terminal",
+            "allpowers-readiness-stop",
+        }:
+            cleanup_started.set()
+            await release_cleanup.wait()
+        return await original_gather(*tasks, return_exceptions=return_exceptions)
+
+    monkeypatch.setattr(supervision.asyncio, "wait", observed_wait)
+    monkeypatch.setattr(supervision.asyncio, "gather", gated_gather)
+
+    def create_client(**kwargs: Any) -> AllpowersBLEClient:
+        client = real_client_type(**kwargs)
+        transport_a = FakeClient()
+        transport_b = FakeClient()
+
+        async def start_with_gatt_session_a() -> None:
+            client._loop = asyncio.get_running_loop()
+            generation_a = client._activate_session_generation()
+            client._client = cast(BleakClient, transport_a)
+            client._connected = True
+            client._disconnect_event.clear()
+            notify_a = client._make_notification_handler(
+                generation_a, cast(BleakClient, transport_a)
+            )
+
+            async def deliver_a_and_disconnect_during_cleanup() -> None:
+                await readiness_wait_started.wait()
+                notify_a(
+                    cast(BleakGATTCharacteristic, FakeCharacteristic()),
+                    bytearray(status_frame),
+                )
+                await cleanup_started.wait()
+                disconnect_a = client._make_disconnected_callback(generation_a)
+                disconnect_a(cast(BleakClient, transport_a))
+                await asyncio.sleep(0)
+                release_cleanup.set()
+                await second_waiter_started.wait()
+                await release_session_b.wait()
+
+                generation_b = client._activate_session_generation()
+                client._disconnect_event.clear()
+                client._client = cast(BleakClient, transport_b)
+                client._connected = True
+                notify_b = client._make_notification_handler(
+                    generation_b, cast(BleakClient, transport_b)
+                )
+                notify_b(
+                    cast(BleakGATTCharacteristic, FakeCharacteristic()),
+                    bytearray(
+                        notification_builder(
+                            0x01,
+                            bytes((0x13, 62, 0x01, 0x2C, 0, 0x96, 0, 0x78)),
+                        )
+                    ),
+                )
+
+            recovery_tasks.append(
+                asyncio.create_task(
+                    deliver_a_and_disconnect_during_cleanup(),
+                    name="test-session-readiness-recovery",
+                )
+            )
+
+        original_wait_ready = client.async_wait_ready
+
+        async def observed_wait_ready(timeout: float) -> None:
+            readiness_wait_started.set()
+            await original_wait_ready(timeout)
+
+        monkeypatch.setattr(client, "async_start", start_with_gatt_session_a)
+        monkeypatch.setattr(client, "async_wait_ready", observed_wait_ready)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", create_client)
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    setup_task = hass.async_create_background_task(
+        hass.config_entries.async_setup(entry.entry_id),
+        "wait for current ALLPOWERS session readiness",
+    )
+    try:
+        await asyncio.wait_for(first_waiter_started.wait(), timeout=0.5)
+        await asyncio.wait_for(cleanup_started.wait(), timeout=0.5)
+        await asyncio.wait_for(second_waiter_started.wait(), timeout=0.5)
+        assert not setup_task.done()
+        assert clients[0]._active_session_generation == 1
+        assert clients[0]._ready_event.is_set()
+        assert clients[0]._disconnect_event.is_set()
+        entity_id = er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{address}_battery"
+        )
+        assert entity_id is None
+
+        release_session_b.set()
+        assert await asyncio.wait_for(setup_task, timeout=2.0)
+        await hass.async_block_till_done()
+
+        client = entry.runtime_data.client
+        assert client._active_session_generation == 2
+        assert client._connected
+        assert client._ready_event.is_set()
+        entity_id = er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{address}_battery"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None and state.state == "62"
+    finally:
+        release_session_b.set()
+        release_cleanup.set()
+        second_waiter_started.set()
+        if recovery_tasks:
+            await asyncio.wait_for(
+                asyncio.gather(*recovery_tasks, return_exceptions=True), timeout=1.0
+            )
+        if not setup_task.done():
+            setup_task.cancel()
+            await asyncio.gather(setup_task, return_exceptions=True)
+        if getattr(entry, "runtime_data", None) is not None:
+            await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done()
+        assert bluetooth_callbacks == []
 
 
 @pytest.mark.asyncio

@@ -264,7 +264,7 @@ async def test_setup_entry_defers_and_cleans_up_on_initial_timeout(
         lambda *args, **kwargs: lambda: None,
     )
 
-    with pytest.raises(ConfigEntryNotReady, match="no valid status frame"):
+    with pytest.raises(ConfigEntryNotReady, match="Current-session readiness"):
         await _call_setup_entry(hass, entry)
     assert SetupCoordinator.instances[0].shutdown_calls == 1
     assert not hass.config_entries.forwarded

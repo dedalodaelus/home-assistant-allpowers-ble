@@ -16,6 +16,7 @@ from .models import (
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
+from .api import has_current_session_readiness
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -86,37 +87,68 @@ async def async_stop(owner: AllpowersDeviceClient) -> None:
 
 
 async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None:
-    """Wait until the first valid status notification is received."""
-    ready_waiter = asyncio.create_task(owner._ready_event.wait())
-    terminal_waiter = asyncio.create_task(owner._runtime_terminal_event.wait())
+    """Wait until the active connected session has valid status telemetry."""
     try:
         async with asyncio.timeout(timeout):
-            await asyncio.wait(
-                {ready_waiter, terminal_waiter},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-        if owner._runtime_terminal_event.is_set():
-            raise RuntimeTaskFailureError(
-                "Runtime recovery stopped before initial status was received: "
-                f"{owner._runtime_failure_reason or 'terminal runtime failure'}"
-            )
+            while True:
+                if owner._runtime_terminal_event.is_set():
+                    raise RuntimeTaskFailureError(
+                        "Runtime recovery stopped before current session readiness "
+                        "was established: "
+                        f"{owner._runtime_failure_reason or 'terminal runtime failure'}"
+                    )
+                if owner._stop_event.is_set():
+                    raise RuntimeTaskFailureError(
+                        "Runtime stopped before current session readiness was "
+                        "established"
+                    )
+                if has_current_session_readiness(owner):
+                    return
+
+                # Clear before the second predicate check so transitions between
+                # the check and waiter creation cannot be lost.
+                owner._readiness_changed_event.clear()
+                if has_current_session_readiness(owner):
+                    return
+                if owner._runtime_terminal_event.is_set() or owner._stop_event.is_set():
+                    continue
+
+                waiters = {
+                    asyncio.create_task(
+                        owner._readiness_changed_event.wait(),
+                        name="allpowers-readiness-change",
+                    ),
+                    asyncio.create_task(
+                        owner._runtime_terminal_event.wait(),
+                        name="allpowers-readiness-terminal",
+                    ),
+                    asyncio.create_task(
+                        owner._stop_event.wait(),
+                        name="allpowers-readiness-stop",
+                    ),
+                }
+                try:
+                    await asyncio.wait(
+                        waiters,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for waiter in waiters:
+                        if not waiter.done():
+                            waiter.cancel()
+                    await asyncio.gather(*waiters, return_exceptions=True)
     except TimeoutError:
-        if owner._connected and owner._last_status_request_monotonic is not None:
+        if (
+            owner._connected
+            and owner._last_status_request_monotonic is not None
+            and owner._session_status_notification_count == 0
+        ):
             owner._record_connection_failure(
                 "first_telemetry",
                 owner._active_session_generation,
                 TimeoutError(),
             )
         raise
-    finally:
-        for waiter in (ready_waiter, terminal_waiter):
-            if not waiter.done():
-                waiter.cancel()
-        await asyncio.gather(
-            ready_waiter,
-            terminal_waiter,
-            return_exceptions=True,
-        )
 
 
 async def _connection_loop(owner: AllpowersDeviceClient) -> None:

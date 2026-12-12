@@ -526,5 +526,6 @@ def _record_connection_failure(
 ) -> None:
     if stage == "initial_status_request" and not owner._disconnect_reason_category:
         owner._disconnect_reason_category = "write_failure"
+    owner._readiness_changed_event.set()
     owner._last_error = f"{type(error).__name__}: {stage}"
     ObserverSlot.report_failure(owner._observer, _LOGGER, generation, stage, error)

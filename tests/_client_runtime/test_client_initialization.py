@@ -788,19 +788,45 @@ async def test_runtime_waits_for_current_session_status_only_within_readiness_bo
     client.set_update_callback(on_update)
 
     await client.async_start()
-    await connected.wait()
+    try:
+        await asyncio.wait_for(connected.wait(), timeout=0.5)
+        with pytest.raises(TimeoutError):
+            await client.async_wait_ready(0.01)
+
+        assert not client._ready_event.is_set()
+        assert client._status_monotonic is None
+        assert fake.writes == [client_module.encode_status_request()]
+        observer.connection.assert_any_call(
+            "connect_failed",
+            1,
+            stage="first_telemetry",
+            error_type="TimeoutError",
+        )
+    finally:
+        await client.async_stop()
+    assert fake.disconnect_calls == 1
+    assert not fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_timeout_after_status_and_pending_disconnect_skips_first_telemetry_failure(
+    status_frame: bytes,
+) -> None:
+    """Accepted current-session status is not misclassified after disconnect."""
+    client = make_client()
+    observer = Mock(spec=ClientObserver)
+    client.attach_observer(observer)
+    fake = FakeClient()
+    generation = client._activate_session_generation()
+    client._client = require_bleak_client(fake)
+    client._connected = True
+    client._last_status_request_monotonic = client._loop_time()
+    notify = client._make_notification_handler(generation, require_bleak_client(fake))
+    notify(require_bleak_characteristic(FakeCharacteristic()), bytearray(status_frame))
+    assert client._session_status_notification_count == 1
+
+    client._request_disconnect(client._advertisement_generation)
     with pytest.raises(TimeoutError):
         await client.async_wait_ready(0.01)
 
-    assert not client._ready_event.is_set()
-    assert client._status_monotonic is None
-    assert fake.writes == [client_module.encode_status_request()]
-    observer.connection.assert_any_call(
-        "connect_failed",
-        1,
-        stage="first_telemetry",
-        error_type="TimeoutError",
-    )
-    await client.async_stop()
-    assert fake.disconnect_calls == 1
-    assert not fake.is_connected
+    observer.connection.assert_not_called()
