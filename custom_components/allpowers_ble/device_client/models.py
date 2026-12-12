@@ -130,6 +130,12 @@ class ProbeTransportOwnershipError(AllpowersClientError):
     failure_reason = "transport_cleanup_failed"
 
 
+class ProbeTransportBusyError(ProbeTransportOwnershipError):
+    """Raised when another same-address operation currently owns acquisition."""
+
+    failure_reason = "cannot_connect"
+
+
 class NotConnectedError(AllpowersClientError):
     """Raised when a command is attempted without an active GATT connection."""
 

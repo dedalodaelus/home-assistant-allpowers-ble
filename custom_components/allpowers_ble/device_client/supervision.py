@@ -12,6 +12,7 @@ from .constants import (
 from .models import (
     DeviceNotFoundError,
     NotConnectedError,
+    ProbeTransportOwnershipError,
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
@@ -149,6 +150,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             DeviceNotFoundError,
             UnsupportedDeviceError,
             NotConnectedError,
+            ProbeTransportOwnershipError,
             TimeoutError,
             *BLEAK_RETRY_EXCEPTIONS,
         ) as ex:

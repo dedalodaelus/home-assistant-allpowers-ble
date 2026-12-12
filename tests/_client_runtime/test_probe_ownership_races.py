@@ -16,6 +16,7 @@ from tests._client_runtime.client_runtime_probe_support import (
 )
 from tests.ha_stubs import FakeDevice
 from tests.helpers import FakeHass
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 
 
 @pytest.mark.asyncio
@@ -168,3 +169,45 @@ async def test_outer_cancellation_preserves_completed_cleanup_error(
 
     assert isinstance(primary_error, asyncio.CancelledError)
     assert isinstance(outcome.error, RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_runtime_reservation_covers_active_session_and_releases_on_disconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    hass = FakeHass()
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,  # type: ignore[arg-type]
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    fake = ProbeClient([status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+    await runtime._connect_once()
+
+    reservation = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][
+        "AA:BB:CC:DD:EE:FF"
+    ]
+    assert reservation.owner_kind == "runtime"
+    assert reservation.client is fake
+    assert runtime.snapshot().status is not None
+    with pytest.raises(client_module.ProbeTransportBusyError):
+        client_module._reserve_probe_transport(hass, "AA:BB:CC:DD:EE:FF")  # type: ignore[arg-type]
+
+    await runtime._disconnect_client()
+
+    assert not fake.is_connected
+    assert client_module._PROBE_TRANSPORT_LEASES_KEY not in hass.data

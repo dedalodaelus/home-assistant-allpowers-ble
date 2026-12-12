@@ -43,6 +43,7 @@ from .device_client.models import (
     ConnectedRoute,
     DeviceNotFoundError,
     NotConnectedError,
+    ProbeTransportBusyError,
     ProbeConnectionTimeoutError,
     ProbeGattValidationError,
     ProbeNotificationSetupError,
@@ -133,6 +134,8 @@ _PROBE_TRANSPORT_LEASES_KEY = f"{DOMAIN}_probe_transport_leases"
 class _ProbeTransportLease:
     client: BleakClient | None = None
     pending_tasks: tuple[asyncio.Task[Any], ...] = ()
+    owner_kind: str = "probe"
+    unresolved: bool = False
 
 
 def _probe_transport_leases(
@@ -151,7 +154,7 @@ def _probe_transport_leases(
 
 
 def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None:
-    """Block a new connection while an earlier probe still owns its transport."""
+    """Reject conflicting acquisition but distinguish a retained cleanup failure."""
     normalized_address = address.upper()
     leases = _probe_transport_leases(hass)
     lease = leases.get(normalized_address)
@@ -163,9 +166,13 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
         if not leases:
             hass.data.pop(_PROBE_TRANSPORT_LEASES_KEY, None)
         return
-    raise ProbeTransportOwnershipError(
-        "A previous temporary Bluetooth transport is still owned or has pending "
-        "cleanup. Restart Home Assistant before retrying setup."
+    if lease.unresolved:
+        raise ProbeTransportOwnershipError(
+            "A previous temporary Bluetooth transport is still owned or has pending "
+            "cleanup. Restart Home Assistant before retrying setup."
+        )
+    raise ProbeTransportBusyError(
+        f"A {lease.owner_kind} operation currently owns this Bluetooth address."
     )
 
 
@@ -184,6 +191,7 @@ def _retain_probe_transport(
         )
     reservation.client = client
     reservation.pending_tasks = pending_tasks
+    reservation.unresolved = True
 
 
 def _track_probe_cleanup_task(
@@ -200,31 +208,34 @@ def _track_probe_cleanup_task(
     reservation.pending_tasks = (*reservation.pending_tasks, task)
 
 
-def _reserve_probe_transport(hass: HomeAssistant, address: str) -> _ProbeTransportLease:
-    """Synchronously reserve a device address before the first probe await."""
+def _reserve_probe_transport(
+    hass: HomeAssistant, address: str, *, owner_kind: str = "probe"
+) -> _ProbeTransportLease:
+    """Synchronously reserve a device address before the first transport await."""
     normalized_address = address.upper()
     _ensure_probe_transport_available(hass, normalized_address)
-    reservation = _ProbeTransportLease()
+    reservation = _ProbeTransportLease(owner_kind=owner_kind)
     _probe_transport_leases(hass, create=True)[normalized_address] = reservation
     return reservation
 
 
 def _release_probe_transport_reservation(
     hass: HomeAssistant, address: str, reservation: _ProbeTransportLease
-) -> None:
+) -> bool:
     """Release only this reservation after its transport and cleanup tasks end."""
     normalized_address = address.upper()
     leases = _probe_transport_leases(hass)
     if leases.get(normalized_address) is not reservation:
-        return
+        return False
     pending_tasks = tuple(task for task in reservation.pending_tasks if not task.done())
     if reservation.client is not None and reservation.client.is_connected:
-        return
+        return False
     if pending_tasks:
-        return
+        return False
     del leases[normalized_address]
     if not leases:
         hass.data.pop(_PROBE_TRANSPORT_LEASES_KEY, None)
+    return True
 
 
 class AllpowersBLEClient(AllpowersDeviceClient):
@@ -271,9 +282,20 @@ class AllpowersBLEClient(AllpowersDeviceClient):
 
             return CANDIDATE_POLICIES
 
+        self._runtime_transport_reservation: _ProbeTransportLease | None = None
+
         async def runtime_connector(*args: Any, **kwargs: Any) -> BleakClient:
-            _ensure_probe_transport_available(hass, self._address)
-            return await establish_connection(*args, **kwargs)
+            reservation = _reserve_probe_transport(
+                hass, self._address, owner_kind="runtime"
+            )
+            self._runtime_transport_reservation = reservation
+            try:
+                client = await establish_connection(*args, **kwargs)
+                reservation.client = client
+                return client
+            except BaseException:
+                self._release_runtime_transport_reservation()
+                raise
 
         def setup_deadline_factory(*args: Any, **kwargs: Any) -> RuntimeSetupDeadline:
             return RuntimeSetupDeadline(*args, **kwargs)
@@ -309,6 +331,26 @@ class AllpowersBLEClient(AllpowersDeviceClient):
                 profile, status
             ),
         )
+
+    def _release_runtime_transport_reservation(self) -> None:
+        reservation = self._runtime_transport_reservation
+        if reservation is not None and _release_probe_transport_reservation(
+            self._hass, self._address, reservation
+        ):
+            self._runtime_transport_reservation = None
+
+    async def _connect_once(self) -> None:
+        try:
+            await super()._connect_once()
+        except BaseException:
+            self._release_runtime_transport_reservation()
+            raise
+
+    async def _disconnect_client(self, **kwargs: Any) -> None:
+        try:
+            await super()._disconnect_client(**kwargs)
+        finally:
+            self._release_runtime_transport_reservation()
 
 
 async def async_probe_device(
