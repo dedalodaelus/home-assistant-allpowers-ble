@@ -213,13 +213,15 @@ async def _cleanup_failed_connection(
             await owner._disconnect_client(
                 failed_client=client, failed_generation=session_generation
             )
-        elif client.is_connected:
-            # Unpublished setup may be cancelled while acquiring _operation_lock.
-            await client.disconnect()
-            if client.is_connected:
-                raise RuntimeError(
-                    "Unpublished BLE client remained connected after cleanup"
-                )
+        else:
+            # Await backend teardown even when it already reports disconnected.
+            cancelled, disconnect_error = await _disconnect_transport(
+                client, WRITE_TIMEOUT
+            )
+            if disconnect_error is not None:
+                raise disconnect_error
+            if cancelled:
+                raise asyncio.CancelledError
 
 
 async def _disconnect_transport(
@@ -310,9 +312,8 @@ async def _disconnect_client(
         if was_connected:
             owner._record_disconnected_session(old_generation, cause)
         disconnect_error: BaseException | None = None
-        if client is not None and client.is_connected:
-            # Keep the lock through the physical disconnect even if another
-            # stop cancels the connection task during teardown.
+        if client is not None:
+            # Await backend teardown even if it already reports disconnected.
             cancelled, disconnect_error = await _disconnect_transport(
                 client, owner._write_timeout()
             )

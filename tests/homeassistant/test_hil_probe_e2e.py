@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from time import monotonic
 from typing import Any
@@ -25,6 +26,7 @@ from custom_components.allpowers_ble.hil.probe import (
     TTL,
     async_register,
 )
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests._client_runtime.client_runtime_probe_support import ProbeClientWithStopNotify
 from tests._client_runtime.support import AutoStatusClient, Services
 from tests.ha_stubs import FakeClient, FakeDevice
@@ -32,6 +34,7 @@ from tests.ha_stubs import FakeClient, FakeDevice
 pytestmark = pytest.mark.homeassistant
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
+OTHER_ADDRESS = "11:22:33:44:55:66"
 
 
 def _discovery(address: str = ADDRESS) -> BluetoothServiceInfoBleak:
@@ -49,6 +52,164 @@ def _discovery(address: str = ADDRESS) -> BluetoothServiceInfoBleak:
         time=monotonic(),
         tx_power=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_real_ha_probe_reservation_blocks_same_address_and_allows_others(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The active probe reserves its address across establishment and teardown."""
+    del enable_custom_integrations
+    first_entered = asyncio.Event()
+    release_first = asyncio.Event()
+    clients = {
+        ADDRESS: [
+            ProbeClientWithStopNotify([status_frame]),
+            ProbeClientWithStopNotify([status_frame]),
+        ],
+        OTHER_ADDRESS: [ProbeClientWithStopNotify([status_frame])],
+    }
+    calls: dict[str, int] = {ADDRESS: 0, OTHER_ADDRESS: 0}
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        del kwargs
+        device = args[1]
+        address = device.address.upper()
+        calls[address] += 1
+        if address == ADDRESS and calls[address] == 1:
+            first_entered.set()
+            await release_first.wait()
+        return clients[address].pop(0)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, **_kwargs: BLEDevice(address, "ALLPOWERS R600", {}),
+    )
+
+    first_probe = asyncio.create_task(
+        client_module.async_probe_device(
+            hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+    )
+    try:
+        await asyncio.wait_for(first_entered.wait(), timeout=0.5)
+
+        with pytest.raises(client_module.ProbeTransportOwnershipError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS,
+                advertised_name="ALLPOWERS R600",
+                timeout=1.0,
+            )
+        assert calls[ADDRESS] == 1
+
+        runtime = client_module.AllpowersBLEClient(
+            hass=hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            options=ConnectionOptions(),
+        )
+        with pytest.raises(client_module.ProbeTransportOwnershipError):
+            await runtime._connect_once()
+        assert calls[ADDRESS] == 1
+
+        other = await client_module.async_probe_device(
+            hass,
+            address=OTHER_ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+        assert other.status.battery_percent == 73
+        assert calls[OTHER_ADDRESS] == 1
+
+        release_first.set()
+        first = await asyncio.wait_for(first_probe, timeout=1.0)
+        assert first.status.battery_percent == 73
+        assert calls[ADDRESS] == 1
+
+        retry = await client_module.async_probe_device(
+            hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+        assert retry.status.battery_percent == 73
+        assert calls[ADDRESS] == 2
+    finally:
+        release_first.set()
+        if not first_probe.done():
+            first_probe.cancel()
+            await asyncio.gather(first_probe, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_real_ha_flow_blocks_entry_and_runtime_when_probe_cleanup_is_unresolved(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unresolved temporary GATT owner cannot authorize a competing client."""
+    del enable_custom_integrations
+
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "bluetooth"},
+        data=_discovery(),
+    )
+    assert flow["type"] == "form" and flow["step_id"] == "confirm"
+
+    class StillConnectedProbe(ProbeClientWithStopNotify):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+
+    probe = StillConnectedProbe([status_frame])
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return probe
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "transport_cleanup_failed"}
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert establish_calls == 1
+    assert probe.is_connected
+    assert probe.disconnect_calls == 1
+
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await runtime._connect_once()
+    assert establish_calls == 1
+
+    retry = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert retry["type"] == "form"
+    assert retry["errors"] == {"base": "transport_cleanup_failed"}
+    assert establish_calls == 1
+    assert hass.config_entries.async_entries(DOMAIN) == []
 
 
 @pytest.mark.asyncio
@@ -203,6 +364,7 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
         "probe_status_received",
         "write_ok",
         "probe_notify_stopped",
+        "probe_disconnect_attempted",
         "disconnected",
         "probe_succeeded",
     )

@@ -20,6 +20,7 @@
       "not_supported": "The selected device is not compatible with this integration.",
       "notify_failed": "Could not enable status notifications from the ALLPOWERS device.",
       "timeout": "The device connected but did not return a valid status frame before the timeout.",
+      "transport_cleanup_failed": "A previous Bluetooth probe could not confirm that its connection was released. Restart Home Assistant before trying again.",
       "unknown": "Unexpected error while validating the device. Check the logs for details."
     },
     "step": {

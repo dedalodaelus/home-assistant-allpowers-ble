@@ -25,6 +25,7 @@ from .client import (
     ProbeGattValidationError,
     ProbeNotificationSetupError,
     ProbeStatusTimeoutError,
+    ProbeTransportOwnershipError,
     UnsupportedDeviceError,
     async_probe_device,
 )
@@ -559,8 +560,8 @@ class AllpowersConfigFlow(ConfigFlow, domain=DOMAIN):
             except ProbeNotificationSetupError as ex:
                 _LOGGER.debug("Probe notification setup failed: %s", ex, exc_info=True)
                 self._probe_error = "notify_failed"
-            except ProbeStatusTimeoutError:
-                self._probe_error = "timeout"
+            except (ProbeStatusTimeoutError, ProbeTransportOwnershipError) as ex:
+                self._probe_error = ex.failure_reason
             except BLEAK_RETRY_EXCEPTIONS as ex:
                 _LOGGER.debug("Bluetooth probe failed: %s", ex, exc_info=True)
                 self._probe_error = "cannot_connect"

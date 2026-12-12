@@ -473,6 +473,7 @@ async def test_real_probe_records_status_tx_rx_decoder_route_and_cleanup(
         "probe_status_received",
         "write_ok",
         "probe_notify_stopped",
+        "probe_disconnect_attempted",
         "disconnected",
         "probe_succeeded",
     ):
@@ -752,7 +753,15 @@ async def test_probe_admin_checks_and_absent_stop_are_fail_closed() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "failure", ["establish", "notify", "write", "stop_notify", "disconnect"]
+    "failure",
+    [
+        "establish",
+        "notify",
+        "write",
+        "stop_notify",
+        "disconnect",
+        "disconnect_still_connected",
+    ],
 )
 async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
     monkeypatch: Any, status_frame: Any, failure: Any
@@ -778,7 +787,7 @@ async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
         "async_ble_device_from_address",
         lambda *args, **kwargs: FakeDevice(),
     )
-    if failure != "establish":
+    if failure not in ("establish", "disconnect_still_connected"):
         method = {
             "notify": "start_notify",
             "write": "write_gatt_char",
@@ -797,6 +806,22 @@ async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
                 observer=tracer,
             )
         finish_probe(tracer, "failure", reason="transport_error")
+    elif failure in ("disconnect", "disconnect_still_connected"):
+        if failure == "disconnect_still_connected":
+
+            async def no_disconnect(*_args: Any, **_kwargs: Any) -> None:
+                return
+
+            monkeypatch.setattr(fake, "disconnect", no_disconnect)
+        with pytest.raises(client_module.ProbeTransportOwnershipError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS,
+                advertised_name="ALLPOWERS R600",
+                timeout=0.1,
+                observer=tracer,
+            )
+        finish_probe(tracer, "failure", reason="transport_cleanup_failed")
     else:
         result = await client_module.async_probe_device(
             hass,
@@ -815,8 +840,13 @@ async def test_probe_unexpected_transport_failures_do_not_leak_exception_text(
         "write": "write_error",
         "stop_notify": "probe_notify_stop_failed",
         "disconnect": "probe_disconnect_failed",
+        "disconnect_still_connected": "probe_disconnect_unconfirmed",
     }[failure]
     assert expected in events
+    if failure in ("disconnect", "disconnect_still_connected"):
+        assert "probe_disconnect_attempted" in events
+        assert "probe_disconnect_unconfirmed" in events
+        assert "disconnected" not in events
     assert "PRIVATE-ADDRESS-OR-BACKEND" not in str(capture.events)
     assert capture.snapshot()["capture_complete"] is True
     assert capture.snapshot()["qualification_allowed"] is False
