@@ -136,6 +136,7 @@ class _ProbeTransportLease:
     pending_tasks: tuple[asyncio.Task[Any], ...] = ()
     owner_kind: str = "probe"
     unresolved: bool = False
+    release_confirmed: bool = False
 
 
 def _probe_transport_leases(
@@ -163,6 +164,7 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
     pending_tasks = tuple(task for task in lease.pending_tasks if not task.done())
     if (
         lease.unresolved
+        and lease.release_confirmed
         and lease.client is not None
         and not lease.client.is_connected
         and not pending_tasks
@@ -233,6 +235,10 @@ def _release_probe_transport_reservation(
     if leases.get(normalized_address) is not reservation:
         return False
     pending_tasks = tuple(task for task in reservation.pending_tasks if not task.done())
+    if reservation.owner_kind == "runtime" and not reservation.release_confirmed:
+        return False
+    if reservation.unresolved and not reservation.release_confirmed:
+        return False
     if reservation.client is not None and reservation.client.is_connected:
         return False
     if pending_tasks:
@@ -299,6 +305,7 @@ class AllpowersBLEClient(AllpowersDeviceClient):
                 reservation.client = client
                 return client
             except BaseException:
+                reservation.release_confirmed = True
                 self._release_runtime_transport_reservation()
                 raise
 
@@ -339,10 +346,43 @@ class AllpowersBLEClient(AllpowersDeviceClient):
 
     def _release_runtime_transport_reservation(self) -> None:
         reservation = self._runtime_transport_reservation
-        if reservation is not None and _release_probe_transport_reservation(
-            self._hass, self._address, reservation
+        if (
+            reservation is not None
+            and reservation.release_confirmed
+            and _release_probe_transport_reservation(
+                self._hass, self._address, reservation
+            )
         ):
             self._runtime_transport_reservation = None
+
+    def _track_runtime_cleanup_task(
+        self, reservation: _ProbeTransportLease, task: asyncio.Task[Any]
+    ) -> None:
+        if task in reservation.pending_tasks:
+            return
+        reservation.pending_tasks = (*reservation.pending_tasks, task)
+
+        def finish_cleanup(completed: asyncio.Task[Any]) -> None:
+            reservation.pending_tasks = tuple(
+                pending
+                for pending in reservation.pending_tasks
+                if pending is not completed and not pending.done()
+            )
+            try:
+                completed.result()
+            except BaseException:
+                reservation.unresolved = True
+                reservation.release_confirmed = False
+            else:
+                if reservation.client is None or not reservation.client.is_connected:
+                    reservation.unresolved = False
+                    reservation.release_confirmed = True
+                else:
+                    reservation.unresolved = True
+                    reservation.release_confirmed = False
+            self._release_runtime_transport_reservation()
+
+        task.add_done_callback(finish_cleanup)
 
     async def _connect_once(self) -> None:
         try:
@@ -351,11 +391,52 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             self._release_runtime_transport_reservation()
             raise
 
+    async def _cleanup_failed_connection(
+        self,
+        client: BleakClient,
+        *,
+        published: bool,
+        session_generation: int | None = None,
+    ) -> None:
+        reservation = self._runtime_transport_reservation
+        task = asyncio.current_task()
+        if reservation is not None and task is not None:
+            self._track_runtime_cleanup_task(reservation, task)
+        await super()._cleanup_failed_connection(
+            client, published=published, session_generation=session_generation
+        )
+
     async def _disconnect_client(self, **kwargs: Any) -> None:
-        try:
+        reservation = self._runtime_transport_reservation
+        if reservation is None:
             await super()._disconnect_client(**kwargs)
-        finally:
-            self._release_runtime_transport_reservation()
+            return
+        expected_generation = kwargs.get("expected_session_generation")
+        if expected_generation is not None and (
+            not self._connected
+            or self._active_session_generation != expected_generation
+        ):
+            await super()._disconnect_client(**kwargs)
+            return
+
+        client_before_disconnect = self._client
+
+        async def disconnect_runtime_owner() -> None:
+            await super(AllpowersBLEClient, self)._disconnect_client(**kwargs)
+            if reservation.client is not None and (
+                client_before_disconnect is not reservation.client
+                or self._client is reservation.client
+            ):
+                async with asyncio.timeout(self._write_timeout()):
+                    await reservation.client.disconnect()
+                if reservation.client.is_connected:
+                    raise RuntimeError(
+                        "Runtime BLE client remained connected after cleanup"
+                    )
+
+        cleanup_task = asyncio.create_task(disconnect_runtime_owner())
+        self._track_runtime_cleanup_task(reservation, cleanup_task)
+        await asyncio.shield(cleanup_task)
 
 
 async def async_probe_device(

@@ -143,6 +143,7 @@ def test_probe_clears_released_transport_lease(
             client=disconnected,  # type: ignore[arg-type]
             pending_tasks=(),
             unresolved=True,
+            release_confirmed=True,
         )
     }
     if keep_other_lease:
@@ -954,11 +955,11 @@ async def test_probe_cleanup_omits_stop_when_notifications_never_started(
 
 
 @pytest.mark.asyncio
-async def test_probe_cleanup_skips_disconnected_temporary_client(
+async def test_probe_cleanup_confirms_teardown_after_backend_disconnect_flag(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
 ) -> None:
-    """Do not call teardown methods if the transport is already disconnected."""
+    """Await explicit backend teardown even after its flag turns false."""
 
     class AlreadyDisconnectedClient(ProbeClientWithStopNotify):
         async def write_gatt_char(
@@ -972,4 +973,4 @@ async def test_probe_cleanup_skips_disconnected_temporary_client(
 
     assert result.status.battery_percent == 73
     assert fake.stop_notify_calls == 0
-    assert fake.disconnect_calls == 0
+    assert fake.disconnect_calls == 1

@@ -202,3 +202,80 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
         release_disconnect.set()
         if runtime_started:
             await runtime.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_failure_retains_lease_until_confirmed_cleanup(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A false connection flag cannot reclaim an owner after disconnect fails."""
+    del enable_custom_integrations
+    connector_calls = 0
+    probe_fake = ProbeClientWithStopNotify([status_frame])
+
+    class FirstDisconnectFailsClient(AutoStatusClient):
+        failures_remaining = 1
+
+        async def disconnect(self) -> None:
+            if self.failures_remaining:
+                self.failures_remaining -= 1
+                self.is_connected = False
+                raise RuntimeError("injected disconnect teardown failure")
+            await super().disconnect()
+
+    runtime_fake = FirstDisconnectFailsClient(status_frame)
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal connector_calls
+        del args, kwargs
+        connector_calls += 1
+        return runtime_fake if connector_calls == 1 else probe_fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, **_kwargs: BLEDevice(address, "ALLPOWERS R600", {}),
+    )
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    await runtime._connect_once()
+    lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
+
+    with pytest.raises(RuntimeError, match="injected disconnect teardown failure"):
+        await runtime._disconnect_client()
+    await asyncio.sleep(0)
+
+    assert not runtime_fake.is_connected
+    assert lease.unresolved
+    assert not lease.release_confirmed
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await client_module.async_probe_device(
+            hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+    assert connector_calls == 1
+    assert hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS] is lease
+
+    await runtime._disconnect_client()
+    assert lease.release_confirmed
+    assert ADDRESS not in hass.data.get(client_module._PROBE_TRANSPORT_LEASES_KEY, {})
+
+    result = await client_module.async_probe_device(
+        hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        timeout=1.0,
+    )
+    assert result.status.battery_percent == 73
+    assert connector_calls == 2

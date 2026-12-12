@@ -112,7 +112,8 @@ async def cleanup_probe_client(
                     type(stop_error).__name__,
                 )
 
-    if client.is_connected and not pending_tasks:
+    disconnect_error: BaseException | None = None
+    if not pending_tasks:
         _emit(
             slot,
             "probe_record",
@@ -131,7 +132,7 @@ async def cleanup_probe_client(
                 type(disconnect_error).__name__,
             )
 
-    released = not client.is_connected
+    released = disconnect_error is None and not client.is_connected
     pending_tasks = [task for task in pending_tasks if not task.done()]
     if released:
         _emit(

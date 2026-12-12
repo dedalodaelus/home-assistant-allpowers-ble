@@ -291,10 +291,10 @@ async def test_registered_cleanup_failure_preserves_startup_error(
 
 
 @pytest.mark.asyncio
-async def test_connect_validation_skips_disconnected_unregistered_client(
+async def test_connect_validation_confirms_teardown_after_backend_disconnect_flag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed connection should not disconnect a slot already released."""
+    """A failed connection awaits backend teardown even if its flag is false."""
     client = make_client()
     fake = FakeClient()
     fake.is_connected = False
@@ -309,7 +309,7 @@ async def test_connect_validation_skips_disconnected_unregistered_client(
 
     with pytest.raises(UnsupportedDeviceError):
         await client._connect_once()
-    assert fake.disconnect_calls == 0
+    assert fake.disconnect_calls == 1
     assert client._active_session_generation is None
 
 
