@@ -13,6 +13,7 @@ from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
+from custom_components.allpowers_ble.device_client.models import ConnectedRoute
 from tests._client_runtime.support import (
     IterationStop,
     _emit_fake_disconnect,
@@ -349,7 +350,7 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _runtime_status_is_present(client)
     assert _runtime_ready_is_set(client)
-    current_route = object()
+    current_route = (generation_two, ConnectedRoute())
     client._connected_route = current_route
     assert _session_notification_count(client) == 1
     active_notify(fake_notification_characteristic(), bytearray(status_frame))
