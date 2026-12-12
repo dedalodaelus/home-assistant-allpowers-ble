@@ -152,6 +152,11 @@ For developers:
 - [System architecture](docs/architecture/README.md)
 - [BLE protocol documentation](docs/protocol.md)
 
+Maintainers prepare Home Assistant baseline upgrades through the Actions
+workflow. Its optional supersession input creates a separate versioned proposal
+and preserves the older PR and its commits. Review and transfer any relevant
+human fixes manually before merging; see the [development guide](docs/development.md).
+
 ## License
 
 This is an independent, community-maintained custom integration, not affiliated

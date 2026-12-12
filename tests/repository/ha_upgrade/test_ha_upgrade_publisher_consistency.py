@@ -453,7 +453,8 @@ def test_metadata_repair_final_ref_guard_blocks_patch(
     _write_upgrade(repo, "2026.11.4")
     api.prs[0]["title"] = "legacy title"
     api.prs[0]["body"] = "legacy body"
-    api.move_ref_after_pr_read = 4
+    # The publisher now performs one extra read to discover versioned proposals.
+    api.move_ref_after_pr_read = 5
 
     with pytest.raises(
         PublicationError,

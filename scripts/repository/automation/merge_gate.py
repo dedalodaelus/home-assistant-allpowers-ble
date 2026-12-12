@@ -27,6 +27,7 @@ from scripts.repository.automation.merge_gate_evidence import (
     _mapping,
     _workflow_run_id,
 )
+from scripts.repository.automation.ha_upgrade_gate import validate_ha_upgrade_pr
 from scripts.repository.automation.merge_gate_evidence import (
     REQUIRED_EVIDENCE_IDS as REQUIRED_EVIDENCE_IDS,
 )
@@ -180,6 +181,10 @@ def _check_policy(
         for path in (file.get("filename"), file.get("previous_filename"))
         if isinstance(path, str)
     }
+    if "requirements_test.txt" in changed_paths:
+        validate_ha_upgrade_pr(
+            api, number, base_ref, head_ref, base_sha, head_sha, base_repo, head_repo
+        )
     manifest_deleted_or_renamed = any(
         file.get("filename") == INTEGRATION_MANIFEST
         and file.get("status") in {"removed", "renamed"}
@@ -205,37 +210,70 @@ def _check_policy(
                 "Head repository identity is required to validate manifest changes."
             )
 
-    if is_sync or is_promotion or release_please_update or manifest_changed:
-        allow_newer = is_sync or release_please_update
-        try:
-            _validate_release_metadata(
-                api,
-                base_sha,
-                head_sha,
-                allow_newer=allow_newer,
-                head_repository=head_repo if head_repo != repository_name else None,
-            )
-        except MetadataError as error:
-            raise GateError(f"Release metadata validation failed: {error}") from error
-        current = api.pull_request(number)
-        current_base = _mapping(current.get("base"))
-        current_head = _mapping(current.get("head"))
-        identity_changed = (
-            _mapping(current_base.get("repo")).get("full_name") != base_repo
-            or _mapping(current_head.get("repo")).get("full_name") != head_repo
-        )
-        if (
-            current_base.get("ref") != base_ref
-            or current_head.get("ref") != head_ref
-            or current_base.get("sha") != base_sha
-            or current_head.get("sha") != head_sha
-            or identity_changed
-        ):
-            raise GateError(
-                "PR refs moved during release metadata validation; rerun the merge gate."
-            )
+    _validate_release_pr_metadata(
+        api,
+        number,
+        base_ref,
+        head_ref,
+        base_sha,
+        head_sha,
+        base_repo,
+        head_repo,
+        repository_name,
+        is_sync=is_sync,
+        is_promotion=is_promotion,
+        release_please_update=release_please_update,
+        manifest_changed=manifest_changed,
+    )
 
     return pr, files, is_sync, is_promotion
+
+
+def _validate_release_pr_metadata(
+    api: GitHubApi,
+    number: int,
+    base_ref: str,
+    head_ref: str,
+    base_sha: str,
+    head_sha: str,
+    base_repo: object,
+    head_repo: object,
+    repository_name: str,
+    *,
+    is_sync: bool,
+    is_promotion: bool,
+    release_please_update: bool,
+    manifest_changed: bool,
+) -> None:
+    if not (is_sync or is_promotion or release_please_update or manifest_changed):
+        return
+    try:
+        _validate_release_metadata(
+            api,
+            base_sha,
+            head_sha,
+            allow_newer=is_sync or release_please_update,
+            head_repository=head_repo if head_repo != repository_name else None,
+        )
+    except MetadataError as error:
+        raise GateError(f"Release metadata validation failed: {error}") from error
+    current = api.pull_request(number)
+    current_base = _mapping(current.get("base"))
+    current_head = _mapping(current.get("head"))
+    identity_changed = (
+        _mapping(current_base.get("repo")).get("full_name") != base_repo
+        or _mapping(current_head.get("repo")).get("full_name") != head_repo
+    )
+    if (
+        current_base.get("ref") != base_ref
+        or current_head.get("ref") != head_ref
+        or current_base.get("sha") != base_sha
+        or current_head.get("sha") != head_sha
+        or identity_changed
+    ):
+        raise GateError(
+            "PR refs moved during release metadata validation; rerun the merge gate."
+        )
 
 
 def _applicable_workflow_runs(

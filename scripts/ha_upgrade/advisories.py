@@ -22,6 +22,9 @@ BASE_BRANCH = "devel"
 PROPOSAL_LABEL = "ha-version-proposal"
 CANDIDATE_PATH = "requirements/ha-candidate/requirements.txt"
 AUTOMATION_BRANCH = "automation/ha-stack-upgrade"
+VERSIONED_AUTOMATION_BRANCH = re.compile(
+    r"automation/ha-stack-upgrades/([0-9]+\.[0-9]+\.[0-9]+)"
+)
 _VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:a[0-9]+|b[0-9]+|rc[0-9]+)?")
 
 
@@ -230,6 +233,8 @@ def upgrade_pr_body(
     *,
     repository: str = REPOSITORY,
     source_sha: str,
+    superseded_pr: int | None = None,
+    superseded_head_sha: str | None = None,
 ) -> str:
     """Render a prepared proposal body with validated advisory links."""
     if re.fullmatch(r"[0-9a-f]{40}", source_sha) is None:
@@ -239,6 +244,23 @@ def upgrade_pr_body(
         if api is not None
         else "No validated open Home Assistant advisory proposals were found."
     )
+    supersession = ""
+    if superseded_pr is not None:
+        if (
+            superseded_pr <= 0
+            or superseded_head_sha is None
+            or re.fullmatch(r"[0-9a-f]{40}", superseded_head_sha) is None
+        ):
+            raise PublicationError("superseded proposal identity is incomplete")
+        supersession = (
+            "## Supersedes coordinated proposal\n\n"
+            f"This proposal was prepared while PR [#{superseded_pr}]"
+            f"(https://github.com/{repository}/pull/{superseded_pr}) was open at head "
+            f"`{superseded_head_sha}`. Review that PR and carry forward any relevant human fixes "
+            "before merging this proposal. This proposal does not include or retire those fixes. "
+            "The maintainer must explicitly close the previous proposal as superseded, or keep it "
+            "draft while transferring its work.\n\n"
+        )
     return (
         "## Summary\n\n"
         f"Selects Home Assistant {version} with the matching official pytest-homeassistant "
@@ -250,6 +272,7 @@ def upgrade_pr_body(
         "passed generation and managed-path validation. The PR is prepared pending its ordinary CI "
         "checks; this preparation does not claim that dependency resolution, static analysis, or tests passed.\n\n"
         "Review the required PR checks before merging. This workflow never merges automatically.\n\n"
+        f"{supersession}"
         "## Advisory Dependabot proposals\n\n"
         f"{summary}\n"
         "These links are informational; the explicit selected target above remains authoritative.\n"
@@ -378,10 +401,16 @@ def _validated_merged_selection(
         r"build: coordinate Home Assistant (.+) test stack",
         title if isinstance(title, str) else "",
     )
+    branch = head.get("ref")
+    versioned_branch = (
+        VERSIONED_AUTOMATION_BRANCH.fullmatch(branch)
+        if isinstance(branch, str)
+        else None
+    )
     if (
         user.get("login") != f"{app_slug}[bot]"
         or head_repo.get("full_name") != repository
-        or head.get("ref") != AUTOMATION_BRANCH
+        or (branch != AUTOMATION_BRANCH and versioned_branch is None)
         or base_repo.get("full_name") != repository
         or base.get("ref") != BASE_BRANCH
         or match is None
@@ -395,6 +424,10 @@ def _validated_merged_selection(
     if _version_from_commit(api, head_sha) != selected:
         raise PublicationError(
             "coordinated upgrade title does not match its immutable HA/fixture pins"
+        )
+    if versioned_branch is not None and versioned_branch.group(1) != selected.value:
+        raise PublicationError(
+            "versioned coordinated upgrade ref does not match its immutable HA/fixture pins"
         )
     baseline_snapshot = _baseline_snapshot(api)
     if baseline_snapshot[1] != selected:

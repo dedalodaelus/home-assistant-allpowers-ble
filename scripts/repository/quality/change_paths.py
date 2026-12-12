@@ -89,6 +89,7 @@ WORKFLOW_TESTS = {
     "prepare-ha-upgrade.yml": (
         "tests/repository/ha_upgrade/test_prepare_ha_upgrade.py",
         "tests/repository/ha_upgrade/test_support_baseline.py",
+        "tests/repository/ha_upgrade/test_ha_upgrade_supersession.py",
     ),
     "reconcile-ha-advisories.yml": (
         "tests/repository/ha_upgrade/test_ha_upgrade_publisher_review.py",
