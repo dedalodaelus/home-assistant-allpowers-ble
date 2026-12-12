@@ -313,7 +313,7 @@ def test_supersession_rejects_unsafe_prior_identity_before_mutation(
         version="2026.12.1",
         creator=setup.get("creator", "github-actions[bot]"),
         base=setup.get("base", "devel"),
-        head_repo=setup.get("head_repo", "allpowersai/home-assistant-allpowers-ble"),
+        head_repo=setup.get("head_repo", REPOSITORY),
     )
     api.prs[0]["state"] = "open"
 
