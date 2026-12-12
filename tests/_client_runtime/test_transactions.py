@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 from time import monotonic
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
+from bleak import BleakClient
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
@@ -364,7 +365,7 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     assert not client._disconnect_event.is_set()
     assert client._retry_after_advertisement_generation == 2
     assert client._active_session_generation == generation_two
-    assert client._client is second
+    assert client._client is cast(BleakClient, second)
     assert client._connected_route == current_route
     assert client._status is current_status
     assert client._ready_event.is_set()
