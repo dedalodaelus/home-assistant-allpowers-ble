@@ -21,12 +21,15 @@ REQUIRED_FILES = {
     "__init__.py",
     "manifest.json",
     "strings.json",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
     "device_client/core.py",
     "device_client/decisions/__init__.py",
     "protocol/__init__.py",
     "hil/__init__.py",
 }
 REQUIRED_LAYOUT = {"__init__.py", "manifest.json", "strings.json"}
+NOTICE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 MISSING_MODULE = "device_client/core.py"
 MISSING_MODULE_IMPORT = "custom_components.allpowers_ble.device_client.core"
 
@@ -70,6 +73,11 @@ def validate_archive(
             )
         if not REQUIRED_LAYOUT.issubset(names):
             raise ValueError("release ZIP does not have the expected root layout")
+        for notice in NOTICE_FILES:
+            if source.read(notice) != (ROOT / notice).read_bytes():
+                raise ValueError(
+                    f"release ZIP notice differs from repository: {notice}"
+                )
     return names
 
 

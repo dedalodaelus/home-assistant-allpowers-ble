@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import shutil
 from pathlib import Path
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -13,13 +14,32 @@ from custom_components.allpowers_ble.hil import trace as hil_trace
 from tests.hil.support.capture_fixtures import _temporary_integration
 
 
-def test_default_installed_fingerprint_matches_runner_package() -> None:
+def test_default_installed_fingerprint_matches_runner_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The default installed root covers the same package as the runner."""
+    from custom_components import allpowers_ble
     from scripts.hil import environment
+
+    checkout_package = tmp_path / "custom_components" / "allpowers_ble"
+    shutil.copytree(Path(allpowers_ble.__file__).parent, checkout_package)
+    for name in environment.RELEASE_NOTICE_FILES:
+        shutil.copyfile(environment.ROOT / name, tmp_path / name)
+    package = tmp_path / "installed" / "custom_components" / "allpowers_ble"
+    package.parent.mkdir(parents=True)
+    shutil.copytree(checkout_package, package)
+    for name in environment.RELEASE_NOTICE_FILES:
+        shutil.copyfile(tmp_path / name, package / name)
+    monkeypatch.setattr(environment, "ROOT", tmp_path)
+    monkeypatch.setattr(allpowers_ble, "__file__", str(package / "__init__.py"))
 
     checkout = environment.local_integration_fingerprint()
     assert checkout is not None
     assert _integration_fingerprint() == checkout
+
+    notice = tmp_path / "LICENSE"
+    notice.write_bytes(notice.read_bytes() + b"\n")
+    assert environment.local_integration_fingerprint() != checkout
 
 
 def test_installed_fingerprint_matches_checkout_algorithm_and_tracks_file_set(
@@ -27,7 +47,14 @@ def test_installed_fingerprint_matches_checkout_algorithm_and_tracks_file_set(
 ) -> None:
     from scripts.hil import environment
 
-    package = _temporary_integration(tmp_path)
+    checkout_package = _temporary_integration(tmp_path)
+    for name in environment.RELEASE_NOTICE_FILES:
+        (tmp_path / name).write_bytes(f"fixture:{name}".encode())
+    package = tmp_path / "installed" / "custom_components" / "allpowers_ble"
+    package.parent.mkdir(parents=True)
+    shutil.copytree(checkout_package, package)
+    for name in environment.RELEASE_NOTICE_FILES:
+        shutil.copyfile(tmp_path / name, package / name)
     monkeypatch.setattr(environment, "ROOT", tmp_path)
     checkout = environment.local_integration_fingerprint()
     assert checkout is not None

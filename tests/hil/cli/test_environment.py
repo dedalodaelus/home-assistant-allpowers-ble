@@ -73,6 +73,8 @@ def test_integration_fingerprint_is_deterministic_and_ignores_generated_files(
     package.mkdir(parents=True)
     (package / "manifest.json").write_text('{"version":"0.3.0"}')
     (package / "module.py").write_text("VALUE = 1")
+    for name in environment.RELEASE_NOTICE_FILES:
+        (tmp_path / name).write_text(f"fixture:{name}")
     first = environment.local_integration_fingerprint()
     (package / "__pycache__").mkdir()
     (package / "__pycache__" / "module.cpython.pyc").write_bytes(b"generated")
@@ -163,6 +165,9 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
     manifest = package / "manifest.json"
     module.write_text("VALUE = 1\n")
     manifest.write_text('{"version":"0.3.0"}')
+    notice_files = [root / name for name in environment.RELEASE_NOTICE_FILES]
+    for path in notice_files:
+        path.write_text(f"fixture:{path.name}\n")
     (root / ".gitignore").write_text("custom_components/allpowers_ble/*.ignored\n")
     subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
     subprocess.run(
@@ -197,7 +202,7 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
         check=True,
     )
     monkeypatch.setattr(environment, "ROOT", root)
-    files = [module, manifest]
+    files = [module, manifest, *notice_files]
     assert environment._checkout_clean(files) is True
 
     extra = package / "untracked.py"
@@ -213,6 +218,9 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
     module.write_text("VALUE = 2\n")
     assert environment._checkout_clean(files) is False
     module.write_text("VALUE = 1\n")
+    notice_files[0].write_text("changed notice\n")
+    assert environment._checkout_clean(files) is False
+    notice_files[0].write_text(f"fixture:{notice_files[0].name}\n")
     manifest.unlink()
     assert environment._checkout_clean([module]) is False
 

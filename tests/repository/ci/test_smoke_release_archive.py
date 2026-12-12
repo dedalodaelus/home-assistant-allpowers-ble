@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+import scripts.repository.release.smoke_release_archive as release_smoke
 from scripts.repository.release.smoke_release_archive import (
     REQUIRED_FILES,
     _validate_member_names,
@@ -17,11 +18,21 @@ from scripts.repository.release.smoke_release_archive import (
 )
 
 
-def _write_candidate(path: Path, *, files: set[str] | None = None) -> None:
+def _write_candidate(
+    path: Path,
+    *,
+    files: set[str] | None = None,
+    overrides: dict[str, bytes] | None = None,
+) -> None:
     names = REQUIRED_FILES if files is None else files
     with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
         for name in sorted(names):
-            archive.writestr(name, f"contents:{name}")
+            content = (overrides or {}).get(name)
+            if content is None and name in release_smoke.NOTICE_FILES:
+                content = (release_smoke.ROOT / name).read_bytes()
+            archive.writestr(
+                name, content if content is not None else f"contents:{name}"
+            )
         archive.writestr("brand/icon.png", b"icon")
 
 
@@ -37,6 +48,28 @@ def test_candidate_checksum_and_required_smoke_paths_are_verified(
 
     assert "device_client/core.py" in names
     assert "hil/__init__.py" in names
+
+
+@pytest.mark.parametrize("missing", ["LICENSE", "THIRD_PARTY_NOTICES.md"])
+def test_missing_notice_is_rejected(tmp_path: Path, missing: str) -> None:
+    archive = tmp_path / "allpowers_ble.zip"
+    checksum = tmp_path / "allpowers_ble.zip.sha256"
+    _write_candidate(archive, files=REQUIRED_FILES - {missing})
+    write_checksum(archive, checksum)
+
+    with pytest.raises(ValueError, match="missing required smoke files"):
+        validate_archive(archive, checksum)
+
+
+@pytest.mark.parametrize("altered", ["LICENSE", "THIRD_PARTY_NOTICES.md"])
+def test_altered_notice_is_rejected(tmp_path: Path, altered: str) -> None:
+    archive = tmp_path / "allpowers_ble.zip"
+    checksum = tmp_path / "allpowers_ble.zip.sha256"
+    _write_candidate(archive, overrides={altered: b"altered legal notice"})
+    write_checksum(archive, checksum)
+
+    with pytest.raises(ValueError, match="notice differs from repository"):
+        validate_archive(archive, checksum)
 
 
 def test_checksum_mismatch_is_rejected(tmp_path: Path) -> None:

@@ -17,6 +17,8 @@ def _temporary_checkout(root: Path) -> tuple[Path, Path]:
     repository_root = Path(__file__).resolve().parents[3]
     integration_source = repository_root / "custom_components" / "allpowers_ble"
     shutil.copytree(integration_source, root / "custom_components" / "allpowers_ble")
+    for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copyfile(repository_root / notice, root / notice)
     gitignore = root / ".gitignore"
     shutil.copyfile(repository_root / ".gitignore", gitignore)
     template = root / ".github/PULL_REQUEST_TEMPLATE.md"
@@ -66,6 +68,8 @@ def _temporary_checkout(root: Path) -> tuple[Path, Path]:
             ".gitignore",
             "tests/hil/qualification_matrix.json",
             "custom_components/allpowers_ble",
+            "LICENSE",
+            "THIRD_PARTY_NOTICES.md",
         ],
         check=True,
     )

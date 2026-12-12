@@ -57,15 +57,24 @@ do not put a token in a command or shell history.
 
 ## 2. Install and verify the same integration build
 
-Install the `custom_components/allpowers_ble/` files from this checkout into
-Home Assistant's configuration directory at
-`custom_components/allpowers_ble/`, then restart Home Assistant. A released
-Marketplace installation may differ from this development checkout. The
-manifest version (including `0.3.0`) alone does not prove that installed files match.
-The read-only doctor reports build verification; `onboard` also checks the
-installed integration fingerprint against the checkout before qualification.
-If the fingerprints do not match, stop and install the matching files before
-continuing.
+Deploy the complete candidate built from this checkout into Home Assistant's
+configuration directory at `custom_components/allpowers_ble/`, then restart
+Home Assistant. To create the candidate, run `python scripts/build_release.py
+--clean` and extract every member of `dist/allpowers_ble.zip` into that
+directory. The archive includes the root `LICENSE` and
+`THIRD_PARTY_NOTICES.md` alongside the integration files. If installing by
+copying the source directory instead, also copy both root notice files into
+Home Assistant's `custom_components/allpowers_ble/`; use the exact bytes from
+the same checkout. Do not copy the full repository.
+
+A released Marketplace or older source-only installation may lack these
+notices and report a fingerprint mismatch until redeployed with the complete
+candidate and restarted. The manifest version (including `0.3.0`) alone does
+not prove that installed files match. The read-only doctor reports build
+verification; `onboard` also checks the installed integration fingerprint
+against the checkout before qualification. If the fingerprints do not match,
+stop, deploy the complete matching package, restart Home Assistant, and rerun
+`doctor`/`onboard` before continuing.
 
 Run the same doctor command on Linux/macOS or Windows PowerShell:
 
@@ -180,9 +189,11 @@ enabled and never use `--no-verify`.
 
 ## Troubleshooting
 
-- **Fingerprint mismatch:** stop. Copy the matching checkout's integration
-  files into Home Assistant, restart it, and rerun `doctor`/`onboard`. A
-  matching manifest version is not a fingerprint match.
+- **Fingerprint mismatch:** stop. Deploy the complete candidate from the
+  matching checkout, including its `LICENSE` and `THIRD_PARTY_NOTICES.md` at
+  the installed integration root, restart Home Assistant, and rerun
+  `doctor`/`onboard`. Older source-only installs may omit these required files.
+  A matching manifest version is not a fingerprint match.
 - **Output step failed:** do not retry automatically or proceed to import.
   Follow the wizard's exact diagnostic and recovery instructions; retain the
   local run for diagnosis and inspect safe restoration before another run.
