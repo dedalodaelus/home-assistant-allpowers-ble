@@ -788,19 +788,21 @@ async def test_runtime_waits_for_current_session_status_only_within_readiness_bo
     client.set_update_callback(on_update)
 
     await client.async_start()
-    await connected.wait()
-    with pytest.raises(TimeoutError):
-        await client.async_wait_ready(0.01)
+    try:
+        await asyncio.wait_for(connected.wait(), timeout=0.5)
+        with pytest.raises(TimeoutError):
+            await client.async_wait_ready(0.01)
 
-    assert not client._ready_event.is_set()
-    assert client._status_monotonic is None
-    assert fake.writes == [client_module.encode_status_request()]
-    observer.connection.assert_any_call(
-        "connect_failed",
-        1,
-        stage="first_telemetry",
-        error_type="TimeoutError",
-    )
-    await client.async_stop()
+        assert not client._ready_event.is_set()
+        assert client._status_monotonic is None
+        assert fake.writes == [client_module.encode_status_request()]
+        observer.connection.assert_any_call(
+            "connect_failed",
+            1,
+            stage="first_telemetry",
+            error_type="TimeoutError",
+        )
+    finally:
+        await client.async_stop()
     assert fake.disconnect_calls == 1
     assert not fake.is_connected

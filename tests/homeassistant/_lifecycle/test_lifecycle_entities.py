@@ -1,6 +1,7 @@
 """Real Home Assistant lifecycle tests: entities."""
 
 from __future__ import annotations
+import asyncio
 from dataclasses import replace
 from collections.abc import Callable
 from time import monotonic
@@ -67,6 +68,88 @@ async def test_command_errors_surface_via_real_service_call(
 
     assert getattr(error.value, "translation_domain", None) == DOMAIN
     assert getattr(error.value, "translation_key", None) == "command_timeout"
+
+
+@pytest.mark.asyncio
+async def test_real_setup_waits_for_current_session_readiness(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Home Assistant setup waits through invalidated telemetry before loading."""
+    del enable_custom_integrations
+    import custom_components.allpowers_ble.client as client_module
+
+    real_client_type = client_module.AllpowersBLEClient
+    clients: list[AllpowersBLEClient] = []
+    recovery_started = asyncio.Event()
+    release_recovery = asyncio.Event()
+
+    def create_client(**kwargs: Any) -> AllpowersBLEClient:
+        client = real_client_type(**kwargs)
+
+        async def start_with_stale_telemetry() -> None:
+            client._activate_session_generation()
+            client._connected = True
+            client._status = status()
+            client._status_monotonic = monotonic()
+            client._ready_event.set()
+            client._invalidate_runtime_session()
+
+            async def recover_with_current_telemetry() -> None:
+                recovery_started.set()
+                await release_recovery.wait()
+                client._activate_session_generation()
+                client._connected = True
+                client._status = status()
+                client._status_monotonic = monotonic()
+                client._ready_event.set()
+                client._emit_update()
+
+            asyncio.create_task(recover_with_current_telemetry())
+
+        monkeypatch.setattr(client, "async_start", start_with_stale_telemetry)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", create_client)
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    setup_task = hass.async_create_background_task(
+        hass.config_entries.async_setup(entry.entry_id),
+        "wait for current ALLPOWERS session readiness",
+    )
+    try:
+        await asyncio.wait_for(recovery_started.wait(), timeout=0.5)
+        assert not setup_task.done()
+        assert clients[0]._active_session_generation is None
+        assert not clients[0]._ready_event.is_set()
+
+        release_recovery.set()
+        assert await asyncio.wait_for(setup_task, timeout=2.0)
+        await hass.async_block_till_done()
+
+        client = entry.runtime_data.client
+        assert client._active_session_generation == 2
+        assert client._connected
+        assert client._ready_event.is_set()
+        entity_id = er.async_get(hass).async_get_entity_id(
+            "sensor", DOMAIN, f"{address}_battery"
+        )
+        assert entity_id is not None
+        state = hass.states.get(entity_id)
+        assert state is not None and state.state != "unavailable"
+    finally:
+        release_recovery.set()
+        if not setup_task.done():
+            setup_task.cancel()
+            await asyncio.gather(setup_task, return_exceptions=True)
+        if getattr(entry, "runtime_data", None) is not None:
+            await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done()
+        assert bluetooth_callbacks == []
 
 
 @pytest.mark.asyncio

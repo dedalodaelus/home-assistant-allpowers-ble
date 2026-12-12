@@ -86,20 +86,44 @@ async def async_stop(owner: AllpowersDeviceClient) -> None:
 
 
 async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None:
-    """Wait until the first valid status notification is received."""
-    ready_waiter = asyncio.create_task(owner._ready_event.wait())
-    terminal_waiter = asyncio.create_task(owner._runtime_terminal_event.wait())
+    """Wait until the active connected session has valid status telemetry."""
     try:
         async with asyncio.timeout(timeout):
-            await asyncio.wait(
-                {ready_waiter, terminal_waiter},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-        if owner._runtime_terminal_event.is_set():
-            raise RuntimeTaskFailureError(
-                "Runtime recovery stopped before initial status was received: "
-                f"{owner._runtime_failure_reason or 'terminal runtime failure'}"
-            )
+            while True:
+                if owner._runtime_terminal_event.is_set():
+                    raise RuntimeTaskFailureError(
+                        "Runtime recovery stopped before current session readiness "
+                        "was established: "
+                        f"{owner._runtime_failure_reason or 'terminal runtime failure'}"
+                    )
+                if owner._stop_event.is_set():
+                    raise RuntimeTaskFailureError(
+                        "Runtime stopped before current session readiness was "
+                        "established"
+                    )
+                if (
+                    owner._connected
+                    and owner._active_session_generation is not None
+                    and owner._ready_event.is_set()
+                    and owner._status_monotonic is not None
+                ):
+                    return
+
+                waiters = {
+                    asyncio.create_task(owner._ready_event.wait()),
+                    asyncio.create_task(owner._runtime_terminal_event.wait()),
+                    asyncio.create_task(owner._stop_event.wait()),
+                }
+                try:
+                    await asyncio.wait(
+                        waiters,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for waiter in waiters:
+                        if not waiter.done():
+                            waiter.cancel()
+                    await asyncio.gather(*waiters, return_exceptions=True)
     except TimeoutError:
         if owner._connected and owner._last_status_request_monotonic is not None:
             owner._record_connection_failure(
@@ -108,15 +132,6 @@ async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None
                 TimeoutError(),
             )
         raise
-    finally:
-        for waiter in (ready_waiter, terminal_waiter):
-            if not waiter.done():
-                waiter.cancel()
-        await asyncio.gather(
-            ready_waiter,
-            terminal_waiter,
-            return_exceptions=True,
-        )
 
 
 async def _connection_loop(owner: AllpowersDeviceClient) -> None:

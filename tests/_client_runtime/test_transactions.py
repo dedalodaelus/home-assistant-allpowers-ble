@@ -329,6 +329,11 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     stale_disconnect = _make_fake_disconnected_callback(client, generation_one)
     stale_notify = _make_fake_notification_handler(client, generation_one, first)
 
+    client._disconnect_event.clear()
+    client._retry_after_advertisement_generation = 2
+    client._advertisement_generation = 7
+    stale_disconnect(first)
+
     generation_two = client._activate_session_generation()
     assert _session_notification_count(client) == 0
     _set_client_transport(client, second)
@@ -344,14 +349,25 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _runtime_status_is_present(client)
     assert _runtime_ready_is_set(client)
+    current_route = object()
+    client._connected_route = current_route
     assert _session_notification_count(client) == 1
     active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _session_notification_count(client) == 2
+    current_status = client._status
     assert _session_notification_count(client) == 2
     active_notify(fake_notification_characteristic(), bytearray(b"malformed"))
     assert _session_notification_count(client) == 2
 
-    client._disconnect_event.clear()
+    await asyncio.sleep(0)
+    assert not client._disconnect_event.is_set()
+    assert client._retry_after_advertisement_generation == 2
+    assert client._active_session_generation == generation_two
+    assert client._client is second
+    assert client._connected_route is current_route
+    assert client._status is current_status
+    assert client._ready_event.is_set()
+
     stale_disconnect(first)
     await asyncio.sleep(0)
     assert not client._disconnect_event.is_set()
@@ -359,12 +375,66 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     active_disconnect(second)
     await asyncio.sleep(0)
     assert client._disconnect_event.is_set()
+    assert client._retry_after_advertisement_generation == 7
 
     generation_three = client._activate_session_generation()
     assert generation_three != generation_two
     assert _session_notification_count(client) == 0
     active_notify(fake_notification_characteristic(), bytearray(status_frame))
     assert _session_notification_count(client) == 0
+
+
+@pytest.mark.asyncio
+async def test_current_disconnect_callback_still_reconnects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    client._loop = asyncio.get_running_loop()
+    first = FakeClient()
+    second = FakeClient()
+    attempts = 0
+    wait_calls = 0
+    callback_ready = asyncio.Event()
+    callbacks: list[Any] = []
+
+    async def connect() -> None:
+        nonlocal attempts
+        attempts += 1
+        generation = client._activate_session_generation()
+        transport = first if attempts == 1 else second
+        _set_client_transport(client, transport)
+        client._connected = True
+        callbacks.append(_make_fake_disconnected_callback(client, generation))
+        if attempts == 1:
+            callback_ready.set()
+        else:
+            client._stop_event.set()
+            client._disconnect_event.set()
+
+    async def disconnect() -> None:
+        client._invalidate_runtime_session()
+        client._client = None
+
+    async def wait_for_retry(*, after_generation: int, timeout: float) -> bool:
+        nonlocal wait_calls
+        del after_generation, timeout
+        wait_calls += 1
+        return wait_calls == 1
+
+    monkeypatch.setattr(client, "_connect_once", connect)
+    monkeypatch.setattr(client, "_disconnect_client", disconnect)
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", wait_for_retry)
+    connection = asyncio.create_task(client._connection_loop())
+    try:
+        await asyncio.wait_for(callback_ready.wait(), timeout=0.2)
+        callbacks[0](first)
+        await asyncio.wait_for(connection, timeout=0.5)
+        assert attempts == 2
+        assert client.snapshot().statistics.reconnects == 1
+    finally:
+        if not connection.done():
+            connection.cancel()
+            await asyncio.gather(connection, return_exceptions=True)
 
 
 @pytest.mark.asyncio

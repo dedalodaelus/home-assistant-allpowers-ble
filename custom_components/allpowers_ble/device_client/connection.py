@@ -354,6 +354,18 @@ def _request_disconnect(owner: AllpowersDeviceClient, after_generation: int) -> 
     owner._disconnect_event.set()
 
 
+def _request_disconnect_for_session(
+    owner: AllpowersDeviceClient,
+    generation: int,
+    expected_client: BleakClient,
+    after_generation: int,
+) -> None:
+    """Apply a queued disconnect only while its session is still active."""
+    if not session_matches(owner, generation, expected_client):
+        return
+    owner._request_disconnect(after_generation)
+
+
 def _activate_session_generation(owner: AllpowersDeviceClient) -> int:
     """Bind pre-connect candidates forward and discard prior-session candidates."""
     owner._revoke_hil_grants()
@@ -391,7 +403,10 @@ def _make_disconnected_callback(
             return
         advertisement_generation = owner._advertisement_generation
         loop.call_soon_threadsafe(
-            owner._request_disconnect,
+            _request_disconnect_for_session,
+            owner,
+            generation,
+            client,
             advertisement_generation,
         )
 
