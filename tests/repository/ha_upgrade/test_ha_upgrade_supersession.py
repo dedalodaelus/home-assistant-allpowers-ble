@@ -309,7 +309,12 @@ def test_supersession_rejects_unsafe_prior_identity_before_mutation(
     repo, source_sha = upgrade_repo
     _write_upgrade(repo, version)
     api = SupersessionGitHubAPI(source_sha)
-    api.install_existing_branch(version="2026.12.1", **setup)
+    api.install_existing_branch(
+        version="2026.12.1",
+        creator=setup.get("creator", "github-actions[bot]"),
+        base=setup.get("base", "devel"),
+        head_repo=setup.get("head_repo", "allpowersai/home-assistant-allpowers-ble"),
+    )
     api.prs[0]["state"] = "open"
 
     with pytest.raises(PublicationError, match=message):

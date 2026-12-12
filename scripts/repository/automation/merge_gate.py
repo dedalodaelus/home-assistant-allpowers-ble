@@ -253,7 +253,11 @@ def _validate_release_pr_metadata(
             base_sha,
             head_sha,
             allow_newer=is_sync or release_please_update,
-            head_repository=head_repo if head_repo != repository_name else None,
+            head_repository=(
+                head_repo
+                if isinstance(head_repo, str) and head_repo != repository_name
+                else None
+            ),
         )
     except MetadataError as error:
         raise GateError(f"Release metadata validation failed: {error}") from error

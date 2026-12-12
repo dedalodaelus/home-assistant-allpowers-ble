@@ -20,6 +20,7 @@ from scripts.ha_upgrade.supersession import (
     version_branch,
 )
 from scripts.ha_upgrade.publication import (
+    _pr_title as _publication_pr_title,
     _create_pr,
     _create_verified_commit,
     _ensure_pr_metadata,
@@ -40,6 +41,11 @@ from scripts.ha_upgrade.publisher_support import (
     UPGRADE_MANIFESTS,
     VERSION_PATTERN,
 )
+
+
+def _pr_title(version: str) -> str:
+    """Return the title used for a coordinated upgrade proposal."""
+    return _publication_pr_title(version)
 
 
 def _read_local_changes(version: str, source_sha: str) -> dict[str, bytes]:
