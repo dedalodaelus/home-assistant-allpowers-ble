@@ -397,6 +397,83 @@ def test_settings_updates_exhaustively_preserve_untouched_bits() -> None:
             )
 
 
+@pytest.mark.parametrize("initial_timeout", (1, 2, 4, 6))
+def test_non_timeout_settings_updates_preserve_existing_timeout(
+    initial_timeout: int,
+) -> None:
+    raw_flags = 0xB5
+    current = SettingsData(
+        eco_enabled=True,
+        work_mode=WorkMode.FAST,
+        car_charger_enabled=True,
+        eco_timeout_hours=initial_timeout,
+        hardware_version="0.3",
+        firmware_version="1.1",
+        raw_flags=raw_flags,
+        raw_hardware_version=0x03,
+        raw_firmware_version=0x11,
+    )
+    original_snapshot = SettingsData(
+        eco_enabled=current.eco_enabled,
+        work_mode=current.work_mode,
+        car_charger_enabled=current.car_charger_enabled,
+        eco_timeout_hours=current.eco_timeout_hours,
+        hardware_version=current.hardware_version,
+        firmware_version=current.firmware_version,
+        raw_flags=current.raw_flags,
+        raw_hardware_version=current.raw_hardware_version,
+        raw_firmware_version=current.raw_firmware_version,
+    )
+    updates = (
+        (
+            "eco_enabled=False",
+            updated_settings(current, eco_enabled=False),
+            raw_flags & ~0x01,
+        ),
+        (
+            "eco_enabled=True",
+            updated_settings(current, eco_enabled=True),
+            raw_flags | 0x01,
+        ),
+        (
+            "work_mode=MUTE",
+            updated_settings(current, work_mode=WorkMode.MUTE),
+            raw_flags & ~0x06,
+        ),
+        (
+            "work_mode=STANDARD",
+            updated_settings(current, work_mode=WorkMode.STANDARD),
+            (raw_flags & ~0x06) | 0x02,
+        ),
+        (
+            "work_mode=FAST",
+            updated_settings(current, work_mode=WorkMode.FAST),
+            (raw_flags & ~0x06) | 0x04,
+        ),
+        (
+            "car_charger_enabled=False",
+            updated_settings(current, car_charger_enabled=False),
+            raw_flags & ~0x10,
+        ),
+        (
+            "car_charger_enabled=True",
+            updated_settings(current, car_charger_enabled=True),
+            raw_flags | 0x10,
+        ),
+    )
+
+    for operation, target, expected_flags in updates:
+        context = f"initial_timeout={initial_timeout}, {operation}"
+        _assert_settings_update_encoding(
+            current,
+            original_snapshot,
+            target,
+            expected_flags=expected_flags,
+            expected_timeout=initial_timeout,
+            context=context,
+        )
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
