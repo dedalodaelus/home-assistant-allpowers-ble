@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -28,29 +27,22 @@ from tests._support.client_state import (
     assert_no_active_session_generation,
 )
 from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient, FakeDevice
+from tests._client_runtime.support import Services
 from tests.helpers import FakeHass, settings
 
 
-class Services:
-    """Minimal service-owned GATT characteristics for runtime setup tests."""
+def test_services_instances_have_independent_gatt_state() -> None:
+    first = Services()
+    second = Services()
 
-    def __init__(self) -> None:
-        self.notify = FakeCharacteristic(("notify",))
-        self.write = FakeCharacteristic(("write-without-response",))
-        self.required_service = SimpleNamespace(
-            get_characteristic=self._get_characteristic
-        )
+    first.service = False
+    first.characteristics = False
 
-    def _get_characteristic(self, uuid: str) -> object | None:
-        return {
-            client_module.NOTIFY_UUID: self.notify,
-            client_module.WRITE_UUID: self.write,
-        }.get(uuid)
-
-    def get_service(self, uuid: str) -> object | None:
-        if uuid == client_module.SERVICE_UUID:
-            return self.required_service
-        return None
+    assert first.get_service(client_module.SERVICE_UUID) is None
+    assert first.get_characteristic(client_module.NOTIFY_UUID) is None
+    assert second.get_service(client_module.SERVICE_UUID) is second.required_service
+    assert second.get_characteristic(client_module.NOTIFY_UUID) is second.notify
+    assert second.notify is not first.notify
 
 
 def make_client() -> AllpowersBLEClient:
