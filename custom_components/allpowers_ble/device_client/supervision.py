@@ -138,7 +138,11 @@ async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None
                             waiter.cancel()
                     await asyncio.gather(*waiters, return_exceptions=True)
     except TimeoutError:
-        if owner._connected and owner._last_status_request_monotonic is not None:
+        if (
+            owner._connected
+            and owner._last_status_request_monotonic is not None
+            and owner._session_status_notification_count == 0
+        ):
             owner._record_connection_failure(
                 "first_telemetry",
                 owner._active_session_generation,

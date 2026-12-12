@@ -380,8 +380,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
                 if entry.data != config_data or entry.title != config_title:
                     continue
                 raise ConfigEntryNotReady(
-                    "Connected path exists, but no valid status frame was received "
-                    f"from {address}"
+                    "Current-session readiness was not established within the "
+                    f"setup timeout for {address}"
                 ) from ex
 
             while entry.options != config_options:

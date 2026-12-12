@@ -806,3 +806,27 @@ async def test_runtime_waits_for_current_session_status_only_within_readiness_bo
         await client.async_stop()
     assert fake.disconnect_calls == 1
     assert not fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_timeout_after_status_and_pending_disconnect_skips_first_telemetry_failure(
+    status_frame: bytes,
+) -> None:
+    """Accepted current-session status is not misclassified after disconnect."""
+    client = make_client()
+    observer = Mock(spec=ClientObserver)
+    client.attach_observer(observer)
+    fake = FakeClient()
+    generation = client._activate_session_generation()
+    client._client = require_bleak_client(fake)
+    client._connected = True
+    client._last_status_request_monotonic = client._loop_time()
+    notify = client._make_notification_handler(generation, require_bleak_client(fake))
+    notify(require_bleak_characteristic(FakeCharacteristic()), bytearray(status_frame))
+    assert client._session_status_notification_count == 1
+
+    client._request_disconnect(client._advertisement_generation)
+    with pytest.raises(TimeoutError):
+        await client.async_wait_ready(0.01)
+
+    observer.connection.assert_not_called()
