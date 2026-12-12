@@ -113,6 +113,8 @@ class ProbeConnectionTimeoutError(AllpowersClientError, TimeoutError):
 class ProbeStatusTimeoutError(AllpowersClientError, TimeoutError):
     """Raised when probe status telemetry is not received before its deadline."""
 
+    failure_reason = "timeout"
+
 
 class ProbeGattValidationError(AllpowersClientError):
     """Raised when probe GATT validation fails for a connectable device."""
@@ -120,6 +122,18 @@ class ProbeGattValidationError(AllpowersClientError):
 
 class ProbeNotificationSetupError(AllpowersClientError):
     """Raised when probe notification subscription cannot be established."""
+
+
+class ProbeTransportOwnershipError(AllpowersClientError):
+    """Raised when a temporary probe transport could not be released safely."""
+
+    failure_reason = "transport_cleanup_failed"
+
+
+class ProbeTransportBusyError(ProbeTransportOwnershipError):
+    """Raised when another same-address operation currently owns acquisition."""
+
+    failure_reason = "cannot_connect"
 
 
 class NotConnectedError(AllpowersClientError):

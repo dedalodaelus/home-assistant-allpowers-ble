@@ -61,6 +61,7 @@ async def _probe_for_cleanup_test(
     fake: ProbeClient,
     *,
     timeout: float,
+    hass: FakeHass | None = None,
 ) -> client_module.ProbeResult:
     """Run a real probe against a controlled temporary BLE client."""
 
@@ -75,7 +76,7 @@ async def _probe_for_cleanup_test(
         lambda *args, **kwargs: FakeDevice(),
     )
     return await client_module.async_probe_device(
-        FakeHass(),  # type: ignore[arg-type]
+        hass or FakeHass(),  # type: ignore[arg-type]
         address="aa:bb:cc:dd:ee:ff",
         advertised_name="ALLPOWERS R600",
         timeout=timeout,

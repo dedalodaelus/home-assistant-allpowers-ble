@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble.device_client import probe as probe_module
 from custom_components.allpowers_ble.client import (
     DeviceNotFoundError,
     ProbeConnectionTimeoutError,
@@ -23,7 +24,7 @@ from tests._client_runtime.client_runtime_probe_support import (
     Services,
     _probe_for_cleanup_test,
 )
-from tests.ha_stubs import FakeBleakError, FakeClient, FakeDevice
+from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient, FakeDevice
 from tests.helpers import FakeHass
 
 
@@ -94,13 +95,121 @@ async def test_probe_success_and_cleanup(
         return tolerant
 
     monkeypatch.setattr(client_module, "establish_connection", establish_tolerant)
-    result = await client_module.async_probe_device(
-        FakeHass(),  # type: ignore[arg-type]
-        address="aa:bb:cc:dd:ee:ff",
-        advertised_name="ALLPOWERS R600",
-        timeout=0.1,
+    hass = FakeHass()
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await client_module.async_probe_device(
+            hass,  # type: ignore[arg-type]
+            address="aa:bb:cc:dd:ee:ff",
+            advertised_name="ALLPOWERS R600",
+            timeout=0.1,
+        )
+    assert tolerant.is_connected
+    assert (
+        hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]["AA:BB:CC:DD:EE:FF"].client
+        is tolerant
     )
-    assert result.status.battery_percent == 73
+
+    async def must_not_establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        pytest.fail("a second probe must not acquire an unresolved transport")
+
+    monkeypatch.setattr(client_module, "establish_connection", must_not_establish)
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await client_module.async_probe_device(
+            hass,  # type: ignore[arg-type]
+            address="aa:bb:cc:dd:ee:ff",
+            advertised_name="ALLPOWERS R600",
+            timeout=0.1,
+        )
+
+
+def test_probe_transport_registry_rejects_invalid_state() -> None:
+    hass = FakeHass()
+    hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY] = []
+
+    with pytest.raises(RuntimeError, match="Invalid temporary probe transport lease"):
+        client_module._probe_transport_leases(hass)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("keep_other_lease", [False, True])
+def test_probe_clears_released_transport_lease(
+    keep_other_lease: bool,
+) -> None:
+    hass = FakeHass()
+    disconnected = ProbeClient([])
+    disconnected.is_connected = False
+    leases = {
+        "AA:BB:CC:DD:EE:FF": client_module._ProbeTransportLease(
+            client=disconnected,  # type: ignore[arg-type]
+            pending_tasks=(),
+            unresolved=True,
+        )
+    }
+    if keep_other_lease:
+        leases["11:22:33:44:55:66"] = client_module._ProbeTransportLease(
+            client=ProbeClient([]),  # type: ignore[arg-type]
+            pending_tasks=(),
+        )
+    hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY] = leases
+
+    client_module._ensure_probe_transport_available(
+        hass,  # type: ignore[arg-type]
+        "aa:bb:cc:dd:ee:ff",
+    )
+
+    if keep_other_lease:
+        assert hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY] == {
+            "11:22:33:44:55:66": leases["11:22:33:44:55:66"]
+        }
+    else:
+        assert client_module._PROBE_TRANSPORT_LEASES_KEY not in hass.data
+
+
+@pytest.mark.asyncio
+async def test_probe_reservation_release_and_owner_guards() -> None:
+    hass = FakeHass()
+    address = "AA:BB:CC:DD:EE:FF"
+    reservation = client_module._reserve_probe_transport(hass, address)  # type: ignore[arg-type]
+    leases = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]
+    connected = ProbeClient([])
+
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        client_module._retain_probe_transport(
+            hass,  # type: ignore[arg-type]
+            address,
+            client_module._ProbeTransportLease(),
+            connected,  # type: ignore[arg-type]
+            (),
+        )
+    reservation.client = ProbeClient([])  # type: ignore[assignment]
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        client_module._track_probe_cleanup_task(
+            reservation,
+            connected,  # type: ignore[arg-type]
+            asyncio.current_task(),  # type: ignore[arg-type]
+        )
+
+    reservation.client = connected  # type: ignore[assignment]
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert leases[address] is reservation
+
+    reservation.client = None
+    pending = asyncio.create_task(asyncio.sleep(0.01))
+    reservation.pending_tasks = (pending,)
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert leases[address] is reservation
+    await pending
+
+    other = client_module._ProbeTransportLease(client=connected)  # type: ignore[arg-type]
+    leases["11:22:33:44:55:66"] = other
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert address not in leases
+    assert leases["11:22:33:44:55:66"] is other
+
+    replacement = client_module._ProbeTransportLease()
+    leases[address] = replacement
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert leases[address] is replacement
 
 
 @pytest.mark.asyncio
@@ -311,12 +420,12 @@ async def test_probe_rejects_model_route_gatt_and_timeout(
         return silent
 
     monkeypatch.setattr(client_module, "establish_connection", establish_silent)
-    with pytest.raises(TimeoutError):
+    with pytest.raises(client_module.ProbeStatusTimeoutError):
         await client_module.async_probe_device(
             FakeHass(),  # type: ignore[arg-type]
             address="AA:BB:CC:DD:EE:FF",
             advertised_name="ALLPOWERS R600",
-            timeout=0.001,
+            timeout=0.05,
         )
     assert silent.disconnect_calls == 1
 
@@ -411,6 +520,61 @@ async def test_probe_reports_notification_setup_timeout(
 
 
 @pytest.mark.asyncio
+async def test_probe_maps_gatt_validation_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = ProbeClient([])
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        return fake
+
+    def timed_out(_client: object) -> object:
+        raise TimeoutError("GATT discovery timed out")
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client_module, "_required_characteristics", timed_out)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+
+    with pytest.raises(ProbeNotificationSetupError, match="GATT setup timed out"):
+        await client_module.async_probe_device(
+            FakeHass(),  # type: ignore[arg-type]
+            address="aa:bb:cc:dd:ee:ff",
+            advertised_name="ALLPOWERS R600",
+            timeout=0.1,
+        )
+    assert fake.disconnect_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_probe_status_deadline_includes_model_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    import time
+
+    fake = ProbeClient([status_frame])
+    identify = probe_module.identify_model
+    calls = 0
+
+    def slow_status_resolution(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            time.sleep(0.06)
+        return identify(*args, **kwargs)
+
+    monkeypatch.setattr(probe_module, "identify_model", slow_status_resolution)
+    with pytest.raises(client_module.ProbeStatusTimeoutError):
+        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.05)
+    assert fake.disconnect_calls == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["timeout", "ble_error"])
 async def test_probe_reports_status_request_failures(
     monkeypatch: pytest.MonkeyPatch,
@@ -426,7 +590,7 @@ async def test_probe_reports_status_request_failures(
         ) -> None:
             del characteristic, data, response
             if mode == "timeout":
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.2)
                 return
             raise FakeBleakError("write failed")
 
@@ -453,7 +617,7 @@ async def test_probe_reports_status_request_failures(
             FakeHass(),  # type: ignore[arg-type]
             address="AA:BB:CC:DD:EE:FF",
             advertised_name="ALLPOWERS R600",
-            timeout=0.001,
+            timeout=0.1,
         )
     assert failing.disconnect_calls == 1
 
@@ -524,7 +688,9 @@ async def test_probe_stop_notify_failure_still_disconnects(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("disconnect_failure", ["ble_error", "unexpected", "timeout"])
+@pytest.mark.parametrize(
+    "disconnect_failure", ["ble_error", "unexpected", "timeout", "still_connected"]
+)
 @pytest.mark.parametrize("probe_succeeds", [True, False])
 async def test_probe_disconnect_failure_does_not_mask_original_outcome(
     monkeypatch: pytest.MonkeyPatch,
@@ -541,20 +707,196 @@ async def test_probe_disconnect_failure_does_not_mask_original_outcome(
                 raise FakeBleakError("disconnect failed")
             if disconnect_failure == "unexpected":
                 raise RuntimeError("unexpected disconnect failure")
+            if disconnect_failure == "still_connected":
+                return
             await asyncio.Event().wait()
 
     fake = FailingDisconnectClient([status_frame] if probe_succeeds else [])
     monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 0.01)
 
     if probe_succeeds:
-        result = await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
-        assert result.status.battery_percent == 73
+        with pytest.raises(client_module.ProbeTransportOwnershipError):
+            await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
     else:
         with pytest.raises(client_module.ProbeStatusTimeoutError):
             await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.01)
 
     assert fake.stop_notify_calls == 1
     assert fake.disconnect_calls == 1
+    assert fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_probe_cleanup_exception_is_reported_as_unconfirmed(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    fake = ProbeClient([status_frame])
+
+    async def broken_cleanup(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise RuntimeError("unexpected cleanup failure")
+
+    monkeypatch.setattr(probe_module, "cleanup_probe_client", broken_cleanup)
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
+    assert fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_probe_retention_failure_does_not_hide_cleanup_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    fake = ProbeClient([status_frame], disconnect_error=FakeBleakError("disconnect"))
+
+    def fail_to_retain(*args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(client_module, "_retain_probe_transport", fail_to_retain)
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1)
+    assert fake.is_connected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late_stage", ["connect", "notify", "write"])
+async def test_probe_rejects_cancellation_resistant_late_stage(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    late_stage: str,
+) -> None:
+    """The absolute deadline rejects backend operations that return late."""
+
+    class LateNotifyClient(ProbeClient):
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            await super().start_notify(characteristic, callback)
+            if late_stage == "notify":
+                try:
+                    await asyncio.sleep(0.1)
+                except asyncio.CancelledError:
+                    await asyncio.sleep(0.02)
+
+    class LateWriteClient(ProbeClient):
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            await FakeClient.write_gatt_char(
+                self, characteristic, data, response=response
+            )
+            if late_stage == "write":
+                try:
+                    await asyncio.sleep(0.1)
+                except asyncio.CancelledError:
+                    await asyncio.sleep(0.02)
+                assert self.notification_callback is not None
+                self.notification_callback(
+                    FakeCharacteristic(), bytearray(status_frame)
+                )
+
+    fake: ProbeClient = (
+        LateNotifyClient([status_frame])
+        if late_stage == "notify"
+        else LateWriteClient([status_frame])
+    )
+    if late_stage == "connect":
+        fake = ProbeClient([status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        if late_stage == "connect":
+            try:
+                await asyncio.sleep(0.1)
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.02)
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+    expected_error = (
+        ProbeConnectionTimeoutError
+        if late_stage == "connect"
+        else ProbeNotificationSetupError
+    )
+    with pytest.raises(expected_error):
+        await client_module.async_probe_device(
+            FakeHass(),  # type: ignore[arg-type]
+            address="aa:bb:cc:dd:ee:ff",
+            advertised_name="ALLPOWERS R600",
+            timeout=0.01,
+        )
+
+    assert fake.disconnect_calls == 1
+    assert not fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_probe_retains_transport_when_stop_notify_is_still_running(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    """A pending teardown stage cannot race a disconnect or a later client."""
+
+    class LateStopClient(ProbeClientWithStopNotify):
+        async def stop_notify(self, characteristic: object) -> None:
+            await super().stop_notify(characteristic)
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.03)
+
+    fake = LateStopClient([status_frame])
+    hass = FakeHass()
+    monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 0.01)
+
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1, hass=hass)
+
+    assert fake.stop_notify_calls == 1
+    assert fake.disconnect_calls == 0
+    assert fake.is_connected
+    lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]["AA:BB:CC:DD:EE:FF"]
+    assert lease.client is fake
+    assert len(lease.pending_tasks) == 1
+    await asyncio.gather(*lease.pending_tasks)
+    await asyncio.gather(*lease.pending_tasks, return_exceptions=True)
+    assert all(task.done() for task in lease.pending_tasks)
+
+
+@pytest.mark.asyncio
+async def test_probe_retains_transport_when_disconnect_is_still_running(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    class LateDisconnectClient(ProbeClientWithStopNotify):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.03)
+
+    fake = LateDisconnectClient([status_frame])
+    hass = FakeHass()
+    monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 0.01)
+
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await _probe_for_cleanup_test(monkeypatch, fake, timeout=0.1, hass=hass)
+
+    assert fake.stop_notify_calls == 1
+    assert fake.disconnect_calls == 1
+    assert fake.is_connected
+    lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]["AA:BB:CC:DD:EE:FF"]
+    assert lease.client is fake
+    assert len(lease.pending_tasks) == 1
+    await asyncio.gather(*lease.pending_tasks)
+    await asyncio.gather(*lease.pending_tasks, return_exceptions=True)
+    assert all(task.done() for task in lease.pending_tasks)
 
 
 @pytest.mark.asyncio
@@ -576,6 +918,8 @@ async def test_probe_cancellation_during_stop_notify_attempts_disconnect(
     probe = asyncio.create_task(_probe_for_cleanup_test(monkeypatch, fake, timeout=0.1))
     try:
         await asyncio.wait_for(entered_stop.wait(), timeout=1.0)
+        probe.cancel()
+        await asyncio.sleep(0)
         probe.cancel()
         with pytest.raises(asyncio.CancelledError):
             await probe

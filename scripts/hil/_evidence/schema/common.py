@@ -87,6 +87,8 @@ EVENT_NAMES = {
     "probe_status_timeout",
     "probe_notify_stopped",
     "probe_notify_stop_failed",
+    "probe_disconnect_attempted",
+    "probe_disconnect_unconfirmed",
     "probe_disconnect_failed",
     "client_stopped",
 }
