@@ -416,22 +416,51 @@ async def _wait_for_retry_trigger(
 ) -> bool:
     """Wait for a newly selected route or a bounded fallback timeout."""
     deadline = owner._loop_time() + max(0.0, timeout)
+    observed_route_change = False
     while not owner._stop_event.is_set():
-        if owner._retry_route_generation > after_generation:
+        retry_not_before = owner._retry_not_before_monotonic
+        if (
+            observed_route_change
+            and retry_not_before is not None
+            and owner._loop_time() >= retry_not_before
+        ):
             return True
+        if owner._retry_route_generation > after_generation:
+            observed_route_change = True
+            after_generation = owner._retry_route_generation
+            if retry_not_before is None or owner._loop_time() >= retry_not_before:
+                return True
 
         owner._advertisement_event.clear()
         if owner._retry_route_generation > after_generation:
-            return True
+            observed_route_change = True
+            after_generation = owner._retry_route_generation
+            retry_not_before = owner._retry_not_before_monotonic
+            if retry_not_before is None or owner._loop_time() >= retry_not_before:
+                return True
 
         remaining = deadline - owner._loop_time()
         if remaining <= 0:
-            return False
+            retry_not_before = owner._retry_not_before_monotonic
+            if retry_not_before is None or owner._loop_time() >= retry_not_before:
+                return False
+            remaining = retry_not_before - owner._loop_time()
 
+        retry_not_before = owner._retry_not_before_monotonic
+        until_retry_floor = (
+            max(0.0, retry_not_before - owner._loop_time())
+            if retry_not_before is not None
+            else remaining
+        )
+        wait_timeout = min(remaining, until_retry_floor)
         try:
-            async with asyncio.timeout(remaining):
+            async with asyncio.timeout(wait_timeout):
                 await owner._advertisement_event.wait()
         except TimeoutError:
+            if retry_not_before is not None:
+                if owner._loop_time() >= retry_not_before:
+                    return observed_route_change
+                continue
             return False
 
     return False

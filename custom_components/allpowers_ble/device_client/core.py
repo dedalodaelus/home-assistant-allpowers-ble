@@ -173,6 +173,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._advertisement_event = asyncio.Event()
         self._retry_route_generation = 0
         self._retry_route_key: tuple[str, str] | None = None
+        self._retry_not_before_monotonic: float | None = None
         self._ready_event = asyncio.Event()
         self._readiness_changed_event = asyncio.Event()
         self._hil_status_event = asyncio.Event()

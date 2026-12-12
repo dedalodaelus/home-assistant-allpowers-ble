@@ -161,6 +161,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
         owner._disconnect_event.clear()
         established = False
         retry_after_generation = owner._retry_route_generation
+        owner._retry_not_before_monotonic = owner._loop_time() + 1.0
         try:
             await owner._connect_once()
             established = True
@@ -171,6 +172,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
                 )
             ever_connected = True
             delay = 1.0
+            owner._retry_not_before_monotonic = None
             await owner._disconnect_event.wait()
             retry_after_generation = max(
                 retry_after_generation,

@@ -364,10 +364,16 @@ connectable `BLEDevice`. This permits failover between local adapters and Blueto
 proxies. Exponential backoff is capped by the configured maximum delay and adds
 bounded jitter to reduce synchronized reconnect spikes across multiple devices.
 Retry waits can end early when the selected connectable route becomes available or
-changes. Repeated advertisements that keep selecting the same route do not bypass
-the wait, and an early route-triggered retry does not reset consecutive-failure
-backoff. A successful connection resets that failure backoff; a healthy session's
-ordinary disconnect recovery retains its separate short retry delay.
+changes, with a one-second minimum between connection-attempt starts. Route changes
+observed during that floor are coalesced; they cannot repeatedly restart it. After
+the floor, a newly observed route can trigger an early retry, while the exponential
+delay remains the fallback when no route change is observed. Repeated advertisements
+that keep selecting the same route do not bypass the wait, and route-triggered
+retries do not reset consecutive-failure backoff. A successful connection resets
+that failure backoff; a healthy session's ordinary disconnect recovery retains its
+separate short retry delay. This scheduler bound limits integration-owned attempt
+starts to at most one per second during repeated route changes; it is not an
+end-to-end BLE connection deadline.
 
 ## Runtime initialization deadlines and ownership
 
