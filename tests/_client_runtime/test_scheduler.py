@@ -747,3 +747,18 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
         after_generation=0,
         timeout=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_enforces_route_floor_after_jitter_expires() -> None:
+    client = make_client()
+    client._retry_route_generation = 1
+    client._retry_not_before_monotonic = monotonic() + 0.04
+
+    started = monotonic()
+    assert await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=0.005,
+    )
+
+    assert monotonic() - started >= 0.035
