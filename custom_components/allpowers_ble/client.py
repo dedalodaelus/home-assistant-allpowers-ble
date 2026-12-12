@@ -420,9 +420,10 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             return
 
         client_before_disconnect = self._client
+        base_disconnect = super()._disconnect_client
 
         async def disconnect_runtime_owner() -> None:
-            await super(AllpowersBLEClient, self)._disconnect_client(**kwargs)
+            await base_disconnect(**kwargs)
             if reservation.client is not None and (
                 client_before_disconnect is not reservation.client
                 or self._client is reservation.client

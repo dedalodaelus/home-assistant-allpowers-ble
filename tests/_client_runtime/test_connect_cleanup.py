@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble.device_client import (
+    connection as connection_module,
+)
 from custom_components.allpowers_ble.client import (
     NotConnectedError,
     UnsupportedDeviceError,
@@ -72,6 +75,41 @@ async def test_connect_cancellation_during_setup_disconnects(
     assert client._client is None
     assert client._active_session_generation is None
     assert fake.disconnect_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("published", [False, True])
+async def test_disconnect_cancellation_waits_for_backend_teardown(
+    published: bool,
+) -> None:
+    """A backend cancellation is reported only after teardown has completed."""
+    client = make_client()
+    task_to_cancel: list[asyncio.Task[Any] | None] = [None]
+
+    class CancellingDisconnectClient(FakeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            outer_task = task_to_cancel[0]
+            assert outer_task is not None
+            asyncio.get_running_loop().call_soon(outer_task.cancel)
+            self.is_connected = False
+
+    fake = CancellingDisconnectClient()
+    task_to_cancel[0] = asyncio.current_task()
+    if not published:
+        with pytest.raises(asyncio.CancelledError):
+            await connection_module._cleanup_failed_connection(
+                client, cast(client_module.BleakClient, fake), published=False
+            )
+    else:
+        client._client = fake  # type: ignore[assignment]
+        client._connected = True
+        client._active_session_generation = 1
+        with pytest.raises(asyncio.CancelledError):
+            await client._disconnect_client()
+
+    assert fake.disconnect_calls == 1
+    assert not fake.is_connected
 
 
 @pytest.mark.asyncio

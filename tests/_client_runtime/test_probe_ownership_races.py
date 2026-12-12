@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -16,7 +16,116 @@ from tests._client_runtime.client_runtime_probe_support import (
 )
 from tests.ha_stubs import FakeDevice
 from tests.helpers import FakeHass
+from tests._client_runtime.support import make_client
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+
+
+@pytest.mark.asyncio
+async def test_runtime_cleanup_tracking_requires_completed_disconnect() -> None:
+    client = make_client()
+    hass = client._hass
+    address = client._address.upper()
+    transport = ProbeClient([])
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime",
+        client=transport,  # type: ignore[arg-type]
+    )
+    client._runtime_transport_reservation = reservation
+    client_module._probe_transport_leases(hass, create=True)[address] = reservation
+    assert not client_module._release_probe_transport_reservation(
+        hass, address, reservation
+    )
+
+    task = asyncio.create_task(asyncio.sleep(0))
+    client._track_runtime_cleanup_task(reservation, task)
+    client._track_runtime_cleanup_task(reservation, task)
+    await task
+    await asyncio.sleep(0)
+    assert not reservation.release_confirmed
+    assert address in client_module._probe_transport_leases(hass)
+
+    transport.is_connected = False
+    retry = asyncio.create_task(asyncio.sleep(0))
+    client._track_runtime_cleanup_task(reservation, retry)
+    await retry
+    await asyncio.sleep(0)
+    assert reservation.release_confirmed
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_explicitly_cleans_unpublished_transport() -> None:
+    client = make_client()
+    transport = ProbeClient([])
+    transport.is_connected = False
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime",
+        client=transport,  # type: ignore[arg-type]
+    )
+    client._runtime_transport_reservation = reservation
+    client_module._probe_transport_leases(client._hass, create=True)[
+        client._address.upper()
+    ] = reservation
+
+    await client._disconnect_client()
+    await asyncio.sleep(0)
+
+    assert transport.disconnect_calls == 1
+    assert reservation.release_confirmed
+    assert client._runtime_transport_reservation is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_ignores_stale_session_generation() -> None:
+    client = make_client()
+    reservation = client_module._ProbeTransportLease(owner_kind="runtime")
+    client._runtime_transport_reservation = reservation
+
+    await client._disconnect_client(expected_session_generation=4)
+
+    assert not reservation.release_confirmed
+    assert client._runtime_transport_reservation is reservation
+
+
+@pytest.mark.asyncio
+async def test_runtime_cleanup_without_reservation_uses_base_teardown() -> None:
+    client = make_client()
+    transport = ProbeClient([])
+
+    await client._cleanup_failed_connection(
+        cast(client_module.BleakClient, transport), published=False
+    )
+
+    assert transport.disconnect_calls == 1
+    assert not transport.is_connected
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_retains_lease_if_backend_stays_connected() -> None:
+    client = make_client()
+
+    class StillConnectedClient(ProbeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+
+    transport = StillConnectedClient([])
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime",
+        client=transport,  # type: ignore[arg-type]
+    )
+    client._runtime_transport_reservation = reservation
+    address = client._address.upper()
+    client_module._probe_transport_leases(client._hass, create=True)[address] = (
+        reservation
+    )
+
+    with pytest.raises(RuntimeError, match="remained connected"):
+        await client._disconnect_client()
+    await asyncio.sleep(0)
+
+    assert transport.disconnect_calls == 1
+    assert reservation.unresolved
+    assert not reservation.release_confirmed
+    assert client_module._probe_transport_leases(client._hass)[address] is reservation
 
 
 @pytest.mark.asyncio
