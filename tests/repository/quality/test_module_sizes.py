@@ -428,9 +428,29 @@ def test_repository_validator_requires_and_checks_release_archive(
 
     archive_path = tmp_path / "dist" / "allpowers_ble.zip"
     archive_path.parent.mkdir()
+    notices = {
+        "LICENSE": b"authoritative MIT license",
+        "THIRD_PARTY_NOTICES.md": b"authoritative third-party notices",
+    }
+    for name, content in notices.items():
+        (tmp_path / name).write_bytes(content)
     with ZipFile(archive_path, "w") as archive:
         for name in ("__init__.py", "manifest.json", "strings.json", "brand/icon.png"):
-            archive.writestr(name, "valid")
+            archive.writestr(name, b"valid")
+        for name, content in notices.items():
+            archive.writestr(name, content)
 
     assert validate_repository.main(["--release-archive"]) == 0
     assert "Release archive layout validation passed" in capsys.readouterr().out
+
+    with ZipFile(archive_path, "w") as archive:
+        archive.writestr("__init__.py", b"valid")
+        archive.writestr("manifest.json", b"valid")
+        archive.writestr("strings.json", b"valid")
+        archive.writestr("brand/icon.png", b"valid")
+        archive.writestr("LICENSE", b"altered")
+        archive.writestr("THIRD_PARTY_NOTICES.md", notices["THIRD_PARTY_NOTICES.md"])
+
+    assert validate_repository.main(["--release-archive"]) == 1
+    error = capsys.readouterr().err
+    assert "release archive notice differs from repository: LICENSE" in error

@@ -309,7 +309,25 @@ def validate_release_if_present(
         return
     with ZipFile(archive_path) as archive:
         names = set(archive.namelist())
-    for required in ("__init__.py", "manifest.json", "strings.json", "brand/icon.png"):
+        for notice in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+            try:
+                archived_notice = archive.read(notice)
+                source_notice = (ROOT / notice).read_bytes()
+            except (KeyError, OSError) as ex:
+                errors.append(f"release archive could not verify {notice}: {ex}")
+                continue
+            if archived_notice != source_notice:
+                errors.append(
+                    f"release archive notice differs from repository: {notice}"
+                )
+    for required in (
+        "__init__.py",
+        "manifest.json",
+        "strings.json",
+        "brand/icon.png",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+    ):
         if required not in names:
             errors.append(f"release archive missing {required}")
     if any(name.startswith("custom_components/") for name in names):

@@ -18,9 +18,12 @@ EXCLUDED_SUFFIXES = {".pyc", ".pyo"}
 DETERMINISTIC_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 
 
-def iter_release_files() -> list[Path]:
-    """Return sorted integration files that are safe to ship."""
-    files: list[Path] = []
+NOTICE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
+
+
+def iter_release_files() -> list[tuple[Path, str]]:
+    """Return sorted integration and authoritative notice files to ship."""
+    files: list[tuple[Path, str]] = []
     for path in INTEGRATION_DIR.rglob("*"):
         if path.is_symlink():
             raise RuntimeError(
@@ -33,8 +36,23 @@ def iter_release_files() -> list[Path]:
             continue
         if path.suffix in EXCLUDED_SUFFIXES:
             continue
-        files.append(path)
-    return sorted(files, key=lambda item: item.as_posix())
+        files.append((path, path.relative_to(INTEGRATION_DIR).as_posix()))
+
+    repository_root = INTEGRATION_DIR.parents[1]
+    for name in NOTICE_FILES:
+        if any(member_name == name for _, member_name in files):
+            raise RuntimeError(
+                f"Integration source collides with required notice: {name}"
+            )
+        path = repository_root / name
+        if path.is_symlink():
+            raise RuntimeError(
+                f"Symbolic links are not supported in release input: {path}"
+            )
+        if not path.is_file():
+            raise RuntimeError(f"Release is missing required file: {name}")
+        files.append((path, name))
+    return sorted(files, key=lambda item: item[1])
 
 
 def _validate_output_path(output: Path) -> Path:
@@ -85,7 +103,7 @@ def build_release(output: Path, *, clean: bool) -> tuple[Path, str]:
 
     files = iter_release_files()
     required = {"__init__.py", "manifest.json", "strings.json"}
-    names = {path.relative_to(INTEGRATION_DIR).as_posix() for path in files}
+    names = {name for _, name in files}
     missing = required - names
     if missing:
         raise RuntimeError(f"Release is missing required files: {sorted(missing)}")
@@ -106,8 +124,7 @@ def build_release(output: Path, *, clean: bool) -> tuple[Path, str]:
             compresslevel=9,
             strict_timestamps=True,
         ) as archive:
-            for source in files:
-                arcname = source.relative_to(INTEGRATION_DIR).as_posix()
+            for source, arcname in files:
                 info = ZipInfo(arcname, DETERMINISTIC_TIMESTAMP)
                 info.compress_type = ZIP_DEFLATED
                 info.create_system = 3
