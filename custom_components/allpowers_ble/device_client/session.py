@@ -22,6 +22,7 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._active_session_generation = None
     owner._connected_route = None
     owner._ready_event.clear()
+    owner._readiness_changed_event.set()
     owner._hil_status_event.set()
     owner._connected = False
     owner._connected_monotonic = None

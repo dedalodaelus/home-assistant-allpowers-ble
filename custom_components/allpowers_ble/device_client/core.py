@@ -172,6 +172,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._disconnect_event = asyncio.Event()
         self._advertisement_event = asyncio.Event()
         self._ready_event = asyncio.Event()
+        self._readiness_changed_event = asyncio.Event()
         self._hil_status_event = asyncio.Event()
         self._maintenance_wakeup = asyncio.Event()
         # One lock owns every operation that mutates or uses the active client.

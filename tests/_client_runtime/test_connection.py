@@ -585,6 +585,67 @@ async def test_reconnect_requires_current_session_settings_for_write_capability(
 
 
 @pytest.mark.asyncio
+async def test_early_status_waits_for_live_session_without_retry_churn(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    """Keep valid telemetry delivered during start_notify until the session is live."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    fake = FakeClient()
+    fake.services = Services()
+    notify_started = asyncio.Event()
+    release_notify = asyncio.Event()
+    waiter_rechecks = 0
+    original_wait = asyncio.wait
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    async def gated_start_notify(characteristic: object, callback: Any) -> None:
+        del characteristic
+        fake.notification_callback = callback
+        _emit_fake_callback(fake, status_frame)
+        notify_started.set()
+        await release_notify.wait()
+
+    async def observed_wait(*args: Any, **kwargs: Any) -> Any:
+        nonlocal waiter_rechecks
+        waiter_rechecks += 1
+        return await original_wait(*args, **kwargs)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(fake, "start_notify", gated_start_notify)
+    monkeypatch.setattr(supervision.asyncio, "wait", observed_wait)
+    wait_task = asyncio.create_task(client.async_wait_ready(0.5))
+    connect_task = asyncio.create_task(client._connect_once())
+    try:
+        await asyncio.wait_for(notify_started.wait(), timeout=0.2)
+        await asyncio.sleep(0.02)
+        assert not wait_task.done()
+        assert client._ready_event.is_set()
+        assert not client._connected
+        assert waiter_rechecks == 2
+
+        release_notify.set()
+        await asyncio.wait_for(connect_task, timeout=0.3)
+        await asyncio.wait_for(wait_task, timeout=0.3)
+        assert client._connected
+        assert client._status_monotonic is not None
+        assert waiter_rechecks == 2
+    finally:
+        release_notify.set()
+        for task in (connect_task, wait_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(connect_task, wait_task, return_exceptions=True)
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
 async def test_connect_once_disconnects_when_gatt_validation_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

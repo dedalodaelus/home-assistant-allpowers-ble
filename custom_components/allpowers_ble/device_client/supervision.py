@@ -16,6 +16,7 @@ from .models import (
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
+from .api import has_current_session_readiness
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -101,18 +102,30 @@ async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None
                         "Runtime stopped before current session readiness was "
                         "established"
                     )
-                if (
-                    owner._connected
-                    and owner._active_session_generation is not None
-                    and owner._ready_event.is_set()
-                    and owner._status_monotonic is not None
-                ):
+                if has_current_session_readiness(owner):
                     return
 
+                # Clear before the second predicate check so transitions between
+                # the check and waiter creation cannot be lost.
+                owner._readiness_changed_event.clear()
+                if has_current_session_readiness(owner):
+                    return
+                if owner._runtime_terminal_event.is_set() or owner._stop_event.is_set():
+                    continue
+
                 waiters = {
-                    asyncio.create_task(owner._ready_event.wait()),
-                    asyncio.create_task(owner._runtime_terminal_event.wait()),
-                    asyncio.create_task(owner._stop_event.wait()),
+                    asyncio.create_task(
+                        owner._readiness_changed_event.wait(),
+                        name="allpowers-readiness-change",
+                    ),
+                    asyncio.create_task(
+                        owner._runtime_terminal_event.wait(),
+                        name="allpowers-readiness-terminal",
+                    ),
+                    asyncio.create_task(
+                        owner._stop_event.wait(),
+                        name="allpowers-readiness-stop",
+                    ),
                 }
                 try:
                     await asyncio.wait(

@@ -33,6 +33,7 @@ from tests._client_runtime.support import (
     _runtime_owns_transport,
     connect_fake,
     make_client,
+    _set_client_transport,
 )
 
 
@@ -423,8 +424,7 @@ async def test_wait_ready_apply_options_reconnect_and_wrappers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = make_client()
-    client._active_session_generation = client._activate_session_generation()
-    client._connected = True
+    connect_fake(client)
     client._status_monotonic = monotonic()
     client._ready_event.set()
     await client.async_wait_ready(0.1)
@@ -499,8 +499,8 @@ async def test_wait_ready_revalidates_after_waiter_cleanup(
     import custom_components.allpowers_ble.device_client.supervision as supervision
 
     client = make_client()
-    generation = client._activate_session_generation()
-    client._connected = True
+    connect_fake(client)
+    generation = client._active_session_generation
 
     cleanup_started = asyncio.Event()
     first_wait_started = asyncio.Event()
@@ -537,6 +537,7 @@ async def test_wait_ready_revalidates_after_waiter_cleanup(
         client._status = status()
         client._status_monotonic = monotonic()
         client._ready_event.set()
+        client._readiness_changed_event.set()
         await asyncio.wait_for(cleanup_started.wait(), timeout=0.2)
         client._invalidate_runtime_session()
         release_cleanup.set()
@@ -547,10 +548,13 @@ async def test_wait_ready_revalidates_after_waiter_cleanup(
 
         if new_session_ready:
             generation = client._activate_session_generation()
+            client._disconnect_event.clear()
+            _set_client_transport(client, FakeClient())
             client._connected = True
             client._status = status()
             client._status_monotonic = monotonic()
             client._ready_event.set()
+            client._readiness_changed_event.set()
             await asyncio.wait_for(wait_task, timeout=0.2)
             assert client._active_session_generation == generation
         else:

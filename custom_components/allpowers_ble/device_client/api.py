@@ -52,6 +52,16 @@ def is_connected(owner: AllpowersDeviceClient) -> bool:
     )
 
 
+def has_current_session_readiness(owner: AllpowersDeviceClient) -> bool:
+    """Return whether the live session has authoritative status telemetry."""
+    return bool(
+        is_connected(owner)
+        and owner._active_session_generation is not None
+        and owner._ready_event.is_set()
+        and owner._status_monotonic is not None
+    )
+
+
 def has_pending_transaction(owner: AllpowersDeviceClient) -> bool:
     """Return whether any control transaction still awaits a safe outcome."""
     return (
