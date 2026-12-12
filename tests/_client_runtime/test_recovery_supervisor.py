@@ -566,3 +566,63 @@ async def test_wait_ready_revalidates_after_waiter_cleanup(
         if not wait_task.done():
             wait_task.cancel()
             await original_gather(wait_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_wait_ready_accepts_transition_during_readiness_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session becoming ready while the signal resets is observed inline."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    connect_fake(client)
+    original_check = supervision.has_current_session_readiness
+    checks = 0
+
+    def become_ready_during_recheck(owner: AllpowersBLEClient) -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            owner._status_monotonic = monotonic()
+            owner._ready_event.set()
+        return original_check(owner)
+
+    monkeypatch.setattr(
+        supervision, "has_current_session_readiness", become_ready_during_recheck
+    )
+    await client.async_wait_ready(0.1)
+
+    assert checks == 2
+
+
+@pytest.mark.asyncio
+async def test_wait_ready_rechecks_stop_after_resetting_readiness_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop arriving at the reset boundary exits without creating waiters."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    original_check = supervision.has_current_session_readiness
+    checks = 0
+
+    def stop_during_recheck(owner: AllpowersBLEClient) -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            owner._stop_event.set()
+        return original_check(owner)
+
+    async def unexpected_wait(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise AssertionError("stop at the reset boundary must not create waiters")
+
+    monkeypatch.setattr(
+        supervision, "has_current_session_readiness", stop_during_recheck
+    )
+    monkeypatch.setattr(supervision.asyncio, "wait", unexpected_wait)
+    with pytest.raises(RuntimeTaskFailureError, match="Runtime stopped"):
+        await client.async_wait_ready(0.1)
+
+    assert checks == 2
