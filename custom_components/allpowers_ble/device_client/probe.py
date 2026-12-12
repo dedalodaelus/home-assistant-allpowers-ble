@@ -123,6 +123,61 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
+def _cancellation_count() -> int:
+    task = asyncio.current_task()
+    return task.cancelling() if task is not None else 0
+
+
+def _raise_if_cancelled_since(previous_count: int) -> None:
+    if _cancellation_count() > previous_count:
+        raise asyncio.CancelledError
+
+
+async def _await_cleanup_outcome(
+    cleanup_task: asyncio.Task[ProbeCleanupOutcome],
+    *,
+    primary_error: BaseException | None,
+    tracked_tasks: list[asyncio.Task[Any]],
+) -> tuple[ProbeCleanupOutcome, BaseException | None]:
+    """Join shielded cleanup without spinning if its inner task is cancelled."""
+
+    def pending_tasks() -> tuple[asyncio.Task[Any], ...]:
+        return tuple(task for task in tracked_tasks if not task.done())
+
+    outcome: ProbeCleanupOutcome | None = None
+    while outcome is None:
+        try:
+            outcome = await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError as ex:
+            if primary_error is None:
+                primary_error = ex
+            if cleanup_task.done():
+                if cleanup_task.cancelled():
+                    outcome = ProbeCleanupOutcome(
+                        error=ProbeTransportOwnershipError(
+                            "Probe cleanup was cancelled before transport release "
+                            "could be confirmed."
+                        ),
+                        pending_tasks=pending_tasks(),
+                    )
+                else:
+                    try:
+                        outcome = cleanup_task.result()
+                    except BaseException as cleanup_error:
+                        outcome = ProbeCleanupOutcome(
+                            error=cleanup_error,
+                            pending_tasks=pending_tasks(),
+                        )
+        except BaseException:
+            outcome = ProbeCleanupOutcome(
+                error=ProbeTransportOwnershipError(
+                    "Probe cleanup failed before transport release could be confirmed."
+                ),
+                pending_tasks=pending_tasks(),
+            )
+    return outcome, primary_error
+
+
 async def _connect_probe_client(
     *,
     normalized_address: str,
@@ -219,10 +274,14 @@ async def _start_probe_notifications(
             f"Probe GATT setup timed out for {normalized_address}"
         ) from ex
     _emit_probe_event(slot, "probe_record", "probe_gatt_validated", generation)
+    task_cancellations = _cancellation_count()
     try:
-        async with asyncio.timeout(_remaining(deadline)):
+        async with asyncio.timeout(_remaining(deadline)) as stage_timeout:
             await client.start_notify(notify_characteristic, notification_handler)
         progress.notify_started = True
+        if stage_timeout.expired():
+            raise TimeoutError("Probe notification setup exceeded its deadline")
+        _raise_if_cancelled_since(task_cancellations)
         _remaining(deadline)
     except BaseException as ex:
         _emit_probe_event(
@@ -286,6 +345,7 @@ async def _read_probe_result(
         frame = status_request_encoder()
         with_response = select_write_mode(write_characteristic)
         _remaining(deadline)
+        task_cancellations = _cancellation_count()
         probe_transaction_id = _probe_transaction_id(slot)
         _emit_probe_event(
             slot,
@@ -296,12 +356,15 @@ async def _read_probe_result(
             frame=frame,
             write_with_response=with_response,
         )
-        async with asyncio.timeout(_remaining(deadline)):
+        async with asyncio.timeout(_remaining(deadline)) as stage_timeout:
             await client.write_gatt_char(
                 write_characteristic,
                 frame,
                 response=with_response,
             )
+        if stage_timeout.expired():
+            raise TimeoutError("Probe status request exceeded its deadline")
+        _raise_if_cancelled_since(task_cancellations)
         _remaining(deadline)
     except BaseException as ex:
         _emit_probe_event(
@@ -387,6 +450,7 @@ async def probe_device(
     retain_unresolved_transport: Callable[
         [BleakClient, tuple[asyncio.Task[Any], ...]], None
     ],
+    register_cleanup_task: Callable[[BleakClient, asyncio.Task[Any]], None],
 ) -> ProbeResult:
     """Run a read-only GATT probe with optional, non-owning observations."""
     slot = ObserverSlot(observer) if observer is not None else None
@@ -404,27 +468,31 @@ async def probe_device(
     if not support.supported:
         raise UnsupportedDeviceError(support.reason or "Unsupported model")
 
-    client, deadline = await _connect_probe_client(
-        normalized_address=normalized_address,
-        advertised_name=advertised_name,
-        timeout=timeout,
-        slot=slot,
-        generation=generation,
-        device_provider=device_provider,
-        establish=establish,
-        connection_attempts=connection_attempts,
-    )
-
     progress = _ProbeProgress()
     result: ProbeResult | None = None
     primary_error: BaseException | None = None
+    client: BleakClient | None = None
+    deadline: float | None = None
+    connection_cancellations = _cancellation_count()
     try:
+        client, deadline = await _connect_probe_client(
+            normalized_address=normalized_address,
+            advertised_name=advertised_name,
+            timeout=timeout,
+            slot=slot,
+            generation=generation,
+            device_provider=device_provider,
+            establish=establish,
+            connection_attempts=connection_attempts,
+        )
+        assert deadline is not None
         try:
             _remaining(deadline)
         except TimeoutError as ex:
             raise ProbeConnectionTimeoutError(
                 "Probe connection completed after its absolute deadline"
             ) from ex
+        _raise_if_cancelled_since(connection_cancellations)
         if slot is not None:
             slot.emit("route_connected", generation, route_provider(client))
         _emit_probe_event(slot, "connection", "connected", generation)
@@ -444,35 +512,46 @@ async def probe_device(
     except BaseException as ex:
         primary_error = ex
 
+    if client is None:
+        assert primary_error is not None
+        raise primary_error
+    owned_client = client
+
+    tracked_cleanup_tasks: list[asyncio.Task[Any]] = []
+
+    def track_pending_cleanup_task(task: asyncio.Task[Any]) -> None:
+        tracked_cleanup_tasks.append(task)
+        register_cleanup_task(owned_client, task)
+
     cleanup_task = asyncio.create_task(
         cleanup_probe_client(
-            client,
+            owned_client,
             slot=slot,
             generation=generation,
             notify_characteristic=progress.notify_characteristic,
             notify_started=progress.notify_started,
             timeout=write_timeout,
+            track_task=track_pending_cleanup_task,
         )
     )
-    cleanup_outcome: ProbeCleanupOutcome | None = None
-    while cleanup_outcome is None:
-        try:
-            cleanup_outcome = await asyncio.shield(cleanup_task)
-        except asyncio.CancelledError as ex:
-            if primary_error is None:
-                primary_error = ex
-        except BaseException:
-            cleanup_outcome = ProbeCleanupOutcome(
-                error=ProbeTransportOwnershipError(
-                    "Probe cleanup failed before transport release could be confirmed."
-                )
-            )
+    cleanup_outcome, primary_error = await _await_cleanup_outcome(
+        cleanup_task,
+        primary_error=primary_error,
+        tracked_tasks=tracked_cleanup_tasks,
+    )
 
     if cleanup_outcome.error is not None:
+        pending_tasks = tuple(
+            dict.fromkeys(
+                task
+                for task in (*cleanup_outcome.pending_tasks, *tracked_cleanup_tasks)
+                if not task.done()
+            )
+        )
         try:
             retain_unresolved_transport(
-                client,
-                cleanup_outcome.pending_tasks,
+                owned_client,
+                pending_tasks,
             )
         except Exception as ex:
             _LOGGER.error(

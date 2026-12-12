@@ -131,8 +131,8 @@ _PROBE_TRANSPORT_LEASES_KEY = f"{DOMAIN}_probe_transport_leases"
 
 @dataclass(slots=True)
 class _ProbeTransportLease:
-    client: BleakClient
-    pending_tasks: tuple[asyncio.Task[Any], ...]
+    client: BleakClient | None = None
+    pending_tasks: tuple[asyncio.Task[Any], ...] = ()
 
 
 def _probe_transport_leases(
@@ -158,7 +158,7 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
     if lease is None:
         return
     pending_tasks = tuple(task for task in lease.pending_tasks if not task.done())
-    if not lease.client.is_connected and not pending_tasks:
+    if lease.client is not None and not lease.client.is_connected and not pending_tasks:
         del leases[normalized_address]
         if not leases:
             hass.data.pop(_PROBE_TRANSPORT_LEASES_KEY, None)
@@ -172,14 +172,59 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
 def _retain_probe_transport(
     hass: HomeAssistant,
     address: str,
+    reservation: _ProbeTransportLease,
     client: BleakClient,
     pending_tasks: tuple[asyncio.Task[Any], ...],
 ) -> None:
-    """Keep the unresolved temporary transport reachable for safe exclusion."""
-    _probe_transport_leases(hass, create=True)[address.upper()] = _ProbeTransportLease(
-        client=client,
-        pending_tasks=pending_tasks,
-    )
+    """Update the active reservation without replacing another transport owner."""
+    lease = _probe_transport_leases(hass).get(address.upper())
+    if lease is not reservation or reservation.client not in (None, client):
+        raise ProbeTransportOwnershipError(
+            "The temporary Bluetooth transport reservation was replaced."
+        )
+    reservation.client = client
+    reservation.pending_tasks = pending_tasks
+
+
+def _track_probe_cleanup_task(
+    reservation: _ProbeTransportLease,
+    client: BleakClient,
+    task: asyncio.Task[Any],
+) -> None:
+    """Publish teardown work synchronously before its first suspension."""
+    if reservation.client not in (None, client):
+        raise ProbeTransportOwnershipError(
+            "The temporary Bluetooth transport reservation changed owners."
+        )
+    reservation.client = client
+    reservation.pending_tasks = (*reservation.pending_tasks, task)
+
+
+def _reserve_probe_transport(hass: HomeAssistant, address: str) -> _ProbeTransportLease:
+    """Synchronously reserve a device address before the first probe await."""
+    normalized_address = address.upper()
+    _ensure_probe_transport_available(hass, normalized_address)
+    reservation = _ProbeTransportLease()
+    _probe_transport_leases(hass, create=True)[normalized_address] = reservation
+    return reservation
+
+
+def _release_probe_transport_reservation(
+    hass: HomeAssistant, address: str, reservation: _ProbeTransportLease
+) -> None:
+    """Release only this reservation after its transport and cleanup tasks end."""
+    normalized_address = address.upper()
+    leases = _probe_transport_leases(hass)
+    if leases.get(normalized_address) is not reservation:
+        return
+    pending_tasks = tuple(task for task in reservation.pending_tasks if not task.done())
+    if reservation.client is not None and reservation.client.is_connected:
+        return
+    if pending_tasks:
+        return
+    del leases[normalized_address]
+    if not leases:
+        hass.data.pop(_PROBE_TRANSPORT_LEASES_KEY, None)
 
 
 class AllpowersBLEClient(AllpowersDeviceClient):
@@ -277,30 +322,39 @@ async def async_probe_device(
     """Probe a station through HA routing without persisting config-flow state."""
 
     normalized_address = address.upper()
-    _ensure_probe_transport_available(hass, normalized_address)
+    reservation = _reserve_probe_transport(hass, normalized_address)
 
     async def probe_connector(*args: Any, **kwargs: Any) -> BleakClient:
-        _ensure_probe_transport_available(hass, normalized_address)
-        return await establish_connection(*args, **kwargs)
+        client = await establish_connection(*args, **kwargs)
+        reservation.client = client
+        return client
 
-    return await probe_device(
-        address=normalized_address,
-        advertised_name=advertised_name,
-        timeout=timeout,
-        observer=observer,
-        device_provider=lambda candidate_address: (
-            bluetooth.async_ble_device_from_address(
-                hass, candidate_address, connectable=True
-            )
-        ),
-        route_provider=lambda client: connected_route(client),
-        establish=probe_connector,
-        connection_attempts=CONNECTION_ATTEMPTS,
-        write_timeout=WRITE_TIMEOUT,
-        get_characteristics=lambda client: _required_characteristics(client),
-        select_write_mode=lambda characteristic: _write_with_response(characteristic),
-        status_request_encoder=lambda: encode_status_request(),
-        retain_unresolved_transport=lambda client, pending: _retain_probe_transport(
-            hass, normalized_address, client, pending
-        ),
-    )
+    try:
+        return await probe_device(
+            address=normalized_address,
+            advertised_name=advertised_name,
+            timeout=timeout,
+            observer=observer,
+            device_provider=lambda candidate_address: (
+                bluetooth.async_ble_device_from_address(
+                    hass, candidate_address, connectable=True
+                )
+            ),
+            route_provider=lambda client: connected_route(client),
+            establish=probe_connector,
+            connection_attempts=CONNECTION_ATTEMPTS,
+            write_timeout=WRITE_TIMEOUT,
+            get_characteristics=lambda client: _required_characteristics(client),
+            select_write_mode=lambda characteristic: _write_with_response(
+                characteristic
+            ),
+            status_request_encoder=lambda: encode_status_request(),
+            retain_unresolved_transport=lambda client, pending: _retain_probe_transport(
+                hass, normalized_address, reservation, client, pending
+            ),
+            register_cleanup_task=lambda client, task: _track_probe_cleanup_task(
+                reservation, client, task
+            ),
+        )
+    finally:
+        _release_probe_transport_reservation(hass, normalized_address, reservation)

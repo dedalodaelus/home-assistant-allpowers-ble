@@ -1,0 +1,170 @@
+"""Probe ownership reservation and cancellation race regressions."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import pytest
+
+from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble.device_client import probe as probe_module
+from tests._client_runtime.client_runtime_probe_support import (
+    ProbeClient,
+    ProbeClientWithStopNotify,
+    _probe_for_cleanup_test,
+)
+from tests.ha_stubs import FakeDevice
+from tests.helpers import FakeHass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_stage", ["establish", "notify", "write"])
+async def test_probe_preserves_external_cancellation_absorbed_by_backend(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    cancel_stage: str,
+) -> None:
+    entered_stage = asyncio.Event()
+    calls: list[str] = []
+
+    class SwallowingClient(ProbeClient):
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            calls.append("notify")
+            await super().start_notify(characteristic, callback)
+            if cancel_stage == "notify":
+                entered_stage.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    return
+
+        async def write_gatt_char(
+            self,
+            characteristic: object,
+            data: bytes,
+            *,
+            response: bool,
+        ) -> None:
+            calls.append("write")
+            if cancel_stage == "write":
+                entered_stage.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    return
+            await super().write_gatt_char(characteristic, data, response=response)
+
+    fake = SwallowingClient([status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        calls.append("establish")
+        if cancel_stage == "establish":
+            entered_stage.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                return fake
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+    probe = asyncio.create_task(
+        client_module.async_probe_device(
+            FakeHass(),  # type: ignore[arg-type]
+            address="aa:bb:cc:dd:ee:ff",
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+    )
+    try:
+        await asyncio.wait_for(entered_stage.wait(), timeout=0.5)
+        probe.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await probe
+    finally:
+        if not probe.done():
+            probe.cancel()
+            await asyncio.gather(probe, return_exceptions=True)
+
+    assert fake.disconnect_calls == 1
+    assert not fake.is_connected
+    assert (
+        "write" not in calls if cancel_stage != "write" else calls.count("write") == 1
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancelling_probe_cleanup_task_retains_running_stage(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    cleanup_task: asyncio.Task[Any] | None = None
+    stop_started = asyncio.Event()
+    hass = FakeHass()
+
+    class CancellationResistantStopClient(ProbeClientWithStopNotify):
+        async def stop_notify(self, characteristic: object) -> None:
+            await super().stop_notify(characteristic)
+            stop_started.set()
+            assert cleanup_task is not None
+            cleanup_task.cancel()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.03)
+
+    fake = CancellationResistantStopClient([status_frame])
+    original_cleanup = probe_module.cleanup_probe_client
+
+    async def capture_cleanup_task(*args: Any, **kwargs: Any) -> Any:
+        nonlocal cleanup_task
+        cleanup_task = asyncio.current_task()
+        return await original_cleanup(*args, **kwargs)
+
+    monkeypatch.setattr(probe_module, "cleanup_probe_client", capture_cleanup_task)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(
+            _probe_for_cleanup_test(monkeypatch, fake, timeout=0.5, hass=hass),
+            timeout=0.5,
+        )
+
+    assert stop_started.is_set()
+    assert fake.disconnect_calls == 0
+    lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]["AA:BB:CC:DD:EE:FF"]
+    assert lease.client is fake
+    assert any(not task.done() for task in lease.pending_tasks)
+    await asyncio.gather(*lease.pending_tasks, return_exceptions=True)
+    assert all(task.done() for task in lease.pending_tasks)
+
+
+@pytest.mark.asyncio
+async def test_outer_cancellation_preserves_completed_cleanup_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_cleanup() -> Any:
+        raise RuntimeError("cleanup failed")
+
+    cleanup_task = asyncio.create_task(fail_cleanup())
+    await asyncio.sleep(0)
+    assert cleanup_task.done()
+
+    def cancelled_shield(_task: asyncio.Task[Any]) -> Any:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "shield", cancelled_shield)
+
+    outcome, primary_error = await probe_module._await_cleanup_outcome(
+        cleanup_task,
+        primary_error=None,
+        tracked_tasks=[],
+    )
+
+    assert isinstance(primary_error, asyncio.CancelledError)
+    assert isinstance(outcome.error, RuntimeError)

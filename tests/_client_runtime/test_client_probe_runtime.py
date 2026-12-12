@@ -165,6 +165,53 @@ def test_probe_clears_released_transport_lease(
 
 
 @pytest.mark.asyncio
+async def test_probe_reservation_release_and_owner_guards() -> None:
+    hass = FakeHass()
+    address = "AA:BB:CC:DD:EE:FF"
+    reservation = client_module._reserve_probe_transport(hass, address)  # type: ignore[arg-type]
+    leases = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]
+    connected = ProbeClient([])
+
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        client_module._retain_probe_transport(
+            hass,  # type: ignore[arg-type]
+            address,
+            client_module._ProbeTransportLease(),
+            connected,  # type: ignore[arg-type]
+            (),
+        )
+    reservation.client = ProbeClient([])  # type: ignore[assignment]
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        client_module._track_probe_cleanup_task(
+            reservation,
+            connected,  # type: ignore[arg-type]
+            asyncio.current_task(),  # type: ignore[arg-type]
+        )
+
+    reservation.client = connected  # type: ignore[assignment]
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert leases[address] is reservation
+
+    reservation.client = None
+    pending = asyncio.create_task(asyncio.sleep(0.01))
+    reservation.pending_tasks = (pending,)
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert leases[address] is reservation
+    await pending
+
+    other = client_module._ProbeTransportLease(client=connected)  # type: ignore[arg-type]
+    leases["11:22:33:44:55:66"] = other
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert address not in leases
+    assert leases["11:22:33:44:55:66"] is other
+
+    replacement = client_module._ProbeTransportLease()
+    leases[address] = replacement
+    client_module._release_probe_transport_reservation(hass, address, reservation)  # type: ignore[arg-type]
+    assert leases[address] is replacement
+
+
+@pytest.mark.asyncio
 async def test_probe_without_observer_skips_route_provider_and_disconnects(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
@@ -815,6 +862,7 @@ async def test_probe_retains_transport_when_stop_notify_is_still_running(
     lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]["AA:BB:CC:DD:EE:FF"]
     assert lease.client is fake
     assert len(lease.pending_tasks) == 1
+    await asyncio.gather(*lease.pending_tasks)
     await asyncio.gather(*lease.pending_tasks, return_exceptions=True)
     assert all(task.done() for task in lease.pending_tasks)
 
@@ -845,6 +893,7 @@ async def test_probe_retains_transport_when_disconnect_is_still_running(
     lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]["AA:BB:CC:DD:EE:FF"]
     assert lease.client is fake
     assert len(lease.pending_tasks) == 1
+    await asyncio.gather(*lease.pending_tasks)
     await asyncio.gather(*lease.pending_tasks, return_exceptions=True)
     assert all(task.done() for task in lease.pending_tasks)
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,7 +37,10 @@ def _consume_cleanup_task(task: asyncio.Task[Any]) -> None:
 
 
 async def _bounded_cleanup_call(
-    operation: Awaitable[None], *, timeout: float
+    operation: Awaitable[None],
+    *,
+    timeout: float,
+    track_task: Callable[[asyncio.Task[Any]], None],
 ) -> tuple[BaseException | None, asyncio.Task[Any] | None]:
     """Wait one cleanup stage for at most its independent cleanup budget."""
 
@@ -45,7 +48,13 @@ async def _bounded_cleanup_call(
         await operation
 
     task: asyncio.Task[None] = asyncio.create_task(run_operation())
-    done, _pending = await asyncio.wait({task}, timeout=timeout)
+    track_task(task)
+    try:
+        done, _pending = await asyncio.wait({task}, timeout=timeout)
+    except asyncio.CancelledError:
+        task.cancel()
+        task.add_done_callback(_consume_cleanup_task)
+        raise
     if not done:
         task.cancel()
         await asyncio.sleep(0)
@@ -69,6 +78,7 @@ async def cleanup_probe_client(
     notify_characteristic: BleakGATTCharacteristic | None,
     notify_started: bool,
     timeout: float,
+    track_task: Callable[[asyncio.Task[Any]], None],
 ) -> ProbeCleanupOutcome:
     """Stop notifications and confirm transport release within bounded stages.
 
@@ -81,7 +91,9 @@ async def cleanup_probe_client(
         stop_notify = getattr(client, "stop_notify", None)
         if callable(stop_notify):
             stop_error, pending = await _bounded_cleanup_call(
-                stop_notify(notify_characteristic), timeout=timeout
+                stop_notify(notify_characteristic),
+                timeout=timeout,
+                track_task=track_task,
             )
             if pending is not None:
                 pending_tasks.append(pending)
@@ -109,7 +121,7 @@ async def cleanup_probe_client(
             reason_category="probe_cleanup",
         )
         disconnect_error, pending = await _bounded_cleanup_call(
-            client.disconnect(), timeout=timeout
+            client.disconnect(), timeout=timeout, track_task=track_task
         )
         if pending is not None:
             pending_tasks.append(pending)
