@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
@@ -277,11 +278,9 @@ async def test_installed_build_fingerprint_matches_extracted_archive(
     with ZipFile(archive) as source:
         source.extractall(package_dir)
     monkeypatch.setattr(allpowers_ble, "__file__", str(package_dir / "__init__.py"))
-    monkeypatch.setattr(environment, "ROOT", config_dir)
 
     runner_fingerprint = environment.local_integration_fingerprint()
     assert runner_fingerprint is not None
-    assert hil_trace._integration_fingerprint() == runner_fingerprint
 
     await async_register(hass)
     ws = await hass_ws_client()
@@ -292,15 +291,20 @@ async def test_installed_build_fingerprint_matches_extracted_archive(
 
     manifest = package_dir / "manifest.json"
     manifest.write_bytes(manifest.read_bytes() + b"\n")
-    changed_fingerprint = environment.local_integration_fingerprint()
-    assert changed_fingerprint is not None
-    assert changed_fingerprint != runner_fingerprint
-    assert hil_trace._integration_fingerprint() == changed_fingerprint
+    assert environment.local_integration_fingerprint() == runner_fingerprint
 
     await ws.send_json_auto_id({"type": "allpowers_ble/hil/build"})
     changed_result = await ws.receive_json()
     assert changed_result["success"] is True
-    assert changed_result["result"]["fingerprint"] == changed_fingerprint
+    installed_fingerprint = changed_result["result"]["fingerprint"]
+    assert installed_fingerprint != runner_fingerprint
+
+    mismatch = environment.integration_build(
+        json.loads(manifest.read_text(encoding="utf-8")), installed_fingerprint
+    )
+    assert mismatch["build_match"] == "mismatch"
+    assert mismatch["installed_commit"]["value"] is None
+    assert mismatch["installed_commit"]["verified"] is False
 
 
 @pytest.mark.asyncio
