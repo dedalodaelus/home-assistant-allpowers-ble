@@ -52,6 +52,7 @@ AUTOMATION_TESTS = {
         "tests/repository/automation/test_pr_body.py",
     ),
     "scripts/repository/release/build_release.py": (
+        "tests/repository/ci/test_build_release.py",
         "tests/repository/ci/test_release_archive_ci_contract.py",
         "tests/repository/ci/test_smoke_release_archive.py",
     ),
