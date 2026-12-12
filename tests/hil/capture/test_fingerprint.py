@@ -13,6 +13,15 @@ from custom_components.allpowers_ble.hil import trace as hil_trace
 from tests.hil.support.capture_fixtures import _temporary_integration
 
 
+def test_default_installed_fingerprint_matches_runner_package() -> None:
+    """The default installed root covers the same package as the runner."""
+    from scripts.hil import environment
+
+    checkout = environment.local_integration_fingerprint()
+    assert checkout is not None
+    assert _integration_fingerprint() == checkout
+
+
 def test_installed_fingerprint_matches_checkout_algorithm_and_tracks_file_set(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
