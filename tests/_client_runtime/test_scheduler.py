@@ -674,7 +674,7 @@ async def test_retry_wait_is_woken_when_a_route_reappears_or_changes() -> None:
 
 def test_retry_route_identity_handles_adapter_paths_and_address_fallback() -> None:
     client = make_client()
-    address_device = SimpleNamespace(address=client.address, details={})
+    address_device: Any = SimpleNamespace(address=client.address, details={})
 
     assert not observe_retry_route(
         client,
@@ -684,7 +684,7 @@ def test_retry_route_identity_handles_adapter_paths_and_address_fallback() -> No
     assert client._retry_route_key == ("address", client.address)
     assert client._retry_route_generation == 0
 
-    path_device = SimpleNamespace(
+    path_device: Any = SimpleNamespace(
         address=client.address,
         details={
             "path": "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
