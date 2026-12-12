@@ -15,6 +15,7 @@ from ..protocol import NotificationStreamDecoder, encode_status_request
 from .constants import _LOGGER
 from .gatt import _required_characteristics
 from .models import DeviceNotFoundError, UnsupportedDeviceError
+from .reconnect import observe_retry_route
 from .utils import _utcnow
 from typing import TYPE_CHECKING
 
@@ -71,6 +72,7 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
     stage = "device_selection"
     try:
         device = owner._fresh_ble_device()
+        observe_retry_route(owner, device, allow_early_retry=False)
         if device is None:
             raise DeviceNotFoundError(
                 "No connectable Bluetooth adapter or proxy can currently reach "
@@ -278,7 +280,7 @@ async def _disconnect_client(
                         "settings_recovery"
                     ),
                 }.get(reconnect_reason, "manual")
-            owner._request_disconnect(owner._advertisement_generation)
+            owner._request_disconnect(owner._retry_route_generation)
         client = owner._client
         was_connected = owner._connected
         owner._revoke_hil_grants()
@@ -341,18 +343,18 @@ def _disconnected_callback(owner: AllpowersDeviceClient, client: BleakClient) ->
     loop = owner._loop
     if loop is None or loop.is_closed():
         return
-    advertisement_generation = owner._advertisement_generation
+    route_generation = owner._retry_route_generation
     loop.call_soon_threadsafe(
         owner._request_disconnect,
-        advertisement_generation,
+        route_generation,
     )
 
 
 def _request_disconnect(owner: AllpowersDeviceClient, after_generation: int) -> None:
-    """Wake the connection loop and require a newer advertisement for retry."""
+    """Wake connection supervision with the current retry route generation."""
     if owner._disconnect_reason_category is None:
         owner._disconnect_reason_category = "unsolicited_disconnect"
-    owner._retry_after_advertisement_generation = after_generation
+    owner._retry_after_route_generation = after_generation
     owner._disconnect_event.set()
     owner._readiness_changed_event.set()
 
@@ -405,13 +407,13 @@ def _make_disconnected_callback(
             return
         if not session_matches(owner, generation, client):
             return
-        advertisement_generation = owner._advertisement_generation
+        route_generation = owner._retry_route_generation
         loop.call_soon_threadsafe(
             _request_disconnect_for_session,
             owner,
             generation,
             client,
-            advertisement_generation,
+            route_generation,
         )
 
     return _callback

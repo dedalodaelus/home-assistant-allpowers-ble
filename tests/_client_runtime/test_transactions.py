@@ -332,8 +332,8 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     stale_notify = _make_fake_notification_handler(client, generation_one, first)
 
     client._disconnect_event.clear()
-    client._retry_after_advertisement_generation = 2
-    client._advertisement_generation = 7
+    client._retry_after_route_generation = 2
+    client._retry_route_generation = 7
     stale_disconnect(first)
 
     generation_two = client._activate_session_generation()
@@ -363,7 +363,7 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
 
     await asyncio.sleep(0)
     assert not client._disconnect_event.is_set()
-    assert client._retry_after_advertisement_generation == 2
+    assert client._retry_after_route_generation == 2
     assert client._active_session_generation == generation_two
     assert client._client is cast(BleakClient, second)
     assert client._connected_route == current_route
@@ -377,7 +377,7 @@ async def test_session_generation_rejects_stale_disconnect_and_notifications(
     active_disconnect(second)
     await asyncio.sleep(0)
     assert client._disconnect_event.is_set()
-    assert client._retry_after_advertisement_generation == 7
+    assert client._retry_after_route_generation == 7
 
     generation_three = client._activate_session_generation()
     assert generation_three != generation_two

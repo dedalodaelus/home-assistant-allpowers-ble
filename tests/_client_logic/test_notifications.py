@@ -442,4 +442,4 @@ def test_update_advertisement_emits_only_on_change() -> None:
     assert client.snapshot().rssi == -61
     assert callbacks == 1
     assert client._advertisement_generation == 2
-    assert client._advertisement_event.is_set()
+    assert not client._advertisement_event.is_set()

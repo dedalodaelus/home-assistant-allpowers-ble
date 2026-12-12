@@ -160,7 +160,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             continue
         owner._disconnect_event.clear()
         established = False
-        retry_after_generation = owner._advertisement_generation
+        retry_after_generation = owner._retry_route_generation
         try:
             await owner._connect_once()
             established = True
@@ -174,7 +174,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             await owner._disconnect_event.wait()
             retry_after_generation = max(
                 retry_after_generation,
-                owner._retry_after_advertisement_generation,
+                owner._retry_after_route_generation,
             )
         except asyncio.CancelledError:
             raise
@@ -205,11 +205,11 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             if established
             else owner._retry_delay_with_jitter(delay)
         )
-        advertisement_triggered = await owner._wait_for_retry_trigger(
+        await owner._wait_for_retry_trigger(
             after_generation=retry_after_generation,
             timeout=retry_timeout,
         )
-        if established or advertisement_triggered:
+        if established:
             delay = 1.0
         else:
             delay = min(delay * 2, owner._options.reconnect_max_delay)
@@ -345,7 +345,7 @@ def _set_terminal_runtime_failure(owner: AllpowersDeviceClient, reason: str) -> 
     owner._last_error = reason
     owner._stop_event.set()
     owner._advertisement_event.set()
-    owner._request_disconnect(owner._advertisement_generation)
+    owner._request_disconnect(owner._retry_route_generation)
     owner._wake_maintenance_loop()
     _LOGGER.error("ALLPOWERS BLE runtime recovery stopped: %s", reason)
     owner._emit_update()

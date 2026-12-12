@@ -403,7 +403,7 @@ def _settings_keepalive_authorization_pending(
 
 async def _sleep_until_retry(owner: AllpowersDeviceClient, delay: float) -> None:
     await owner._wait_for_retry_trigger(
-        after_generation=owner._advertisement_generation,
+        after_generation=owner._retry_route_generation,
         timeout=delay,
     )
 
@@ -414,14 +414,14 @@ async def _wait_for_retry_trigger(
     after_generation: int,
     timeout: float,
 ) -> bool:
-    """Wait for a newer advertisement or a bounded fallback timeout."""
+    """Wait for a newly selected route or a bounded fallback timeout."""
     deadline = owner._loop_time() + max(0.0, timeout)
     while not owner._stop_event.is_set():
-        if owner._advertisement_generation > after_generation:
+        if owner._retry_route_generation > after_generation:
             return True
 
         owner._advertisement_event.clear()
-        if owner._advertisement_generation > after_generation:
+        if owner._retry_route_generation > after_generation:
             return True
 
         remaining = deadline - owner._loop_time()

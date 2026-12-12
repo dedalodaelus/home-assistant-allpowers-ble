@@ -623,9 +623,19 @@ async def test_sleep_fresh_device_and_freshness_notifications(
 
 
 @pytest.mark.asyncio
-async def test_retry_wait_is_woken_by_a_fresh_advertisement() -> None:
+async def test_retry_wait_is_woken_when_a_route_reappears_or_changes() -> None:
     client = make_client()
-    generation = client._advertisement_generation
+    route = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-a"},
+    )
+    selected_route: list[object | None] = [route]
+    client._device_provider = lambda address: selected_route[0]  # type: ignore[assignment]
+    info = SimpleNamespace(name=client.advertised_name, rssi=-50)
+    client.update_advertisement(info)
+    generation = client._retry_route_generation
+    client._advertisement_event.clear()
+
     wait = asyncio.create_task(
         client._wait_for_retry_trigger(
             after_generation=generation,
@@ -634,15 +644,37 @@ async def test_retry_wait_is_woken_by_a_fresh_advertisement() -> None:
     )
     await asyncio.sleep(0)
 
-    client.update_advertisement(SimpleNamespace(name=client.advertised_name, rssi=None))
+    for rssi in (-51, -52, -53):
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=rssi)
+        )
+    assert client._retry_route_generation == generation
+    assert not client._advertisement_event.is_set()
+
+    selected_route[0] = None
+    for rssi in (-54, -55, -56):
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=rssi)
+        )
+    assert client._retry_route_generation == generation
+    selected_route[0] = route
+    client.update_advertisement(info)
 
     assert await wait is True
+    assert client._retry_route_generation == generation + 1
+
+    selected_route[0] = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-b"},
+    )
+    client.update_advertisement(info)
+    assert client._retry_route_generation == generation + 2
 
 
 @pytest.mark.asyncio
 async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> None:
     client = make_client()
-    client._advertisement_generation = 2
+    client._retry_route_generation = 2
     assert await client._wait_for_retry_trigger(
         after_generation=1,
         timeout=1,
@@ -673,7 +705,7 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
 
     class AdvertisementOnClear:
         def clear(self) -> None:
-            raced._advertisement_generation += 1
+            raced._retry_route_generation += 1
 
         async def wait(self) -> None:
             raise AssertionError("the generation check should avoid waiting")

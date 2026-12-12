@@ -43,6 +43,36 @@ from tests._client_runtime.support import (
 )
 
 
+class ControlledRetryEvent:
+    """Advance a supplied monotonic clock when production retry wait clears."""
+
+    def __init__(self, clock: list[float]) -> None:
+        self._event = asyncio.Event()
+        self._clock = clock
+        self._loop = asyncio.get_running_loop()
+        self.next_advance: float | None = None
+
+    def clear(self) -> None:
+        self._event.clear()
+        if self.next_advance is not None:
+            delay = self.next_advance
+            self.next_advance = None
+            self._loop.call_soon(self._advance, delay)
+
+    def _advance(self, delay: float) -> None:
+        self._clock[0] += delay
+        self._event.set()
+
+    def set(self) -> None:
+        self._event.set()
+
+    def is_set(self) -> bool:
+        return self._event.is_set()
+
+    async def wait(self) -> None:
+        await self._event.wait()
+
+
 @pytest.mark.asyncio
 async def test_expired_pending_transactions_require_fresh_updates(
     monkeypatch: pytest.MonkeyPatch,
@@ -157,7 +187,7 @@ async def test_failed_connection_retry_trigger_controls_backoff(
     async def fail() -> None:
         nonlocal attempts
         attempts += 1
-        if attempts == 2:
+        if attempts == 3:
             client._stop_event.set()
         raise DeviceNotFoundError("missing")
 
@@ -175,8 +205,75 @@ async def test_failed_connection_retry_trigger_controls_backoff(
 
     await client._connection_loop()
 
-    assert attempts == 2
-    assert waits == [(0, 1.0)]
+    assert attempts == 3
+    assert waits == [(0, 1.0), (0, 2.0)]
+
+
+@pytest.mark.asyncio
+async def test_connection_loop_bounds_retries_under_repeated_same_route_ads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(reconnect_max_delay=10))
+    clock = [100.0]
+    route = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-a"},
+    )
+    client._device_provider = lambda address: route
+    client._loop_time = lambda: clock[0]  # type: ignore[method-assign]
+    retry_event = ControlledRetryEvent(clock)
+    client._advertisement_event = retry_event  # type: ignore[assignment]
+    client.update_advertisement(SimpleNamespace(name=client.advertised_name, rssi=-50))
+    retry_event._event.clear()
+
+    attempt_times: list[float] = []
+    requested_delays: list[float] = []
+    attempts = 0
+
+    def no_jitter(delay: float) -> float:
+        requested_delays.append(delay)
+        retry_event.next_advance = delay
+        return delay
+
+    async def transport_boundary(*args: Any, **kwargs: Any) -> FakeClient:
+        nonlocal attempts
+        del args, kwargs
+        attempts += 1
+        attempt_times.append(clock[0])
+        clock[0] += 0.25
+        if attempts == 4:
+            connected = FakeClient()
+            connected.services = Services()
+            retry_event.next_advance = 1.0
+            client._disconnect_event.set()
+            return connected
+        for rssi in (-51, -52, -53):
+            client.update_advertisement(
+                SimpleNamespace(name=client.advertised_name, rssi=rssi)
+            )
+        if attempts == 7:
+            client._stop_event.set()
+        raise DeviceNotFoundError("simulated connection failure")
+
+    monkeypatch.setattr(client, "_retry_delay_with_jitter", no_jitter)
+    monkeypatch.setattr(client, "_establish_connection", transport_boundary)
+
+    await client._connection_loop()
+
+    assert attempts == 7
+    assert client.snapshot().statistics.successful_connections == 1
+    assert requested_delays == [1.0, 2.0, 4.0, 1.0, 2.0]
+    assert attempt_times == [
+        100.0,
+        101.25,
+        103.5,
+        107.75,
+        109.0,
+        110.25,
+        112.5,
+    ]
+    assert client._advertisement_generation == 19
+    assert client._retry_route_generation == 1
 
 
 def test_retry_delay_with_jitter_is_bounded_and_seeded_per_client() -> None:

@@ -7,6 +7,7 @@ from .models import AllpowersSnapshot
 from .options import ConnectionOptions
 from ..protocol import encode_status_request
 from .models import NotConnectedError
+from .reconnect import observe_retry_route
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -100,7 +101,11 @@ def set_update_callback(
 def update_advertisement(owner: AllpowersDeviceClient, service_info: Any) -> None:
     """Consume a Home Assistant Bluetooth advertisement callback."""
     owner._advertisement_generation += 1
-    owner._advertisement_event.set()
+    observe_retry_route(
+        owner,
+        owner._fresh_ble_device(),
+        allow_early_retry=True,
+    )
 
     changed = False
     observed_name = str(service_info.name or "").strip()
@@ -220,7 +225,7 @@ async def async_reconnect(
                     "settings_recovery"
                 ),
             }.get(reason, "manual")
-        owner._request_disconnect(owner._advertisement_generation)
+        owner._request_disconnect(owner._retry_route_generation)
         owner._wake_maintenance_loop()
         await owner._disconnect_client()
     else:
