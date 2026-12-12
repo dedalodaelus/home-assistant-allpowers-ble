@@ -25,6 +25,7 @@ from custom_components.allpowers_ble.hil.probe import (
     TTL,
     async_register,
 )
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests._client_runtime.client_runtime_probe_support import ProbeClientWithStopNotify
 from tests._client_runtime.support import AutoStatusClient, Services
 from tests.ha_stubs import FakeClient, FakeDevice
@@ -49,6 +50,72 @@ def _discovery(address: str = ADDRESS) -> BluetoothServiceInfoBleak:
         time=monotonic(),
         tx_power=None,
     )
+
+
+@pytest.mark.asyncio
+async def test_real_ha_flow_blocks_entry_and_runtime_when_probe_cleanup_is_unresolved(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unresolved temporary GATT owner cannot authorize a competing client."""
+    del enable_custom_integrations
+
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "bluetooth"},
+        data=_discovery(),
+    )
+    assert flow["type"] == "form" and flow["step_id"] == "confirm"
+
+    class StillConnectedProbe(ProbeClientWithStopNotify):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+
+    probe = StillConnectedProbe([status_frame])
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return probe
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *args, **kwargs: FakeDevice(),
+    )
+
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "transport_cleanup_failed"}
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert establish_calls == 1
+    assert probe.is_connected
+    assert probe.disconnect_calls == 1
+
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        await runtime._establish_connection(
+            client_module.brc.BleakClientWithServiceCache,
+            BLEDevice(ADDRESS, "ALLPOWERS R600", {}),
+            "ALLPOWERS R600",
+        )
+    assert establish_calls == 1
+
+    retry = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    assert retry["type"] == "form"
+    assert retry["errors"] == {"base": "transport_cleanup_failed"}
+    assert establish_calls == 1
+    assert hass.config_entries.async_entries(DOMAIN) == []
 
 
 @pytest.mark.asyncio
@@ -203,6 +270,7 @@ async def test_real_ha_flow_websocket_and_simulated_gatt_probe(
         "probe_status_received",
         "write_ok",
         "probe_notify_stopped",
+        "probe_disconnect_attempted",
         "disconnected",
         "probe_succeeded",
     )

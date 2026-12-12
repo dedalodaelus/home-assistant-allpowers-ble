@@ -3,28 +3,40 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from random import Random
 from typing import Any
 
+import bleak_retry_connector as brc
 from bleak import BleakClient
 from bleak.backends.device import BLEDevice
-import bleak_retry_connector as brc
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS, establish_connection
-
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 
 from .const import (
     COMMAND_REFRESH_DELAY,
     CONNECTION_ATTEMPTS,
+    DOMAIN,
     NOTIFY_UUID,
     SERVICE_UUID,
     WRITE_TIMEOUT,
     WRITE_UUID,
 )
 from .device_client.core import AllpowersDeviceClient
+from .device_client.decisions.transactions import (
+    PendingOutputTransaction,
+    PendingSettingsTransaction,
+    TransactionPhase,
+)
 from .device_client.gatt import _required_characteristics, _write_with_response
+from .device_client.model_support import (
+    ModelFeature,
+    ModelSupport,
+    PhysicalPresence,
+    model_feature_capability,
+)
 from .device_client.models import (
     AllpowersClientError,
     CandidatePolicy,
@@ -36,24 +48,15 @@ from .device_client.models import (
     ProbeNotificationSetupError,
     ProbeResult,
     ProbeStatusTimeoutError,
+    ProbeTransportOwnershipError,
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
-from .device_client.probe import probe_device
-from .device_client.utils import _utcnow
 from .device_client.observer import ClientObserver
-from .device_client.decisions.transactions import (
-    PendingOutputTransaction,
-    PendingSettingsTransaction,
-    TransactionPhase,
-)
-from .device_client.model_support import (
-    ModelFeature,
-    ModelSupport,
-    PhysicalPresence,
-    model_feature_capability,
-)
 from .device_client.options import ConnectionOptions
+from .device_client.probe import probe_device
+from .device_client.setup import RuntimeSetupDeadline
+from .device_client.utils import _utcnow
 from .protocol import (
     DeviceNameData,
     NotificationStreamDecoder,
@@ -69,7 +72,6 @@ from .protocol import (
     updated_settings,
 )
 from .route_attribution import connected_route
-from .device_client.setup import RuntimeSetupDeadline
 
 __all__ = (
     "AllpowersBLEClient",
@@ -93,6 +95,7 @@ __all__ = (
     "ProbeNotificationSetupError",
     "ProbeResult",
     "ProbeStatusTimeoutError",
+    "ProbeTransportOwnershipError",
     "Random",
     "RuntimeSetupDeadline",
     "RuntimeTaskFailureError",
@@ -123,6 +126,61 @@ __all__ = (
     "updated_settings",
 )
 
+_PROBE_TRANSPORT_LEASES_KEY = f"{DOMAIN}_probe_transport_leases"
+
+
+@dataclass(slots=True)
+class _ProbeTransportLease:
+    client: BleakClient
+    pending_tasks: tuple[asyncio.Task[Any], ...]
+
+
+def _probe_transport_leases(
+    hass: HomeAssistant, *, create: bool = False
+) -> dict[str, _ProbeTransportLease]:
+    """Return Home Assistant's retained temporary-probe transport owners."""
+    leases = hass.data.get(_PROBE_TRANSPORT_LEASES_KEY)
+    if leases is None:
+        if not create:
+            return {}
+        leases = {}
+        hass.data[_PROBE_TRANSPORT_LEASES_KEY] = leases
+    if not isinstance(leases, dict):
+        raise RuntimeError("Invalid temporary probe transport lease registry")
+    return leases
+
+
+def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None:
+    """Block a new connection while an earlier probe still owns its transport."""
+    normalized_address = address.upper()
+    leases = _probe_transport_leases(hass)
+    lease = leases.get(normalized_address)
+    if lease is None:
+        return
+    pending_tasks = tuple(task for task in lease.pending_tasks if not task.done())
+    if not lease.client.is_connected and not pending_tasks:
+        del leases[normalized_address]
+        if not leases:
+            hass.data.pop(_PROBE_TRANSPORT_LEASES_KEY, None)
+        return
+    raise ProbeTransportOwnershipError(
+        "A previous temporary Bluetooth transport is still owned or has pending "
+        "cleanup. Restart Home Assistant before retrying setup."
+    )
+
+
+def _retain_probe_transport(
+    hass: HomeAssistant,
+    address: str,
+    client: BleakClient,
+    pending_tasks: tuple[asyncio.Task[Any], ...],
+) -> None:
+    """Keep the unresolved temporary transport reachable for safe exclusion."""
+    _probe_transport_leases(hass, create=True)[address.upper()] = _ProbeTransportLease(
+        client=client,
+        pending_tasks=pending_tasks,
+    )
+
 
 class AllpowersBLEClient(AllpowersDeviceClient):
     """Adapt Home Assistant discovery and routing to the device-client core."""
@@ -142,6 +200,7 @@ class AllpowersBLEClient(AllpowersDeviceClient):
     ) -> None:
         self._hass = hass
         self._config_entry_id = config_entry_id
+        self._address = address.upper()
 
         def device_provider(candidate_address: str) -> BLEDevice | None:
             return bluetooth.async_ble_device_from_address(
@@ -167,8 +226,9 @@ class AllpowersBLEClient(AllpowersDeviceClient):
 
             return CANDIDATE_POLICIES
 
-        def runtime_connector(*args: Any, **kwargs: Any) -> Awaitable[BleakClient]:
-            return establish_connection(*args, **kwargs)
+        async def runtime_connector(*args: Any, **kwargs: Any) -> BleakClient:
+            _ensure_probe_transport_available(hass, self._address)
+            return await establish_connection(*args, **kwargs)
 
         def setup_deadline_factory(*args: Any, **kwargs: Any) -> RuntimeSetupDeadline:
             return RuntimeSetupDeadline(*args, **kwargs)
@@ -215,8 +275,16 @@ async def async_probe_device(
     observer: ClientObserver | None = None,
 ) -> ProbeResult:
     """Probe a station through HA routing without persisting config-flow state."""
+
+    normalized_address = address.upper()
+    _ensure_probe_transport_available(hass, normalized_address)
+
+    async def probe_connector(*args: Any, **kwargs: Any) -> BleakClient:
+        _ensure_probe_transport_available(hass, normalized_address)
+        return await establish_connection(*args, **kwargs)
+
     return await probe_device(
-        address=address,
+        address=normalized_address,
         advertised_name=advertised_name,
         timeout=timeout,
         observer=observer,
@@ -226,10 +294,13 @@ async def async_probe_device(
             )
         ),
         route_provider=lambda client: connected_route(client),
-        establish=lambda *args, **kwargs: establish_connection(*args, **kwargs),
+        establish=probe_connector,
         connection_attempts=CONNECTION_ATTEMPTS,
         write_timeout=WRITE_TIMEOUT,
         get_characteristics=lambda client: _required_characteristics(client),
         select_write_mode=lambda characteristic: _write_with_response(characteristic),
         status_request_encoder=lambda: encode_status_request(),
+        retain_unresolved_transport=lambda client, pending: _retain_probe_transport(
+            hass, normalized_address, client, pending
+        ),
     )
