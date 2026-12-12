@@ -15,6 +15,7 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.reconnect import observe_retry_route
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 
 from tests.ha_stubs import (
@@ -669,6 +670,34 @@ async def test_retry_wait_is_woken_when_a_route_reappears_or_changes() -> None:
     )
     client.update_advertisement(info)
     assert client._retry_route_generation == generation + 2
+
+
+def test_retry_route_identity_handles_adapter_paths_and_address_fallback() -> None:
+    client = make_client()
+    address_device = SimpleNamespace(address=client.address, details={})
+
+    assert not observe_retry_route(
+        client,
+        address_device,
+        allow_early_retry=False,
+    )
+    assert client._retry_route_key == ("address", client.address)
+    assert client._retry_route_generation == 0
+
+    path_device = SimpleNamespace(
+        address=client.address,
+        details={
+            "path": "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+            "source": "proxy-a",
+        },
+    )
+    assert observe_retry_route(client, path_device, allow_early_retry=True)
+    assert client._retry_route_key == (
+        "path",
+        "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+    )
+    assert not observe_retry_route(client, path_device, allow_early_retry=True)
+    assert client._retry_route_generation == 1
 
 
 @pytest.mark.asyncio
