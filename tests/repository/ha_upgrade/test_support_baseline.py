@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 from scripts.repository.ha_upgrade import support_baseline as baseline
 from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
 
@@ -60,7 +62,18 @@ def _copy_managed_files(root: Path, version: str) -> None:
 def _install_fake_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sync, "ROOT", Path.cwd())
     monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
-    monkeypatch.setattr(sync, "installed_version", lambda _: TARGET_VERSION)
+    expected = sync.expected_stack(
+        FIXTURES / "new" / "components", ha_version=TARGET_VERSION
+    )
+
+    def installed_version(distribution: str) -> str:
+        name = canonicalize_name(distribution)
+        if name in {sync.HA_DISTRIBUTION, sync.FIXTURE_DISTRIBUTION}:
+            return TARGET_VERSION
+        requirement = Requirement(expected[name])
+        return next(iter(requirement.specifier)).version
+
+    monkeypatch.setattr(sync, "installed_version", installed_version)
     monkeypatch.setattr(
         sync,
         "components_root_for_ha",
