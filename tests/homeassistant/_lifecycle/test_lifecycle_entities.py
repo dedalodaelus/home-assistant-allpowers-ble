@@ -115,7 +115,7 @@ async def test_real_setup_waits_for_current_session_readiness(
     async def gated_gather(
         *tasks: asyncio.Future[Any], return_exceptions: bool = False
     ) -> list[Any]:
-        if {task.get_name() for task in tasks} == {
+        if {cast(asyncio.Task[Any], task).get_name() for task in tasks} == {
             "allpowers-readiness-change",
             "allpowers-readiness-terminal",
             "allpowers-readiness-stop",

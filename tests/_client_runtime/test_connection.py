@@ -627,13 +627,13 @@ async def test_early_status_waits_for_live_session_without_retry_churn(
         await asyncio.sleep(0.02)
         assert not wait_task.done()
         assert client._ready_event.is_set()
-        assert not client._connected
+        assert not _runtime_is_connected(client)
         assert waiter_rechecks == 2
 
         release_notify.set()
         await asyncio.wait_for(connect_task, timeout=0.3)
         await asyncio.wait_for(wait_task, timeout=0.3)
-        assert client._connected
+        assert _runtime_is_connected(client)
         assert client._status_monotonic is not None
         assert waiter_rechecks == 2
     finally:
