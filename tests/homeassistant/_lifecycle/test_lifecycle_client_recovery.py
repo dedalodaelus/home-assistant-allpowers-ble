@@ -84,8 +84,11 @@ async def test_failed_setup_stops_real_client_tasks_and_connection(
         async def _connection_loop(self) -> None:
             transport = Transport()
             transports.append(transport)
+            self._activate_session_generation()
             self._client = cast(Any, transport)
             self._connected = True
+            self._status = status()
+            self._status_monotonic = monotonic()
             self._ready_event.set()
             await asyncio.Event().wait()
 
