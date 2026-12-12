@@ -311,7 +311,7 @@ def test_supersession_rejects_unsafe_prior_identity_before_mutation(
     api = SupersessionGitHubAPI(source_sha)
     api.install_existing_branch(
         version="2026.12.1",
-        creator=setup.get("creator", "github-actions[bot]"),
+        creator=setup.get("creator", APP_SLUG + "[bot]"),
         base=setup.get("base", "devel"),
         head_repo=setup.get("head_repo", REPOSITORY),
     )
