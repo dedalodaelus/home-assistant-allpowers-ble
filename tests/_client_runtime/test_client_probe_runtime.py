@@ -142,6 +142,7 @@ def test_probe_clears_released_transport_lease(
         "AA:BB:CC:DD:EE:FF": client_module._ProbeTransportLease(
             client=disconnected,  # type: ignore[arg-type]
             pending_tasks=(),
+            unresolved=True,
         )
     }
     if keep_other_lease:

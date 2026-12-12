@@ -161,7 +161,12 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
     if lease is None:
         return
     pending_tasks = tuple(task for task in lease.pending_tasks if not task.done())
-    if lease.client is not None and not lease.client.is_connected and not pending_tasks:
+    if (
+        lease.unresolved
+        and lease.client is not None
+        and not lease.client.is_connected
+        and not pending_tasks
+    ):
         del leases[normalized_address]
         if not leases:
             hass.data.pop(_PROBE_TRANSPORT_LEASES_KEY, None)

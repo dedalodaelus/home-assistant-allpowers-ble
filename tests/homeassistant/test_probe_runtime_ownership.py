@@ -106,8 +106,18 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
     del enable_custom_integrations
     runtime_entered = asyncio.Event()
     release_runtime = asyncio.Event()
+    disconnect_started = asyncio.Event()
+    release_disconnect = asyncio.Event()
     connector_calls = 0
-    runtime_fake = AutoStatusClient(status_frame)
+
+    class DisconnectBarrierClient(AutoStatusClient):
+        async def disconnect(self) -> None:
+            self.is_connected = False
+            disconnect_started.set()
+            await release_disconnect.wait()
+            await super().disconnect()
+
+    runtime_fake = DisconnectBarrierClient(status_frame)
     probe_fake = ProbeClientWithStopNotify([status_frame])
 
     async def establish(*args: Any, **kwargs: Any) -> Any:
@@ -160,7 +170,24 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
         assert runtime.snapshot().status is not None
         assert connector_calls == 1
 
-        await runtime.async_stop()
+        stop_task = asyncio.create_task(runtime.async_stop())
+        await asyncio.wait_for(disconnect_started.wait(), timeout=0.5)
+        original_lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
+        with pytest.raises(client_module.ProbeTransportBusyError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS,
+                advertised_name="ALLPOWERS R600",
+                timeout=1.0,
+            )
+        assert connector_calls == 1
+        assert (
+            hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
+            is original_lease
+        )
+
+        release_disconnect.set()
+        await stop_task
         runtime_started = False
         result = await client_module.async_probe_device(
             hass,
@@ -172,5 +199,6 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
         assert connector_calls == 2
     finally:
         release_runtime.set()
+        release_disconnect.set()
         if runtime_started:
             await runtime.async_stop()
