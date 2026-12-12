@@ -108,14 +108,14 @@ these components' direct requirements; Home Assistant core and transitive
 dependencies remain resolver-managed.
 
 <!-- BEGIN SELECTED HA BASELINE (managed by scripts/sync_ha_test_deps.py) -->
-The selected baseline is Home Assistant `2026.11.3` with
-`pytest-homeassistant[bluetooth]==2026.11.3`. This exact HA release is the
+The selected baseline is Home Assistant `2026.12.1` with
+`pytest-homeassistant[bluetooth]==2026.12.1`. This exact HA release is the
 project's officially tested and supported version. Later releases may work but
 are not claimed as tested; older releases are outside declared support. The
 HACS minimum is an installation floor, not a compatibility guarantee for later
 releases.
 
-[HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+[HA 2026.12.1 fixture documentation](https://github.com/home-assistant/core/blob/2026.12.1/packages/pytest-homeassistant/README.md)
 <!-- END SELECTED HA BASELINE -->
 
 Maintainers select releases manually, normally the latest patch of the previous
