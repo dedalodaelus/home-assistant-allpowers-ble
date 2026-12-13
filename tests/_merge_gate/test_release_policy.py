@@ -235,6 +235,24 @@ def test_matching_versioned_upgrade_ref_passes_against_exact_base() -> None:
     assert _run(api)[-1] == "All required checks completed successfully."
 
 
+def test_coordinated_fork_head_is_read_from_its_own_repository() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        head_repo="contributor/fork",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+    assert (
+        "requirements_test.txt",
+        HEAD_SHA,
+        "contributor/fork",
+    ) in api.content_requests
+
+
 @pytest.mark.parametrize(
     ("mutate", "message"),
     [
