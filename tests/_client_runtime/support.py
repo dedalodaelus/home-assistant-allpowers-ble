@@ -201,6 +201,10 @@ def _keepalive_retry_deadline_is_clear(client: AllpowersBLEClient) -> bool:
     return client._settings_keepalive_retry_not_before_monotonic is None
 
 
+def _status_poll_retry_deadline_is_clear(client: AllpowersBLEClient) -> bool:
+    return client._status_poll_retry_not_before_monotonic is None
+
+
 def _session_notification_count(client: AllpowersBLEClient) -> int | None:
     return client.session_status_notification_count
 
@@ -294,6 +298,7 @@ class AutoStatusClient(FakeClient):
         self.fail_maintenance_requests = fail_maintenance_requests
         self.disconnect_failures = disconnect_failures
         self.status_requests = 0
+        self.write_attempts: list[bytes] = []
         self.notify_started = asyncio.Event()
         self.maintenance_failed = asyncio.Event()
         self.maintenance_status_received = asyncio.Event()
@@ -313,6 +318,7 @@ class AutoStatusClient(FakeClient):
         *,
         response: bool,
     ) -> None:
+        self.write_attempts.append(bytes(data))
         await super().write_gatt_char(
             characteristic,
             data,

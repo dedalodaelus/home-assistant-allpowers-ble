@@ -29,6 +29,7 @@ def _clear_cached_session_state(owner: AllpowersDeviceClient) -> None:
     owner._settings_monotonic = None
     owner._last_packet_monotonic = None
     owner._last_status_request_monotonic = None
+    owner._status_poll_retry_not_before_monotonic = None
     owner._last_settings_keepalive_monotonic = None
     owner._last_settings_keepalive_attempt_monotonic = None
     owner._settings_keepalive_retry_not_before_monotonic = None
@@ -279,6 +280,9 @@ async def _disconnect_client(
                     "Settings confirmation unavailable; renewing BLE session": (
                         "settings_recovery"
                     ),
+                    "Status poll found disconnected BLE transport": (
+                        "unsolicited_disconnect"
+                    ),
                 }.get(reconnect_reason, "manual")
             owner._request_disconnect(owner._retry_route_generation)
         client = owner._client
@@ -305,6 +309,7 @@ async def _disconnect_client(
         owner._settings_blocked_until_version = None
         owner._initial_settings_keepalive_pending = False
         owner._last_settings_keepalive_attempt_monotonic = None
+        owner._status_poll_retry_not_before_monotonic = None
         owner._settings_keepalive_retry_not_before_monotonic = None
         owner._reported_freshness = (False, False)
 

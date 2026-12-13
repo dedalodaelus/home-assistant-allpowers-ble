@@ -24,6 +24,7 @@ from .constants import (
     _RSSI_UPDATE_MIN_DELTA,
     _RSSI_UPDATE_MAX_INTERVAL,
     _SETTINGS_KEEPALIVE_RETRY_MAX_DELAY,
+    _STATUS_POLL_RETRY_MAX_DELAY,
 )
 from .models import NotConnectedError
 from typing import TYPE_CHECKING
@@ -188,15 +189,48 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
                 owner, now
             )
 
-        if not action_taken and (
-            owner._last_status_request_monotonic is None
-            or now - owner._last_status_request_monotonic
-            >= owner._options.status_interval
-        ):
+        poll_deadline = (
+            now
+            if owner._last_status_request_monotonic is None
+            else owner._last_status_request_monotonic + owner._options.status_interval
+        )
+        if owner._status_poll_retry_not_before_monotonic is not None:
+            poll_deadline = max(
+                poll_deadline, owner._status_poll_retry_not_before_monotonic
+            )
+        if not action_taken and now >= poll_deadline:
+            generation = owner._active_session_generation
             try:
                 maintenance_poll_id = await owner._request_maintenance_status()
-            except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS):
-                pass
+            except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS) as ex:
+                if (
+                    generation is not None
+                    and owner._connected
+                    and owner._active_session_generation == generation
+                ):
+                    transport = owner._client
+                    if (
+                        isinstance(ex, NotConnectedError)
+                        and transport is not None
+                        and not transport.is_connected
+                    ):
+                        await owner.async_reconnect(
+                            "Status poll found disconnected BLE transport",
+                            expected_session_generation=generation,
+                        )
+                    else:
+                        retry_delay = min(
+                            owner._options.status_interval,
+                            _STATUS_POLL_RETRY_MAX_DELAY,
+                        )
+                        owner._status_poll_retry_not_before_monotonic = (
+                            owner._loop_time() + retry_delay
+                        )
+                _LOGGER.debug(
+                    "Maintenance status request failed (%s)", type(ex).__name__
+                )
+            else:
+                owner._status_poll_retry_not_before_monotonic = None
             action_taken = True
 
         generation = owner._active_session_generation
@@ -355,6 +389,9 @@ def _next_maintenance_deadline(
         connected_monotonic=owner._connected_monotonic,
         last_status_request_monotonic=owner._last_status_request_monotonic,
         status_interval=owner._options.status_interval,
+        status_retry_not_before_monotonic=(
+            owner._status_poll_retry_not_before_monotonic
+        ),
         keepalive_deadline=owner._settings_keepalive_deadline(now),
         stale_timeout=owner._options.stale_timeout,
         settings_monotonic=owner._settings_monotonic,

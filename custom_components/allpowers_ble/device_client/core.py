@@ -200,6 +200,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._settings_version = 0
         self._last_packet_monotonic: float | None = None
         self._last_status_request_monotonic: float | None = None
+        self._status_poll_retry_not_before_monotonic: float | None = None
         self._last_settings_keepalive_monotonic: float | None = None
         self._last_settings_keepalive_attempt_monotonic: float | None = None
         self._settings_keepalive_retry_not_before_monotonic: float | None = None
