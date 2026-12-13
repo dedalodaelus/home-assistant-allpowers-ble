@@ -15,6 +15,13 @@ pre-commit install
 The custom integration itself does not install a separate protocol package. At
 runtime it uses the Bleak and retry connector versions supplied by Home Assistant.
 
+## Agent-assisted work
+
+Agents can use the role prompts, review rubric, and acceptance procedure in the
+[canonical agent workflow](agent-workflow.md). It complements this guide and
+`AGENTS.md`; repository validation commands and merge authority remain defined
+by their existing owners.
+
 ## Change-aware local validation
 
 Fetch the branch the PR targets, inspect the selected checks, then execute the
