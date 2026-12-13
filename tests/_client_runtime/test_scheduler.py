@@ -777,3 +777,55 @@ async def test_retry_wait_enforces_route_floor_after_jitter_expires() -> None:
     )
 
     assert monotonic() - started >= 0.035
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("floor_delay", "fallback_delay", "minimum_elapsed"),
+    [
+        (0.02, 0.06, 0.05),
+        (-0.01, 0.03, 0.025),
+        (0.06, 0.01, 0.055),
+    ],
+    ids=["floor-before-fallback", "floor-already-elapsed", "fallback-before-floor"],
+)
+async def test_retry_wait_without_route_preserves_fallback_deadline(
+    floor_delay: float,
+    fallback_delay: float,
+    minimum_elapsed: float,
+) -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + floor_delay
+
+    started = monotonic()
+    assert not await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=fallback_delay,
+    )
+    elapsed = monotonic() - started
+
+    assert elapsed >= minimum_elapsed
+    assert elapsed < max(floor_delay, fallback_delay, 0.0) + 0.2
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_allows_route_change_at_floor_before_long_fallback() -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + 0.04
+
+    async def change_route() -> None:
+        await asyncio.sleep(0.005)
+        client._retry_route_generation += 1
+        client._advertisement_event.set()
+
+    started = monotonic()
+    route_change = asyncio.create_task(change_route())
+    assert await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=0.2,
+    )
+    elapsed = monotonic() - started
+    await route_change
+
+    assert elapsed >= 0.035
+    assert elapsed < 0.15
