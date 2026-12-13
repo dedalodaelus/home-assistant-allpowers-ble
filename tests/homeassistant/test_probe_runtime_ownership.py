@@ -205,13 +205,17 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("fail_first_cleanup", [False, True])
+@pytest.mark.parametrize(
+    ("fail_first_cleanup", "reconnect_during_handoff"),
+    [(False, False), (False, True), (True, False)],
+)
 async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cleanup(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     status_frame: bytes,
     monkeypatch: pytest.MonkeyPatch,
     fail_first_cleanup: bool,
+    reconnect_during_handoff: bool,
 ) -> None:
     """The persistent supervisor recovers after late transport cleanup."""
     del enable_custom_integrations
@@ -229,18 +233,27 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
 
     class LateDisconnectClient(AutoStatusClient):
         disconnect_calls = 0
+        active_disconnects = 0
+        max_concurrent_disconnects = 0
 
         async def disconnect(self) -> None:
             self.disconnect_calls += 1
+            self.active_disconnects += 1
+            self.max_concurrent_disconnects = max(
+                self.max_concurrent_disconnects, self.active_disconnects
+            )
             self.is_connected = False
-            if self.disconnect_calls == 1:
-                late_cleanup_entered.set()
-                await release_late_cleanup.wait()
-                if fail_first_cleanup:
-                    raise RuntimeError("injected late cleanup failure")
-                return
-            retry_cleanup_entered.set()
-            await release_retry_cleanup.wait()
+            try:
+                if self.disconnect_calls == 1:
+                    late_cleanup_entered.set()
+                    await release_late_cleanup.wait()
+                    if fail_first_cleanup:
+                        raise RuntimeError("injected late cleanup failure")
+                    return
+                retry_cleanup_entered.set()
+                await release_retry_cleanup.wait()
+            finally:
+                self.active_disconnects -= 1
 
     late_fake = LateDisconnectClient(status_frame)
 
@@ -298,8 +311,6 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
         assert runtime._connection_task is not None
         assert not runtime._connection_task.done()
 
-        release_runtime.set()
-        await asyncio.wait_for(late_cleanup_entered.wait(), timeout=0.5)
         if not fail_first_cleanup:
             original_disconnect_client = runtime._disconnect_client
             disconnect_requests = 0
@@ -312,6 +323,21 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
                 await original_disconnect_client(**kwargs)
 
             monkeypatch.setattr(runtime, "_disconnect_client", observe_disconnect)
+
+        release_runtime.set()
+        if reconnect_during_handoff:
+            second_reconnect_task = asyncio.create_task(
+                runtime.async_reconnect("Concurrent reconnect at handoff")
+            )
+            await asyncio.wait_for(second_reconnect_entered.wait(), timeout=0.5)
+            await asyncio.wait_for(second_reconnect_task, timeout=0.5)
+            await asyncio.wait_for(late_cleanup_entered.wait(), timeout=0.5)
+            assert late_fake.max_concurrent_disconnects == 1
+            assert late_fake.active_disconnects == 1
+        else:
+            await asyncio.wait_for(late_cleanup_entered.wait(), timeout=0.5)
+
+        if not fail_first_cleanup and not reconnect_during_handoff:
             second_reconnect_task = asyncio.create_task(
                 runtime.async_reconnect("Concurrent reconnect request")
             )
@@ -328,6 +354,10 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
             )
         assert connector_calls == 1
         assert late_fake.disconnect_calls == 1
+        assert late_fake.max_concurrent_disconnects == 1
+        assert late_fake.active_disconnects == 1
+        assert hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS] is lease
+        assert lease.acquisition_pending
 
         release_late_cleanup.set()
         if second_reconnect_task is not None:

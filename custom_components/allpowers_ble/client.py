@@ -312,9 +312,6 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             except BaseException:
                 reservation.release_confirmed = True
                 raise
-            finally:
-                reservation.acquisition_pending = False
-                self._release_runtime_transport_reservation()
 
         def setup_deadline_factory(*args: Any, **kwargs: Any) -> RuntimeSetupDeadline:
             return RuntimeSetupDeadline(*args, **kwargs)
@@ -394,9 +391,11 @@ class AllpowersBLEClient(AllpowersDeviceClient):
     async def _connect_once(self) -> None:
         try:
             await super()._connect_once()
-        except BaseException:
-            self._release_runtime_transport_reservation()
-            raise
+        finally:
+            reservation = self._runtime_transport_reservation
+            if reservation is not None:
+                reservation.acquisition_pending = False
+                self._release_runtime_transport_reservation()
 
     async def _cleanup_failed_connection(
         self,
@@ -447,6 +446,11 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             for pending in pending_cleanup_tasks:
                 await asyncio.shield(pending)
             if pending_cleanup_tasks:
+                return
+            if (
+                reservation.acquisition_pending
+                and self._client is not reservation.client
+            ):
                 return
             if self._runtime_transport_reservation is not reservation:
                 return
