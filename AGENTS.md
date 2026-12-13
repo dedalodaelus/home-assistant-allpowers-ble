@@ -13,6 +13,11 @@ These instructions apply to AI coding agents. Human contributors follow
 - Follow existing architecture and safety requirements. Keep changes focused
   and proportionate to this mostly single-developer project; avoid unrelated
   refactors, speculative abstractions, and unnecessary dependencies.
+- For role-specific planning, approved-plan execution, independent review, and
+  revalidation, follow the applicable section of
+  [the agent workflow](docs/agent-workflow.md), including its shared context-
+  efficiency guidance. This reference does not replace the repository policies
+  in this file, the PR template, or the applicable checks and branch rules.
 
 - Use Python for repository-owned executable CI/CD, release automation,
   validation scripts, and their tests. Keep GitHub Actions YAML declarative;
