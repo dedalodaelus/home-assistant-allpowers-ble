@@ -94,7 +94,12 @@ def _validate_release_metadata(
 
 
 def _check_policy(
-    api: GitHubApi, event: dict[str, Any], owner: str, repo: str
+    api: GitHubApi,
+    event: dict[str, Any],
+    owner: str,
+    repo: str,
+    *,
+    tested_sha: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], bool, bool]:
     pr = event.get("pull_request")
     if not isinstance(pr, dict):
@@ -182,8 +187,22 @@ def _check_policy(
         if isinstance(path, str)
     }
     if "requirements_test.txt" in changed_paths:
+        upgrade_test_sha = tested_sha or str(pr.get("merge_commit_sha") or "")
+        if not upgrade_test_sha:
+            raise GateError(
+                "Home Assistant baseline validation requires the exact tested merge SHA."
+            )
         validate_ha_upgrade_pr(
-            api, number, base_ref, head_ref, base_sha, head_sha, base_repo, head_repo
+            api,
+            number,
+            base_ref,
+            head_ref,
+            base_sha,
+            head_sha,
+            upgrade_test_sha,
+            base_repo,
+            head_repo,
+            repository_name,
         )
     manifest_deleted_or_renamed = any(
         file.get("filename") == INTEGRATION_MANIFEST
@@ -448,7 +467,11 @@ def run_gate(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Validate policy and wait until each required check passes for this PR."""
-    pr, _files, _is_sync, _is_promotion = _check_policy(api, event, owner, repo)
+    event_pr = _mapping(event.get("pull_request"))
+    tested_sha = tested_sha or str(event_pr.get("merge_commit_sha") or "")
+    pr, _files, _is_sync, _is_promotion = _check_policy(
+        api, event, owner, repo, tested_sha=tested_sha or None
+    )
     if pr.get("draft") is True:
         log("Draft PR detected. Skipping strict gate until ready for review.")
         return

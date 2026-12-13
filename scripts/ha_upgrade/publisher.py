@@ -182,26 +182,30 @@ def publish_upgrade(
             raise PublicationError(
                 f"occupied version ref {branch} contains a different HA proposal"
             )
-        baseline = selected_stack_version(
-            _blob_text(api, state.base_entries["requirements_test.txt"]["sha"]),
-            source="devel",
-        )
-        selected = selected_stack_version(
-            contents["requirements_test.txt"].decode("utf-8"), source="generated"
-        )
-        if selected < baseline:
-            raise PublicationError("selected HA version must not be older than devel")
-        if selected <= prior_version:
-            raise PublicationError(
-                "selected HA version must be newer than superseded PR"
-            )
-        if selected == baseline:
-            return None
+        prior_version_floor = prior_version
     else:
         prior_number = None
         prior_head_sha = None
         branch = BRANCH
         state = _load_remote_state(api, owner, source_sha, repository, app_slug)
+        prior_version_floor = None
+
+    baseline = selected_stack_version(
+        _blob_text(api, state.base_entries["requirements_test.txt"]["sha"]),
+        source="devel",
+    )
+    selected = selected_stack_version(
+        contents["requirements_test.txt"].decode("utf-8"), source="generated"
+    )
+    if selected < baseline:
+        raise PublicationError("selected HA version must not be older than devel")
+    if prior_version_floor is not None:
+        if selected <= prior_version_floor:
+            raise PublicationError(
+                "selected HA version must be newer than superseded PR"
+            )
+    if selected == baseline:
+        return None
     _reject_ambiguous_proposals(
         api,
         repository,

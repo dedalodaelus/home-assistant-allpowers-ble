@@ -290,12 +290,16 @@ immediately before requesting closure.
 Proposal links in the coordinated PR are advisory and never select the target.
 
 An agent-assisted upgrade may leave agent commits on the automation branch after
-merge. A later dispatch validates that branch before checking for a no-op, so it
-will reject and preserve the retained agent commit even when `devel` already has
-the selected version. Keep the branch while its PR or fixes are active. Once the
-PR is merged and no follow-up work remains, the maintainer may delete the
-retained branch; the next upgrade can then create a fresh branch and PR. Do not
-delete an unmerged proposal or active agent work.
+merge or after a proposal is explicitly closed as superseded. A later dispatch
+validates that branch before checking for a no-op, so it will reject and preserve
+the retained agent commit even when `devel` already has the selected version.
+Keep the branch while its PR is open or any fix remains untransferred. After a
+proposal is merged, or closed as superseded and every relevant fix has been
+reviewed and transferred, the maintainer may verify the retained commits are
+accounted for and manually delete the stale branch. The next ordinary dispatch
+can then create a fresh legacy branch and PR. Closing an old proposal does not
+authorize discarding its work; do not delete the ref while any fix remains
+untransferred or under active review.
 
 The dispatch workflows must first be present on default branch `main` to appear
 in the Actions UI. Their code runs from trusted `devel` and does not execute a
