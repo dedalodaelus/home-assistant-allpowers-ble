@@ -37,6 +37,9 @@ def _publisher_text() -> str:
         Path(path).read_text(encoding="utf-8")
         for path in (
             "scripts/ha_upgrade/publisher.py",
+            "scripts/ha_upgrade/publisher_support.py",
+            "scripts/ha_upgrade/publication.py",
+            "scripts/ha_upgrade/supersession.py",
             "scripts/ha_upgrade/remote.py",
             "scripts/repository/ha_upgrade/support_baseline.py",
             "scripts/repository/ha_upgrade/version.py",
@@ -242,7 +245,11 @@ def test_upgrade_workflow_restricts_generated_branch_and_manifests() -> None:
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     publisher = _publisher_text()
-    publisher = publisher.replace('"requirements_test.txt",', '"unexpected.txt",', 1)
+    publisher = publisher.replace(
+        'allowed_changed = {"requirements_test.txt", CANDIDATE_REQUIREMENTS}',
+        'allowed_changed = {"unexpected.txt", CANDIDATE_REQUIREMENTS}',
+        1,
+    )
 
     errors = validate_upgrade_workflow(workflow, ci, publisher)
 

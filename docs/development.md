@@ -248,17 +248,32 @@ maintainer commit, unexpected file, or other ownership/history mismatch is
 preserved and reported with the existing PR URL and reason; resolve that PR
 explicitly with the maintainer instead of rerunning over the work. A ref update
 can succeed while a later PR metadata update fails; a retry repairs stale PR
-metadata. The token action is pinned to an immutable release commit. It creates
-or refreshes one
+metadata. The token action is pinned to an immutable release commit. Without an
+explicit supersession, the publisher creates or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
-PR. If a dispatch finds the requested baseline already selected on `devel`, it
+PR. If an older coordinated proposal has agent or maintainer work, the ordinary
+dispatch preserves it and reports the conflict. To prepare a newer proposal
+without replacing that work, dispatch from `main` with the optional
+`supersedes-pr` input set to the older PR number. The publisher validates its
+repository, bot creator, `devel` target, recognized branch, current ref/head,
+and matching HA/fixture selection. It creates a separate
+`automation/ha-stack-upgrades/<version>` branch from the exact current `devel`
+SHA, links the old PR and observed head, and leaves the old PR, branch, commits,
+and metadata unchanged. Retry of the same selection reuses the eligible new
+bot-only proposal. If that new proposal gains human commits, the publisher
+preserves it and stops. Review and manually transfer relevant fixes before
+merging the new proposal; explicitly close the old proposal as superseded only
+after its work is accounted for. The new proposal does not prove that old fixes
+were transferred. Multiple other open coordinated proposals require maintainer
+resolution. Version comparisons are numeric, including multi-digit patches.
+If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
 an existing PR. This includes the case where a merge leaves the automation
 branch behind. Review the upgrade diff and CI before merging. After the
 coordinated upgrade merges, run **Actions → Reconcile Home Assistant advisory
 proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
 Its code comes from trusted `devel`; it verifies the PR was opened by the
-upgrade App from the fixed automation branch and that current `devel` selects
+upgrade App from a recognized coordinated-upgrade branch and that current `devel` selects
 the same Home Assistant and official fixture versions. It reads Dependabot
 proposal metadata and the candidate manifest from the commit tree at each PR
 head without checking out or running proposal code. The workflow closes only
@@ -275,12 +290,16 @@ immediately before requesting closure.
 Proposal links in the coordinated PR are advisory and never select the target.
 
 An agent-assisted upgrade may leave agent commits on the automation branch after
-merge. A later dispatch validates that branch before checking for a no-op, so it
-will reject and preserve the retained agent commit even when `devel` already has
-the selected version. Keep the branch while its PR or fixes are active. Once the
-PR is merged and no follow-up work remains, the maintainer may delete the
-retained branch; the next upgrade can then create a fresh branch and PR. Do not
-delete an unmerged proposal or active agent work.
+merge or after a proposal is explicitly closed as superseded. A later dispatch
+validates that branch before checking for a no-op, so it will reject and preserve
+the retained agent commit even when `devel` already has the selected version.
+Keep the branch while its PR is open or any fix remains untransferred. After a
+proposal is merged, or closed as superseded and every relevant fix has been
+reviewed and transferred, the maintainer may verify the retained commits are
+accounted for and manually delete the stale branch. The next ordinary dispatch
+can then create a fresh legacy branch and PR. Closing an old proposal does not
+authorize discarding its work; do not delete the ref while any fix remains
+untransferred or under active review.
 
 The dispatch workflows must first be present on default branch `main` to appear
 in the Actions UI. Their code runs from trusted `devel` and does not execute a

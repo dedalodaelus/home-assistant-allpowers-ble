@@ -455,6 +455,22 @@ def test_reconciliation_closes_only_obsolete_proposals_and_is_idempotent() -> No
     assert len([event for event in api.events if event[0] == "PATCH"]) == 2
 
 
+def test_reconciliation_accepts_versioned_ref_only_when_it_matches_pins() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(34, "2026.12.0")
+    api.merged_pr["head"]["ref"] = "automation/ha-stack-upgrades/2026.12.1"
+
+    reconcile_merged_upgrade(api, 900, APP_SLUG)
+    assert api.proposals[0]["state"] == "closed"
+
+    mismatch = AdvisoryGitHub()
+    mismatch.add_proposal(35, "2026.12.0")
+    mismatch.merged_pr["head"]["ref"] = "automation/ha-stack-upgrades/2026.12.2"
+    with pytest.raises(PublicationError, match="ref does not match"):
+        reconcile_merged_upgrade(mismatch, 900, APP_SLUG)
+    assert mismatch.proposals[0]["state"] == "open"
+
+
 def test_unmerged_upgrade_and_mismatched_devel_baseline_cannot_close_proposals() -> (
     None
 ):

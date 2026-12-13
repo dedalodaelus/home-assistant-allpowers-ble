@@ -18,7 +18,7 @@ class PublicationError(ValueError):
     """Raised when input or the publication operation is invalid."""
 
 
-def _publish(version: str) -> str | None:
+def _publish(version: str, supersedes_pr: int | None = None) -> str | None:
     """Publish the validated manifests using a scoped GitHub App token."""
     from scripts.ha_upgrade.publisher import (
         PublicationError as PublisherError,
@@ -40,7 +40,14 @@ def _publish(version: str) -> str | None:
             "BOT_APP_SLUG from the GitHub App token step is required"
         )
     try:
-        return publish_upgrade(version, source_sha, repository, token, app_slug)
+        return publish_upgrade(
+            version,
+            source_sha,
+            repository,
+            token,
+            app_slug,
+            supersedes_pr=supersedes_pr,
+        )
     except PublisherError as err:
         raise PublicationError(str(err)) from err
 
@@ -74,18 +81,26 @@ def main(argv: list[str] | None = None) -> int:
     """Run version validation, publication, or advisory reconciliation."""
     args = sys.argv[1:] if argv is None else argv
     try:
-        if len(args) == 2 and args[0] == "validate-version":
+        if args and args[0] == "validate-version" and len(args) in {2, 3}:
             if not is_ha_version(args[1]):
                 raise PublicationError(
                     "HA_VERSION must be a plain three-part package version"
                 )
+            if len(args) == 3 and args[2]:
+                _positive_ascii_pr_number(args[2])
             return 0
         if len(args) == 2 and args[0] == "publish":
             if not is_ha_version(args[1]):
                 raise PublicationError(
                     "HA_VERSION must be a plain three-part package version"
                 )
-            url = _publish(args[1])
+            supersedes_value = os.environ.get("SUPERSEDES_PR", "")
+            supersedes_pr = (
+                _positive_ascii_pr_number(supersedes_value)
+                if supersedes_value
+                else None
+            )
+            url = _publish(args[1], supersedes_pr)
             summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
             if url:
                 message = f"Coordinated upgrade PR: {url}\n"
@@ -112,13 +127,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(message, end="")
             return 0
         print(
-            "usage: prepare_ha_upgrade.py validate-version VERSION | publish VERSION | reconcile COORDINATED_PR_NUMBER",
+            "usage: prepare_ha_upgrade.py validate-version VERSION [SUPERSEDES_PR] | publish VERSION | reconcile COORDINATED_PR_NUMBER",
             file=sys.stderr,
         )
         return 2
     except PublicationError as err:
         print(f"error: {err}", file=sys.stderr)
         return 1
+
+
+def _positive_ascii_pr_number(value: str) -> int:
+    if not value.isascii() or not value.isdecimal() or int(value) <= 0:
+        raise PublicationError("supersedes-pr must be a positive ASCII PR number")
+    return int(value)
 
 
 if __name__ == "__main__":

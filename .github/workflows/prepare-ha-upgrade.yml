@@ -7,6 +7,11 @@ on:
         description: Explicit Home Assistant release to select
         required: true
         type: string
+      supersedes-pr:
+        description: Explicit older coordinated proposal to supersede
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
@@ -53,7 +58,10 @@ jobs:
         id: validate_version
         env:
           HA_VERSION: ${{ inputs.ha-version }}
-        run: python scripts/prepare_ha_upgrade.py validate-version "$HA_VERSION"
+          SUPERSEDES_PR: ${{ inputs.supersedes-pr }}
+        run: >-
+          python scripts/prepare_ha_upgrade.py validate-version
+          "$HA_VERSION" "$SUPERSEDES_PR"
 
       - name: Create isolated Python 3.14 environment
         id: create_environment
@@ -100,6 +108,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BOT_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           HA_VERSION: ${{ inputs.ha-version }}
+          SUPERSEDES_PR: ${{ inputs.supersedes-pr }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           PREPARATION_BASE_SHA: ${{ steps.source-base.outputs.sha }}
         run: python scripts/prepare_ha_upgrade.py publish "$HA_VERSION"

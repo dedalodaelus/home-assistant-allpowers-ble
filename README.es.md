@@ -158,6 +158,12 @@ Para desarrolladores:
 - [Arquitectura del sistema](docs/architecture/README.md)
 - [Documentación del protocolo BLE](docs/protocol.md)
 
+Los mantenedores preparan las actualizaciones de la versión base de Home Assistant
+mediante el flujo de Actions. Su campo opcional de supersesión crea una propuesta
+separada con una rama versionada y conserva la PR anterior con sus commits. Revisa
+y traslada manualmente los cambios humanos pertinentes antes de fusionarla; consulta
+la [guía de desarrollo](docs/development.md).
+
 ## Licencia
 
 Integración personalizada independiente, mantenida por la comunidad, sin

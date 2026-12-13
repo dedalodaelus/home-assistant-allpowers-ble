@@ -52,6 +52,7 @@ class FakeApi:
         self.contents = self._metadata_contents()
         self.current_pr_overrides: dict[str, Any] = {}
         self.run_pages: list[list[dict[str, Any]]] | None = None
+        self.content_requests: list[tuple[str, str, str | None]] = []
 
     def _metadata_contents(self) -> dict[tuple[str, str], str]:
         base_changelog = f"# Changelog\n\n{_heading(self.base_version)}\n"
@@ -172,6 +173,7 @@ class FakeApi:
     def content(
         self, path: str, ref: str, repository_full_name: str | None = None
     ) -> str:
+        self.content_requests.append((path, ref, repository_full_name))
         try:
             return self.contents[(ref, path)]
         except KeyError as error:

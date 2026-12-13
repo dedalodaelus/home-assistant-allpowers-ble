@@ -25,6 +25,32 @@ def test_version_input_accepts_valid_and_rejects_malformed() -> None:
     assert invalid.returncode != 0
 
 
+def test_optional_supersedes_input_requires_positive_ascii_number() -> None:
+    valid = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            "validate-version",
+            "2026.11.4",
+            "529",
+        ],
+        check=False,
+        capture_output=True,
+    )
+    invalid_values = ["0", "-1", "５２９", "529x"]
+    results = [
+        subprocess.run(
+            [sys.executable, str(SCRIPT), "validate-version", "2026.11.4", value],
+            check=False,
+            capture_output=True,
+        )
+        for value in invalid_values
+    ]
+
+    assert valid.returncode == 0
+    assert all(result.returncode == 1 for result in results)
+
+
 def test_early_version_cli_runs_without_site_packages() -> None:
     valid = subprocess.run(
         [

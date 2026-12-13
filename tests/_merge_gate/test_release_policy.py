@@ -18,6 +18,7 @@ from tests._merge_gate.support import (
     OWNER,
     PR_NUMBER,
     REPO,
+    TESTED_SHA,
     FakeApi,
     _heading,
 )
@@ -37,6 +38,17 @@ def _run(api: FakeApi, *, action: str = "opened") -> list[str]:
     messages: list[str] = []
     run_gate(_event(api, action=action), api, OWNER, REPO, log=messages.append)
     return messages
+
+
+def _set_upgrade_revisions(api: FakeApi, *, base: str, head: str, tested: str) -> None:
+    for ref, version in (
+        (api.base_sha, base),
+        (api.head_sha, head),
+        (TESTED_SHA, tested),
+    ):
+        api.contents[(ref, "requirements_test.txt")] = (
+            f"homeassistant=={version}\npytest-homeassistant[bluetooth]=={version}\n"
+        )
 
 
 def _add_ci_attempt(
@@ -100,6 +112,145 @@ def test_same_repository_sync_accepts_new_release_metadata_and_checks() -> None:
     messages = _run(api)
 
     assert messages[-1] == "All required checks completed successfully."
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "error"),
+    [
+        ("2026.12.9", "2026.12.10", None),
+        ("2026.12.10", "2026.12.10", None),
+        ("2026.12.10", "2026.12.9", "regressed"),
+        ("2026.12.9", "2026.12.10", "must match exactly"),
+    ],
+)
+def test_coordinated_upgrade_gate_compares_current_baseline_numerically(
+    baseline: str, candidate: str, error: str | None
+) -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrade",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    fixture = baseline if error == "must match exactly" else candidate
+    _set_upgrade_revisions(api, base=baseline, head=candidate, tested=fixture)
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        f"homeassistant=={candidate}\npytest-homeassistant[bluetooth]=={fixture}\n"
+    )
+
+    if error:
+        with pytest.raises(GateError, match=error):
+            _run(api)
+    else:
+        assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_coordinated_upgrade_gate_checks_versioned_ref_against_head_pins() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(api, base="2026.12.9", head="2026.12.9", tested="2026.12.9")
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+    )
+
+    with pytest.raises(GateError, match="versioned coordinated upgrade ref"):
+        _run(api)
+
+
+def test_coordinated_upgrade_gate_rejects_malformed_versioned_ref() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10-extra",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.10\npytest-homeassistant[bluetooth]==2026.12.10\n"
+    )
+
+    with pytest.raises(
+        GateError, match="versioned coordinated upgrade ref is malformed"
+    ):
+        _run(api)
+
+
+def test_ordinary_pr_keeps_same_ha_baseline_and_rejects_downgrade() -> None:
+    api = FakeApi(
+        head_ref="feature/repository-maintenance",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(api, base="2026.12.10", head="2026.12.9", tested="2026.12.9")
+
+    with pytest.raises(GateError, match="regressed from 2026.12.10 to 2026.12.9"):
+        _run(api)
+
+    same = FakeApi(
+        head_ref="feature/repository-maintenance",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        same, base="2026.12.10", head="2026.12.9", tested="2026.12.10"
+    )
+    same.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+    )
+    assert _run(same)[-1] == "All required checks completed successfully."
+
+
+def test_hotfix_uses_its_exact_main_baseline_when_devel_is_newer() -> None:
+    api = FakeApi(
+        base_ref="main",
+        head_ref="hotfix/restore-test-tool",
+        base_version="2026.12.9",
+        head_version="2026.12.10",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    api.contents[(BASE_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+    )
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+        "mypy==1.0.0\n"
+    )
+    api.contents[(TESTED_SHA, "requirements_test.txt")] = api.contents[
+        (BASE_SHA, "requirements_test.txt")
+    ]
+    api.contents[("devel", "requirements_test.txt")] = (
+        "homeassistant==2026.12.10\npytest-homeassistant[bluetooth]==2026.12.10\n"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_matching_versioned_upgrade_ref_passes_against_exact_base() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_coordinated_fork_head_is_read_from_its_own_repository() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        head_repo="contributor/fork",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+    assert (
+        "requirements_test.txt",
+        HEAD_SHA,
+        "contributor/fork",
+    ) in api.content_requests
 
 
 @pytest.mark.parametrize(
