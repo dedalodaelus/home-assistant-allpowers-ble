@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 from time import monotonic
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble.client import NotConnectedError
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.observer import ClientObserver
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._client_runtime.support import (
     IterationStop,
@@ -21,17 +24,19 @@ from tests._client_runtime.support import (
     _pending_settings_transaction_is_clear,
     _pending_settings_transaction_is_present,
     _settings_blocked_version_is_clear,
+    _status_poll_retry_deadline_is_clear,
     connect_client_with_fake_transport,
     connect_fake,
     fake_notification_characteristic,
     make_client,
+    AutoStatusClient,
 )
 from tests.ha_stubs import (
     FakeBleakError,
     FakeCharacteristic,
     FakeClient,
 )
-from tests.helpers import settings
+from tests.helpers import settings, status
 
 
 @pytest.mark.asyncio
@@ -117,6 +122,8 @@ async def test_due_status_poll_recovers_disconnected_current_transport(
     options = ConnectionOptions(status_interval=30, watchdog_timeout=300)
     client = make_client(options)
     fake = connect_fake(client)
+    observer = Mock(spec=ClientObserver)
+    client.attach_observer(observer)
     fake.is_connected = False  # disconnect callback delivery is delayed
     now = 130.0
     client._connected_monotonic = 100.0
@@ -139,37 +146,96 @@ async def test_due_status_poll_recovers_disconnected_current_transport(
     assert fake.writes == []
     assert fake.disconnect_calls == 1
     assert client._active_session_generation is None
-    assert client._status_poll_retry_not_before_monotonic is None
+    assert _status_poll_retry_deadline_is_clear(client)
+    observer.connection.assert_called_once_with(
+        "disconnected", 1, stage="unsolicited_disconnect"
+    )
 
 
 @pytest.mark.asyncio
 async def test_failed_due_status_poll_sets_bounded_retry_without_success_evidence(
     monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
 ) -> None:
-    options = ConnectionOptions(status_interval=30, watchdog_timeout=300)
+    options = ConnectionOptions(
+        status_interval=60,
+        stale_timeout=120,
+        watchdog_timeout=300,
+    )
     client = make_client(options)
-    fake = connect_fake(client)
-    fake.raise_on_write = FakeBleakError("synthetic write failure")
+    fake = AutoStatusClient(status_frame)
+    fake.status_requests = 1
+    connect_fake(client, fake)
+    fake.notification_callback = _make_fake_notification_handler(client, 1, fake)
+    fake.raise_on_write = NotConnectedError("synthetic status transport rejection")
+    client._status = status()
     client._connected_monotonic = 100.0
-    client._status_monotonic = 130.0
-    client._last_packet_monotonic = 130.0
-    client._last_status_request_monotonic = 100.0
-    monkeypatch.setattr(client, "_loop_time", lambda: 130.0)
+    client._status_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._last_status_request_monotonic = 40.0
+    client._ready_event.set()
+    client._runtime_failure_count = 1
+    now = [100.0]
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
     waits: list[float | None] = []
+    wait_calls = 0
+
+    async def hold_connection_task() -> None:
+        await asyncio.Event().wait()
+
+    connection_task = asyncio.create_task(hold_connection_task())
+    maintenance_task = asyncio.create_task(client._maintenance_loop())
+    client._connection_task = connection_task
+    client._maintenance_task = maintenance_task
 
     async def wait_for_wakeup(timeout: float | None) -> None:
+        nonlocal wait_calls
         waits.append(timeout)
-        client._stop_event.set()
+        wait_calls += 1
+        if wait_calls == 1:
+            assert timeout == pytest.approx(30.0)
+            assert fake.write_attempts == [client_module.encode_status_request()]
+            assert client._last_status_request_monotonic == 40.0
+            assert client._runtime_status_poll_id is None
+            assert client.functional_recovery_count == 0
+            assert not client._functional_health_event.is_set()
+            assert client._status_poll_retry_not_before_monotonic == 130.0
+            now[0] = 101.0
+        elif wait_calls == 2:
+            assert timeout == pytest.approx(29.0)
+            assert fake.write_attempts == [client_module.encode_status_request()]
+            assert client._last_status_request_monotonic == 40.0
+            assert client._runtime_status_poll_id is None
+            assert client.functional_recovery_count == 0
+            assert not client._functional_health_event.is_set()
+            now[0] = 130.0
+            fake.raise_on_write = None
+        elif wait_calls == 3:
+            assert timeout == pytest.approx(60.0)
+            assert fake.write_attempts == [
+                client_module.encode_status_request(),
+                client_module.encode_status_request(),
+            ]
+            assert fake.writes == [client_module.encode_status_request()]
+            assert client._last_status_request_monotonic == 130.0
+            assert client._runtime_status_poll_id is None
+            assert client.functional_recovery_count == 1
+            assert client._functional_health_event.is_set()
+            client._stop_event.set()
+        else:
+            raise AssertionError("maintenance loop exceeded its bounded iterations")
 
     monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
-    await client._maintenance_loop()
+    try:
+        await maintenance_task
+    finally:
+        connection_task.cancel()
+        await asyncio.gather(connection_task, return_exceptions=True)
 
-    assert client._last_status_request_monotonic == 100.0
-    assert client._status_poll_retry_not_before_monotonic == 160.0
-    assert client._next_maintenance_deadline(130.0) == 160.0
-    assert fake.writes == []
-    assert client._disconnect_event.is_set()
-    assert waits == [pytest.approx(30.0)]
+    assert client._last_status_request_monotonic == 130.0
+    assert client._status_poll_retry_not_before_monotonic is None
+    assert not client._disconnect_event.is_set()
+    assert waits == [pytest.approx(30.0), pytest.approx(29.0), pytest.approx(60.0)]
 
 
 @pytest.mark.asyncio

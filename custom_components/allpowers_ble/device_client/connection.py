@@ -280,6 +280,9 @@ async def _disconnect_client(
                     "Settings confirmation unavailable; renewing BLE session": (
                         "settings_recovery"
                     ),
+                    "Status poll found disconnected BLE transport": (
+                        "unsolicited_disconnect"
+                    ),
                 }.get(reconnect_reason, "manual")
             owner._request_disconnect(owner._retry_route_generation)
         client = owner._client

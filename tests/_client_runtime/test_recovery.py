@@ -331,6 +331,91 @@ async def test_unexpected_connection_failure_recovers_functionally(
 
 
 @pytest.mark.asyncio
+async def test_delayed_transport_disconnect_recovers_to_new_functional_session(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        stale_timeout=60,
+        watchdog_timeout=300,
+    )
+    client = make_client(options)
+    first = AutoStatusClient(status_frame)
+    recovered = AutoStatusClient(status_frame)
+    clients = iter((first, recovered))
+    connect_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return next(clients)
+
+    async def immediate_retry_wait(*, after_generation: int, timeout: float) -> bool:
+        del after_generation, timeout
+        return False
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", immediate_retry_wait)
+
+    try:
+        await client.async_start()
+        await asyncio.wait_for(first.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        old_generation = client.active_session_generation
+        assert old_generation is not None
+        assert first.status_requests == 1
+        assert len(first.write_attempts) == 1
+
+        # The transport drops while the logical session and callback remain live.
+        # Deliberately do not deliver first's disconnected callback.
+        first.is_connected = False
+        client._last_status_request_monotonic = (
+            monotonic() - options.status_interval - 1
+        )
+        client._wake_maintenance_loop()
+
+        await asyncio.wait_for(recovered.notify_started.wait(), timeout=2)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        new_generation = client.active_session_generation
+        assert new_generation is not None
+        assert new_generation != old_generation
+        assert first.disconnect_calls == 1
+        assert not first.is_connected
+        assert first.write_attempts == [client_module.encode_status_request()]
+        assert recovered.status_requests == 1
+        assert not client._functional_health_event.is_set()
+
+        # The second session needs a real maintenance request and matching status
+        # response before it becomes functional-health evidence.
+        client._last_status_request_monotonic = (
+            monotonic() - options.status_interval - 1
+        )
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(recovered.maintenance_status_received.wait(), timeout=2)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+
+        assert connect_calls == 2
+        assert recovered.status_requests == 2
+        assert recovered.write_attempts == [
+            client_module.encode_status_request(),
+            client_module.encode_status_request(),
+        ]
+        assert client._functional_health_generation == new_generation
+        assert client.functional_recovery_count == 1
+        snapshot = client.snapshot()
+        assert snapshot.connected
+        assert snapshot.status is not None
+        assert snapshot.status.battery_percent == 73
+    finally:
+        await client.async_stop()
+    assert _runtime_owned_tasks_are_clear(client)
+    assert client._client is None
+
+
+@pytest.mark.asyncio
 async def test_connection_loop_exit_during_retry_wait_is_supervised(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,
