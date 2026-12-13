@@ -76,7 +76,7 @@
   followed reviewed PRs [#551](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/551),
   [#552](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/552),
   and [#553](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/553).
-  At refs `main=f88dcaff` and `devel=6b01f64` on 2026-12-13, `main` is an
+  At refs `main=f88dcaff` and `devel=fc4fe66` on 2026-12-13, `main` is an
   ancestor of `devel`; equal trees alone do not establish this.
 - Approval of a `GITHUB_TOKEN`-created PR's workflow runs may require a
   maintainer to select **Approve workflows to run**. Repository permission for

@@ -426,7 +426,15 @@ backend. The integration only clears transport ownership after disconnect is
 confirmed; if cleanup fails, it retains the client and stops automatic recovery.
 A timeout or backend cancellation alone does not prove that a radio or proxy
 slot was physically released. Backend behavior before `establish_connection()`
-returns remains owned by the connector and selected backend.
+returns remains owned by the connector and selected backend. Since #596 was
+closed by [PR #600](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/600),
+the HA adapter reserves the normalized address synchronously before runtime
+acquisition and retains that reservation while acquisition or cleanup remains
+unresolved. Runtime and temporary-probe callers therefore cannot concurrently
+claim that address through this adapter. The deterministic fake-GATT lifecycle
+coverage is in [`test_probe_runtime_ownership.py`](../../tests/homeassistant/test_probe_runtime_ownership.py);
+it proves integration behavior, not physical single-link enforcement or radio
+slot release.
 
 ## Runtime traffic contract and IoT class
 

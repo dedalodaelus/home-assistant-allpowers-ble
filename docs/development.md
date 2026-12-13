@@ -803,7 +803,7 @@ setting allowing Actions to create and approve PRs does not approve each run;
 the required-check ruleset has no bypass actor.
 
 At the observed refs on 2026-12-13, `main` (`f88dcaff`) is an ancestor of
-`devel` (`6b01f64`); this is a commit-graph observation, not an inference from
+`devel` (`fc4fe66`); this is a commit-graph observation, not an inference from
 equal trees. Reviewed history includes return-sync #551, promotion #552, and
 return-sync #553. Ordinary development PRs to `devel` use squash merges under
 its active ruleset. Return sync is a separately reviewed ancestry-preserving
@@ -838,9 +838,10 @@ own completed successful run. Do not merge unrelated changes or promote
 `devel` while the current revision's run is missing, pending, cancelled, or
 failed.
 
-For reference, the successful push run [49145083415](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49145083415)
-validated the observed `devel` base `6b01f644f736dd3eb28422c184350eec071e8205`;
-it is historical evidence for that SHA, not validation of a later candidate.
+The successful push run [49147628757](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49147628757)
+validated the observed `devel` base `fc4fe66ef9a407dcf4532030f264c831ff69d522`;
+earlier run [49145083415](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49145083415)
+is historical evidence for its prior SHA, not validation of a later candidate.
 
 If the current run fails, inspect its logs and integrate a focused correction
 through the existing reviewed PR checks. That corrective PR is the necessary

@@ -8,7 +8,7 @@ protocol, maintains a local GATT session, converts protocol notifications into
 Home Assistant entities, and exposes a deliberately constrained set of controls.
 
 This document describes the as-is architecture observed on `devel` at
-`6b01f644f736dd3eb28422c184350eec071e8205` on 2026-12-13. The architecture
+`fc4fe66ef9a407dcf4532030f264c831ff69d522` on 2026-12-13. The architecture
 documentation target release is `0.3.1`.
 
 ## 2. Scope and non-goals
@@ -427,12 +427,20 @@ selection by
 [`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
 and registry effects by [`registry.py`](../../custom_components/allpowers_ble/registry.py).
 The transition preserves Home Assistant registry semantics; it cannot prove
-physical identity. The runtime still has bounded session/transport ownership
-limitations described in [ADR 0007](decisions/0007-publish-immutable-snapshots-and-gate-operations-by-freshness.md)
-and [ADR 0008](decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md);
-the open follow-up [#596](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/596)
-and its open PR #600 remain outside this snapshot, so this is not an end-to-end
-single-transport ownership guarantee. The identity-conflict and registry
+physical identity. The formerly open acquisition-ownership gap tracked by
+[#596](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/596)
+was addressed in merged [PR #600](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/600):
+the HA adapter reserves an address before runtime acquisition and retains the
+reservation through late handoff and cleanup, coordinating runtime and probe
+callers ([`client.py`](../../custom_components/allpowers_ble/client.py),
+[`test_probe_runtime_ownership.py`](../../tests/homeassistant/test_probe_runtime_ownership.py)).
+This establishes integration-level same-address exclusion; it does not prove a
+BLE backend or radio can establish only one physical link, or that a physical
+adapter/proxy slot was released. Those limits and the session-generation
+contract are detailed in the [implementation architecture](implementation-architecture.md)
+and retain the historical context of [ADR 0007](decisions/0007-publish-immutable-snapshots-and-gate-operations-by-freshness.md)
+and [ADR 0008](decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md).
+The identity-conflict and registry
 transition outcomes in [#556](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/556)
 and [#558](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/558)
 are supported by synthetic tests and real-Home-Assistant validation in merged
