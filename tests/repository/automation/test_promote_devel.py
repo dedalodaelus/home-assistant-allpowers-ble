@@ -370,6 +370,23 @@ def test_prepare_promotion_creates_draft_from_real_local_git_history(
     )
     _git(repo, "add", "README.md")
     _git(repo, "commit", "-m", "feat(ha): add promotion smoke coverage (#42)")
+    (repo / "README.md").write_text(
+        "Promotion change\nHome Assistant scope\nalpha follow-up\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "feat(ha): alpha follow-up (#41)")
+    (repo / "README.md").write_text(
+        "Promotion change\nHome Assistant scope\nalpha follow-up\nConfig flow scope\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "README.md")
+    _git(
+        repo,
+        "commit",
+        "-m",
+        "refactor(config-flow): split setup and reconfigure logic (#480)",
+    )
     _git(repo, "push", "--set-upstream", "origin", "devel")
     head_sha = _git(repo, "rev-parse", "HEAD")
     monkeypatch.chdir(repo)
@@ -389,10 +406,12 @@ def test_prepare_promotion_creates_draft_from_real_local_git_history(
     body = str(api.create_args["body"])
     assert (
         "#### Features\n\n##### Home Assistant\n\n"
-        "- add promotion smoke coverage (#42)\n\n"
+        "- add promotion smoke coverage (#42)\n"
+        "- alpha follow-up (#41)\n\n"
         "##### Home Assistant Upgrade\n\n"
         "- update promotion smoke change (#43)"
     ) in body
+    assert "##### Config Flow\n\n- split setup and reconfigure logic (#480)" in body
     assert "initialize release metadata" not in body
     assert "https://github.com/owner/repo/commit/" not in body
     assert "tests/test_promotion_smoke.py" in body
