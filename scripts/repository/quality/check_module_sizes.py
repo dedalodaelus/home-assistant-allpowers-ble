@@ -102,7 +102,7 @@ def _validate_legacy_budgets(section: dict[str, Any]) -> list[str]:
         return ["[tool.module-size-budgets.legacy] must be a table"]
     if legacy:
         return [
-            "[tool.module-size-budgets.legacy] must be empty; exceptions are prohibited"
+            "[tool.module-size-budgets.legacy] must be empty; legacy allowances are prohibited"
         ]
     return []
 

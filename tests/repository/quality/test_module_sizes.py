@@ -13,7 +13,6 @@ import pytest
 import yaml
 from scripts.repository.quality import validate_repository
 from scripts.repository.quality.check_module_sizes import (
-    ABSOLUTE_LIMITS,
     FUNCTION_SPAN_LIMITS,
     function_span_inventory,
     validate_module_sizes,
@@ -246,6 +245,28 @@ def test_exact_path_exception_boundaries_and_isolation(
     ]
 
 
+def test_module_exception_does_not_disable_function_span_check(
+    tmp_path: Path,
+) -> None:
+    relative = "scripts/exception.py"
+    root = make_repository(
+        tmp_path,
+        exceptions=(
+            f'[tool.module-size-budgets.exceptions."{relative}"]\n'
+            'max_lines = 650\nreason = "approved"'
+        ),
+    )
+    source = "def too_long():\n" + "    pass\n" * 200 + "pass\n" * 400
+    (root / relative).write_text(source, encoding="utf-8")
+    expected = f"{relative}:1: too_long spans 201 physical lines; maximum is 200"
+
+    assert validate_module_sizes(root) == [expected]
+    result = run_checker(root)
+    assert result.returncode == 1
+    assert expected in result.stderr
+    assert "exceeds approved maximum" not in result.stderr
+
+
 @pytest.mark.parametrize(
     ("exceptions", "relative", "diagnostic"),
     [
@@ -332,7 +353,7 @@ def test_exception_cannot_authorize_another_file_or_exceed_scope_ceiling(
         'max_lines = 900\nreason = "approved"'
     )
     root = make_repository(tmp_path, exceptions=exceptions)
-    write_source(root, relative, ABSOLUTE_LIMITS["custom_components/allpowers_ble"])
+    write_source(root, relative, 900)
     assert validate_module_sizes(root) == []
     write_source(root, relative, 901)
     write_source(root, "custom_components/allpowers_ble/other.py", 601)
@@ -343,34 +364,41 @@ def test_exception_cannot_authorize_another_file_or_exceed_scope_ceiling(
     ]
 
 
-def test_exception_absolute_ceiling_is_scope_specific(tmp_path: Path) -> None:
-    relative = "tests/exception.py"
+@pytest.mark.parametrize(
+    ("scope", "normal", "ceiling"),
+    [
+        ("custom_components/allpowers_ble", 600, 900),
+        ("scripts", 600, 900),
+        ("tests", 1000, 1500),
+    ],
+)
+def test_absolute_exception_ceilings_are_independent_and_inclusive(
+    tmp_path: Path, scope: str, normal: int, ceiling: int
+) -> None:
+    relative = f"{scope}/exception.py"
     root = make_repository(
         tmp_path,
         exceptions=(
             f'[tool.module-size-budgets.exceptions."{relative}"]\n'
-            f'max_lines = {ABSOLUTE_LIMITS["tests"]}\nreason = "approved"'
+            f'max_lines = {ceiling}\nreason = "approved"'
         ),
     )
-    write_source(root, relative, ABSOLUTE_LIMITS["tests"])
+    write_source(root, relative, ceiling)
     assert validate_module_sizes(root) == []
 
-
-def test_test_scope_exception_cannot_exceed_its_absolute_ceiling(
-    tmp_path: Path,
-) -> None:
-    relative = "tests/exception.py"
-    root = make_repository(
-        tmp_path,
+    invalid_root = tmp_path / "above-ceiling"
+    invalid_root.mkdir()
+    invalid = make_repository(
+        invalid_root,
         exceptions=(
             f'[tool.module-size-budgets.exceptions."{relative}"]\n'
-            f'max_lines = {ABSOLUTE_LIMITS["tests"] + 1}\nreason = "approved"'
+            f'max_lines = {ceiling + 1}\nreason = "approved"'
         ),
     )
-    write_source(root, relative, 1)
-    assert validate_module_sizes(root) == [
+    write_source(invalid, relative, 1)
+    assert validate_module_sizes(invalid) == [
         f"module-size exception max_lines for {relative} must be greater than "
-        f"1000 and no greater than {ABSOLUTE_LIMITS['tests']}"
+        f"{normal} and no greater than {ceiling}"
     ]
 
 
@@ -422,7 +450,7 @@ def test_nested_oversized_module_is_rejected(tmp_path: Path) -> None:
             f'{LEGACY_SECTION}\n"scripts/large.py" = 601',
             None,
             ("scripts/large.py", 601),
-            "exceptions are prohibited",
+            "legacy allowances are prohibited",
         ),
         ("legacy = 1", None, None, f"{LEGACY_SECTION} must be a table"),
         (None, {"scripts": "601"}, None, "approved fixed limit 600"),
