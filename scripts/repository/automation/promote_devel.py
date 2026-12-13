@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,9 +26,101 @@ from scripts.repository.automation.promotion_metadata import validate_revisions
 
 REMOTE = "origin"
 
+_COMMIT_CATEGORIES = (
+    ("feat", "Features"),
+    ("fix", "Bug Fixes"),
+    ("perf", "Performance Improvements"),
+    ("refactor", "Code Refactoring"),
+    ("test", "Tests"),
+    ("docs", "Documentation"),
+    ("ci", "Continuous Integration"),
+    ("build", "Build System"),
+    ("chore", "Maintenance"),
+    ("revert", "Reverts"),
+)
+_CATEGORY_LABELS = dict(_COMMIT_CATEGORIES)
+_CONVENTIONAL_SUBJECT = re.compile(
+    r"^(?P<type>[a-z][a-z0-9-]*)(?:\((?P<scope>[^()\r\n]+)\))?(?P<breaking>!)?: (?P<description>.+)$"
+)
+_TRAILING_REFERENCES = re.compile(r"(?:\s*\(#\d+\))+\s*$")
+_SPECIAL_SCOPE_LABELS = {
+    "ble": "BLE",
+    "ci": "CI",
+    "devcontainer": "Dev Container",
+    "dev-container": "Dev Container",
+    "ha": "Home Assistant",
+    "ha-upgrade": "Home Assistant Upgrade",
+    "hil": "HIL",
+    "merge-gate": "Merge Gate",
+}
+
 
 class PromotionError(RuntimeError):
     """A preflight or GitHub API failure that must stop PR creation."""
+
+
+def _scope_label(scope: str) -> str:
+    normalized = scope.strip().lower()
+    if normalized in _SPECIAL_SCOPE_LABELS:
+        return _SPECIAL_SCOPE_LABELS[normalized]
+    return " ".join(part.capitalize() for part in re.split(r"[-_\s]+", scope.strip()))
+
+
+def _format_commit_subject(subject: str) -> tuple[str, str | None]:
+    """Return a categorized display subject and its readable scope, if recognized."""
+    match = _CONVENTIONAL_SUBJECT.fullmatch(subject)
+    if match is None or match["type"] not in _CATEGORY_LABELS:
+        return subject, None
+
+    description = match["description"]
+    references = _TRAILING_REFERENCES.search(description)
+    if references is not None:
+        first_reference = references.start()
+        numbers = re.findall(r"\(#(\d+)\)", references.group())
+        description = f"{description[:first_reference].rstrip()} ({', '.join(f'#{number}' for number in numbers)})"
+    if match["breaking"]:
+        description = f"BREAKING: {description}"
+    scope = match["scope"]
+    return description, _scope_label(scope) if scope is not None else None
+
+
+def _render_commit_categories(subjects: list[str]) -> str:
+    """Render every commit once under its conventional category and scope."""
+    categories: dict[str, list[tuple[str | None, str]]] = {
+        label: [] for _, label in _COMMIT_CATEGORIES
+    }
+    categories["Other Changes"] = []
+    for subject in subjects:
+        match = _CONVENTIONAL_SUBJECT.fullmatch(subject)
+        if match is None or match["type"] not in _CATEGORY_LABELS:
+            categories["Other Changes"].append((None, subject))
+            continue
+        display, scope = _format_commit_subject(subject)
+        categories[_CATEGORY_LABELS[match["type"]]].append((scope, display))
+
+    rendered: list[str] = []
+    for _, label in (*_COMMIT_CATEGORIES, ("other", "Other Changes")):
+        entries = categories[label]
+        if not entries:
+            continue
+        lines = [f"#### {label}", ""]
+        unscoped = [display for scope, display in entries if scope is None]
+        if unscoped:
+            lines.extend(f"- {display}" for display in unscoped)
+        scopes = sorted(
+            {scope for scope, _ in entries if scope is not None}, key=str.casefold
+        )
+        for scope in scopes:
+            if len(lines) > 2:
+                lines.append("")
+            lines.extend((f"##### {scope}", ""))
+            lines.extend(
+                f"- {display}"
+                for entry_scope, display in entries
+                if entry_scope == scope
+            )
+        rendered.append("\n".join(lines))
+    return "\n\n".join(rendered)
 
 
 def run(command: list[str], *, check: bool = True) -> str:
@@ -226,10 +319,7 @@ def _recover_create_error(
 
 
 def render_body(template: str, base_sha: str, head_sha: str) -> str:
-    """Render a traceable commit list and changed test paths from real Git data."""
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    if "/" not in repo:
-        raise PromotionError("GITHUB_REPOSITORY must be owner/repository.")
+    """Render categorized commits and changed test paths from real Git data."""
     commit_lines = run(
         ["git", "log", "--reverse", "--format=%H%x09%s", f"{base_sha}..{head_sha}"]
     ).splitlines()
@@ -237,10 +327,9 @@ def render_body(template: str, base_sha: str, head_sha: str) -> str:
         raise PromotionError("Branches differ but contain no promotable commits.")
     commits = []
     for line in commit_lines:
-        sha, _, subject = line.partition("\t")
-        commits.append(
-            f"* {subject} ([`{sha[:7]}`](https://github.com/{repo}/commit/{sha}))"
-        )
+        _, _, subject = line.partition("\t")
+        commits.append(subject)
+    generated_commits = _render_commit_categories(commits)
     diff_args = ["diff", "--name-only", "-z", base_sha, head_sha]
     try:
         raw_paths = require_success(run_git(diff_args, cwd=Path.cwd()), diff_args)
@@ -254,7 +343,7 @@ def render_body(template: str, base_sha: str, head_sha: str) -> str:
         else "* No test files changed. This describes changed files, not test results."
     )
     replacements = {
-        "<!-- GENERATED_COMMITS -->": "\n".join(commits),
+        "<!-- GENERATED_COMMITS -->": generated_commits,
         "<!-- GENERATED_TESTS -->": test_summary,
     }
     for marker, value in replacements.items():
