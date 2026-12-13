@@ -416,9 +416,11 @@ the current GATT generation. The normal write helper bounds the initial status
 request at 10 seconds. On an already-loaded client, the connected-state watchdog
 initiates recovery after the configured `watchdog_timeout` (45 seconds by
 default) if no valid status or packet arrives. These are separate readiness and
-recovery contracts, not extensions of the GATT setup deadline. A startup wait
-that expires after the initial status request was sent records the
-`first_telemetry` stage through the connection trace and a sanitized debug log.
+recovery contracts, not extensions of the GATT setup deadline. A readiness
+timeout records `first_telemetry` only when the runtime is still connected, an
+initial status-request timestamp exists, and the active session has accepted no
+status notifications. A timeout after status telemetry was accepted does not by
+itself establish a first-telemetry failure.
 
 Failed-setup cleanup and normal disconnect each use the existing 10-second
 write/disconnect bound. Cancellation is propagated to Bleak or the proxy

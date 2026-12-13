@@ -481,8 +481,9 @@ The repository uses an explicit promotion model:
 - Direct commits into `devel` and `main` are not permitted.
 - Urgent production fixes may target `main` only from a `hotfix/*` branch cut
   from `main`; the same fix must be propagated back to `devel` in a follow-up PR.
-- Rulesets require a single status check: `Gate all required checks`. That workflow enforces
-  downstream validation checks transitively.
+- Rulesets require a single status check: `Gate all required checks`. The
+  correspondingly named job in the `Merge gate` workflow enforces downstream
+  validation checks transitively.
 
 When opening a pull request:
 

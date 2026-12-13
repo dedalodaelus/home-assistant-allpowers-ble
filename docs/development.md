@@ -670,8 +670,8 @@ reuses one draft PR. It does not merge, push, tag, or publish. The repository
 setting **Allow GitHub Actions to create and approve pull requests** must be
 enabled. Because the PR uses `GITHUB_TOKEN`, GitHub may require someone with
 write access to select **Approve workflows to run** before CI begins. The
-existing **Gate all required checks** workflow checks promotion metadata again at the PR revisions before
-the PR can pass.
+`Merge gate` workflow's **Gate all required checks** job checks promotion
+metadata again at the PR revisions before the PR can pass.
 
 The workflow file must first reach the default `main` branch before GitHub makes
 it available to `workflow_dispatch`. A reviewed synchronization/bootstrap may
@@ -797,8 +797,9 @@ PR association fields are mutable and are not accepted as proof.
 A base update alone may not trigger every required workflow. If `devel` advances,
 a maintainer must close and reopen the PR to trigger fresh `reopened` runs, then
 verify every required check links to a successful run whose display title
-records the current revisions, and confirm the Gate all required checks completed for that
-merge revision. This remains manual guidance; the active ruleset does not enforce
+records the current revisions, and confirm the **Gate all required checks** job
+in the `Merge gate` workflow completed for that merge revision. This remains
+manual guidance; the active ruleset does not enforce
 current-base revalidation. The required-check rulesets on
 [`devel`](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/19717368)
 and [`main`](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/26291107)

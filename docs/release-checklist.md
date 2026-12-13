@@ -7,8 +7,8 @@
   `esphome-bluetooth-proxy`, and `allpowers`.
 - Vulnerability reporting enabled.
 - Branch protection/ruleset requires exactly one status check: `Gate all required checks`.
-- `Gate all required checks` transitively enforces CI, HACS, Hassfest, title, dependency review,
-  and CodeQL checks.
+- The `Merge gate` workflow's `Gate all required checks` job transitively
+  enforces CI, HACS, Hassfest, title, dependency review, and CodeQL checks.
 - Every applicable required check must have a successful conclusion tied to the
   current PR revision and workflow attempt. `neutral`, `skipped`, missing, and
   pending results do not pass; the optional HIL check is required only for
