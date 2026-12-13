@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from time import monotonic
 from typing import Any
 
@@ -76,6 +77,7 @@ async def test_maintenance_status_request_respects_configured_interval(
     due_client._status_monotonic = 100.0
     due_client._last_packet_monotonic = 100.0
     due_client._last_status_request_monotonic = 100.0
+    due_client._status_poll_retry_not_before_monotonic = 125.0
     due_now = 130.0
     due_requests = 0
     due_waits: list[float | None] = []
@@ -105,6 +107,108 @@ async def test_maintenance_status_request_respects_configured_interval(
 
     assert due_requests == 1
     assert due_waits == [pytest.approx(0.001)]
+    assert due_client._status_poll_retry_not_before_monotonic is None
+
+
+@pytest.mark.asyncio
+async def test_due_status_poll_recovers_disconnected_current_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(status_interval=30, watchdog_timeout=300)
+    client = make_client(options)
+    fake = connect_fake(client)
+    fake.is_connected = False  # disconnect callback delivery is delayed
+    now = 130.0
+    client._connected_monotonic = 100.0
+    client._status_monotonic = now
+    client._last_packet_monotonic = now
+    client._last_status_request_monotonic = 100.0
+    client._status_poll_retry_not_before_monotonic = 120.0
+    waits: list[float | None] = []
+
+    monkeypatch.setattr(client, "_loop_time", lambda: now)
+
+    async def wait_for_wakeup(timeout: float | None) -> None:
+        assert timeout is None
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
+    await client._maintenance_loop()
+
+    assert fake.writes == []
+    assert fake.disconnect_calls == 1
+    assert client._active_session_generation is None
+    assert client._status_poll_retry_not_before_monotonic is None
+
+
+@pytest.mark.asyncio
+async def test_failed_due_status_poll_sets_bounded_retry_without_success_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(status_interval=30, watchdog_timeout=300)
+    client = make_client(options)
+    fake = connect_fake(client)
+    fake.raise_on_write = FakeBleakError("synthetic write failure")
+    client._connected_monotonic = 100.0
+    client._status_monotonic = 130.0
+    client._last_packet_monotonic = 130.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: 130.0)
+    waits: list[float | None] = []
+
+    async def wait_for_wakeup(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
+    await client._maintenance_loop()
+
+    assert client._last_status_request_monotonic == 100.0
+    assert client._status_poll_retry_not_before_monotonic == 160.0
+    assert client._next_maintenance_deadline(130.0) == 160.0
+    assert fake.writes == []
+    assert client._disconnect_event.is_set()
+    assert waits == [pytest.approx(30.0)]
+
+
+@pytest.mark.asyncio
+async def test_obsolete_status_poll_does_not_recover_or_throttle_new_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(status_interval=30, watchdog_timeout=300))
+    fake = connect_fake(client)
+    client._connected = True
+    client._connected_monotonic = 100.0
+    client._status_monotonic = 130.0
+    client._last_packet_monotonic = 130.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: 130.0)
+    recoveries: list[int | None] = []
+
+    async def record_recovery(
+        reason: str, *, expected_session_generation: int | None = None
+    ) -> None:
+        del reason
+        recoveries.append(expected_session_generation)
+
+    async def wait_for_wakeup(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "async_reconnect", record_recovery)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
+    await client._operation_lock.acquire()
+    maintenance = asyncio.create_task(client._maintenance_loop())
+    await asyncio.sleep(0)
+    client._active_session_generation = 2
+    client._operation_lock.release()
+    await maintenance
+
+    assert client._active_session_generation == 2
+    assert client._status_poll_retry_not_before_monotonic is None
+    assert recoveries == []
+    assert fake.writes == []
 
 
 @pytest.mark.asyncio

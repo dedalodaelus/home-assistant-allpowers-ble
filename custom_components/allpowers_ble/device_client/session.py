@@ -30,6 +30,7 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._settings_monotonic = None
     owner._last_packet_monotonic = None
     owner._last_status_request_monotonic = None
+    owner._status_poll_retry_not_before_monotonic = None
     owner._last_settings_keepalive_attempt_monotonic = None
     owner._settings_keepalive_retry_not_before_monotonic = None
     owner._write_characteristic = None

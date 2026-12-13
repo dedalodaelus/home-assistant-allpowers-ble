@@ -151,6 +151,7 @@ def next_maintenance_deadline(
     connected_monotonic: float | None,
     last_status_request_monotonic: float | None,
     status_interval: float,
+    status_retry_not_before_monotonic: float | None,
     keepalive_deadline: float | None,
     stale_timeout: float,
     settings_monotonic: float | None,
@@ -168,9 +169,12 @@ def next_maintenance_deadline(
         deadlines.append(packet_reference + watchdog_timeout)
 
     if last_status_request_monotonic is None:
-        deadlines.append(now)
+        status_deadline = now
     else:
-        deadlines.append(last_status_request_monotonic + status_interval)
+        status_deadline = last_status_request_monotonic + status_interval
+    if status_retry_not_before_monotonic is not None:
+        status_deadline = max(status_deadline, status_retry_not_before_monotonic)
+    deadlines.append(status_deadline)
 
     if keepalive_deadline is not None:
         deadlines.append(keepalive_deadline)
