@@ -77,10 +77,10 @@ async def test_connect_discards_transport_returned_after_session_invalidation(
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
     connect_task = asyncio.create_task(client._connect_once())
     try:
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), timeout=0.5)
         client._invalidate_runtime_session()
         release.set()
-        await connect_task
+        await asyncio.wait_for(connect_task, timeout=1.0)
         assert transport.notification_callback is None
         assert transport.writes == []
         assert transport.disconnect_calls == 1
@@ -88,7 +88,9 @@ async def test_connect_discards_transport_returned_after_session_invalidation(
         release.set()
         if not connect_task.done():
             connect_task.cancel()
-            await asyncio.gather(connect_task, return_exceptions=True)
+            await asyncio.wait_for(
+                asyncio.gather(connect_task, return_exceptions=True), timeout=1.0
+            )
 
 
 @pytest.mark.asyncio

@@ -68,11 +68,29 @@ async def _discard_invalidated_connection(
     """Clean up a connector result whose session lost authority while pending."""
     if owner._active_session_generation == session_generation:
         return False
-    await owner._cleanup_failed_connection(
-        client,
-        published=False,
-        session_generation=session_generation,
+    cleanup_task = asyncio.create_task(
+        owner._cleanup_failed_connection(
+            client,
+            published=False,
+            session_generation=session_generation,
+        ),
+        name=f"allpowers-stale-connect-cleanup-{owner.address}",
     )
+    cancelled: asyncio.CancelledError | None = None
+    while not cleanup_task.done():
+        try:
+            await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError as ex:
+            cancelled = cancelled or ex
+        except Exception:
+            break
+    try:
+        cleanup_task.result()
+    except BaseException:
+        if cancelled is None:
+            raise
+    if cancelled is not None:
+        raise cancelled
     return True
 
 

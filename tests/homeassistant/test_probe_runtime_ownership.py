@@ -205,19 +205,42 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fail_first_cleanup", [False, True])
 async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cleanup(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     status_frame: bytes,
     monkeypatch: pytest.MonkeyPatch,
+    fail_first_cleanup: bool,
 ) -> None:
-    """Reconnect cannot release a lease while its connector can return a client."""
+    """The persistent supervisor recovers after late transport cleanup."""
     del enable_custom_integrations
     runtime_entered = asyncio.Event()
     release_runtime = asyncio.Event()
+    late_cleanup_entered = asyncio.Event()
+    release_late_cleanup = asyncio.Event()
+    retry_cleanup_entered = asyncio.Event()
+    release_retry_cleanup = asyncio.Event()
     connector_calls = 0
-    runtime_fake = AutoStatusClient(status_frame)
+    recovery_fake = AutoStatusClient(status_frame)
     probe_fake = ProbeClientWithStopNotify([status_frame])
+
+    class LateDisconnectClient(AutoStatusClient):
+        disconnect_calls = 0
+
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            self.is_connected = False
+            if self.disconnect_calls == 1:
+                late_cleanup_entered.set()
+                await release_late_cleanup.wait()
+                if fail_first_cleanup:
+                    raise RuntimeError("injected late cleanup failure")
+                return
+            retry_cleanup_entered.set()
+            await release_retry_cleanup.wait()
+
+    late_fake = LateDisconnectClient(status_frame)
 
     async def establish(*args: Any, **kwargs: Any) -> Any:
         nonlocal connector_calls
@@ -226,7 +249,9 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
         if connector_calls == 1:
             runtime_entered.set()
             await release_runtime.wait()
-            return runtime_fake
+            return late_fake
+        if connector_calls == 2:
+            return recovery_fake
         return probe_fake
 
     monkeypatch.setattr(client_module, "establish_connection", establish)
@@ -240,9 +265,10 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
         address=ADDRESS,
         advertised_name="ALLPOWERS R600",
         device_identity="ALLPOWERS R600",
-        options=ConnectionOptions(),
+        options=ConnectionOptions(reconnect_max_delay=0.1),
     )
-    connect_task = asyncio.create_task(runtime._connect_once())
+    monkeypatch.setattr(runtime, "_retry_delay_with_jitter", lambda _delay: 0.0)
+    await runtime.async_start()
     try:
         await asyncio.wait_for(runtime_entered.wait(), timeout=0.5)
         lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
@@ -267,31 +293,49 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
             )
         assert connector_calls == 1
         assert hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS] is lease
+        assert runtime._connection_task is not None
+        assert not runtime._connection_task.done()
 
         release_runtime.set()
-        await asyncio.wait_for(connect_task, timeout=1.0)
-        assert not runtime_fake.notify_started.is_set()
-        assert runtime_fake.write_attempts == []
-        assert runtime_fake.disconnect_calls == 1
-        # Runtime cleanup completion is finalized by the task's done callback.
-        await asyncio.sleep(0)
-        assert ADDRESS not in hass.data.get(
-            client_module._PROBE_TRANSPORT_LEASES_KEY, {}
-        )
+        await asyncio.wait_for(late_cleanup_entered.wait(), timeout=0.5)
+        with pytest.raises(client_module.ProbeTransportBusyError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS.lower(),
+                advertised_name="ALLPOWERS R600",
+                timeout=1.0,
+            )
+        assert connector_calls == 1
+        assert late_fake.disconnect_calls == 1
 
-        result = await client_module.async_probe_device(
-            hass,
-            address=ADDRESS.lower(),
-            advertised_name="ALLPOWERS R600",
-            timeout=1.0,
-        )
-        assert result.status.battery_percent == 73
+        release_late_cleanup.set()
+        if fail_first_cleanup:
+            await asyncio.wait_for(retry_cleanup_entered.wait(), timeout=0.5)
+            with pytest.raises(client_module.ProbeTransportOwnershipError):
+                await client_module.async_probe_device(
+                    hass,
+                    address=ADDRESS.lower(),
+                    advertised_name="ALLPOWERS R600",
+                    timeout=1.0,
+                )
+            assert connector_calls == 1
+            assert late_fake.disconnect_calls == 2
+            release_retry_cleanup.set()
+
+        await runtime.async_wait_ready(timeout=4.0)
+        assert runtime._connection_task is not None
+        assert not runtime._connection_task.done()
+        assert recovery_fake.notify_started.is_set()
+        assert recovery_fake.status_requests == 1
+        assert late_fake.notification_callback is None
+        assert late_fake.write_attempts == []
+        assert late_fake.disconnect_calls == (2 if fail_first_cleanup else 1)
         assert connector_calls == 2
     finally:
         release_runtime.set()
-        if not connect_task.done():
-            connect_task.cancel()
-            await asyncio.gather(connect_task, return_exceptions=True)
+        release_late_cleanup.set()
+        release_retry_cleanup.set()
+        await asyncio.wait_for(runtime.async_stop(), timeout=2.0)
 
 
 @pytest.mark.asyncio
@@ -303,7 +347,8 @@ async def test_runtime_cancellation_keeps_lease_until_connector_finishes(
 ) -> None:
     """A delayed connector cancellation cannot expose the address early."""
     del enable_custom_integrations
-    cancellation_started = asyncio.Event()
+    connector_entered = asyncio.Event()
+    cancellation_observed = asyncio.Event()
     release_cancellation = asyncio.Event()
     connector_calls = 0
     probe_fake = ProbeClientWithStopNotify([status_frame])
@@ -313,10 +358,11 @@ async def test_runtime_cancellation_keeps_lease_until_connector_finishes(
         del args, kwargs
         connector_calls += 1
         if connector_calls == 1:
-            cancellation_started.set()
+            connector_entered.set()
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
+                cancellation_observed.set()
                 await release_cancellation.wait()
                 raise
         return probe_fake
@@ -335,12 +381,16 @@ async def test_runtime_cancellation_keeps_lease_until_connector_finishes(
         options=ConnectionOptions(),
     )
     await runtime.async_start()
+    stop_task: asyncio.Task[None] | None = None
     try:
-        await asyncio.wait_for(cancellation_started.wait(), timeout=0.5)
+        await asyncio.wait_for(connector_entered.wait(), timeout=0.5)
         lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
         assert lease.acquisition_pending
 
         stop_task = asyncio.create_task(runtime.async_stop())
+        await asyncio.wait_for(cancellation_observed.wait(), timeout=0.5)
+        assert not stop_task.done()
+        assert not release_cancellation.is_set()
         with pytest.raises(client_module.ProbeTransportBusyError):
             await client_module.async_probe_device(
                 hass,
@@ -363,7 +413,10 @@ async def test_runtime_cancellation_keeps_lease_until_connector_finishes(
         assert connector_calls == 2
     finally:
         release_cancellation.set()
-        await runtime.async_stop()
+        if stop_task is None:
+            await asyncio.wait_for(runtime.async_stop(), timeout=1.0)
+        elif not stop_task.done():
+            await asyncio.wait_for(stop_task, timeout=1.0)
 
 
 @pytest.mark.asyncio

@@ -412,6 +412,13 @@ class AllpowersBLEClient(AllpowersDeviceClient):
         await super()._cleanup_failed_connection(
             client, published=published, session_generation=session_generation
         )
+        if (
+            not published
+            and reservation is not None
+            and reservation.client is client
+            and not client.is_connected
+        ):
+            reservation.client = None
 
     async def _disconnect_client(self, **kwargs: Any) -> None:
         reservation = self._runtime_transport_reservation
