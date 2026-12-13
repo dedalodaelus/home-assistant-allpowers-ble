@@ -439,6 +439,8 @@ async def _wait_for_retry_trigger(
 
         now = owner._loop_time()
         retry_not_before = owner._retry_not_before_monotonic
+        if now >= deadline and (retry_not_before is None or now >= retry_not_before):
+            return False
         if (
             observed_route_change
             and retry_not_before is not None
@@ -451,17 +453,6 @@ async def _wait_for_retry_trigger(
                 retry_not_before if retry_not_before is not None else deadline,
             )
         remaining = wake_deadline - now
-        if remaining <= 0:
-            if observed_route_change and (
-                retry_not_before is None or now >= retry_not_before
-            ):
-                return True
-            if now >= deadline and (
-                retry_not_before is None or now >= retry_not_before
-            ):
-                return False
-            continue
-
         try:
             async with asyncio.timeout(remaining):
                 await owner._advertisement_event.wait()
