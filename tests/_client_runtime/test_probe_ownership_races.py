@@ -473,9 +473,10 @@ async def test_runtime_disconnect_joins_pending_transport_cleanup() -> None:
         client=transport,  # type: ignore[arg-type]
     )
     runtime._runtime_transport_reservation = reservation
-    client_module._probe_transport_leases(hass, create=True)["AA:BB:CC:DD:EE:FF"] = (
-        reservation
-    )
+    client_module._probe_transport_leases(
+        hass,
+        create=True,  # type: ignore[arg-type]
+    )["AA:BB:CC:DD:EE:FF"] = reservation
     pending_cleanup = asyncio.create_task(transport.disconnect())
     runtime._track_runtime_cleanup_task(reservation, pending_cleanup)
     disconnect_task: asyncio.Task[None] | None = None
