@@ -446,6 +446,8 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             await base_disconnect(**kwargs)
             for pending in pending_cleanup_tasks:
                 await asyncio.shield(pending)
+            if pending_cleanup_tasks:
+                return
             if self._runtime_transport_reservation is not reservation:
                 return
             runtime_client = reservation.client

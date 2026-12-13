@@ -445,3 +445,58 @@ async def test_runtime_reservation_covers_active_session_and_releases_on_disconn
 
     assert not fake.is_connected
     assert client_module._PROBE_TRANSPORT_LEASES_KEY not in hass.data
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_joins_pending_transport_cleanup() -> None:
+    hass = FakeHass()
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,  # type: ignore[arg-type]
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    disconnect_entered = asyncio.Event()
+    release_disconnect = asyncio.Event()
+
+    class BlockingDisconnectClient(ProbeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            self.is_connected = False
+            disconnect_entered.set()
+            await release_disconnect.wait()
+
+    transport = BlockingDisconnectClient([])
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime",
+        client=transport,  # type: ignore[arg-type]
+    )
+    runtime._runtime_transport_reservation = reservation
+    client_module._probe_transport_leases(hass, create=True)["AA:BB:CC:DD:EE:FF"] = (
+        reservation
+    )
+    pending_cleanup = asyncio.create_task(transport.disconnect())
+    runtime._track_runtime_cleanup_task(reservation, pending_cleanup)
+    disconnect_task: asyncio.Task[None] | None = None
+    try:
+        await asyncio.wait_for(disconnect_entered.wait(), timeout=0.5)
+        disconnect_task = asyncio.create_task(runtime._disconnect_client())
+        await asyncio.sleep(0)
+        assert not disconnect_task.done()
+        assert transport.disconnect_calls == 1
+        with pytest.raises(client_module.ProbeTransportBusyError):
+            client_module._reserve_probe_transport(hass, "AA:BB:CC:DD:EE:FF")  # type: ignore[arg-type]
+
+        release_disconnect.set()
+        await asyncio.wait_for(disconnect_task, timeout=1.0)
+        assert transport.disconnect_calls == 1
+        assert client_module._PROBE_TRANSPORT_LEASES_KEY not in hass.data
+    finally:
+        release_disconnect.set()
+        if disconnect_task is not None and not disconnect_task.done():
+            await asyncio.wait_for(
+                asyncio.gather(disconnect_task, return_exceptions=True), timeout=1.0
+            )
+        if not pending_cleanup.done():
+            await asyncio.wait_for(pending_cleanup, timeout=1.0)
