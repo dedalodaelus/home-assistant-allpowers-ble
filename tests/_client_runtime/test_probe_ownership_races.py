@@ -94,6 +94,90 @@ async def test_connect_discards_transport_returned_after_session_invalidation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cancel_parent", "fail_cleanup"),
+    [(False, True), (True, False), (True, True)],
+)
+async def test_invalidated_transport_cleanup_joins_and_preserves_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    cancel_parent: bool,
+    fail_cleanup: bool,
+) -> None:
+    """Finite cleanup remains joined across cancellation and teardown failure."""
+    client = make_client()
+    connector_entered = asyncio.Event()
+    release_connector = asyncio.Event()
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+
+    class GatedDisconnectClient(ProbeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            self.is_connected = False
+            cleanup_entered.set()
+            await release_cleanup.wait()
+            if fail_cleanup:
+                raise RuntimeError("injected stale cleanup failure")
+
+    transport = GatedDisconnectClient([])
+
+    async def establish(*args: Any, **kwargs: Any) -> GatedDisconnectClient:
+        del args, kwargs
+        connector_entered.set()
+        await release_connector.wait()
+        return transport
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    connect_task = asyncio.create_task(client._connect_once())
+    try:
+        await asyncio.wait_for(connector_entered.wait(), timeout=0.5)
+        client._invalidate_runtime_session()
+        release_connector.set()
+        await asyncio.wait_for(cleanup_entered.wait(), timeout=0.5)
+        assert not connect_task.done()
+        reservation = client._runtime_transport_reservation
+        assert reservation is not None
+        assert reservation.pending_tasks
+        assert reservation.pending_tasks[0] is not connect_task
+
+        if cancel_parent:
+            connect_task.cancel()
+            await asyncio.sleep(0)
+            assert not connect_task.done()
+
+        release_cleanup.set()
+        if cancel_parent:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(connect_task, timeout=1.0)
+        elif fail_cleanup:
+            with pytest.raises(RuntimeError, match="injected stale cleanup failure"):
+                await asyncio.wait_for(connect_task, timeout=1.0)
+        else:
+            await asyncio.wait_for(connect_task, timeout=1.0)
+        assert transport.disconnect_calls == 1
+        assert not transport.is_connected
+        if fail_cleanup:
+            await asyncio.sleep(0)
+            assert reservation.unresolved
+            assert not reservation.release_confirmed
+            assert (
+                client_module._probe_transport_leases(client._hass)[
+                    client._address.upper()
+                ]
+                is reservation
+            )
+    finally:
+        release_connector.set()
+        release_cleanup.set()
+        if not connect_task.done():
+            connect_task.cancel()
+            await asyncio.wait_for(
+                asyncio.gather(connect_task, return_exceptions=True), timeout=1.0
+            )
+
+
+@pytest.mark.asyncio
 async def test_runtime_disconnect_explicitly_cleans_unpublished_transport() -> None:
     client = make_client()
     transport = ProbeClient([])
