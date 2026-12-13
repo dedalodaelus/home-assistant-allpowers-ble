@@ -32,6 +32,11 @@ async def test_runtime_cleanup_tracking_requires_completed_disconnect() -> None:
     )
     client._runtime_transport_reservation = reservation
     client_module._probe_transport_leases(hass, create=True)[address] = reservation
+    reservation.acquisition_pending = True
+    assert not client_module._release_probe_transport_reservation(
+        hass, address, reservation
+    )
+    reservation.acquisition_pending = False
     assert not client_module._release_probe_transport_reservation(
         hass, address, reservation
     )
@@ -50,6 +55,40 @@ async def test_runtime_cleanup_tracking_requires_completed_disconnect() -> None:
     await retry
     await asyncio.sleep(0)
     assert reservation.release_confirmed
+
+
+@pytest.mark.asyncio
+async def test_connect_discards_transport_returned_after_session_invalidation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connector result for a revoked generation is cleaned without GATT IO."""
+    client = make_client()
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    transport = ProbeClient([])
+
+    async def establish(*args: Any, **kwargs: Any) -> ProbeClient:
+        del args, kwargs
+        entered.set()
+        await release.wait()
+        return transport
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    connect_task = asyncio.create_task(client._connect_once())
+    try:
+        await entered.wait()
+        client._invalidate_runtime_session()
+        release.set()
+        await connect_task
+        assert transport.notification_callback is None
+        assert transport.writes == []
+        assert transport.disconnect_calls == 1
+    finally:
+        release.set()
+        if not connect_task.done():
+            connect_task.cancel()
+            await asyncio.gather(connect_task, return_exceptions=True)
 
 
 @pytest.mark.asyncio
