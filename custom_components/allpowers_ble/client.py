@@ -433,21 +433,31 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             await super()._disconnect_client(**kwargs)
             return
 
+        pending_cleanup_tasks = tuple(
+            task for task in reservation.pending_tasks if not task.done()
+        )
         client_before_disconnect = self._client
         base_disconnect = super()._disconnect_client
 
         async def disconnect_runtime_owner() -> None:
             await base_disconnect(**kwargs)
-            if reservation.client is not None and (
-                client_before_disconnect is not reservation.client
-                or self._client is reservation.client
+            for pending in pending_cleanup_tasks:
+                await asyncio.shield(pending)
+            if self._runtime_transport_reservation is not reservation:
+                return
+            runtime_client = reservation.client
+            if runtime_client is not None and (
+                client_before_disconnect is not runtime_client
+                or self._client is runtime_client
             ):
                 async with asyncio.timeout(self._write_timeout()):
-                    await reservation.client.disconnect()
-                if reservation.client.is_connected:
+                    await runtime_client.disconnect()
+                if runtime_client.is_connected:
                     raise RuntimeError(
                         "Runtime BLE client remained connected after cleanup"
                     )
+                if reservation.client is runtime_client:
+                    reservation.client = None
 
         cleanup_task = asyncio.create_task(disconnect_runtime_owner())
         self._track_runtime_cleanup_task(reservation, cleanup_task)

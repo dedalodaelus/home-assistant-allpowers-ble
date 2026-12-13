@@ -221,6 +221,8 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
     release_late_cleanup = asyncio.Event()
     retry_cleanup_entered = asyncio.Event()
     release_retry_cleanup = asyncio.Event()
+    second_reconnect_entered = asyncio.Event()
+    second_reconnect_task: asyncio.Task[None] | None = None
     connector_calls = 0
     recovery_fake = AutoStatusClient(status_frame)
     probe_fake = ProbeClientWithStopNotify([status_frame])
@@ -298,6 +300,25 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
 
         release_runtime.set()
         await asyncio.wait_for(late_cleanup_entered.wait(), timeout=0.5)
+        if not fail_first_cleanup:
+            original_disconnect_client = runtime._disconnect_client
+            disconnect_requests = 0
+
+            async def observe_disconnect(**kwargs: Any) -> None:
+                nonlocal disconnect_requests
+                disconnect_requests += 1
+                if disconnect_requests == 1:
+                    second_reconnect_entered.set()
+                await original_disconnect_client(**kwargs)
+
+            monkeypatch.setattr(runtime, "_disconnect_client", observe_disconnect)
+            second_reconnect_task = asyncio.create_task(
+                runtime.async_reconnect("Concurrent reconnect request")
+            )
+            await asyncio.wait_for(second_reconnect_entered.wait(), timeout=0.5)
+            assert not second_reconnect_task.done()
+            assert late_fake.disconnect_calls == 1
+
         with pytest.raises(client_module.ProbeTransportBusyError):
             await client_module.async_probe_device(
                 hass,
@@ -309,6 +330,8 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
         assert late_fake.disconnect_calls == 1
 
         release_late_cleanup.set()
+        if second_reconnect_task is not None:
+            await asyncio.wait_for(second_reconnect_task, timeout=1.0)
         if fail_first_cleanup:
             await asyncio.wait_for(retry_cleanup_entered.wait(), timeout=0.5)
             with pytest.raises(client_module.ProbeTransportOwnershipError):
@@ -335,6 +358,11 @@ async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cl
         release_runtime.set()
         release_late_cleanup.set()
         release_retry_cleanup.set()
+        if second_reconnect_task is not None and not second_reconnect_task.done():
+            await asyncio.wait_for(
+                asyncio.gather(second_reconnect_task, return_exceptions=True),
+                timeout=1.0,
+            )
         await asyncio.wait_for(runtime.async_stop(), timeout=2.0)
 
 
