@@ -10,7 +10,6 @@ from unittest.mock import Mock
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble.client import NotConnectedError
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.device_client.observer import ClientObserver
 from custom_components.allpowers_ble.protocol import StateUnavailableError
@@ -167,7 +166,7 @@ async def test_failed_due_status_poll_sets_bounded_retry_without_success_evidenc
     fake.status_requests = 1
     connect_fake(client, fake)
     fake.notification_callback = _make_fake_notification_handler(client, 1, fake)
-    fake.raise_on_write = NotConnectedError("synthetic status transport rejection")
+    fake.raise_on_write = FakeBleakError("synthetic status transport rejection")
     client._status = status()
     client._connected_monotonic = 100.0
     client._status_monotonic = 100.0
@@ -193,6 +192,7 @@ async def test_failed_due_status_poll_sets_bounded_retry_without_success_evidenc
         waits.append(timeout)
         wait_calls += 1
         if wait_calls == 1:
+            assert client._disconnect_event.is_set()
             assert timeout == pytest.approx(30.0)
             assert fake.write_attempts == [client_module.encode_status_request()]
             assert client._last_status_request_monotonic == 40.0
@@ -202,6 +202,7 @@ async def test_failed_due_status_poll_sets_bounded_retry_without_success_evidenc
             assert client._status_poll_retry_not_before_monotonic == 130.0
             now[0] = 101.0
         elif wait_calls == 2:
+            assert client._disconnect_event.is_set()
             assert timeout == pytest.approx(29.0)
             assert fake.write_attempts == [client_module.encode_status_request()]
             assert client._last_status_request_monotonic == 40.0
@@ -209,6 +210,9 @@ async def test_failed_due_status_poll_sets_bounded_retry_without_success_evidenc
             assert client.functional_recovery_count == 0
             assert not client._functional_health_event.is_set()
             now[0] = 130.0
+            # Clear the pending teardown only to isolate the scheduler's success path;
+            # real supervision replaces the failed transport instead.
+            client._disconnect_event.clear()
             fake.raise_on_write = None
         elif wait_calls == 3:
             assert timeout == pytest.approx(60.0)
