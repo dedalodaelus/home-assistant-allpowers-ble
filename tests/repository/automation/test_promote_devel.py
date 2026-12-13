@@ -11,20 +11,47 @@ from scripts._shared import github_api
 from scripts.repository.automation import promote_devel, promotion_metadata
 from scripts.repository.automation.promote_devel import PromotionError
 
-TEMPLATE = """## Changes
+TEMPLATE = """## Summary
+
+### Changes
+
 <!-- GENERATED_COMMITS -->
-## Tests
+
+### Tests
+
 <!-- GENERATED_TESTS -->
 """
 
 
-def test_render_body_links_actual_commits_and_lists_changed_tests() -> None:
+def test_render_body_groups_mixed_commits_in_exact_markdown_order() -> None:
+    commit_log = "\n".join(
+        (
+            "0000001\trefactor: extract keepalive recovery (#462)",
+            "0000002\tfeat(dev-container): add credential-free base (#440)",
+            "0000003\tfeat(ha-upgrade): synchronize baseline (#533) (#534)",
+            "0000004\tfeat(devcontainer): add credential-free base (#441)",
+            "0000005\tfix(ble): bound GATT initialization (#452)",
+            "0000006\tfix(ci): expose upgrade tools (#508)",
+            "0000007\trefactor(ble): modularize session decisions (#456)",
+            "0000008\ttest: reorganize HIL suites",
+            "0000009\ttest(ble): preserve unknown command bits (#445)",
+            "0000010\tdocs: explain promotion workflow (#500)",
+            "0000011\tci: require verified promotion revisions (#501)",
+            "0000012\tbuild: update validation tooling (#502)",
+            "0000013\tchore(ci): synchronize main into devel",
+            "0000014\trevert: revert unsafe promotion (#503)",
+            "0000015\tperf: reduce validation startup time (#504)",
+            "0000016\tfeat!: replace promotion format (#505)",
+            "0000017\tfeature: keep unknown type subject intact",
+            "0000018\tMerge pull request #435 from owner/main",
+            "0000019\ttest: reorganize HIL suites",
+        )
+    )
     with (
-        patch.dict("os.environ", {"GITHUB_REPOSITORY": "owner/repo"}),
         patch.object(
             promote_devel,
             "run",
-            return_value="0123456789abcdef\tfeat: add support\n",
+            return_value=commit_log,
         ),
         patch.object(
             promote_devel,
@@ -36,18 +63,128 @@ def test_render_body_links_actual_commits_and_lists_changed_tests() -> None:
     ):
         body = promote_devel.render_body(TEMPLATE, "base", "head")
 
-    assert "[`0123456`](https://github.com/owner/repo/commit/0123456789abcdef)" in body
-    assert "tests/test_feature.py" in body
-    assert "GENERATED_" not in body
+    assert (
+        body
+        == """## Summary
+
+### Changes
+
+#### Features
+
+- BREAKING: replace promotion format (#505)
+
+##### Dev Container
+
+- add credential-free base (#440)
+- add credential-free base (#441)
+
+##### HA Upgrade
+
+- synchronize baseline (#533, #534)
+
+#### Bug Fixes
+
+##### BLE
+
+- bound GATT initialization (#452)
+
+##### CI
+
+- expose upgrade tools (#508)
+
+#### Performance Improvements
+
+- reduce validation startup time (#504)
+
+#### Code Refactoring
+
+- extract keepalive recovery (#462)
+
+##### BLE
+
+- modularize session decisions (#456)
+
+#### Tests
+
+- reorganize HIL suites
+- reorganize HIL suites
+
+##### BLE
+
+- preserve unknown command bits (#445)
+
+#### Documentation
+
+- explain promotion workflow (#500)
+
+#### Continuous Integration
+
+- require verified promotion revisions (#501)
+
+#### Build System
+
+- update validation tooling (#502)
+
+#### Maintenance
+
+##### CI
+
+- synchronize main into devel
+
+#### Reverts
+
+- revert unsafe promotion (#503)
+
+#### Other Changes
+
+- feature: keep unknown type subject intact
+- Merge pull request #435 from owner/main
+
+### Tests
+
+* `tests/test_feature.py`
+"""
+    )
 
 
 def test_render_body_fails_when_no_commits_exist() -> None:
     with (
-        patch.dict("os.environ", {"GITHUB_REPOSITORY": "owner/repo"}),
         patch.object(promote_devel, "run", side_effect=[""]),
         pytest.raises(PromotionError, match="no promotable commits"),
     ):
         promote_devel.render_body(TEMPLATE, "base", "head")
+
+
+def test_render_body_omits_empty_categories() -> None:
+    with (
+        patch.object(
+            promote_devel,
+            "run",
+            return_value="0123456789abcdef\tfeat: add lone feature (#123)\n",
+        ),
+        patch.object(
+            promote_devel,
+            "run_git",
+            return_value=subprocess.CompletedProcess([], 0, b"", b""),
+        ),
+    ):
+        body = promote_devel.render_body(TEMPLATE, "base", "head")
+
+    assert (
+        body
+        == """## Summary
+
+### Changes
+
+#### Features
+
+- add lone feature (#123)
+
+### Tests
+
+* No test files changed. This describes changed files, not test results.
+"""
+    )
 
 
 class FakeGitHubApi:
@@ -227,7 +364,8 @@ def test_prepare_promotion_creates_draft_from_real_local_git_history(
     assert api.create_args["base"] == "main"
     assert api.create_args["head"] == "devel"
     body = str(api.create_args["body"])
-    assert f"https://github.com/owner/repo/commit/{head_sha}" in body
+    assert "#### Features\n\n- add promotion smoke change" in body
+    assert "https://github.com/owner/repo/commit/" not in body
     assert "tests/test_promotion_smoke.py" in body
 
 
