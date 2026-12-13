@@ -19,9 +19,12 @@
   strict mode and rerun Gate all required checks before relying on its result as strict
   qualification. A prior green metadata-validation run may have completed while
   the setting was disabled.
-- Repository Actions settings allow GitHub Actions to create pull requests and
-  approve them, and default workflow token permissions are `write`. Workflows
-  declare top-level `permissions: {}` and grant scopes at job level.
+- The [repository Actions settings](https://github.com/dedalodaelus/home-assistant-allpowers-ble/settings/actions)
+  reported `default_workflow_permissions: write` and permission for Actions to
+  create and approve pull requests when checked on 2026-12-13. These settings are
+  mutable observations, not required defaults; verify them when operating the
+  workflows. Repository workflows declare top-level `permissions: {}` and grant
+  token scopes at job level.
 - All third-party GitHub Actions are pinned to full immutable commit SHAs with
   version comments and updated via Dependabot pull requests.
 - Write access is not limited to release publication: promotion and return-sync
@@ -52,7 +55,13 @@
   Release Please workflow separately.
 - The active `devel` ruleset permits squash merges for ordinary PRs. The deployed
   return-sync process is an explicitly reviewed ancestry-preserving merge
-  exception and does not waive required checks. **Gate all required checks** requires
+  exception and does not waive required checks. The merge-method rule's
+  configured repository-role bypass is available only in pull requests; an
+  authorized actor must use it for an explicitly maintainer-authorized
+  return-sync merge commit. This does not bypass the independent required-check
+  ruleset, which has no bypass actor. Do not infer the mechanism used by historic
+  merges. See the [development guide](development.md#returning-production-changes-from-main-to-devel).
+  **Gate all required checks** requires
   an Actions run display title that binds each required check to its workflow/job
   identity, PR number, repository, exact base/head SHAs, tested `github.sha`
   merge revision. The latest run attempt is read from Actions and tied to the

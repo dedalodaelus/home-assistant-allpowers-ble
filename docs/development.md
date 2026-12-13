@@ -780,7 +780,13 @@ successfully observed the branch tips after reviewed [return-sync #553](https://
 The active [`devel` merge-method ruleset](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/19717313)
 permits ordinary squash merges; the explicitly
 approved return-sync PR uses a merge commit to preserve ancestry and remains
-subject to required checks. **Gate all required checks** requires each check's
+subject to required checks. The merge-method rule has a configured
+repository-role bypass limited to pull requests; an authorized actor must use
+that exception for an explicitly maintainer-authorized return-sync merge commit.
+It bypasses only the squash-only merge-method rule, not required checks. The
+separate required-status-check rulesets have no bypass actor, so **Gate all
+required checks** remains mandatory. Do not infer which exception was used for
+historical return-sync merges from the resulting merge commits. The gate requires each check's
 Actions workflow run to carry an immutable display title
 that records workflow/job identity, PR number, repository, base/head SHAs, the
 tested `github.sha` merge revision. The gate reads the latest `run_attempt` from

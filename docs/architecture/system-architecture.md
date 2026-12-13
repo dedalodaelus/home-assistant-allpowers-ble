@@ -314,26 +314,35 @@ sequenceDiagram
     C->>C: Require connected, fresh, semantically safe snapshot
     C->>C: Copy raw/shared state and change only known bits
     C->>C: Open transaction with session and source version
-    C->>D: Submit complete command frame to FFF2
-    C->>D: Request refreshed state
-    D-->>N: Status or settings notification (may arrive during submission)
-    N-->>C: Decoded state and incremented version
-    C->>C: Record matching telemetry as observed convergence
-    D-->>C: GATT submission returns
-    C-->>U: Complete submission, or raise a safe error
+    alt Requested target already matches (guarded no-op)
+        C-->>U: Return without GATT submission or refresh
+    else State change
+        C->>D: Submit complete command frame to FFF2
+        D-->>C: GATT write returns
+        C->>C: Retire matching provisional observation or await confirmation
+        C->>C: Schedule delayed status-refresh task
+        C-->>U: Return after submission; do not wait for convergence
+        Note over D,N,C: Notifications may arrive independently, including while the write is pending
+        C->>D: Refresh task requests status later
+        D-->>N: Status or settings notification
+        N-->>C: Decoded state and incremented version
+        C->>C: Matching current-session telemetry may resolve the transaction
+    end
 ```
 
-The service call completes when transport submission returns; it does not wait
-for physical confirmation. A matching notification can arrive before that return
-and records observed convergence, but does not prove that the submitted command
-caused it. The client retires that provisional observation after a successful
-submission; without a matching notification, the transaction remains pending for
-the existing observation window. A later write cannot reuse source state while
-the prior transaction remains pending. Connection/setup readiness, telemetry
-freshness, and command-specific readiness are separate runtime conditions; this
-summary does not assert a new public readiness API. Disconnect or session change
-invalidates the pending transaction. Intended physical effects remain distinct
-from transport and telemetry evidence.
+The guarded no-op returns without a frame or refresh. For a state change, the
+service call completes after the GATT write returns and the delayed refresh is
+scheduled; it does not wait for refreshed telemetry or physical confirmation.
+Notifications may arrive independently at any point, including before the write
+returns. A matching newer notification during submission is provisional: a
+successful write return retires that transaction, while absent matching telemetry
+leaves it awaiting confirmation. Later matching current-session telemetry can
+resolve it. Contradictory telemetry, timeout, or submission failure can block
+reuse until a newer valid snapshot. Matching telemetry records observed
+convergence but does not prove the command caused it. Connection/setup readiness,
+telemetry freshness, and command-specific readiness remain separate runtime
+conditions; no new public readiness API is implied. Intended physical effects
+remain distinct from transport and telemetry evidence.
 
 ## 13. Capability and compatibility model
 
@@ -417,16 +426,22 @@ trust old device state.
 
 Identity conflict is a persisted fail-closed marker. `registry_id` is the
 current entity/device-registry namespace. `previous_registry_id` and
-`replace_device` are temporary transition markers consumed only after setup
-succeeds: a same-device address migration preserves registry identities, while
-a replacement gets a new namespace and retires the old registry records.
+`replace_device` are temporary transition markers consumed after runtime
+readiness and successful application of the registry transition, before platform
+forwarding completes. A later platform-forwarding failure does not restore those
+markers or roll back the registry transition. Same-device migration preserves
+the existing registry records and user-facing entity IDs/customizations while
+updating internal unique IDs and device identifiers to the new namespace; a
+replacement gets a new namespace and retires the old registry records.
 `entity_id_prefix` is an optional replacement namespace; `device_change` is
 config-flow input, not persisted state. These names are owned by
 [`const.py`](../../custom_components/allpowers_ble/const.py), transition
 selection by
 [`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
 and registry effects by [`registry.py`](../../custom_components/allpowers_ble/registry.py).
-The transition preserves Home Assistant registry semantics; it cannot prove
+For legacy entries without `registry_id`, entities fall back to the Bluetooth
+address namespace ([`entity.py`](../../custom_components/allpowers_ble/entity.py)).
+The transition preserves Home Assistant registry records; it cannot prove
 physical identity. The formerly open acquisition-ownership gap tracked by
 [#596](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/596)
 was addressed in merged [PR #600](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/600):
@@ -440,13 +455,19 @@ adapter/proxy slot was released. Those limits and the session-generation
 contract are detailed in the [implementation architecture](implementation-architecture.md)
 and retain the historical context of [ADR 0007](decisions/0007-publish-immutable-snapshots-and-gate-operations-by-freshness.md)
 and [ADR 0008](decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md).
-The identity-conflict and registry
-transition outcomes in [#556](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/556)
-and [#558](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/558)
-are supported by synthetic tests and real-Home-Assistant validation in merged
-PRs [#582](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/582)
-and [#588](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/588);
-they do not provide physical-device identity evidence.
+Identity and registry behavior is owned by the linked reconfigure and registry
+code and covered by
+[`test_reconfigure.py`](../../tests/_config_flow/test_reconfigure.py) and
+[`test_lifecycle_migration.py`](../../tests/homeassistant/_lifecycle/test_lifecycle_migration.py).
+Related lifecycle issues have distinct contracts: [#556 / PR #582](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/582)
+cover the absolute read-only probe deadline, late results that cannot report
+success, and cleanup reported as confirmed or unresolved; [#558 / PR #588](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/588)
+cover deferred disconnect callbacks rechecking generation and client identity,
+plus point-in-time readiness requiring a connected current session with accepted
+status telemetry. Their deterministic transport tests and real-Home-Assistant
+tests establish integration behavior only, not physical BLE behavior or device
+identity. The separate runtime/probe address reservation from #596/#600 is
+described above.
 
 ## 16. Options
 
@@ -503,7 +524,7 @@ loop evidence for a new model or writable command.
 |---|---|
 | Protocol code remains independent from Home Assistant | Protocol modules and protocol-focused tests import pure Python models/codecs rather than HA runtime APIs. |
 | Discovery alone cannot create an entry | Config-flow tests cover active-probe outcomes and unsupported candidates. |
-| Writes require safe state and confirmation | Client tests cover freshness, serialization, transaction versions, disconnect invalidation, and delayed/contradictory confirmations. |
+| Service completion means GATT submission; convergence is observed separately | Client tests cover fresh-state authorization, serialization, transaction versions, disconnect invalidation, and delayed/contradictory telemetry. |
 | Session callbacks cannot cross reconnect boundaries | Deterministic runtime tests inject old-session callbacks and reconnect interleavings. |
 | Unknown bits are preserved | Protocol vectors and command tests exercise raw flag preservation. |
 | Sensitive identifiers do not leave diagnostics | Diagnostics tests cover recursive redaction and serialization. |

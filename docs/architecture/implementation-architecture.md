@@ -606,7 +606,8 @@ The integration currently persists config entries at schema version `1.2`.
   - `device_identity_conflict` (`bool`, fail-closed identity state)
   - `registry_id` (`str`, current registry namespace)
   - `previous_registry_id` and `replace_device` (temporary registry-transition
-    markers, removed after successful setup)
+    markers, consumed after runtime readiness and successful registry transition,
+    before platform forwarding completes)
   - `entity_id_prefix` (optional replacement entity namespace)
 - `entry.options`
   - `status_interval` (`float`)
@@ -630,9 +631,17 @@ Migration does not perform network I/O, does not mutate unique IDs, and is
 idempotent once an entry reaches the latest schema.
 
 The address-change transition fields are not schema-version migration state:
-they are written by the reconfigure flow and consumed after runtime setup. The
-same-device path preserves registry identifiers; the replacement path creates
-a new namespace and retires the prior registry records. See the owning
+they are written by the reconfigure flow. After runtime readiness, setup applies
+the registry transition and consumes the markers before forwarding platforms;
+a later platform-forwarding failure does not restore the markers or roll back
+registry changes. Same-device migration preserves registry records and existing
+user-facing entity IDs/customizations while changing internal unique IDs and
+device identifiers to the new namespace. Replacement creates a new namespace,
+sets the optional entity-ID prefix, and retires the prior registry records.
+Entries without `registry_id` use the Bluetooth address fallback for entity and
+device identifiers. See the owning
 [`const.py`](../../custom_components/allpowers_ble/const.py),
 [`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
-and [`registry.py`](../../custom_components/allpowers_ble/registry.py).
+[`registry.py`](../../custom_components/allpowers_ble/registry.py),
+[`entity.py`](../../custom_components/allpowers_ble/entity.py), and setup
+ordering in [`__init__.py`](../../custom_components/allpowers_ble/__init__.py).
