@@ -60,6 +60,40 @@ def _record_connected_session(
     )
 
 
+async def _discard_invalidated_connection(
+    owner: AllpowersDeviceClient,
+    client: BleakClient,
+    session_generation: int,
+) -> bool:
+    """Clean up a connector result whose session lost authority while pending."""
+    if owner._active_session_generation == session_generation:
+        return False
+    cleanup_task = asyncio.create_task(
+        owner._cleanup_failed_connection(
+            client,
+            published=False,
+            session_generation=session_generation,
+        ),
+        name=f"allpowers-stale-connect-cleanup-{owner.address}",
+    )
+    cancelled: asyncio.CancelledError | None = None
+    while not cleanup_task.done():
+        try:
+            await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError as ex:
+            cancelled = cancelled or ex
+        except Exception:
+            break
+    try:
+        cleanup_task.result()
+    except BaseException:
+        if cancelled is None:
+            raise
+    if cancelled is not None:
+        raise cancelled
+    return True
+
+
 async def _connect_once(owner: AllpowersDeviceClient) -> None:
     session_generation = owner._activate_session_generation()
     if owner._observer is not None:
@@ -106,6 +140,8 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             ble_device_callback=fresh_device_for_retry,
             use_services_cache=True,
         )
+        if await _discard_invalidated_connection(owner, client, session_generation):
+            return
         # Capture the effective backend before HA can untrack on disconnect.
         route = owner._route_provider(client)
         owner._connected_route = (session_generation, route)
