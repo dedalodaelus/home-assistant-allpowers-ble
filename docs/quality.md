@@ -197,13 +197,48 @@ normal Home Assistant write controls.
 
 `python scripts/check_module_sizes.py` enforces physical module limits through
 `[tool.module-size-budgets]` and AST function/method span limits through
-`[tool.function-span-budgets]`. Function limits are fixed at 200 lines in
+`[tool.function-span-budgets]`. Ordinary module limits are 600 lines in
+`custom_components/allpowers_ble` and `scripts`, and 1,000 lines in `tests`.
+They count physical lines with Python's `str.splitlines()` over the existing
+owned-source inventory. An oversized file fails unless it has an individually
+approved exact-path exception. Exceptions are configured as a table beneath
+`[tool.module-size-budgets.exceptions]`, with `max_lines` and `reason` fields:
+
+```toml
+[tool.module-size-budgets.exceptions."scripts/example.py"]
+max_lines = 650
+reason = "Approved cohesive responsibility; see the reviewed policy decision."
+```
+
+The example describes the schema only; the repository's delivered exception
+table stays empty. An exception must identify one existing owned Python source
+file, use an integer maximum greater than its ordinary limit and no greater
+than the absolute ceiling (900 lines for integration and scripts, 1,500 for
+tests), and include a nonempty technical rationale. Wildcards, directory or
+global allowances, automatic increases, and old `legacy` entries are rejected.
+An exception applies only to its named file; every other file keeps its normal
+limit. The rationale should explain the cohesive responsibility, why a
+meaningful extraction would increase design or maintenance cost, and why the
+chosen maximum is the minimum justified size. Convenience, avoiding tests, or
+being close to a limit are not sufficient reasons.
+
+Only the maintainer may approve adding or increasing an exception through an
+explicit reviewed policy decision, documented in the relevant issue or PR and
+in the configuration rationale. The checker validates path, schema, and
+numeric bounds; a configuration string does not prove that a human approved
+it. Reassess and remove an exception when its file is touched and fits its
+ordinary budget. No periodic job or automatic ratchet is used. Keep normal
+limits fixed and prefer a cohesive extraction when it improves ownership or
+reviewability.
+
+Function limits are fixed at 200 lines in
 `custom_components/allpowers_ble` and `scripts`, and 300 lines in `tests`.
 Spans count from the `def` line through the final body line, including blank
 lines, comments, multiline signatures, and docstrings; decorator lines are
 excluded. Nested definitions are checked independently and remain part of the
-enclosing definition's span. TOML cannot add exceptions or change these
-approved values. Parse and source-read errors fail validation.
+enclosing definition's span. Module exceptions do not affect function spans or
+the existing Ruff complexity, branch, and statement rules. TOML cannot change
+these approved values. Parse and source-read errors fail validation.
 
 ### Function-span inventory and refactoring cost for #475
 

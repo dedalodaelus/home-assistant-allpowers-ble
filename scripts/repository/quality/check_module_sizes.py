@@ -17,6 +17,11 @@ DEFAULT_LIMITS = {
     "scripts": 600,
     "tests": 1000,
 }
+ABSOLUTE_LIMITS = {
+    "custom_components/allpowers_ble": 900,
+    "scripts": 900,
+    "tests": 1500,
+}
 IGNORED_PARTS = {
     ".git",
     ".mypy_cache",
@@ -70,7 +75,7 @@ def _is_ignored_directory(name: str) -> bool:
 
 def _configured_limits(section: dict[str, Any]) -> list[str]:
     expected_limits = set(DEFAULT_LIMITS)
-    actual_limits = {key for key in section if key != "legacy"}
+    actual_limits = {key for key in section if key not in {"legacy", "exceptions"}}
     errors = []
     if actual_limits != expected_limits:
         errors.append(
@@ -102,9 +107,78 @@ def _validate_legacy_budgets(section: dict[str, Any]) -> list[str]:
     return []
 
 
+def _configured_exceptions(
+    section: dict[str, Any], source_files: dict[str, Path]
+) -> tuple[dict[str, int], list[str]]:
+    configured = section.get("exceptions", {})
+    if not isinstance(configured, dict):
+        return {}, ["[tool.module-size-budgets.exceptions] must be a table"]
+
+    limits: dict[str, int] = {}
+    errors: list[str] = []
+    for relative, entry in sorted(configured.items()):
+        if not isinstance(relative, str):
+            errors.append("module-size exception paths must be strings")
+            continue
+        if (
+            not relative.endswith(".py")
+            or relative.startswith("/")
+            or "\\" in relative
+            or any(part in {"", ".", ".."} for part in relative.split("/"))
+            or any(char in relative for char in "*?[]")
+        ):
+            errors.append(
+                f"invalid exact Python source path for module-size exception: {relative!r}"
+            )
+            continue
+        scope = next(
+            (scope for scope in DEFAULT_LIMITS if relative.startswith(scope + "/")),
+            None,
+        )
+        if scope is None:
+            errors.append(
+                f"module-size exception path is outside owned source scopes: {relative}"
+            )
+            continue
+        if relative not in source_files:
+            errors.append(
+                f"module-size exception path must identify an existing owned Python source file: {relative}"
+            )
+            continue
+        if not isinstance(entry, dict):
+            errors.append(f"module-size exception for {relative} must be a table")
+            continue
+        if set(entry) != {"max_lines", "reason"}:
+            errors.append(
+                f"module-size exception for {relative} must define exactly max_lines and reason"
+            )
+            continue
+        maximum = entry["max_lines"]
+        if not isinstance(maximum, int) or isinstance(maximum, bool):
+            errors.append(
+                f"module-size exception max_lines for {relative} must be an integer"
+            )
+            continue
+        if not DEFAULT_LIMITS[scope] < maximum <= ABSOLUTE_LIMITS[scope]:
+            errors.append(
+                f"module-size exception max_lines for {relative} must be greater than "
+                f"{DEFAULT_LIMITS[scope]} and no greater than {ABSOLUTE_LIMITS[scope]}"
+            )
+            continue
+        reason = entry["reason"]
+        if not isinstance(reason, str) or not reason.strip():
+            errors.append(
+                f"module-size exception reason for {relative} must be nonempty text"
+            )
+            continue
+        limits[relative] = maximum
+    return limits, errors
+
+
 def _source_size_errors(
     relative: str,
     path: Path,
+    exception_limits: dict[str, int],
 ) -> list[str]:
     try:
         count = len(path.read_text(encoding="utf-8").splitlines())
@@ -115,10 +189,12 @@ def _source_size_errors(
         for scope in DEFAULT_LIMITS
         if relative.startswith(scope + "/")
     )
-    if count > default:
+    maximum = exception_limits.get(relative, default)
+    if count > maximum:
+        label = "approved maximum" if relative in exception_limits else "fixed maximum"
         return [
-            f"{relative}: {count} physical lines exceeds fixed maximum "
-            f"{default}; refactor the module"
+            f"{relative}: {count} physical lines exceeds {label} "
+            f"{maximum}; refactor the module"
         ]
     return []
 
@@ -236,8 +312,11 @@ def validate_module_sizes(root: Path = ROOT) -> list[str]:
     if not isinstance(section, dict):
         return ["pyproject.toml must define [tool.module-size-budgets]"]
 
+    source_files = _source_files(root)
     errors = _configured_limits(section)
     errors.extend(_validate_legacy_budgets(section))
+    exception_limits, exception_errors = _configured_exceptions(section, source_files)
+    errors.extend(exception_errors)
 
     function_section = config.get("tool", {}).get("function-span-budgets")
     if not isinstance(function_section, dict):
@@ -245,8 +324,8 @@ def validate_module_sizes(root: Path = ROOT) -> list[str]:
     else:
         errors.extend(_configured_function_limits(function_section))
 
-    for relative, path in _source_files(root).items():
-        errors.extend(_source_size_errors(relative, path))
+    for relative, path in source_files.items():
+        errors.extend(_source_size_errors(relative, path, exception_limits))
         errors.extend(_function_span_errors(relative, path))
     return sorted(errors)
 
