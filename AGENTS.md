@@ -185,15 +185,21 @@ in a follow-up pull request.
   for `custom_components/allpowers_ble` (600), `scripts` (600), and `tests`
   (1,000). The check counts `str.splitlines()` and runs over the full source
   tree through pre-commit and repository validation. Do not split cohesive code
-  only to satisfy a count. The checker rejects legacy entries and TOML changes
-  to these approved limits; policy changes require a reviewed checker and config
-  update.
+  only to satisfy a count. Exact-path exceptions require explicit maintainer
+  approval, a technical rationale, and an individual maximum within the
+  absolute ceilings (900/900/1,500); the checker validates structure, not human
+  approval. Keep the exception table empty absent that approval. See
+  [Python source-size guardrails](docs/quality.md#python-source-size-guardrails)
+  for the schema and maintenance policy. The checker rejects legacy entries
+  and TOML changes to ordinary limits.
 - Enforce inclusive AST function and method spans with approved fixed limits
   of 200 lines in `custom_components/allpowers_ble` and `scripts`, and 300 in
   `tests`, through `[tool.function-span-budgets]`. The span starts at `def` and
   ends at the final body line; decorators are excluded. Nested definitions are
   checked independently and included in the enclosing span. TOML cannot add
-  exceptions or change limits, and unreadable or malformed source fails.
+  exceptions or change these limits, and unreadable or malformed source fails.
+  Ruff complexity, branch, and statement limits are also unchanged by module
+  size exceptions.
 - Test observable behavior and relevant success and failure paths, including
   malformed input, stale data, timeout, disconnect, cancellation, retry, and
   recovery where applicable. Use realistic protocol fixtures and validated
