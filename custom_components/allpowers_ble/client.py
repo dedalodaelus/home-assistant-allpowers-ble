@@ -433,8 +433,11 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             await super()._disconnect_client(**kwargs)
             return
 
+        current_task = asyncio.current_task()
         pending_cleanup_tasks = tuple(
-            task for task in reservation.pending_tasks if not task.done()
+            task
+            for task in reservation.pending_tasks
+            if not task.done() and task is not current_task
         )
         client_before_disconnect = self._client
         base_disconnect = super()._disconnect_client
