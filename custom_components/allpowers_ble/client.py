@@ -135,6 +135,7 @@ class _ProbeTransportLease:
     client: BleakClient | None = None
     pending_tasks: tuple[asyncio.Task[Any], ...] = ()
     owner_kind: str = "probe"
+    acquisition_pending: bool = False
     unresolved: bool = False
     release_confirmed: bool = False
 
@@ -235,6 +236,8 @@ def _release_probe_transport_reservation(
     if leases.get(normalized_address) is not reservation:
         return False
     pending_tasks = tuple(task for task in reservation.pending_tasks if not task.done())
+    if reservation.acquisition_pending:
+        return False
     if reservation.owner_kind == "runtime" and not reservation.release_confirmed:
         return False
     if reservation.unresolved and not reservation.release_confirmed:
@@ -299,15 +302,19 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             reservation = _reserve_probe_transport(
                 hass, self._address, owner_kind="runtime"
             )
+            reservation.acquisition_pending = True
             self._runtime_transport_reservation = reservation
             try:
                 client = await establish_connection(*args, **kwargs)
                 reservation.client = client
+                reservation.release_confirmed = False
                 return client
             except BaseException:
                 reservation.release_confirmed = True
-                self._release_runtime_transport_reservation()
                 raise
+            finally:
+                reservation.acquisition_pending = False
+                self._release_runtime_transport_reservation()
 
         def setup_deadline_factory(*args: Any, **kwargs: Any) -> RuntimeSetupDeadline:
             return RuntimeSetupDeadline(*args, **kwargs)

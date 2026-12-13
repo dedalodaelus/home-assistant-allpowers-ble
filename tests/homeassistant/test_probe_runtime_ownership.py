@@ -205,6 +205,242 @@ async def test_real_runtime_acquisition_excludes_probe_both_directions(
 
 
 @pytest.mark.asyncio
+async def test_manual_reconnect_retains_pending_acquisition_until_late_client_cleanup(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reconnect cannot release a lease while its connector can return a client."""
+    del enable_custom_integrations
+    runtime_entered = asyncio.Event()
+    release_runtime = asyncio.Event()
+    connector_calls = 0
+    runtime_fake = AutoStatusClient(status_frame)
+    probe_fake = ProbeClientWithStopNotify([status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal connector_calls
+        del args, kwargs
+        connector_calls += 1
+        if connector_calls == 1:
+            runtime_entered.set()
+            await release_runtime.wait()
+            return runtime_fake
+        return probe_fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, **_kwargs: BLEDevice(address, "ALLPOWERS R600", {}),
+    )
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    connect_task = asyncio.create_task(runtime._connect_once())
+    try:
+        await asyncio.wait_for(runtime_entered.wait(), timeout=0.5)
+        lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
+        assert lease.acquisition_pending
+
+        with pytest.raises(client_module.ProbeTransportBusyError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS.lower(),
+                advertised_name="ALLPOWERS R600",
+                timeout=1.0,
+            )
+        assert connector_calls == 1
+
+        await runtime.async_reconnect("Reconnect requested by user")
+        with pytest.raises(client_module.ProbeTransportBusyError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS.lower(),
+                advertised_name="ALLPOWERS R600",
+                timeout=1.0,
+            )
+        assert connector_calls == 1
+        assert hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS] is lease
+
+        release_runtime.set()
+        await asyncio.wait_for(connect_task, timeout=1.0)
+        assert not runtime_fake.notify_started.is_set()
+        assert runtime_fake.write_attempts == []
+        assert runtime_fake.disconnect_calls == 1
+        # Runtime cleanup completion is finalized by the task's done callback.
+        await asyncio.sleep(0)
+        assert ADDRESS not in hass.data.get(
+            client_module._PROBE_TRANSPORT_LEASES_KEY, {}
+        )
+
+        result = await client_module.async_probe_device(
+            hass,
+            address=ADDRESS.lower(),
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+        assert result.status.battery_percent == 73
+        assert connector_calls == 2
+    finally:
+        release_runtime.set()
+        if not connect_task.done():
+            connect_task.cancel()
+            await asyncio.gather(connect_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_runtime_cancellation_keeps_lease_until_connector_finishes(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A delayed connector cancellation cannot expose the address early."""
+    del enable_custom_integrations
+    cancellation_started = asyncio.Event()
+    release_cancellation = asyncio.Event()
+    connector_calls = 0
+    probe_fake = ProbeClientWithStopNotify([status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal connector_calls
+        del args, kwargs
+        connector_calls += 1
+        if connector_calls == 1:
+            cancellation_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await release_cancellation.wait()
+                raise
+        return probe_fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, **_kwargs: BLEDevice(address, "ALLPOWERS R600", {}),
+    )
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    await runtime.async_start()
+    try:
+        await asyncio.wait_for(cancellation_started.wait(), timeout=0.5)
+        lease = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS]
+        assert lease.acquisition_pending
+
+        stop_task = asyncio.create_task(runtime.async_stop())
+        with pytest.raises(client_module.ProbeTransportBusyError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS,
+                advertised_name="ALLPOWERS R600",
+                timeout=1.0,
+            )
+        assert connector_calls == 1
+        assert hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY][ADDRESS] is lease
+
+        release_cancellation.set()
+        await asyncio.wait_for(stop_task, timeout=1.0)
+        result = await client_module.async_probe_device(
+            hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=1.0,
+        )
+        assert result.status.battery_percent == 73
+        assert connector_calls == 2
+    finally:
+        release_cancellation.set()
+        await runtime.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_runtime_connector_failure_releases_address_for_probe(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    status_frame: bytes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A conclusively failed acquisition leaves no address owner behind."""
+    del enable_custom_integrations
+    connector_calls = 0
+    probe_fake = ProbeClientWithStopNotify([status_frame])
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        nonlocal connector_calls
+        del args, kwargs
+        connector_calls += 1
+        if connector_calls == 1:
+            raise RuntimeError("injected connector failure")
+        return probe_fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, **_kwargs: BLEDevice(address, "ALLPOWERS R600", {}),
+    )
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+
+    with pytest.raises(RuntimeError, match="injected connector failure"):
+        await runtime._connect_once()
+    assert ADDRESS not in hass.data.get(client_module._PROBE_TRANSPORT_LEASES_KEY, {})
+
+    result = await client_module.async_probe_device(
+        hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        timeout=1.0,
+    )
+    assert result.status.battery_percent == 73
+    assert connector_calls == 2
+
+
+def test_stale_runtime_release_preserves_replacement_lease(
+    hass: HomeAssistant,
+) -> None:
+    """A completed old owner cannot release a replacement reservation."""
+    old_lease = client_module._reserve_probe_transport(
+        hass, ADDRESS, owner_kind="runtime"
+    )
+    old_lease.release_confirmed = True
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=ADDRESS,
+        advertised_name="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    runtime._runtime_transport_reservation = old_lease
+
+    leases = hass.data[client_module._PROBE_TRANSPORT_LEASES_KEY]
+    del leases[ADDRESS]
+    replacement = client_module._reserve_probe_transport(
+        hass, ADDRESS, owner_kind="runtime"
+    )
+    runtime._release_runtime_transport_reservation()
+
+    assert leases[ADDRESS] is replacement
+
+
+@pytest.mark.asyncio
 async def test_runtime_disconnect_failure_retains_lease_until_confirmed_cleanup(
     hass: HomeAssistant,
     enable_custom_integrations: None,
