@@ -27,24 +27,30 @@ def test_render_body_groups_mixed_commits_in_exact_markdown_order() -> None:
     commit_log = "\n".join(
         (
             "0000001\trefactor: extract keepalive recovery (#462)",
-            "0000002\tfeat(dev-container): add credential-free base (#440)",
-            "0000003\tfeat(ha-upgrade): synchronize baseline (#533) (#534)",
-            "0000004\tfeat(devcontainer): add credential-free base (#441)",
-            "0000005\tfix(ble): bound GATT initialization (#452)",
-            "0000006\tfix(ci): expose upgrade tools (#508)",
-            "0000007\trefactor(ble): modularize session decisions (#456)",
-            "0000008\ttest: reorganize HIL suites",
-            "0000009\ttest(ble): preserve unknown command bits (#445)",
-            "0000010\tdocs: explain promotion workflow (#500)",
-            "0000011\tci: require verified promotion revisions (#501)",
-            "0000012\tbuild: update validation tooling (#502)",
-            "0000013\tchore(ci): synchronize main into devel",
-            "0000014\trevert: revert unsafe promotion (#503)",
-            "0000015\tperf: reduce validation startup time (#504)",
-            "0000016\tfeat!: replace promotion format (#505)",
-            "0000017\tfeature: keep unknown type subject intact",
-            "0000018\tMerge pull request #435 from owner/main",
-            "0000019\ttest: reorganize HIL suites",
+            "0000002\tfeat(ha-upgrade): synchronize baseline (#533) (#534)",
+            "0000003\tfeat(ha): add config options (#510)",
+            "0000004\tfeat(dev-container): zulu credential setup (#999)",
+            "0000005\tfeat(devcontainer): alpha credential setup (#001)",
+            "0000006\tfeat(devcontainer): add credential-free base (#441)",
+            "0000007\tfeat(devcontainer): add credential-free base (#441)",
+            "0000008\tfix(ble): zulu recovery path (#999)",
+            "0000009\tfix(ble): bound GATT initialization (#452)",
+            "0000010\tfix(ci): expose upgrade tools (#508)",
+            "0000011\tfix(ble): alpha recovery path (#001)",
+            "0000012\trefactor(hil): reorganize HIL review suites (#450)",
+            "0000013\trefactor(ble): modularize session decisions (#456)",
+            "0000014\ttest: reorganize HIL suites",
+            "0000015\ttest(ble): preserve unknown command bits (#445)",
+            "0000016\tdocs: explain promotion workflow (#500)",
+            "0000017\tci: require verified promotion revisions (#501)",
+            "0000018\tbuild: update validation tooling (#502)",
+            "0000019\tchore(ci): synchronize main into devel",
+            "0000020\trevert: revert unsafe promotion (#503)",
+            "0000021\tperf: reduce validation startup time (#504)",
+            "0000022\tfeat!: replace promotion format (#505)",
+            "0000023\tfeature: keep unknown type subject intact",
+            "0000024\tMerge pull request #435 from owner/main",
+            "0000025\ttest: reorganize HIL suites",
         )
     )
     with (
@@ -75,10 +81,16 @@ def test_render_body_groups_mixed_commits_in_exact_markdown_order() -> None:
 
 ##### Dev Container
 
-- add credential-free base (#440)
+- zulu credential setup (#999)
+- alpha credential setup (#001)
+- add credential-free base (#441)
 - add credential-free base (#441)
 
-##### HA Upgrade
+##### Home Assistant
+
+- add config options (#510)
+
+##### Home Assistant Upgrade
 
 - synchronize baseline (#533, #534)
 
@@ -86,7 +98,9 @@ def test_render_body_groups_mixed_commits_in_exact_markdown_order() -> None:
 
 ##### BLE
 
+- zulu recovery path (#999)
 - bound GATT initialization (#452)
+- alpha recovery path (#001)
 
 ##### CI
 
@@ -103,6 +117,10 @@ def test_render_body_groups_mixed_commits_in_exact_markdown_order() -> None:
 ##### BLE
 
 - modularize session decisions (#456)
+
+##### HIL
+
+- reorganize HIL review suites (#450)
 
 #### Tests
 
@@ -346,7 +364,12 @@ def test_prepare_promotion_creates_draft_from_real_local_git_history(
     )
     (repo / "README.md").write_text("Promotion change\n", encoding="utf-8")
     _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "feat: add promotion smoke change")
+    _git(repo, "commit", "-m", "feat(ha-upgrade): update promotion smoke change (#43)")
+    (repo / "README.md").write_text(
+        "Promotion change\nHome Assistant scope\n", encoding="utf-8"
+    )
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "feat(ha): add promotion smoke coverage (#42)")
     _git(repo, "push", "--set-upstream", "origin", "devel")
     head_sha = _git(repo, "rev-parse", "HEAD")
     monkeypatch.chdir(repo)
@@ -364,7 +387,13 @@ def test_prepare_promotion_creates_draft_from_real_local_git_history(
     assert api.create_args["base"] == "main"
     assert api.create_args["head"] == "devel"
     body = str(api.create_args["body"])
-    assert "#### Features\n\n- add promotion smoke change" in body
+    assert (
+        "#### Features\n\n##### Home Assistant\n\n"
+        "- add promotion smoke coverage (#42)\n\n"
+        "##### Home Assistant Upgrade\n\n"
+        "- update promotion smoke change (#43)"
+    ) in body
+    assert "initialize release metadata" not in body
     assert "https://github.com/owner/repo/commit/" not in body
     assert "tests/test_promotion_smoke.py" in body
 

@@ -48,8 +48,8 @@ _SPECIAL_SCOPE_LABELS = {
     "ci": "CI",
     "devcontainer": "Dev Container",
     "dev-container": "Dev Container",
-    "ha": "HA",
-    "ha-upgrade": "HA Upgrade",
+    "ha": "Home Assistant",
+    "ha-upgrade": "Home Assistant Upgrade",
     "hil": "HIL",
     "merge-gate": "Merge Gate",
 }
