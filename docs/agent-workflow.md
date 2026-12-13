@@ -66,8 +66,14 @@ path or failed job as needed:
 
 ```bash
 gh pr view 123 --json number,title,baseRefName,headRefName,commits,files,statusCheckRollup
-gh pr diff 123 -- path/to/relevant_file.py
 gh run view RUN_ID --job JOB_ID --log-failed
+```
+
+For a file-scoped PR diff, use local Git refs only after confirming `HEAD` is
+the PR head and `origin/devel` is its freshly fetched base:
+
+```bash
+git diff origin/devel...HEAD -- path/to/relevant_file.py
 ```
 
 When capturing a command, retain its exit status even if filtered output is
@@ -76,10 +82,12 @@ result:
 
 ```bash
 set +e
-make check > /tmp/check.log 2>&1
+log=$(mktemp) || exit 1
+make check >"$log" 2>&1
 status=$?
-rg -n -C 4 'FAILED|ERROR|Traceback|warning:' /tmp/check.log || true
-tail -n 40 /tmp/check.log
+rg -n -C 4 'FAILED|ERROR|Traceback|warning:' "$log" || true
+tail -n 40 "$log"
+printf 'Full log: %s\n' "$log"
 exit "$status"
 ```
 
