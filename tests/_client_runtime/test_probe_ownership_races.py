@@ -501,3 +501,101 @@ async def test_runtime_disconnect_joins_pending_transport_cleanup() -> None:
             )
         if not pending_cleanup.done():
             await asyncio.wait_for(pending_cleanup, timeout=1.0)
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_does_not_clean_replaced_reservation() -> None:
+    hass = FakeHass()
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,  # type: ignore[arg-type]
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    base_disconnect_entered = asyncio.Event()
+    release_base_disconnect = asyncio.Event()
+
+    class BlockingDisconnectClient(ProbeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            self.is_connected = False
+            base_disconnect_entered.set()
+            await release_base_disconnect.wait()
+
+    published_client = BlockingDisconnectClient([])
+    reservation_client = ProbeClient([])
+    runtime._client = cast(client_module.BleakClient, published_client)
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime",
+        client=reservation_client,  # type: ignore[arg-type]
+    )
+    runtime._runtime_transport_reservation = reservation
+    client_module._probe_transport_leases(
+        hass,  # type: ignore[arg-type]
+        create=True,
+    )["AA:BB:CC:DD:EE:FF"] = reservation
+    disconnect_task = asyncio.create_task(runtime._disconnect_client())
+    try:
+        await asyncio.wait_for(base_disconnect_entered.wait(), timeout=0.5)
+        runtime._runtime_transport_reservation = None
+        release_base_disconnect.set()
+        await asyncio.wait_for(disconnect_task, timeout=1.0)
+        assert published_client.disconnect_calls == 1
+        assert reservation_client.disconnect_calls == 0
+        assert reservation_client.is_connected
+    finally:
+        release_base_disconnect.set()
+        if not disconnect_task.done():
+            await asyncio.wait_for(
+                asyncio.gather(disconnect_task, return_exceptions=True), timeout=1.0
+            )
+
+
+@pytest.mark.asyncio
+async def test_runtime_disconnect_preserves_replaced_client_reference() -> None:
+    hass = FakeHass()
+    runtime = client_module.AllpowersBLEClient(
+        hass=hass,  # type: ignore[arg-type]
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    disconnect_entered = asyncio.Event()
+    release_disconnect = asyncio.Event()
+
+    class BlockingDisconnectClient(ProbeClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            self.is_connected = False
+            disconnect_entered.set()
+            await release_disconnect.wait()
+
+    transport = BlockingDisconnectClient([])
+    replacement = cast(client_module.BleakClient, ProbeClient([]))
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime",
+        client=transport,  # type: ignore[arg-type]
+    )
+    runtime._runtime_transport_reservation = reservation
+    client_module._probe_transport_leases(
+        hass,  # type: ignore[arg-type]
+        create=True,
+    )["AA:BB:CC:DD:EE:FF"] = reservation
+    disconnect_task = asyncio.create_task(runtime._disconnect_client())
+    try:
+        await asyncio.wait_for(disconnect_entered.wait(), timeout=0.5)
+        reservation.client = replacement
+        release_disconnect.set()
+        await asyncio.wait_for(disconnect_task, timeout=1.0)
+        assert transport.disconnect_calls == 1
+        assert reservation.client is replacement
+        assert reservation.unresolved
+        assert not reservation.release_confirmed
+    finally:
+        release_disconnect.set()
+        if not disconnect_task.done():
+            await asyncio.wait_for(
+                asyncio.gather(disconnect_task, return_exceptions=True), timeout=1.0
+            )
