@@ -7,8 +7,9 @@ stations. It discovers a station, validates that it speaks the expected BLE
 protocol, maintains a local GATT session, converts protocol notifications into
 Home Assistant entities, and exposes a deliberately constrained set of controls.
 
-This document describes the as-is architecture observed on `devel` on 2026-10-31.
-The architecture documentation target release is `0.3.1`.
+This document describes the as-is architecture observed on `devel` at
+`6b01f644f736dd3eb28422c184350eec071e8205` on 2026-12-13. The architecture
+documentation target release is `0.3.1`.
 
 ## 2. Scope and non-goals
 
@@ -39,7 +40,7 @@ The architecture documentation target release is `0.3.1`.
 | BLE routes may move between adapters and proxies | Resolve a fresh connectable route before every connection attempt. |
 | Notifications may be fragmented, concatenated, or noisy | Use a bounded incremental stream decoder with resynchronization. |
 | A connected socket can still carry stale data | Track status, settings, and packet freshness independently. |
-| Several controls share command bytes | Build commands from fresh state, preserve unrelated bits, serialize writes, and require confirmation. |
+| Several controls share command bytes | Build commands from fresh state, preserve unrelated bits, serialize writes, and observe expected state convergence where supported. |
 | Product names and UUIDs overlap across revisions | Require an active GATT and protocol probe before creating an entry. |
 | The protocol is reverse engineered | Keep unknown data observable and deny writes when semantics are not proved. |
 | Home Assistant can host multiple stations | Give each config entry one isolated client, task set, write lock, and session generation. |
@@ -313,17 +314,26 @@ sequenceDiagram
     C->>C: Require connected, fresh, semantically safe snapshot
     C->>C: Copy raw/shared state and change only known bits
     C->>C: Open transaction with session and source version
-    C->>D: Write complete command frame to FFF2
+    C->>D: Submit complete command frame to FFF2
     C->>D: Request refreshed state
-    D-->>N: Status or settings notification
+    D-->>N: Status or settings notification (may arrive during submission)
     N-->>C: Decoded state and incremented version
-    C->>C: Confirm expected state in same session
-    C-->>U: Complete, or raise a safe error on rejection/timeout
+    C->>C: Record matching telemetry as observed convergence
+    D-->>C: GATT submission returns
+    C-->>U: Complete submission, or raise a safe error
 ```
 
-Output and settings commands are not optimistic UI shadows. A later write cannot
-reuse a source state while a previous command remains unconfirmed. Disconnect,
-new-session setup, or confirmation timeout invalidates the pending transaction.
+The service call completes when transport submission returns; it does not wait
+for physical confirmation. A matching notification can arrive before that return
+and records observed convergence, but does not prove that the submitted command
+caused it. The client retires that provisional observation after a successful
+submission; without a matching notification, the transaction remains pending for
+the existing observation window. A later write cannot reuse source state while
+the prior transaction remains pending. Connection/setup readiness, telemetry
+freshness, and command-specific readiness are separate runtime conditions; this
+summary does not assert a new public readiness API. Disconnect or session change
+invalidates the pending transaction. Intended physical effects remain distinct
+from transport and telemetry evidence.
 
 ## 13. Capability and compatibility model
 
@@ -404,6 +414,31 @@ write capability. Runtime writes require a matching hardware revision observed
 in the active GATT session. Telemetry, parser fragments, transactions, counters,
 and freshness timestamps are not persisted, so a restart cannot accidentally
 trust old device state.
+
+Identity conflict is a persisted fail-closed marker. `registry_id` is the
+current entity/device-registry namespace. `previous_registry_id` and
+`replace_device` are temporary transition markers consumed only after setup
+succeeds: a same-device address migration preserves registry identities, while
+a replacement gets a new namespace and retires the old registry records.
+`entity_id_prefix` is an optional replacement namespace; `device_change` is
+config-flow input, not persisted state. These names are owned by
+[`const.py`](../../custom_components/allpowers_ble/const.py), transition
+selection by
+[`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
+and registry effects by [`registry.py`](../../custom_components/allpowers_ble/registry.py).
+The transition preserves Home Assistant registry semantics; it cannot prove
+physical identity. The runtime still has bounded session/transport ownership
+limitations described in [ADR 0007](decisions/0007-publish-immutable-snapshots-and-gate-operations-by-freshness.md)
+and [ADR 0008](decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md);
+the open follow-up [#596](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/596)
+and its open PR #600 remain outside this snapshot, so this is not an end-to-end
+single-transport ownership guarantee. The identity-conflict and registry
+transition outcomes in [#556](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/556)
+and [#558](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/558)
+are supported by synthetic tests and real-Home-Assistant validation in merged
+PRs [#582](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/582)
+and [#588](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/588);
+they do not provide physical-device identity evidence.
 
 ## 16. Options
 

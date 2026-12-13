@@ -595,6 +595,11 @@ The integration currently persists config entries at schema version `1.2`.
   - `address` (`str`, normalized uppercase Bluetooth MAC address)
   - `device_name` (`str`, mutable display label)
   - `device_identity` (`str`, model family established by the setup probe)
+  - `device_identity_conflict` (`bool`, fail-closed identity state)
+  - `registry_id` (`str`, current registry namespace)
+  - `previous_registry_id` and `replace_device` (temporary registry-transition
+    markers, removed after successful setup)
+  - `entity_id_prefix` (optional replacement entity namespace)
 - `entry.options`
   - `status_interval` (`float`)
   - `stale_timeout` (`float`)
@@ -615,3 +620,11 @@ partially initializing.
 
 Migration does not perform network I/O, does not mutate unique IDs, and is
 idempotent once an entry reaches the latest schema.
+
+The address-change transition fields are not schema-version migration state:
+they are written by the reconfigure flow and consumed after runtime setup. The
+same-device path preserves registry identifiers; the replacement path creates
+a new namespace and retires the prior registry records. See the owning
+[`const.py`](../../custom_components/allpowers_ble/const.py),
+[`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
+and [`registry.py`](../../custom_components/allpowers_ble/registry.py).
