@@ -403,7 +403,7 @@ def _settings_keepalive_authorization_pending(
 
 async def _sleep_until_retry(owner: AllpowersDeviceClient, delay: float) -> None:
     await owner._wait_for_retry_trigger(
-        after_generation=owner._advertisement_generation,
+        after_generation=owner._retry_route_generation,
         timeout=delay,
     )
 
@@ -414,25 +414,50 @@ async def _wait_for_retry_trigger(
     after_generation: int,
     timeout: float,
 ) -> bool:
-    """Wait for a newer advertisement or a bounded fallback timeout."""
+    """Wait for route eligibility or both the fallback and retry floor."""
     deadline = owner._loop_time() + max(0.0, timeout)
+    observed_route_change = False
     while not owner._stop_event.is_set():
-        if owner._advertisement_generation > after_generation:
+        retry_not_before = owner._retry_not_before_monotonic
+        if observed_route_change and (
+            retry_not_before is None or owner._loop_time() >= retry_not_before
+        ):
             return True
+        if owner._retry_route_generation > after_generation:
+            observed_route_change = True
+            after_generation = owner._retry_route_generation
+            if retry_not_before is None or owner._loop_time() >= retry_not_before:
+                return True
 
         owner._advertisement_event.clear()
-        if owner._advertisement_generation > after_generation:
-            return True
+        if owner._retry_route_generation > after_generation:
+            observed_route_change = True
+            after_generation = owner._retry_route_generation
+            retry_not_before = owner._retry_not_before_monotonic
+            if retry_not_before is None or owner._loop_time() >= retry_not_before:
+                return True
 
-        remaining = deadline - owner._loop_time()
-        if remaining <= 0:
+        now = owner._loop_time()
+        retry_not_before = owner._retry_not_before_monotonic
+        if now >= deadline and (retry_not_before is None or now >= retry_not_before):
             return False
-
+        if (
+            observed_route_change
+            and retry_not_before is not None
+            and now < retry_not_before
+        ):
+            wake_deadline = retry_not_before
+        else:
+            wake_deadline = max(
+                deadline,
+                retry_not_before if retry_not_before is not None else deadline,
+            )
+        remaining = wake_deadline - now
         try:
             async with asyncio.timeout(remaining):
                 await owner._advertisement_event.wait()
         except TimeoutError:
-            return False
+            continue
 
     return False
 

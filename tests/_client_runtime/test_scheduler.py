@@ -15,6 +15,7 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.reconnect import observe_retry_route
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 
 from tests.ha_stubs import (
@@ -623,9 +624,19 @@ async def test_sleep_fresh_device_and_freshness_notifications(
 
 
 @pytest.mark.asyncio
-async def test_retry_wait_is_woken_by_a_fresh_advertisement() -> None:
+async def test_retry_wait_is_woken_when_a_route_reappears_or_changes() -> None:
     client = make_client()
-    generation = client._advertisement_generation
+    route = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-a"},
+    )
+    selected_route: list[Any | None] = [route]
+    client._device_provider = lambda address: selected_route[0]
+    info = SimpleNamespace(name=client.advertised_name, rssi=-50)
+    client.update_advertisement(info)
+    generation = client._retry_route_generation
+    client._advertisement_event.clear()
+
     wait = asyncio.create_task(
         client._wait_for_retry_trigger(
             after_generation=generation,
@@ -634,15 +645,65 @@ async def test_retry_wait_is_woken_by_a_fresh_advertisement() -> None:
     )
     await asyncio.sleep(0)
 
-    client.update_advertisement(SimpleNamespace(name=client.advertised_name, rssi=None))
+    for rssi in (-51, -52, -53):
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=rssi)
+        )
+    assert client._retry_route_generation == generation
+    assert not client._advertisement_event.is_set()
+
+    selected_route[0] = None
+    for rssi in (-54, -55, -56):
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=rssi)
+        )
+    assert client._retry_route_generation == generation
+    selected_route[0] = route
+    client.update_advertisement(info)
 
     assert await wait is True
+    assert client._retry_route_generation == generation + 1
+
+    selected_route[0] = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-b"},
+    )
+    client.update_advertisement(info)
+    assert client._retry_route_generation == generation + 2
+
+
+def test_retry_route_identity_handles_adapter_paths_and_address_fallback() -> None:
+    client = make_client()
+    address_device: Any = SimpleNamespace(address=client.address, details={})
+
+    assert not observe_retry_route(
+        client,
+        address_device,
+        allow_early_retry=False,
+    )
+    assert client._retry_route_key == ("address", client.address)
+    assert client._retry_route_generation == 0
+
+    path_device: Any = SimpleNamespace(
+        address=client.address,
+        details={
+            "path": "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+            "source": "proxy-a",
+        },
+    )
+    assert observe_retry_route(client, path_device, allow_early_retry=True)
+    assert client._retry_route_key == (
+        "path",
+        "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+    )
+    assert not observe_retry_route(client, path_device, allow_early_retry=True)
+    assert client._retry_route_generation == 1
 
 
 @pytest.mark.asyncio
 async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> None:
     client = make_client()
-    client._advertisement_generation = 2
+    client._retry_route_generation = 2
     assert await client._wait_for_retry_trigger(
         after_generation=1,
         timeout=1,
@@ -673,7 +734,7 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
 
     class AdvertisementOnClear:
         def clear(self) -> None:
-            raced._advertisement_generation += 1
+            raced._retry_route_generation += 1
 
         async def wait(self) -> None:
             raise AssertionError("the generation check should avoid waiting")
@@ -686,3 +747,85 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
         after_generation=0,
         timeout=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_enforces_route_floor_after_jitter_expires() -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + 0.04
+
+    class RouteAppearsDuringClear:
+        appeared = False
+
+        def clear(self) -> None:
+            if not self.appeared:
+                self.appeared = True
+                client._retry_route_generation += 1
+
+        async def wait(self) -> None:
+            await asyncio.Event().wait()
+
+        def set(self) -> None:
+            return None
+
+    client._advertisement_event = RouteAppearsDuringClear()  # type: ignore[assignment]
+
+    started = monotonic()
+    assert await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=0.005,
+    )
+
+    assert monotonic() - started >= 0.035
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("floor_delay", "fallback_delay", "minimum_elapsed"),
+    [
+        (0.02, 0.06, 0.05),
+        (-0.01, 0.03, 0.025),
+        (0.06, 0.01, 0.055),
+    ],
+    ids=["floor-before-fallback", "floor-already-elapsed", "fallback-before-floor"],
+)
+async def test_retry_wait_without_route_preserves_fallback_deadline(
+    floor_delay: float,
+    fallback_delay: float,
+    minimum_elapsed: float,
+) -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + floor_delay
+
+    started = monotonic()
+    assert not await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=fallback_delay,
+    )
+    elapsed = monotonic() - started
+
+    assert elapsed >= minimum_elapsed
+    assert elapsed < max(floor_delay, fallback_delay, 0.0) + 0.2
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_allows_route_change_at_floor_before_long_fallback() -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + 0.04
+
+    async def change_route() -> None:
+        await asyncio.sleep(0.005)
+        client._retry_route_generation += 1
+        client._advertisement_event.set()
+
+    started = monotonic()
+    route_change = asyncio.create_task(change_route())
+    assert await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=0.2,
+    )
+    elapsed = monotonic() - started
+    await route_change
+
+    assert elapsed >= 0.035
+    assert elapsed < 0.15

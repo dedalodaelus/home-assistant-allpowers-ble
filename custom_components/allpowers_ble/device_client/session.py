@@ -39,7 +39,7 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._settings_blocked_until_version = None
     owner._reported_freshness = (False, False)
     owner._clear_runtime_status_poll()
-    owner._request_disconnect(owner._advertisement_generation)
+    owner._request_disconnect(owner._retry_route_generation)
     owner._wake_maintenance_loop()
 
 

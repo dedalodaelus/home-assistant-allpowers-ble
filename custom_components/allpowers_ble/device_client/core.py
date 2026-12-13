@@ -171,6 +171,9 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._stop_event = asyncio.Event()
         self._disconnect_event = asyncio.Event()
         self._advertisement_event = asyncio.Event()
+        self._retry_route_generation = 0
+        self._retry_route_key: tuple[str, str] | None = None
+        self._retry_not_before_monotonic: float | None = None
         self._ready_event = asyncio.Event()
         self._readiness_changed_event = asyncio.Event()
         self._hil_status_event = asyncio.Event()
@@ -181,7 +184,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._session_generation_counter = 0
         self._active_session_generation: int | None = None
         self._advertisement_generation = 0
-        self._retry_after_advertisement_generation = 0
+        self._retry_after_route_generation = 0
 
     def _initialize_snapshot_state(self) -> None:
         """Start all observed device values and pending transactions as unknown."""

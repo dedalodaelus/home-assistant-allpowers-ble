@@ -274,7 +274,7 @@ async def _write_frame_unlocked(
             owner._last_error = f"{type(ex).__name__}: {ex}"
             if owner._disconnect_reason_category is None:
                 owner._disconnect_reason_category = "write_failure"
-            owner._request_disconnect(owner._advertisement_generation)
+            owner._request_disconnect(owner._retry_route_generation)
             owner._emit_update()
         raise
     except (Exception, asyncio.CancelledError) as ex:
