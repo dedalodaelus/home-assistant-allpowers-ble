@@ -102,6 +102,34 @@ def test_collects_staged_unstaged_untracked_and_deleted_paths(tmp_path: Path) ->
     assert set(paths) == {"README.md", "docs/user-guide.md", "obsolete.py"}
 
 
+@pytest.mark.parametrize("operation", ("add", "modify", "delete", "rename"))
+def test_scripts_changes_always_select_full(tmp_path: Path, operation: str) -> None:
+    root = _repository(tmp_path)
+    script = root / "scripts/check_version.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("VALUE = 1\n", encoding="utf-8")
+    _commit(root, "seed script")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    if operation == "add":
+        (root / "scripts/new_helper.py").write_text("VALUE = 2\n", encoding="utf-8")
+    elif operation == "modify":
+        script.write_text("VALUE = 2\n", encoding="utf-8")
+    elif operation == "delete":
+        script.unlink()
+    else:
+        destination = root / "scripts/hil/console_interaction.py"
+        destination.parent.mkdir(parents=True)
+        script.rename(destination)
+    _commit(root, f"{operation} script")
+
+    plan = _plan(root)
+
+    assert plan.profiles == ("FULL",)
+    assert "unit-remaining" in _check_names(plan)
+    assert all(path.startswith("scripts/") for path in plan.paths)
+
+
 def test_deleted_document_keeps_required_file_and_link_checks(
     tmp_path: Path,
 ) -> None:

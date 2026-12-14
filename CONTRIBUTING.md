@@ -351,9 +351,10 @@ the Dev Container image, plus repository workflow contracts and mapped tests.
 Both PR templates run their actual consumer tests. `strings.json` and the
 supported English/Spanish translations run syntax, key-parity, and nonempty
 command-exception message contracts. Reviewed resources use repository and
-packaging checks; release facades run entrypoint and archive tests. A bounded
-HIL console helper runs its prompt/onboarding tests, relevant static checks,
-metadata validation, and CLI smoke.
+packaging checks; release notices retain their archive and fingerprint checks.
+Every change under `scripts/` selects FULL, including additions, modifications,
+deletions, and both sides of renames. This covers release tools, repository
+automation, and HIL helpers.
 
 Only actual `test_*.py` modules select a test-only profile; shared helpers,
 fixtures, global `conftest.py`, package initializers, and ambiguous test paths

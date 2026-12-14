@@ -21,24 +21,10 @@ HA_SUPPORT_DOCS = {
     "docs/development.md",
     "docs/compatibility.md",
 }
-AUTOMATION_FILES = {
-    "scripts/generate_pr_body.py",
-    "scripts/repository/automation/generate_pr_body.py",
-    "scripts/repository/automation/pr_body.py",
-}
-RELEASE_FILES = {
+RELEASE_INPUTS = {
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "scripts/build_release.py",
-    "scripts/smoke_release_archive.py",
-    "scripts/check_version.py",
-    "scripts/validate_release_metadata.py",
-    "scripts/repository/release/build_release.py",
-    "scripts/repository/release/check_version.py",
-    "scripts/repository/release/smoke_release_archive.py",
-    "scripts/repository/release/validate_release_metadata.py",
 }
-RELEASE_INPUTS = {"LICENSE", "THIRD_PARTY_NOTICES.md"}
 REQUIRED_DOCUMENT_PATHS = {
     "README.md",
     "README.es.md",
@@ -53,48 +39,6 @@ AUTOMATION_TESTS = {
     ),
     ".github/PULL_REQUEST_TEMPLATE/promotion.md": (
         "tests/repository/automation/test_promote_devel.py",
-    ),
-    "scripts/repository/automation/generate_pr_body.py": (
-        "tests/repository/automation/test_pr_body.py",
-    ),
-    "scripts/repository/automation/pr_body.py": (
-        "tests/repository/automation/test_pr_body.py",
-    ),
-    "scripts/repository/release/build_release.py": (
-        "tests/repository/ci/test_build_release.py",
-        "tests/repository/ci/test_release_archive_ci_contract.py",
-        "tests/repository/ci/test_smoke_release_archive.py",
-    ),
-    "scripts/repository/release/check_version.py": (
-        "tests/repository/ci/test_release_archive_ci_contract.py",
-    ),
-    "scripts/repository/release/validate_release_metadata.py": (
-        "tests/repository/ci/test_release_archive_ci_contract.py",
-    ),
-    "scripts/repository/release/smoke_release_archive.py": (
-        "tests/repository/ci/test_smoke_release_archive.py",
-    ),
-    "scripts/build_release.py": (
-        "tests/repository/test_compatibility_entrypoints.py",
-        "tests/repository/ci/test_build_release.py",
-        "tests/repository/ci/test_release_archive_ci_contract.py",
-        "tests/repository/ci/test_smoke_release_archive.py",
-    ),
-    "scripts/smoke_release_archive.py": (
-        "tests/repository/test_compatibility_entrypoints.py",
-        "tests/repository/ci/test_smoke_release_archive.py",
-    ),
-    "scripts/validate_release_metadata.py": (
-        "tests/repository/test_compatibility_entrypoints.py",
-        "tests/repository/ci/test_release_archive_ci_contract.py",
-    ),
-    "scripts/generate_pr_body.py": (
-        "tests/repository/test_compatibility_entrypoints.py",
-        "tests/repository/automation/test_pr_body.py",
-    ),
-    "scripts/check_version.py": (
-        "tests/repository/test_compatibility_entrypoints.py",
-        "tests/repository/ci/test_release_archive_ci_contract.py",
     ),
     "LICENSE": (
         "tests/repository/ci/test_build_release.py",
@@ -148,7 +92,7 @@ WORKFLOW_TESTS_NOT_APPLICABLE = {
     "hacs.yml",
     "hassfest.yml",
 }
-HIL_FILES = {"scripts/hil/console_interaction.py", "tests/hil/cli/conftest.py"}
+HIL_FILES = {"tests/hil/cli/conftest.py"}
 LOCAL_TEST_SUPPORT = {
     "tests/homeassistant/_lifecycle/conftest.py",
     "tests/_config_flow/support.py",
@@ -162,7 +106,6 @@ PROFILE_TESTS = {
     "resource-fingerprint": ("tests/hil/capture/test_fingerprint.py",),
 }
 HIL_TESTS = {
-    "scripts/hil/console_interaction.py": ("tests/hil/cli/test_onboarding.py",),
     "tests/hil/cli/conftest.py": ("tests/hil/cli",),
     "tests/homeassistant/_lifecycle/conftest.py": ("tests/homeassistant",),
     "tests/_config_flow/support.py": ("tests/_config_flow",),
@@ -214,6 +157,8 @@ CHECK_ORDER = (
 def classify_path(path: str) -> str:
     """Classify reviewed consumer paths before conservative fallbacks."""
     normalized = path.replace("\\", "/")
+    if normalized.startswith("scripts/"):
+        return "FULL"
     fixed_profile = _fixed_profile(normalized)
     if fixed_profile is not None:
         return fixed_profile
@@ -235,10 +180,6 @@ def classify_path(path: str) -> str:
         "custom_components/allpowers_ble/"
     ) and normalized.endswith(".py"):
         return _classify_integration_source(normalized)
-    if normalized.startswith("scripts/") and normalized.endswith(".py"):
-        if normalized in AUTOMATION_FILES or normalized in RELEASE_FILES:
-            return "AUTOMATION"
-        return "FULL"
     return "FULL"
 
 
@@ -258,8 +199,6 @@ def _fixed_profile(path: str) -> str | None:
         return "HIL"
     if path in LOCAL_TEST_SUPPORT:
         return "TEST"
-    if path == "scripts/hil/console_interaction.py":
-        return "HIL"
     return None
 
 
@@ -337,10 +276,14 @@ def _explicit_test_candidates(profile: str, paths: tuple[str, ...]) -> set[str]:
             candidates.update(mapped)
     elif profile == "automation-tests":
         for path in paths:
-            if path not in {
-                ".github/PULL_REQUEST_TEMPLATE.md",
-                ".github/PULL_REQUEST_TEMPLATE/promotion.md",
-            } and path not in (AUTOMATION_FILES | RELEASE_FILES):
+            if (
+                path
+                not in {
+                    ".github/PULL_REQUEST_TEMPLATE.md",
+                    ".github/PULL_REQUEST_TEMPLATE/promotion.md",
+                }
+                and path not in RELEASE_INPUTS
+            ):
                 continue
             mapped = AUTOMATION_TESTS.get(path)
             if not mapped:

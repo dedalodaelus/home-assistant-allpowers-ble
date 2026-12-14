@@ -56,16 +56,15 @@ matrix-referenced notes use HIL metadata/provenance checks rather than the
 ordinary prose profile. `CHANGELOG.md` remains release-managed and selects FULL.
 
 Workflow YAML runs changed-file hooks, pinned Actionlint, workflow contracts,
-and mapped behavior tests. Bounded release facades run their entrypoint and
-release/archive tests; release notices also run the archive checks. Resource
-metadata uses existing repository validation, while distributed brand assets
-also build and validate the HACS archive. `strings.json` and the supported
-English/Spanish translations run JSON syntax, key parity, and nonempty command
-exception message checks. Other locales remain FULL until their contracts are
-explicitly validated. A reviewed HIL console helper maps to onboarding and
-prompt behavior tests, relevant static checks, metadata validation, and CLI
-smoke. Transaction safety and qualification/build-identity trust boundaries
-remain FULL.
+and mapped behavior tests. Every change under `scripts/` selects FULL,
+including additions, modifications, deletions, and both sides of renames;
+this covers release tools, repository automation, and HIL helpers. Release
+notices retain the archive checks. Resource metadata uses existing repository
+validation, while distributed brand assets also build and validate the HACS
+archive. `strings.json` and the supported English/Spanish translations run JSON
+syntax, key parity, and nonempty command-exception message checks. Other locales
+remain FULL until their contracts are explicitly validated. Transaction safety
+and qualification/build-identity trust boundaries remain FULL.
 
 Only read-only HA entity adapters use the narrow HA profile. Shared entity
 authorization and all config-flow source files use FULL because they include

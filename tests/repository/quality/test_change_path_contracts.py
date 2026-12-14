@@ -39,9 +39,21 @@ def test_path_profiles_keep_shared_and_safety_inputs_full() -> None:
     assert changes.classify_path("docs/development.md") == "DOCS"
     assert changes.classify_path(".github/workflows/hacs.yml") == "WORKFLOW"
     assert changes.classify_path("custom_components/allpowers_ble/sensor.py") == "HA"
-    assert changes.classify_path("scripts/repository/release/build_release.py") == (
-        "AUTOMATION"
-    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "scripts/check_version.py",
+        "scripts/hil/console_interaction.py",
+        "scripts/repository/release/build_release.py",
+        "scripts/repository/automation/pr_body.py",
+        "scripts/new_helper.py",
+        "scripts/README.md",
+    ),
+)
+def test_every_scripts_path_selects_full(path: str) -> None:
+    assert changes.classify_path(path) == "FULL"
 
 
 @pytest.mark.parametrize(
@@ -65,7 +77,6 @@ def test_reviewed_consumer_exceptions_select_their_profiles() -> None:
     assert changes.classify_path("custom_components/allpowers_ble/strings.json") == (
         "TRANSLATION"
     )
-    assert changes.classify_path("scripts/hil/console_interaction.py") == "HIL"
     assert changes.classify_path("tests/hil/fixtures/r600-hw03/README.md") == "HIL"
     assert changes.classify_path("branding/assets-manifest.json") == "RESOURCE"
     assert changes.classify_path("docs/assets/branding/readme-banner.png") == (

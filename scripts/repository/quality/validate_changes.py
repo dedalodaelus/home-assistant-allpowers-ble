@@ -31,7 +31,6 @@ from .change_paths import (
     HA_SUPPORT_DOCS,
     PROFILE_ORDER,
     REQUIRED_DOCUMENT_PATHS,
-    RELEASE_FILES,
     RELEASE_INPUTS,
     WORKFLOW_TESTS as WORKFLOW_TESTS,
     classify_path,
@@ -149,7 +148,7 @@ def _checks_for(
         if profile in profiles
         for name in PROFILE_CHECKS.get(profile, ())
     ]
-    if "AUTOMATION" in profiles and any(path in RELEASE_FILES for path in paths):
+    if "AUTOMATION" in profiles and any(path in RELEASE_INPUTS for path in paths):
         selected.extend(
             ("build-release", "release-metadata", "archive-smoke", "archive-layout")
         )

@@ -276,7 +276,7 @@ def test_mixed_known_and_unmapped_release_paths_select_full(tmp_path: Path) -> N
         "scripts/repository/release/__init__.py",
         "scripts/repository/release/build_release.py",
     )
-    assert plan.profiles == ("AUTOMATION", "FULL")
+    assert plan.profiles == ("FULL",)
     assert "pre-commit-all" in {check.name for check in plan.checks}
 
 
@@ -306,7 +306,7 @@ def test_mixed_workflows_fail_when_one_required_mapping_is_missing(
         changes.make_plan(cwd=root)
 
 
-def test_mixed_automation_paths_fail_when_one_required_mapping_is_missing(
+def test_mixed_automation_inputs_fail_when_notice_mapping_is_missing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -314,20 +314,20 @@ def test_mixed_automation_paths_fail_when_one_required_mapping_is_missing(
     template = root / ".github/PULL_REQUEST_TEMPLATE.md"
     template.parent.mkdir(parents=True)
     template.write_text("# Pull request\n", encoding="utf-8")
-    release = root / "scripts/repository/release/build_release.py"
-    release.parent.mkdir(parents=True)
+    release = root / "THIRD_PARTY_NOTICES.md"
     release.write_text("VALUE = 1\n", encoding="utf-8")
     mapped_test = root / "tests/repository/automation/test_pr_body.py"
     mapped_test.parent.mkdir(parents=True)
     mapped_test.write_text("def test_mapping_exists(): pass\n", encoding="utf-8")
+    fingerprint_test = root / "tests/hil/capture/test_fingerprint.py"
+    fingerprint_test.parent.mkdir(parents=True)
+    fingerprint_test.write_text("def test_mapping_exists(): pass\n", encoding="utf-8")
     _commit(root, "change PR template and release tooling")
-    monkeypatch.delitem(
-        changes.AUTOMATION_TESTS, "scripts/repository/release/build_release.py"
-    )
+    monkeypatch.delitem(changes.AUTOMATION_TESTS, "THIRD_PARTY_NOTICES.md")
 
     with pytest.raises(
         changes.ValidationError,
-        match=r"required test mapping missing for automation path .+build_release\.py",
+        match=r"required test mapping missing for automation path THIRD_PARTY_NOTICES\.md",
     ):
         changes.make_plan(cwd=root)
 
@@ -616,6 +616,7 @@ def test_readiness_contract_runs_from_selected_docs_plan_and_recovers(
     root = _repository(tmp_path)
     project_root = Path(__file__).resolve().parents[3]
     _copy_markdown_repository(project_root, root)
+    shutil.copy2(project_root / "pyproject.toml", root / "pyproject.toml")
     mapped_test = root / "tests/repository/quality/test_markdown_contracts.py"
     mapped_test.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(project_root / mapped_test.relative_to(root), mapped_test)
@@ -648,7 +649,8 @@ def test_readiness_contract_runs_from_selected_docs_plan_and_recovers(
         "documentation-tests",
     }
     assert changes.run_plan(plan) != 0
-    assert "readiness status must be one of" in capfd.readouterr().out
+    output = capfd.readouterr()
+    assert "readiness status must be one of" in output.out + output.err, output.err
 
     quality.write_text(
         quality.read_text(encoding="utf-8").replace(broken, correct, 1),
@@ -666,6 +668,7 @@ def test_promotion_template_consumer_fails_on_real_marker_and_recovers(
 ) -> None:
     root = _repository(tmp_path)
     project_root = Path(__file__).resolve().parents[3]
+    shutil.copy2(project_root / "pyproject.toml", root / "pyproject.toml")
     template = root / ".github/PULL_REQUEST_TEMPLATE/promotion.md"
     template.parent.mkdir(parents=True)
     shutil.copy2(project_root / template.relative_to(root), template)
@@ -708,7 +711,8 @@ def test_promotion_template_consumer_fails_on_real_marker_and_recovers(
         for check in plan.checks
     )
     assert changes.run_plan(plan) != 0
-    assert "Promotion template must contain exactly one" in capfd.readouterr().out
+    output = capfd.readouterr()
+    assert "Promotion template must contain exactly one" in output.out + output.err
 
     template.write_text(
         template.read_text(encoding="utf-8").replace("<!-- removed -->", correct, 1),
