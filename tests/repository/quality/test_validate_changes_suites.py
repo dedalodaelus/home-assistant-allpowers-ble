@@ -46,6 +46,46 @@ def _commit(root: Path, message: str) -> None:
     _git(root, "commit", "--quiet", "-m", message)
 
 
+@pytest.mark.parametrize("operation", ("add", "modify", "delete", "rename"))
+def test_scripts_changes_always_select_full(tmp_path: Path, operation: str) -> None:
+    root = _repository(tmp_path)
+    script = root / "scripts/check_version.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("VALUE = 1\n", encoding="utf-8")
+    _commit(root, "seed script")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    if operation == "add":
+        (root / "scripts/new_helper.py").write_text("VALUE = 2\n", encoding="utf-8")
+    elif operation == "modify":
+        script.write_text("VALUE = 2\n", encoding="utf-8")
+    elif operation == "delete":
+        script.unlink()
+    else:
+        destination = root / "scripts/hil/console_interaction.py"
+        destination.parent.mkdir(parents=True)
+        script.rename(destination)
+    _commit(root, f"{operation} script")
+
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.profiles == ("FULL",)
+    assert "unit-remaining" in {check.name for check in plan.checks}
+    if operation == "rename":
+        expected_paths = {
+            "scripts/check_version.py",
+            "scripts/hil/console_interaction.py",
+        }
+    else:
+        expected_path = (
+            "scripts/new_helper.py"
+            if operation == "add"
+            else "scripts/check_version.py"
+        )
+        expected_paths = {expected_path}
+    assert set(plan.paths) == expected_paths
+
+
 def test_untracked_eof_hook_survives_full_mixed_plan_and_recovers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
