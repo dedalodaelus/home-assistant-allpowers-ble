@@ -1,0 +1,163 @@
+"""Contracts for change-path profiles and existing resource consumers."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts.repository.quality import validate_changes as changes
+from scripts.repository.quality import validate_repository
+
+
+def test_path_profiles_keep_shared_and_safety_inputs_full() -> None:
+    for path in (
+        "tests/conftest.py",
+        "requirements_test.txt",
+        "custom_components/allpowers_ble/manifest.json",
+        "scripts/repository/quality/validate_changes.py",
+        ".github/workflows/ci.yml",
+        "tests/helpers.py",
+        "tests/ha_stubs.py",
+        "tests/_support/client_state.py",
+        "tests/repository/quality/__init__.py",
+        "scripts/hil/environment.py",
+        "scripts/hil/transaction_safety.py",
+        "scripts/promote_devel.py",
+        "scripts/sync_main_to_devel.py",
+    ):
+        assert changes.classify_path(path) == "FULL"
+
+    assert changes.classify_path("docs/development.md") == "DOCS"
+    assert changes.classify_path(".github/workflows/hacs.yml") == "WORKFLOW"
+    assert changes.classify_path("custom_components/allpowers_ble/sensor.py") == "HA"
+    assert changes.classify_path("scripts/repository/release/build_release.py") == (
+        "AUTOMATION"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "docs/new-guide.md",
+        "docs/architecture/decisions/0018-new-decision.md",
+        "docs/mutation-audits/new-audit.md",
+        "new-root-guide.md",
+        "branding/README.md",
+        "tests/fixtures/ha_test_deps/README.md",
+        ".github/PULL_REQUEST_TEMPLATE/promotion.md",
+    ),
+)
+def test_ordinary_markdown_defaults_to_docs_profile(path: str) -> None:
+    assert changes.classify_path(path) == "DOCS"
+
+
+def test_reviewed_consumer_exceptions_select_their_profiles() -> None:
+    assert changes.classify_path("CHANGELOG.md") == "FULL"
+    assert changes.classify_path("THIRD_PARTY_NOTICES.md") == "AUTOMATION"
+    assert changes.classify_path("custom_components/allpowers_ble/strings.json") == (
+        "TRANSLATION"
+    )
+    assert changes.classify_path("scripts/hil/console_interaction.py") == "HIL"
+    assert changes.classify_path("tests/hil/fixtures/r600-hw03/README.md") == "HIL"
+    assert changes.classify_path("branding/assets-manifest.json") == "RESOURCE"
+    assert changes.classify_path(".github/ISSUE_TEMPLATE/bug_report.yml") == "RESOURCE"
+
+
+def test_all_tracked_markdown_has_a_reviewed_non_full_classification() -> None:
+    result = subprocess.run(
+        ("git", "ls-files", "-z", "--", "*.md"),
+        cwd=changes.ROOT,
+        capture_output=True,
+        check=True,
+    )
+    paths = tuple(path.decode() for path in result.stdout.split(b"\0") if path)
+    unreviewed = {
+        path: changes.classify_path(path)
+        for path in paths
+        if changes.classify_path(path) == "FULL" and path != "CHANGELOG.md"
+    }
+    assert not unreviewed
+
+
+def test_local_test_support_maps_to_consumer_suites() -> None:
+    hil = changes._checks_for({"HIL"}, ("tests/hil/cli/conftest.py",), force_full=False)
+    assert "tests/hil/cli" in next(
+        check.command for check in hil if check.name == "hil-related"
+    )
+
+    real_ha = changes._checks_for(
+        {"TEST"}, ("tests/homeassistant/_lifecycle/conftest.py",), force_full=False
+    )
+    assert next(check for check in real_ha if check.name == "test-real-ha").command[
+        1
+    ] == ("tests/homeassistant/_lifecycle")
+
+    config_flow = changes._checks_for(
+        {"TEST"}, ("tests/_config_flow/support.py",), force_full=False
+    )
+    coverage = next(check for check in config_flow if check.name == "config-flow")
+    assert coverage.command[1] == "tests/_config_flow"
+    assert "--cov-fail-under=100" in coverage.command
+
+
+def test_mixed_workflow_and_template_plans_run_shared_test_once() -> None:
+    paths = (
+        ".github/workflows/promote-devel.yml",
+        ".github/PULL_REQUEST_TEMPLATE/promotion.md",
+    )
+    checks = changes._checks_for({"WORKFLOW", "DOCS"}, paths, force_full=False)
+    mapped = "tests/repository/automation/test_promote_devel.py"
+    commands = [check.command for check in checks]
+    assert sum(command.count(mapped) for command in commands) == 1
+    assert not any(check.name == "documentation-tests" for check in checks)
+
+
+def test_brand_asset_contract_rejects_tampering_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_root = changes.ROOT
+    manifest_path = tmp_path / "branding/assets-manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    shutil.copy2(project_root / "branding/assets-manifest.json", manifest_path)
+    for relative in validate_repository.BRAND_ASSETS:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(project_root / relative, target)
+    shutil.copytree(
+        project_root / "branding/source",
+        tmp_path / "branding/source",
+    )
+    monkeypatch.setattr(validate_repository, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        validate_repository,
+        "INTEGRATION_DIR",
+        tmp_path / "custom_components/allpowers_ble",
+    )
+
+    errors: list[str] = []
+    validate_repository.validate_brand(errors)
+    assert errors == []
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["generated_assets"]["docs/assets/branding/readme-banner.png"] = [1, 1]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    errors.clear()
+    validate_repository.validate_brand(errors)
+    assert any("manifest dimensions" in error for error in errors)
+
+    shutil.copy2(project_root / "branding/assets-manifest.json", manifest_path)
+    image = tmp_path / "docs/assets/branding/readme-banner.png"
+    original_image = image.read_bytes()
+    image.write_bytes(b"not a PNG")
+    errors.clear()
+    validate_repository.validate_brand(errors)
+    assert any("Invalid PNG" in error for error in errors)
+
+    image.write_bytes(original_image)
+    errors.clear()
+    validate_repository.validate_brand(errors)
+    assert errors == []

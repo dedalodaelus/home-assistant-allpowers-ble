@@ -166,7 +166,9 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                     )
 
 
-def validate_changed_markdown(paths: list[str]) -> list[str]:
+def validate_changed_markdown(
+    paths: list[str], removed_paths: list[str] | None = None
+) -> list[str]:
     """Check changed document links and repository-wide incoming references."""
     errors: list[str] = []
     for relative in paths:
@@ -206,7 +208,7 @@ def validate_changed_markdown(paths: list[str]) -> list[str]:
                 if normalize_markdown_anchor(fragment) not in linked:
                     errors.append(f"broken markdown fragment in {relative}: {target}")
     validate_markdown_links_and_headings(errors)
-    _validate_incoming_changed_markdown_links(paths, errors)
+    _validate_incoming_changed_markdown_links([*paths, *(removed_paths or [])], errors)
     return errors
 
 
@@ -214,15 +216,11 @@ def _validate_incoming_changed_markdown_links(
     paths: list[str], errors: list[str]
 ) -> None:
     """Check known local docs links that point into changed documents."""
-    changed_targets = {
-        (ROOT / relative).resolve(): relative
-        for relative in paths
-        if (ROOT / relative).is_file()
-    }
+    changed_targets = {(ROOT / relative).resolve(): relative for relative in paths}
     sources = (
-        *ROOT.glob("*.md"),
-        *ROOT.glob("docs/**/*.md"),
-        *ROOT.glob(".github/**/*.md"),
+        source
+        for source in ROOT.rglob("*.md")
+        if ".git" not in source.relative_to(ROOT).parts
     )
     for source in sources:
         if source.resolve() in changed_targets:
@@ -267,10 +265,22 @@ def _validate_incoming_changed_markdown_links(
 
 def main(arguments: list[str] | None = None) -> int:
     """Validate links in changed Markdown files without network crawling."""
+    global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--files", nargs="+", required=True)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--readiness", action="store_true")
+    scope.add_argument("--files", nargs="*", default=[])
+    parser.add_argument("--removed-files", nargs="*", default=[])
+    parser.add_argument("--root", type=Path, default=ROOT)
     options = parser.parse_args(arguments)
-    errors = validate_changed_markdown(options.files)
+    ROOT = options.root.resolve()
+    if options.readiness:
+        errors: list[str] = []
+        validate_quality_readiness_contract(errors)
+        for error in errors:
+            print(error)
+        return int(bool(errors))
+    errors = validate_changed_markdown(options.files, options.removed_files)
     if errors:
         print("Markdown validation failed:")
         for error in errors:

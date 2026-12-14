@@ -44,27 +44,45 @@ packages. Select another already-fetched base with `make check BASE=REF` or
 BASE=REF` forces the full locally reproducible CI sequence against that fetched
 target.
 
-Profiles are allowlist-first and additive. Ordinary prose-only Markdown runs
-changed-file pre-commit hooks, local outgoing and incoming Markdown link/heading
-checks, and document contracts without pytest, dependency synchronization, Home
-Assistant, HIL, or a release build. Workflow YAML runs changed-file hooks and
-the Actionlint release pinned in the Dev Container Dockerfile, repository
-workflow contracts, and mapped workflow behavior tests. CI/release
-automation and tests run changed-file static checks and their mapped suites.
-Known translation JSON runs syntax and English/Spanish key-parity checks.
+Profiles are allowlist-first and additive. Ordinary Markdown in the repository
+root, `docs/`, reviewed template locations, and editorial fixture notes selects
+DOCS by default, including new guides and non-contract ADRs. DOCS runs changed
+file hooks and outgoing/incoming link checks. Consumer contracts add their real
+checks: support-baseline documents run the read-only HA support validator;
+`CONTRIBUTING.md` and `docs/development.md` run the Pylint policy test;
+`docs/quality.md` runs the readiness table validator and its behavior test; and
+both PR templates run their actual consumer tests. HIL fixture reports and
+matrix-referenced notes use HIL metadata/provenance checks rather than the
+ordinary prose profile. `CHANGELOG.md` remains release-managed and selects FULL.
+
+Workflow YAML runs changed-file hooks, pinned Actionlint, workflow contracts,
+and mapped behavior tests. Bounded release facades run their entrypoint and
+release/archive tests; release notices also run the archive checks. Resource
+metadata uses existing repository validation, while distributed brand assets
+also build and validate the HACS archive. `strings.json` and the supported
+English/Spanish translations run JSON syntax, key parity, and nonempty command
+exception message checks. Other locales remain FULL until their contracts are
+explicitly validated. A reviewed HIL console helper maps to onboarding and
+prompt behavior tests, relevant static checks, metadata validation, and CLI
+smoke. Transaction safety and qualification/build-identity trust boundaries
+remain FULL.
+
 Only read-only HA entity adapters use the narrow HA profile. Shared entity
 authorization and all config-flow source files use FULL because they include
-write-safety, freshness, or identity decisions. HIL tooling runs relevant HIL
-tests, metadata validation, and CLI smoke as applicable. BLE protocol/transport,
-connection/write safety, shared fixtures/configuration, dependency inputs,
-validation policy, unknown or deleted paths, and main promotion changes use
-FULL. Only explicit `test_*.py` modules use test-only profiles; each runs its
-containing test suite, and changes under `tests/_config_flow` retain the 100%
-config-flow coverage gate. Shared test helpers, fixtures, `conftest.py`, and
-package initializers use FULL. Changes to the machine-consumed PR template run
-its consumer tests.
+write-safety, freshness, or identity decisions. Explicit `test_*.py` modules
+run their containing suites, and changes under `tests/_config_flow` retain the
+100% config-flow coverage gate. Shared test helpers, global fixtures, global
+`conftest.py`, package initializers, dependencies, validators, and ambiguous
+inputs use FULL. Reviewed local fixtures use only their demonstrated consumer
+suites. Bounded document or asset deletions retain their incoming-reference,
+required-file, consumer, and repository checks; unknown or critical deletions
+select FULL. Renames retain both paths, so a broken incoming reference to a
+removed name still fails validation.
 
-For mixed changes the checks are unioned and FULL dominates. The plan prints
+For mixed changes the checks are unioned and FULL dominates while preserving
+applicable narrow checks that are not already covered by an equivalent full
+check. For example, a mixed FULL and Markdown change still checks links in the
+changed document. Equivalent checks run once. The plan prints
 the base/merge/head SHAs, every changed path and classification, exact commands,
 reasons, and major omitted lanes. `make check` runs each selected check once,
 reports elapsed time, stops on the first failure, and returns nonzero. Mixed

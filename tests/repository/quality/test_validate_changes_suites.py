@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -283,3 +285,291 @@ def test_managed_support_docs_run_read_only_check_for_editorial_and_drift(
     assert "support-baseline" in {check.name for check in drift_plan.checks}
     assert changes.run_plan(drift_plan) == 1
     assert "document must contain exactly one ordered" in capfd.readouterr().err
+
+
+def _copy_markdown_repository(source: Path, destination: Path) -> None:
+    shutil.copytree(source / "docs", destination / "docs")
+    for relative in (
+        "README.md",
+        "README.es.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+    ):
+        shutil.copy2(source / relative, destination / relative)
+    for relative in (
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        ".github/PULL_REQUEST_TEMPLATE/promotion.md",
+    ):
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / relative, target)
+    shutil.copytree(source / "branding", destination / "branding")
+    shutil.copytree(source / "tests/fixtures", destination / "tests/fixtures")
+
+
+def test_full_plan_keeps_real_markdown_check_and_recovers_after_link_fix(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    _copy_markdown_repository(project_root, root)
+    protocol = root / "custom_components/allpowers_ble/protocol/frame.py"
+    protocol.parent.mkdir(parents=True, exist_ok=True)
+    protocol.write_text("FRAME = 1\n", encoding="utf-8")
+    _commit(root, "seed real documentation consumers")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    guide = root / "docs/adding-models.md"
+    original = guide.read_text(encoding="utf-8")
+    guide.write_text(original + "\n[broken](missing-guide.md)\n", encoding="utf-8")
+    protocol.write_text("FRAME = 2\n", encoding="utf-8")
+    _commit(root, "mix full protocol and broken documentation")
+
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    for name in changes.FULL_CHECKS:
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(name, (sys.executable, "-c", "pass"), "isolated no-op"),
+        )
+    plan = changes.make_plan(cwd=root)
+    names = tuple(check.name for check in plan.checks)
+
+    assert set(plan.profiles) == {"DOCS", "FULL"}
+    assert names[: len(changes.FULL_CHECKS)] == changes.FULL_CHECKS
+    assert names[-1] == "markdown"
+    markdown_check = plan.checks[-1]
+    assert "docs/adding-models.md" in markdown_check.command
+    assert changes.run_plan(plan) != 0
+    assert "broken local markdown link" in capfd.readouterr().out
+
+    guide.write_text(original, encoding="utf-8")
+    _commit(root, "repair documentation link")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0
+
+
+def test_deleted_document_checks_incoming_links_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    _copy_markdown_repository(project_root, root)
+    source = root / "docs/adding-models.md"
+    target = root / "docs/removal-target.md"
+    source.write_text(
+        source.read_text(encoding="utf-8") + "\n[local](removal-target.md)\n",
+        encoding="utf-8",
+    )
+    target.write_text("# Removal target\n", encoding="utf-8")
+    _commit(root, "seed linked document")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    target.unlink()
+    _commit(root, "remove linked document")
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "pre-commit-changed",
+        changes.Check("pre-commit-changed", (sys.executable, "-c", "pass"), "no-op"),
+    )
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+    markdown_check = next(check for check in plan.checks if check.name == "markdown")
+
+    assert plan.profiles == ("DOCS",)
+    assert names == {"markdown"}
+    assert "--removed-files" in markdown_check.command
+    assert "docs/removal-target.md" in markdown_check.command
+    assert changes.run_plan(plan) == 1
+    assert "broken incoming markdown link" in capfd.readouterr().out
+
+    source.write_text(
+        source.read_text(encoding="utf-8").replace(
+            "[local](removal-target.md)", "[local](adding-models.md)"
+        ),
+        encoding="utf-8",
+    )
+    _commit(root, "repair incoming document link")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0
+
+
+def test_documented_pylint_command_contract_fails_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    for relative in (
+        "Makefile",
+        "pyproject.toml",
+        "CONTRIBUTING.md",
+        "docs/development.md",
+        ".github/workflows/ci.yml",
+        "tests/repository/quality/test_pylint_policy.py",
+    ):
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(project_root / relative, target)
+    _commit(root, "seed documented lint contract")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    contributing = root / "CONTRIBUTING.md"
+    correct = "PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests"
+    broken = "PYTHONPATH=. pylint --errors-only tests"
+    contributing.write_text(
+        contributing.read_text(encoding="utf-8").replace(correct, broken, 1),
+        encoding="utf-8",
+    )
+    _commit(root, "break documented Pylint command")
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    for name in ("pre-commit-changed", "markdown"):
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(name, (sys.executable, "-c", "pass"), "isolated no-op"),
+        )
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+    assert plan.profiles == ("DOCS",)
+    assert names == {"pre-commit-changed", "markdown", "documentation-tests"}
+    assert not {"unit-remaining", "real-ha", "transaction-safety"} & names
+    assert changes.run_plan(plan) != 0
+    capfd.readouterr()
+
+    contributing.write_text(
+        contributing.read_text(encoding="utf-8").replace(broken, correct, 1),
+        encoding="utf-8",
+    )
+    _commit(root, "restore documented Pylint command")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0
+
+
+def test_hil_evidence_profile_runs_metadata_validator_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    matrix_path = root / "tests/hil/qualification_matrix.json"
+    matrix_path.parent.mkdir(parents=True)
+    source_matrix = project_root / "tests/hil/qualification_matrix.json"
+    shutil.copytree(
+        project_root / "tests/hil/fixtures",
+        root / "tests/hil/fixtures",
+    )
+    shutil.copy2(source_matrix, matrix_path)
+    shutil.copytree(
+        project_root / "custom_components",
+        root / "custom_components",
+        dirs_exist_ok=True,
+    )
+    integrity_test = root / "tests/hil/importer/test_archive_integrity.py"
+    integrity_test.parent.mkdir(parents=True)
+    shutil.copy2(
+        project_root / "tests/hil/importer/test_archive_integrity.py", integrity_test
+    )
+    payload = json.loads(matrix_path.read_text(encoding="utf-8"))
+    report = next(
+        root / evidence
+        for revision in payload["revisions"]
+        for run in revision["runs"]
+        for evidence in run.get("evidence", [])
+        if evidence.endswith("report.md")
+    )
+    original = report.read_bytes()
+    _commit(root, "seed real HIL evidence and consumers")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    report.write_bytes(original + b"\nTampered evidence.\n")
+    _commit(root, "tamper with HIL report")
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    for name in ("pre-commit-changed", "hil-related", "hil-cli"):
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(name, (sys.executable, "-c", "pass"), "isolated no-op"),
+        )
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+    metadata_check = next(
+        check for check in plan.checks if check.name == "hil-metadata"
+    )
+    assert plan.profiles == ("HIL",)
+    assert {"hil-related", "hil-metadata", "hil-cli"} <= names
+    assert "tests/hil/importer/test_archive_integrity.py" in " ".join(
+        next(check for check in plan.checks if check.name == "hil-related").command
+    )
+    assert str(root) in metadata_check.command
+    assert changes.run_plan(plan) != 0
+    capfd.readouterr()
+
+    report.write_bytes(original)
+    _commit(root, "restore HIL report contents")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0
+
+
+def test_translation_plan_rejects_empty_command_message_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    source_dir = project_root / "custom_components/allpowers_ble"
+    target_dir = root / "custom_components/allpowers_ble"
+    target_dir.mkdir(parents=True)
+    for relative in (
+        "strings.json",
+        "translations/en.json",
+        "translations/es.json",
+    ):
+        target = target_dir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_dir / relative, target)
+    _commit(root, "seed valid translation contracts")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    strings = target_dir / "strings.json"
+    original = strings.read_text(encoding="utf-8")
+    payload = json.loads(original)
+    payload["exceptions"]["command_timeout"]["message"] = ""
+    strings.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    _commit(root, "empty command timeout message")
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "pre-commit-changed",
+        changes.Check("pre-commit-changed", (sys.executable, "-c", "pass"), "no-op"),
+    )
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+    assert plan.profiles == ("TRANSLATION",)
+    assert names == {"pre-commit-changed", "translation"}
+    assert not {"unit-remaining", "real-ha", "transaction-safety"} & names
+    assert changes.run_plan(plan) == 1
+    assert "strings exception 'command_timeout' must have a non-empty message" in (
+        capfd.readouterr().err
+    )
+
+    strings.write_text(original, encoding="utf-8")
+    _commit(root, "restore command timeout message")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0

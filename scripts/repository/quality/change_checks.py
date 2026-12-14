@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -33,9 +34,18 @@ CHECKS: dict[str, Check] = {
             "python",
             "-m",
             "scripts.repository.quality.validate_markdown_contracts",
-            "--files",
         ),
         "local links, headings, and documentation contracts",
+    ),
+    "readiness-contract": Check(
+        "readiness-contract",
+        (
+            "python",
+            "-m",
+            "scripts.repository.quality.validate_markdown_contracts",
+            "--readiness",
+        ),
+        "docs/quality.md readiness table contract",
     ),
     "support-baseline": Check(
         "support-baseline",
@@ -45,7 +55,12 @@ CHECKS: dict[str, Check] = {
     ),
     "translation": Check(
         "translation",
-        ("python", "scripts/validate_repository.py", "--translations-only"),
+        (
+            "python",
+            "-m",
+            "scripts.repository.quality.validate_repository",
+            "--translations-only",
+        ),
         "JSON syntax and translation key parity",
     ),
     "ruff-changed": Check(
@@ -93,6 +108,12 @@ CHECKS: dict[str, Check] = {
         "automation-tests",
         ("pytest",),
         "tests for affected repository automation",
+        (("USE_REAL_HOMEASSISTANT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")),
+    ),
+    "documentation-tests": Check(
+        "documentation-tests",
+        ("pytest",),
+        "tests for explicitly mapped document consumers",
         (("USE_REAL_HOMEASSISTANT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")),
     ),
     "test-related": Check(
@@ -226,7 +247,14 @@ CHECKS: dict[str, Check] = {
     ),
     "hil-metadata": Check(
         "hil-metadata",
-        ("python", "scripts/validate_hil_qualification.py"),
+        (
+            "python",
+            "-m",
+            "scripts.hil.qualification_validation",
+            "--matrix",
+            "tests/hil/qualification_matrix.json",
+            "--repo-root",
+        ),
         "HIL qualification metadata",
     ),
     "unit-review": Check(
@@ -380,8 +408,64 @@ FULL_CHECKS = (
     "archive-layout",
 )
 
+FULL_SUBSUMED_NARROW_CHECKS = {
+    "pre-commit-changed",
+    "translation",
+    "repo",
+    "readiness-contract",
+    "documentation-tests",
+    "workflow-tests",
+    "automation-tests",
+    "test-related",
+    "test-real-ha",
+    "ha-fake",
+    "ha-real",
+    "hil-related",
+}
+CONSUMER_TEST_CHECKS = {
+    "workflow-tests",
+    "automation-tests",
+    "documentation-tests",
+}
+
+
+def full_check_names(
+    full_names: Sequence[str], narrow_names: Sequence[str], check_order: Sequence[str]
+) -> tuple[str, ...]:
+    """Append applicable narrow checks to the intact FULL sequence."""
+    extras = {name for name in narrow_names if name not in FULL_SUBSUMED_NARROW_CHECKS}
+    order = {name: index for index, name in enumerate(check_order)}
+    return tuple(dict.fromkeys((*full_names, *sorted(extras, key=order.__getitem__))))
+
+
+def deduplicate_consumer_test_checks(checks: Sequence[Check]) -> tuple[Check, ...]:
+    """Keep a mapped test path in only its first ordered pytest invocation."""
+    seen: set[str] = set()
+    result: list[Check] = []
+    for check in checks:
+        if check.name not in CONSUMER_TEST_CHECKS:
+            result.append(check)
+            continue
+        boundary = check.command.index("--basetemp=.pytest-tmp-change-impact")
+        candidates = check.command[1:boundary]
+        unique = tuple(path for path in candidates if path not in seen)
+        seen.update(candidates)
+        if unique:
+            result.append(
+                Check(
+                    check.name,
+                    (check.command[0], *unique, *check.command[boundary:]),
+                    check.reason,
+                    check.env,
+                    check.cleanup_paths,
+                )
+            )
+    return tuple(result)
+
+
 PROFILE_CHECKS = {
     "DOCS": ("pre-commit-changed", "markdown"),
+    "RESOURCE": ("pre-commit-changed", "repo"),
     "TRANSLATION": ("pre-commit-changed", "translation"),
     "WORKFLOW": (
         "pre-commit-changed",
@@ -418,6 +502,8 @@ PROFILE_CHECKS = {
         "pre-commit-changed",
         "ruff-changed",
         "format-changed",
+        "mypy-changed",
+        "pylint-changed",
         "hil-related",
         "hil-metadata",
         "hil-cli",

@@ -141,6 +141,7 @@ __all__ = [
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--matrix", default=str(DEFAULT_MATRIX))
+    parser.add_argument("--repo-root", type=Path)
     parser.add_argument(
         "--require-pass",
         action="store_true",
@@ -193,7 +194,7 @@ def main() -> int:
         revision_scope=args.revision,
         firmware_scope=args.firmware,
         feature_scope=args.feature,
-        repo_root=qualification_context.resolve_root(),
+        repo_root=qualification_context.resolve_root(args.repo_root),
     )
     if errors:
         print("HIL qualification validation failed:", file=sys.stderr)

@@ -79,11 +79,20 @@ in a follow-up pull request.
   reproducible CI sequence. Unknown paths, shared test/build/validation
   configuration, dependencies, critical BLE/write-safety changes, and main
   promotions select FULL. Do not add a blocking pre-push hook.
-- Keep the selector conservative and allowlist-first. Actual `test_*.py` modules
-  have explicit related-suite mappings; test support, fixtures, `conftest.py`,
-  package initializers, and ambiguous test paths select FULL. The PR template
-  selects its consuming automation tests. Any deleted path selects FULL so
-  deletion-only and mixed-delete changes retain global invariants. It includes committed
+- Keep the selector conservative and allowlist-first. Ordinary Markdown in
+  reviewed documentation locations selects DOCS by default, including new
+  guides and non-contract ADRs. Map machine-consumed documents to their actual
+  contracts: HA support baseline, Pylint policy, quality readiness, PR template
+  consumers, release notices, and HIL evidence integrity. Do not keep a growing
+  filename allowlist for ordinary prose. Actual `test_*.py` modules have
+  explicit related-suite mappings; global test support, fixtures, `conftest.py`,
+  package initializers, and ambiguous test paths select FULL. Reviewed local
+  fixtures use their demonstrated consumer suites. Bounded HIL tools, release
+  facades, repository resources, and supported translations use explicit
+  consumer maps; keep FULL for shared validators, merge trust, BLE/write safety,
+  and unvalidated inputs. Reviewed Markdown and asset deletions must run
+  incoming-reference and required-consumer checks; critical or unknown
+  deletions select FULL. The planner includes committed
   changes since the target merge base plus staged, unstaged, and untracked
   non-ignored files; deletions and both sides of renames affect classification.
   Missing/unreliable baselines or unmerged paths fail or select FULL. Planning
@@ -97,9 +106,11 @@ in a follow-up pull request.
   contracts, and mapped automation tests; CI/release automation runs changed
   Python lint/type checks and mapped tests; test-only changes run their
   containing suite, and config-flow test changes retain the 100% coverage gate;
-  known translations run JSON and key-parity checks; only read-only HA entity
-  adapters stay narrow, while write authorization and config-flow source changes
-  use FULL; HIL changes run their relevant suites. Use the
+  known translations run JSON, key-parity, and command-exception message checks;
+  only read-only HA entity adapters stay narrow, while write authorization and
+  config-flow source changes use FULL; HIL changes run their relevant suites.
+  FULL must preserve every applicable narrow check not covered by an equivalent
+  full check, with no unnecessary duplicate execution. Use the
   exact commands and HA modes in the named check catalog. `make check-full`
   retains dependency synchronization and `uv pip check`, pre-commit, repository
   and HA candidate validation, lint/type checks, coverage gates, real HA,

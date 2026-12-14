@@ -20,6 +20,16 @@ if TYPE_CHECKING:
     )
 DOMAIN = "allpowers_ble"
 INTEGRATION_DIR = ROOT / "custom_components" / DOMAIN
+BRAND_ASSETS = {
+    "custom_components/allpowers_ble/brand/icon.png": (256, 256),
+    "custom_components/allpowers_ble/brand/icon@2x.png": (512, 512),
+    "custom_components/allpowers_ble/brand/logo.png": (640, 256),
+    "custom_components/allpowers_ble/brand/logo@2x.png": (1280, 512),
+    "custom_components/allpowers_ble/brand/dark_icon.png": (256, 256),
+    "custom_components/allpowers_ble/brand/dark_icon@2x.png": (512, 512),
+    "docs/assets/branding/readme-banner.png": (1500, 500),
+    "docs/assets/branding/social-preview.png": (1280, 640),
+}
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].+)?$")
 REQUIRED_REPOSITORY_FILES = {
     ".github/CODEOWNERS",
@@ -221,6 +231,30 @@ def validate_json_contracts(errors: list[str]) -> None:
             errors.append(f"{label} translation missing keys: {missing}")
         if extra:
             errors.append(f"{label} translation has extra keys: {extra}")
+        _validate_command_exception_messages(translation, label, errors)
+    _validate_command_exception_messages(strings, "strings", errors)
+
+
+def _validate_command_exception_messages(
+    payload: dict[str, Any], label: str, errors: list[str]
+) -> None:
+    """Keep every command failure localized with a usable message."""
+    required = {
+        "command_disconnected",
+        "command_timeout",
+        "command_stale_state",
+        "command_unsupported",
+        "command_transport",
+        "command_unconfirmed",
+    }
+    exceptions = payload.get("exceptions", {})
+    if not isinstance(exceptions, dict):
+        errors.append(f"{label} exceptions must be an object")
+        return
+    for key in sorted(required):
+        item = exceptions.get(key)
+        if not isinstance(item, dict) or not item.get("message"):
+            errors.append(f"{label} exception {key!r} must have a non-empty message")
 
 
 def validate_translations(errors: list[str]) -> None:
@@ -240,10 +274,64 @@ def validate_translations(errors: list[str]) -> None:
             errors.append(f"{label} translation missing keys: {missing}")
         if extra:
             errors.append(f"{label} translation has extra keys: {extra}")
+        _validate_command_exception_messages(translation, label, errors)
+    _validate_command_exception_messages(strings, "strings", errors)
+
+
+def _validate_brand_manifest(errors: list[str]) -> None:
+    """Check the generated brand manifest and distributed image dimensions."""
+    manifest_path = ROOT / "branding" / "assets-manifest.json"
+    try:
+        manifest = load_json(manifest_path)
+    except (OSError, ValueError, json.JSONDecodeError) as ex:
+        errors.append(f"branding asset manifest validation failed: {ex}")
+        return
+    assets = manifest.get("generated_assets") if isinstance(manifest, dict) else None
+    if not isinstance(assets, dict):
+        errors.append("branding asset manifest generated_assets must be an object")
+        return
+    if set(assets) != set(BRAND_ASSETS):
+        errors.append(
+            "branding asset manifest paths do not match the reviewed asset set"
+        )
+    for relative, expected_size in BRAND_ASSETS.items():
+        path = ROOT / relative
+        if not path.is_file():
+            errors.append(f"branding asset is missing: {relative}")
+            continue
+        if assets.get(relative) != list(expected_size):
+            errors.append(
+                f"branding asset manifest dimensions for {relative} must be "
+                f"{list(expected_size)}"
+            )
+        try:
+            actual = png_size(path)
+        except (OSError, ValueError) as ex:
+            errors.append(str(ex))
+            continue
+        if actual != expected_size:
+            errors.append(
+                f"{relative} must be {expected_size[0]}x{expected_size[1]}; got {actual}"
+            )
+
+
+def _validate_brand_source_images(errors: list[str]) -> None:
+    """Check source brand images have valid, positive dimensions."""
+    for directory in (ROOT / "branding" / "source", ROOT / "branding" / "assets"):
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.rglob("*.png")):
+            try:
+                width, height = png_size(path)
+            except (OSError, ValueError) as ex:
+                errors.append(str(ex))
+                continue
+            if width <= 0 or height <= 0:
+                errors.append(f"brand source image has invalid dimensions: {path}")
 
 
 def validate_brand(errors: list[str]) -> None:
-    """Check local Home Assistant brand asset dimensions."""
+    """Check the generated brand manifest and all distributed image dimensions."""
     expected = {
         INTEGRATION_DIR / "brand" / "dark_icon.png": (256, 256),
         INTEGRATION_DIR / "brand" / "dark_icon@2x.png": (512, 512),
@@ -262,6 +350,9 @@ def validate_brand(errors: list[str]) -> None:
             errors.append(
                 f"{path.relative_to(ROOT)} must be {size[0]}x{size[1]}; got {actual}"
             )
+
+    _validate_brand_manifest(errors)
+    _validate_brand_source_images(errors)
 
 
 def validate_text_files(errors: list[str]) -> None:
@@ -344,6 +435,7 @@ def validate_release_if_present(
 
 def main(arguments: list[str] | None = None) -> int:
     """Run full validation or one existing runner-specific validation."""
+    global ROOT, INTEGRATION_DIR
     parser = argparse.ArgumentParser(description=__doc__)
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument(
@@ -371,7 +463,10 @@ def main(arguments: list[str] | None = None) -> int:
         action="store_true",
         help="defer HA candidate checks to the adjacent required validator",
     )
+    parser.add_argument("--root", type=Path, default=ROOT)
     options = parser.parse_args(arguments)
+    ROOT = options.root.resolve()
+    INTEGRATION_DIR = ROOT / "custom_components" / DOMAIN
     errors: list[str] = []
     sys.dont_write_bytecode = True  # The validator rejects caches created by imports.
 

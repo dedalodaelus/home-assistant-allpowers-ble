@@ -10,22 +10,30 @@ import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
-from .change_checks import CHECKS, FULL_CHECKS, PROFILE_CHECKS, Check
+from .change_checks import (
+    CHECKS,
+    FULL_CHECKS,
+    PROFILE_CHECKS,
+    Check,
+    deduplicate_consumer_test_checks,
+    full_check_names,
+)
 from .change_runtime import (
     actionlint_command,
     append_paths,
     preserve_hil_report,
 )
 from .change_paths import (
-    AUTOMATION_FILES,
-    AUTOMATION_TESTS,
+    AUTOMATION_TESTS as AUTOMATION_TESTS,
     CHECK_ORDER,
+    DOCUMENT_TESTS,
     HA_SUPPORT_DOCS,
     PROFILE_ORDER,
     RELEASE_FILES,
-    WORKFLOW_TESTS,
-    WORKFLOW_TESTS_NOT_APPLICABLE,
+    WORKFLOW_TESTS as WORKFLOW_TESTS,
     classify_path,
+    workflow_tests_are_inapplicable,
+    related_test_candidates,
 )
 from .change_tasks import run_internal
 from pathlib import Path
@@ -131,8 +139,6 @@ def _checks_for(
     force_full: bool,
     root: Path = ROOT,
 ) -> tuple[Check, ...]:
-    if force_full or "FULL" in profiles:
-        return tuple(CHECKS[name] for name in dict.fromkeys(FULL_CHECKS))
     selected = [
         name
         for profile in PROFILE_ORDER
@@ -147,6 +153,30 @@ def _checks_for(
         selected.append("config-flow")
     if any(path in HA_SUPPORT_DOCS for path in paths):
         selected.append("support-baseline")
+    if any(
+        not (root / path).exists() and classify_path(path) in {"DOCS", "RESOURCE"}
+        for path in paths
+    ):
+        selected.append("markdown")
+    if any(path in DOCUMENT_TESTS for path in paths):
+        selected.append("documentation-tests")
+    if ".github/PULL_REQUEST_TEMPLATE.md" in paths:
+        selected.append("markdown")
+    if "docs/quality.md" in paths:
+        selected.append("readiness-contract")
+    if "RESOURCE" in profiles and any(
+        path == "branding/assets-manifest.json"
+        or path.startswith(
+            (
+                "branding/source/",
+                "branding/assets/",
+                "docs/assets/branding/",
+                "custom_components/allpowers_ble/brand/",
+            )
+        )
+        for path in paths
+    ):
+        selected.extend(("build-release", "archive-layout"))
     if any(path.startswith("tests/_config_flow/") for path in paths):
         has_other_test_suite = any(
             path.startswith("tests/")
@@ -156,14 +186,18 @@ def _checks_for(
         if not has_other_test_suite:
             selected = [name for name in selected if name != "test-related"]
         selected.append("config-flow")
-    order = {name: index for index, name in enumerate(CHECK_ORDER)}
-    ordered = sorted(dict.fromkeys(selected), key=lambda name: order[name])
+    full = force_full or "FULL" in profiles
+    if full:
+        ordered = full_check_names(FULL_CHECKS, selected, CHECK_ORDER)
+    else:
+        order = {name: index for index, name in enumerate(CHECK_ORDER)}
+        ordered = sorted(dict.fromkeys(selected), key=lambda name: order[name])
     checks: list[Check] = []
     for name in ordered:
         check = _specialize_check(name, paths, root=root)
         if check is not None:
             checks.append(check)
-    return tuple(checks)
+    return deduplicate_consumer_test_checks(checks)
 
 
 def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check | None:
@@ -177,6 +211,7 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
         "ha-fake",
         "ha-real",
         "hil-related",
+        "documentation-tests",
     }:
         if name == "test-real-ha" and not any(
             path.startswith("tests/homeassistant/") for path in paths
@@ -189,7 +224,7 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
             return None
         tests = _related_tests(name, paths, root=root)
         if not tests:
-            if name == "workflow-tests" and _workflow_tests_are_inapplicable(paths):
+            if name == "workflow-tests" and workflow_tests_are_inapplicable(paths):
                 return None
             raise ValidationError(
                 f"required test mapping for {name} produced no tests; use FULL"
@@ -231,9 +266,37 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
         return Check(check.name, (*check.command, *workflow_paths), check.reason)
     if name == "markdown":
         markdown_paths = tuple(path for path in existing if path.endswith(".md"))
-        if not markdown_paths:
+        removed_targets = tuple(
+            path
+            for path in paths
+            if not (root / path).is_file()
+            and classify_path(path) in {"DOCS", "RESOURCE"}
+        )
+        if not markdown_paths and not removed_targets:
             return None
-        return Check(check.name, (*check.command, *markdown_paths), check.reason)
+        return Check(
+            check.name,
+            (
+                *check.command,
+                "--files",
+                *markdown_paths,
+                "--removed-files",
+                *removed_targets,
+                "--root",
+                str(root),
+            ),
+            check.reason,
+        )
+    if name == "readiness-contract":
+        return Check(
+            check.name,
+            (*check.command, "--root", str(root)),
+            check.reason,
+        )
+    if name == "translation":
+        return Check(check.name, (*check.command, "--root", str(root)), check.reason)
+    if name == "hil-metadata":
+        return Check(check.name, (*check.command, str(root)), check.reason)
     return check
 
 
@@ -247,7 +310,7 @@ def make_plan(
     if merge is None:
         force_full = True
     deleted = tuple(path for path in paths if not (cwd / path).exists())
-    if deleted:
+    if any(classify_path(path) == "FULL" for path in deleted):
         force_full = True
     profiles = {classify_path(path) for path in paths}
     if not paths:
@@ -271,73 +334,16 @@ def _related_tests(
     profile: str, paths: tuple[str, ...], *, root: Path = ROOT
 ) -> tuple[str, ...]:
     """Map a workflow/source/test change to the narrowest maintained test suite."""
-    candidates: set[str] = set()
-    if profile == "workflow-tests":
-        workflows = tuple(
-            path
-            for path in paths
-            if path.startswith(".github/workflows/")
-            and path.endswith((".yml", ".yaml"))
-        )
-        for path in workflows:
-            name = Path(path).name
-            if name in WORKFLOW_TESTS_NOT_APPLICABLE:
-                continue
-            mapped = WORKFLOW_TESTS.get(name)
-            if not mapped:
-                raise ValidationError(
-                    f"required test mapping missing for workflow {path}"
-                )
-            candidates.update(mapped)
-    elif profile == "automation-tests":
-        automation_paths = tuple(
-            path
-            for path in paths
-            if path == ".github/PULL_REQUEST_TEMPLATE.md"
-            or path in AUTOMATION_FILES
-            or path in RELEASE_FILES
-        )
-        for path in automation_paths:
-            mapped = AUTOMATION_TESTS.get(path)
-            if not mapped:
-                raise ValidationError(
-                    f"required test mapping missing for automation path {path}"
-                )
-            candidates.update(mapped)
-    for path in paths:
-        if (
-            profile == "test-related"
-            and path.startswith("tests/")
-            and not path.startswith("tests/homeassistant/")
-            and not path.startswith("tests/_config_flow/")
-        ):
-            candidates.add(str(Path(path).parent))
-        elif profile == "test-real-ha" and path.startswith("tests/homeassistant/"):
-            candidates.add(str(Path(path).parent))
-        elif profile == "ha-fake":
-            candidates.update(("tests/_coordinator_entities", "tests/_config_flow"))
-        elif profile == "ha-real":
-            candidates.add("tests/homeassistant")
-        elif profile == "hil-related":
-            candidates.add("tests/hil/cli/test_environment.py")
+    try:
+        candidates = related_test_candidates(profile, paths)
+    except ValueError as ex:
+        raise ValidationError(str(ex)) from ex
     missing = tuple(sorted(path for path in candidates if not (root / path).exists()))
     if missing:
         raise ValidationError(
             "required mapped test path is missing: " + ", ".join(missing)
         )
     return tuple(sorted(candidates))
-
-
-def _workflow_tests_are_inapplicable(paths: tuple[str, ...]) -> bool:
-    """Return true only for the explicit workflow allowlist without behavior tests."""
-    workflows = tuple(
-        Path(path).name
-        for path in paths
-        if path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml"))
-    )
-    return bool(workflows) and all(
-        name in WORKFLOW_TESTS_NOT_APPLICABLE for name in workflows
-    )
 
 
 def _print_plan(plan: Plan) -> None:
