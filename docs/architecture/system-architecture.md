@@ -313,16 +313,16 @@ sequenceDiagram
     P-->>C: Authorized or rejected
     C->>C: Require connected, fresh, semantically safe snapshot
     C->>C: Copy raw/shared state and change only known bits
-    C->>C: Open transaction with session and source version
     alt Requested target already matches (guarded no-op)
         C-->>U: Return without GATT submission or refresh
     else State change
+        C->>C: Open transaction with session and source version
         C->>D: Submit complete command frame to FFF2
         D-->>C: GATT write returns
-        C->>C: Retire matching provisional observation or await confirmation
+        C->>C: Retire provisional match or enter AWAITING_CONFIRMATION
         C->>C: Schedule delayed status-refresh task
-        C-->>U: Return after submission; do not wait for convergence
-        Note over D,N,C: Notifications may arrive independently, including while the write is pending
+        C-->>U: Return after submission, without waiting for convergence
+        Note over C,N: Notifications may arrive independently, including while the write is pending
         C->>D: Refresh task requests status later
         D-->>N: Status or settings notification
         N-->>C: Decoded state and incremented version
