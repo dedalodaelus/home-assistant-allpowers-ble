@@ -177,6 +177,12 @@ CHECKS: dict[str, Check] = {
         ("python", "scripts/validate_ha_candidate.py"),
         "HA candidate policy",
     ),
+    "resource-fingerprint": Check(
+        "resource-fingerprint",
+        ("pytest", "tests/hil/capture/test_fingerprint.py"),
+        "packaged integration fingerprint limits for distributed assets and notices",
+        (("USE_REAL_HOMEASSISTANT", "0"), ("PYTHONDONTWRITEBYTECODE", "1")),
+    ),
     "dependency": Check(
         "dependency",
         ("python", "scripts/sync_ha_test_deps.py", "--check"),
@@ -409,7 +415,6 @@ FULL_CHECKS = (
 )
 
 FULL_SUBSUMED_NARROW_CHECKS = {
-    "pre-commit-changed",
     "translation",
     "repo",
     "readiness-contract",
@@ -421,11 +426,13 @@ FULL_SUBSUMED_NARROW_CHECKS = {
     "ha-fake",
     "ha-real",
     "hil-related",
+    "resource-fingerprint",
 }
 CONSUMER_TEST_CHECKS = {
     "workflow-tests",
     "automation-tests",
     "documentation-tests",
+    "resource-fingerprint",
 }
 
 
@@ -435,7 +442,12 @@ def full_check_names(
     """Append applicable narrow checks to the intact FULL sequence."""
     extras = {name for name in narrow_names if name not in FULL_SUBSUMED_NARROW_CHECKS}
     order = {name: index for index, name in enumerate(check_order)}
-    return tuple(dict.fromkeys((*full_names, *sorted(extras, key=order.__getitem__))))
+    ordered_full = list(full_names)
+    if "pre-commit-changed" in extras:
+        index = ordered_full.index("pre-commit-all") + 1
+        ordered_full.insert(index, "pre-commit-changed")
+        extras.remove("pre-commit-changed")
+    return tuple(dict.fromkeys((*ordered_full, *sorted(extras, key=order.__getitem__))))
 
 
 def deduplicate_consumer_test_checks(checks: Sequence[Check]) -> tuple[Check, ...]:

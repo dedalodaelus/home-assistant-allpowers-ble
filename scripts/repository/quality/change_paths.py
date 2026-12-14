@@ -39,6 +39,14 @@ RELEASE_FILES = {
     "scripts/repository/release/validate_release_metadata.py",
 }
 RELEASE_INPUTS = {"LICENSE", "THIRD_PARTY_NOTICES.md"}
+REQUIRED_DOCUMENT_PATHS = {
+    "README.md",
+    "README.es.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "docs/user-guide.md",
+    "docs/user-guide.es.md",
+}
 AUTOMATION_TESTS = {
     ".github/PULL_REQUEST_TEMPLATE.md": (
         "tests/repository/automation/test_pr_body.py",
@@ -150,6 +158,9 @@ DOCUMENT_TESTS = {
     "docs/development.md": ("tests/repository/quality/test_pylint_policy.py",),
     "docs/quality.md": ("tests/repository/quality/test_markdown_contracts.py",),
 }
+PROFILE_TESTS = {
+    "resource-fingerprint": ("tests/hil/capture/test_fingerprint.py",),
+}
 HIL_TESTS = {
     "scripts/hil/console_interaction.py": ("tests/hil/cli/test_onboarding.py",),
     "tests/hil/cli/conftest.py": ("tests/hil/cli",),
@@ -180,6 +191,7 @@ CHECK_ORDER = (
     "actionlint",
     "workflow-contracts",
     "repo",
+    "resource-fingerprint",
     "mypy",
     "pylint",
     "workflow-tests",
@@ -279,17 +291,14 @@ def _classify_integration_source(path: str) -> str:
 
 
 def _is_resource_path(path: str) -> bool:
-    return (
-        path == "branding/assets-manifest.json"
-        or path == ".github/dependabot.yml"
-        or path.startswith(
-            (
-                "branding/source/",
-                "branding/assets/",
-                "docs/assets/branding/",
-                "custom_components/allpowers_ble/brand/",
-                ".github/ISSUE_TEMPLATE/",
-            )
+    if path == "branding/assets-manifest.json":
+        return True
+    return path.endswith(".png") and path.startswith(
+        (
+            "branding/source/",
+            "branding/assets/",
+            "docs/assets/branding/",
+            "custom_components/allpowers_ble/brand/",
         )
     )
 
@@ -303,7 +312,8 @@ def _is_ordinary_markdown(path: str) -> bool:
 
 def related_test_candidates(profile: str, paths: tuple[str, ...]) -> set[str]:
     """Resolve explicit consumer maps and inferred test suites for a profile."""
-    candidates = _explicit_test_candidates(profile, paths)
+    candidates = set(PROFILE_TESTS.get(profile, ()))
+    candidates.update(_explicit_test_candidates(profile, paths))
     for path in paths:
         candidates.update(_inferred_test_suites(profile, path))
     return candidates

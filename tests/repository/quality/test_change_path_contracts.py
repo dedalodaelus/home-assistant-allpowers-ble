@@ -11,6 +11,7 @@ import pytest
 
 from scripts.repository.quality import validate_changes as changes
 from scripts.repository.quality import validate_repository
+from scripts.repository.ha_upgrade.validate_ha_candidate import validate_proposal_update
 
 
 def test_path_profiles_keep_shared_and_safety_inputs_full() -> None:
@@ -28,6 +29,10 @@ def test_path_profiles_keep_shared_and_safety_inputs_full() -> None:
         "scripts/hil/transaction_safety.py",
         "scripts/promote_devel.py",
         "scripts/sync_main_to_devel.py",
+        ".github/dependabot.yml",
+        ".github/ISSUE_TEMPLATE/bug_report.yml",
+        "custom_components/allpowers_ble/brand/extra.py",
+        "branding/assets/extra.json",
     ):
         assert changes.classify_path(path) == "FULL"
 
@@ -63,7 +68,31 @@ def test_reviewed_consumer_exceptions_select_their_profiles() -> None:
     assert changes.classify_path("scripts/hil/console_interaction.py") == "HIL"
     assert changes.classify_path("tests/hil/fixtures/r600-hw03/README.md") == "HIL"
     assert changes.classify_path("branding/assets-manifest.json") == "RESOURCE"
-    assert changes.classify_path(".github/ISSUE_TEMPLATE/bug_report.yml") == "RESOURCE"
+    assert changes.classify_path("docs/assets/branding/readme-banner.png") == (
+        "RESOURCE"
+    )
+
+
+def test_dependabot_changes_retain_candidate_policy_in_full_plan() -> None:
+    path = ".github/dependabot.yml"
+    assert changes.classify_path(path) == "FULL"
+    checks = changes._checks_for({"FULL"}, (path,), force_full=True)
+    assert "ha-candidate" in {check.name for check in checks}
+
+    valid = (changes.ROOT / path).read_text(encoding="utf-8")
+    invalid = valid.replace("interval: monthly", "interval: weekly")
+    assert (
+        "HA candidate Dependabot updates must run monthly"
+        in validate_proposal_update(invalid)
+    )
+    invalid_limit = valid.replace(
+        "open-pull-requests-limit: 1", "open-pull-requests-limit: 5"
+    )
+    assert (
+        "HA candidate Dependabot open-PR limit must be one"
+        in validate_proposal_update(invalid_limit)
+    )
+    assert validate_proposal_update(valid) == []
 
 
 def test_all_tracked_markdown_has_a_reviewed_non_full_classification() -> None:
@@ -126,6 +155,7 @@ def test_resource_and_release_notice_profiles_select_real_consumers() -> None:
     assert resource_names == {
         "pre-commit-changed",
         "repo",
+        "resource-fingerprint",
         "build-release",
         "archive-layout",
     }
@@ -138,6 +168,7 @@ def test_resource_and_release_notice_profiles_select_real_consumers() -> None:
         "pre-commit-changed",
         "automation-tests",
         "workflow-contracts",
+        "resource-fingerprint",
         "build-release",
         "release-metadata",
         "archive-smoke",
@@ -146,6 +177,10 @@ def test_resource_and_release_notice_profiles_select_real_consumers() -> None:
     tests = next(check.command for check in notice if check.name == "automation-tests")
     assert "tests/repository/ci/test_build_release.py" in tests
     assert "tests/repository/ci/test_smoke_release_archive.py" in tests
+    fingerprint = next(
+        check for check in notice if check.name == "resource-fingerprint"
+    )
+    assert "tests/hil/capture/test_fingerprint.py" in fingerprint.command
 
 
 def test_parallel_plan_pytest_artifacts_use_distinct_paths(tmp_path: Path) -> None:

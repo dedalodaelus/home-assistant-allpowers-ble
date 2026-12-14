@@ -30,7 +30,9 @@ from .change_paths import (
     DOCUMENT_TESTS,
     HA_SUPPORT_DOCS,
     PROFILE_ORDER,
+    REQUIRED_DOCUMENT_PATHS,
     RELEASE_FILES,
+    RELEASE_INPUTS,
     WORKFLOW_TESTS as WORKFLOW_TESTS,
     classify_path,
     workflow_tests_are_inapplicable,
@@ -139,6 +141,7 @@ def _checks_for(
     *,
     force_full: bool,
     root: Path = ROOT,
+    untracked_paths: tuple[str, ...] = (),
 ) -> tuple[Check, ...]:
     selected = [
         name
@@ -150,6 +153,7 @@ def _checks_for(
         selected.extend(
             ("build-release", "release-metadata", "archive-smoke", "archive-layout")
         )
+    selected.extend(_resource_checks(profiles, paths))
     if "HA" in profiles and any("config_flow" in path for path in paths):
         selected.append("config-flow")
     if any(path in HA_SUPPORT_DOCS for path in paths):
@@ -165,6 +169,39 @@ def _checks_for(
         selected.append("markdown")
     if "docs/quality.md" in paths:
         selected.append("readiness-contract")
+    if any(path.startswith("tests/_config_flow/") for path in paths):
+        has_other_test_suite = any(
+            path.startswith("tests/")
+            and not path.startswith(("tests/_config_flow/", "tests/homeassistant/"))
+            for path in paths
+        )
+        if not has_other_test_suite:
+            selected = [name for name in selected if name != "test-related"]
+        selected.append("config-flow")
+    full = force_full or "FULL" in profiles
+    if full and untracked_paths:
+        selected.append("pre-commit-changed")
+    if full:
+        ordered = full_check_names(FULL_CHECKS, selected, CHECK_ORDER)
+    else:
+        order = {name: index for index, name in enumerate(CHECK_ORDER)}
+        ordered = tuple(sorted(dict.fromkeys(selected), key=lambda name: order[name]))
+    checks: list[Check] = []
+    for name in ordered:
+        check_paths = (
+            untracked_paths if full and name == "pre-commit-changed" else paths
+        )
+        check = _specialize_check(name, check_paths, root=root)
+        if check is not None:
+            checks.append(check)
+    return deduplicate_consumer_test_checks(checks)
+
+
+def _resource_checks(profiles: set[str], paths: tuple[str, ...]) -> tuple[str, ...]:
+    """Select consumers for shipped notices and distributed branding assets."""
+    selected: list[str] = []
+    if any(path in RELEASE_INPUTS for path in paths):
+        selected.append("resource-fingerprint")
     if "RESOURCE" in profiles and any(
         path == "branding/assets-manifest.json"
         or path.startswith(
@@ -177,28 +214,8 @@ def _checks_for(
         )
         for path in paths
     ):
-        selected.extend(("build-release", "archive-layout"))
-    if any(path.startswith("tests/_config_flow/") for path in paths):
-        has_other_test_suite = any(
-            path.startswith("tests/")
-            and not path.startswith(("tests/_config_flow/", "tests/homeassistant/"))
-            for path in paths
-        )
-        if not has_other_test_suite:
-            selected = [name for name in selected if name != "test-related"]
-        selected.append("config-flow")
-    full = force_full or "FULL" in profiles
-    if full:
-        ordered = full_check_names(FULL_CHECKS, selected, CHECK_ORDER)
-    else:
-        order = {name: index for index, name in enumerate(CHECK_ORDER)}
-        ordered = tuple(sorted(dict.fromkeys(selected), key=lambda name: order[name]))
-    checks: list[Check] = []
-    for name in ordered:
-        check = _specialize_check(name, paths, root=root)
-        if check is not None:
-            checks.append(check)
-    return deduplicate_consumer_test_checks(checks)
+        selected.extend(("build-release", "archive-layout", "resource-fingerprint"))
+    return tuple(selected)
 
 
 def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check | None:
@@ -213,6 +230,7 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
         "ha-real",
         "hil-related",
         "documentation-tests",
+        "resource-fingerprint",
     }:
         if name == "test-real-ha" and not any(
             path.startswith("tests/homeassistant/") for path in paths
@@ -311,10 +329,20 @@ def make_plan(
     if base == "origin/main":
         force_full = True
     target, head, merge, paths = collect_changes(base, cwd=cwd)
+    untracked_paths = tuple(
+        sorted(
+            _nul_paths(
+                _git("ls-files", "--others", "--exclude-standard", "-z", cwd=cwd)
+            )
+        )
+    )
     if merge is None:
         force_full = True
     deleted = tuple(path for path in paths if not (cwd / path).exists())
-    if any(classify_path(path) == "FULL" for path in deleted):
+    if any(
+        classify_path(path) == "FULL" or path in REQUIRED_DOCUMENT_PATHS
+        for path in deleted
+    ):
         force_full = True
     profiles = {classify_path(path) for path in paths}
     if not paths:
@@ -329,7 +357,13 @@ def make_plan(
         merge,
         paths,
         tuple(sorted(profiles)),
-        _checks_for(profiles, paths, force_full=force_full, root=cwd),
+        _checks_for(
+            profiles,
+            paths,
+            force_full=force_full,
+            root=cwd,
+            untracked_paths=untracked_paths,
+        ),
         reasons,
     )
 
@@ -462,6 +496,8 @@ def _prepare_command(
         )
         return append_paths(check.command, paths)
     if check.name == "pre-commit-changed":
+        if len(check.command) > len(CHECKS["pre-commit-changed"].command):
+            return check.command
         paths = tuple(path for path in changed_paths if (ROOT / path).is_file())
         return append_paths(check.command, paths)
     return check.command

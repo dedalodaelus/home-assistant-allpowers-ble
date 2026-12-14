@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import argparse
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -217,12 +218,32 @@ def _validate_incoming_changed_markdown_links(
 ) -> None:
     """Check known local docs links that point into changed documents."""
     changed_targets = {(ROOT / relative).resolve(): relative for relative in paths}
-    sources = (
-        source
-        for source in ROOT.rglob("*.md")
-        if ".git" not in source.relative_to(ROOT).parts
+    result = subprocess.run(
+        ("git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"),
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
     )
+    if result.returncode:
+        sources = (
+            source
+            for source in ROOT.rglob("*.md")
+            if ".git" not in source.relative_to(ROOT).parts
+        )
+    else:
+        sources = (
+            ROOT / Path(raw.decode("utf-8", errors="surrogateescape"))
+            for raw in result.stdout.split(b"\0")
+            if raw and raw.endswith(b".md")
+        )
     for source in sources:
+        if not source.is_file():
+            continue
+        try:
+            source.resolve().relative_to(ROOT.resolve())
+        except ValueError:
+            continue
         if source.resolve() in changed_targets:
             continue
         try:

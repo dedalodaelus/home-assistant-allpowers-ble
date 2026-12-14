@@ -13,6 +13,7 @@ import pytest
 
 from scripts.repository.ha_upgrade import support_baseline as baseline
 from scripts.repository.quality import validate_changes as changes
+from scripts.repository.quality import validate_repository
 
 
 def _git(root: Path, *args: str) -> str:
@@ -43,6 +44,110 @@ def _repository(tmp_path: Path) -> Path:
 def _commit(root: Path, message: str) -> None:
     _git(root, "add", "--all")
     _git(root, "commit", "--quiet", "-m", message)
+
+
+def test_untracked_eof_hook_survives_full_mixed_plan_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    (root / ".pre-commit-config.yaml").write_text(
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: markdown-final-newline\n"
+        "        name: markdown final newline contract\n"
+        "        entry: >-\n"
+        '          python -c "import sys; p=sys.argv[1:]; bad=[x for x in p '
+        "if x.endswith('.md') and not open(x,'rb').read().endswith(bytes([10]))]; "
+        "print('missing final newline: '+','.join(bad)); raise SystemExit(bool(bad))\"\n"
+        "        language: system\n",
+        encoding="utf-8",
+    )
+    _commit(root, "seed final-newline hook")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    monkeypatch.setattr(changes, "ROOT", root)
+
+    guide = root / "new-guide.md"
+    guide.write_bytes(b"# Untracked guide")
+    narrow = changes.make_plan(cwd=root)
+    narrow_hook = next(
+        check for check in narrow.checks if check.name == "pre-commit-changed"
+    )
+    assert narrow.profiles == ("DOCS",)
+    assert "new-guide.md" in narrow_hook.command
+    assert changes._run_check(narrow_hook, changed_paths=narrow.paths) == 1
+    assert "missing final newline" in capfd.readouterr().out
+
+    protocol = root / "custom_components/allpowers_ble/protocol/frame.py"
+    protocol.parent.mkdir(parents=True)
+    protocol.write_text("FRAME = 2\n", encoding="utf-8")
+    _git(root, "add", "custom_components/allpowers_ble/protocol/frame.py")
+    _git(root, "commit", "--quiet", "-m", "add full validation trigger")
+    mixed = changes.make_plan(cwd=root)
+    full_hook = next(
+        check for check in mixed.checks if check.name == "pre-commit-changed"
+    )
+    assert "FULL" in mixed.profiles
+    assert "new-guide.md" in full_hook.command
+    assert "custom_components/allpowers_ble/protocol/frame.py" not in full_hook.command
+    assert mixed.checks.index(full_hook) > next(
+        index
+        for index, check in enumerate(mixed.checks)
+        if check.name == "pre-commit-all"
+    )
+    assert changes._run_check(full_hook, changed_paths=mixed.paths) == 1
+    assert "missing final newline" in capfd.readouterr().out
+
+    guide.write_bytes(b"# Untracked guide\n")
+    recovered = changes.make_plan(cwd=root)
+    recovered_hook = next(
+        check for check in recovered.checks if check.name == "pre-commit-changed"
+    )
+    assert changes._run_check(recovered_hook, changed_paths=recovered.paths) == 0
+
+
+def test_required_markdown_deletion_with_links_cleaned_selects_full_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    security = root / "SECURITY.md"
+    readme = root / "README.md"
+    security.write_text("# Security policy\n", encoding="utf-8")
+    readme.write_text("# Project\n\n[Security](SECURITY.md)\n", encoding="utf-8")
+    _commit(root, "seed required security document")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    security.unlink()
+    readme.write_text("# Project\n", encoding="utf-8")
+    _commit(root, "remove security reference and document")
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.profiles == ("DOCS", "FULL")
+    assert "repo" in {check.name for check in plan.checks}
+    assert "markdown" in {check.name for check in plan.checks}
+
+    integration = root / "custom_components/allpowers_ble"
+    integration.mkdir(parents=True)
+    monkeypatch.setattr(validate_repository, "ROOT", root)
+    monkeypatch.setattr(validate_repository, "INTEGRATION_DIR", integration)
+    monkeypatch.setattr(
+        validate_repository, "REQUIRED_REPOSITORY_FILES", {"SECURITY.md"}
+    )
+    monkeypatch.setattr(validate_repository, "REQUIRED_INTEGRATION_FILES", set())
+    errors: list[str] = []
+    validate_repository.validate_required_files(errors)
+    assert errors == ["missing repository file: SECURITY.md"]
+
+    security.write_text("# Security policy\n", encoding="utf-8")
+    _commit(root, "restore required security document")
+    recovered = changes.make_plan(cwd=root)
+    errors.clear()
+    validate_repository.validate_required_files(errors)
+
+    assert recovered.profiles == ("DOCS",)
+    assert errors == []
 
 
 def test_mixed_config_flow_and_transaction_suites_union_and_propagate_failure(

@@ -115,7 +115,8 @@ def test_deleted_document_keeps_required_file_and_link_checks(
     plan = _plan(root)
 
     assert plan.paths == ("README.md",)
-    assert plan.profiles == ("DOCS",)
+    assert plan.profiles == ("DOCS", "FULL")
+    assert "repo" in _check_names(plan)
     assert "markdown" in _check_names(plan)
     assert "support-baseline" in _check_names(plan)
     markdown_check = next(check for check in plan.checks if check.name == "markdown")
@@ -578,7 +579,7 @@ def test_full_fallback_plan_propagates_real_child_failure(
     assert changes.run_plan(plan) == 9
 
 
-def test_deleted_markdown_plus_modified_document_keeps_bounded_profile(
+def test_deleted_required_markdown_plus_modified_document_selects_full_profile(
     tmp_path: Path,
 ) -> None:
     root = _repository(tmp_path)
@@ -596,9 +597,9 @@ def test_deleted_markdown_plus_modified_document_keeps_bounded_profile(
     plan = changes.make_plan(cwd=root)
 
     assert set(plan.paths) == {"README.md", "docs/troubleshooting.md"}
-    assert plan.profiles == ("DOCS",)
+    assert plan.profiles == ("DOCS", "FULL")
     assert "markdown" in _check_names(plan)
-    assert "unit-remaining" not in _check_names(plan)
+    assert {"repo", "unit-remaining"} <= _check_names(plan)
 
 
 def test_documentation_profile_runs_real_hooks_and_link_check() -> None:
@@ -649,6 +650,26 @@ def test_changed_guide_checks_incoming_readme_fragment(
         "broken markdown fragment in README.md: docs/user-guide.md#installation"
         in errors
     )
+
+
+def test_ignored_markdown_does_not_enter_incoming_link_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    (root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    for relative, headings in markdown.REQUIRED_MARKDOWN_HEADINGS.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(sorted(headings)) + "\n", encoding="utf-8")
+    _commit(root, "seed required Markdown contracts")
+    monkeypatch.setattr(markdown, "ROOT", root)
+    ignored = root / ".venv/package/README.md"
+    ignored.parent.mkdir(parents=True)
+    ignored.write_bytes(b"\xff invalid ignored Markdown")
+
+    errors = markdown.validate_changed_markdown(["README.md"])
+
+    assert errors == []
 
 
 def test_translation_contract_detects_missing_key(
