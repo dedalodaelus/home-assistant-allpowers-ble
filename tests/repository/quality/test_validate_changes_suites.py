@@ -363,6 +363,7 @@ def test_deleted_document_checks_incoming_links_and_recovers(
     root = _repository(tmp_path)
     project_root = Path(__file__).resolve().parents[3]
     _copy_markdown_repository(project_root, root)
+    (root / "AGENTS.md").write_text("# Fixture agent instructions\n", encoding="utf-8")
     source = root / "docs/adding-models.md"
     target = root / "docs/removal-target.md"
     source.write_text(
