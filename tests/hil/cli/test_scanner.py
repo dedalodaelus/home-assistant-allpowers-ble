@@ -225,6 +225,6 @@ def test_scanner_subscription_no_event_is_bounded_and_unknown(
 
 
 def test_scanner_snapshot_rejects_non_scanner_subscriptions() -> None:
-    ha: api.HAClient = api.HAClient("https://example.test", "DUMMY_TEST_TOKEN")
+    ha = api.HAClient("https://example.test", "DUMMY_TEST_TOKEN")
     with pytest.raises(api.HAAPIError, match="Unsupported scanner"):
-        ha.websocket([{"type": "call_service"}], scanner_snapshot=True)
+        api.HAClient.websocket(ha, [{"type": "call_service"}], scanner_snapshot=True)
