@@ -367,8 +367,7 @@ def test_deleted_document_checks_incoming_links_and_recovers(
     source = root / "docs/adding-models.md"
     target = root / "docs/removal-target.md"
     source.write_text(
-        source.read_text(encoding="utf-8") + "\n[local](removal-target.md)\n",
-        encoding="utf-8",
+        "# Fixture guide\n\n[local](removal-target.md)\n", encoding="utf-8"
     )
     target.write_text("# Removal target\n", encoding="utf-8")
     _commit(root, "seed linked document")
