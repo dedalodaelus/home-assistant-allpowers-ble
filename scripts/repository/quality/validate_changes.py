@@ -340,7 +340,8 @@ def make_plan(
         force_full = True
     deleted = tuple(path for path in paths if not (cwd / path).exists())
     if any(
-        classify_path(path) == "FULL" or path in REQUIRED_DOCUMENT_PATHS
+        classify_path(path) not in {"DOCS", "RESOURCE"}
+        or path in REQUIRED_DOCUMENT_PATHS
         for path in deleted
     ):
         force_full = True

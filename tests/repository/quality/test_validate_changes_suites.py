@@ -150,6 +150,49 @@ def test_required_markdown_deletion_with_links_cleaned_selects_full_and_recovers
     assert errors == []
 
 
+def test_required_test_deletion_selects_full_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    required = "tests/_merge_gate/test_release_policy.py"
+    required_path = root / required
+    required_path.parent.mkdir(parents=True)
+    required_path.write_text(
+        "def test_policy_contract() -> None:\n    pass\n", encoding="utf-8"
+    )
+    _commit(root, "seed required release policy test")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+
+    required_path.unlink()
+    _commit(root, "delete required release policy test")
+    plan = changes.make_plan(cwd=root)
+
+    assert plan.paths == (required,)
+    assert plan.profiles == ("FULL", "TEST")
+    assert {"repo", "unit-remaining"} <= {check.name for check in plan.checks}
+
+    integration = root / "custom_components/allpowers_ble"
+    integration.mkdir(parents=True)
+    monkeypatch.setattr(validate_repository, "ROOT", root)
+    monkeypatch.setattr(validate_repository, "INTEGRATION_DIR", integration)
+    monkeypatch.setattr(validate_repository, "REQUIRED_REPOSITORY_FILES", {required})
+    monkeypatch.setattr(validate_repository, "REQUIRED_INTEGRATION_FILES", set())
+    errors: list[str] = []
+    validate_repository.validate_required_files(errors)
+    assert errors == [f"missing repository file: {required}"]
+
+    required_path.write_text(
+        "def test_policy_contract() -> None:\n    pass\n", encoding="utf-8"
+    )
+    _commit(root, "restore required release policy test")
+    recovered = changes.make_plan(cwd=root)
+    errors.clear()
+    validate_repository.validate_required_files(errors)
+
+    assert recovered.profiles == ("NONE",)
+    assert errors == []
+
+
 def test_mixed_config_flow_and_transaction_suites_union_and_propagate_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
