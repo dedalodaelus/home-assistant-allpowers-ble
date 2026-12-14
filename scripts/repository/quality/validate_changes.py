@@ -191,7 +191,7 @@ def _checks_for(
         ordered = full_check_names(FULL_CHECKS, selected, CHECK_ORDER)
     else:
         order = {name: index for index, name in enumerate(CHECK_ORDER)}
-        ordered = sorted(dict.fromkeys(selected), key=lambda name: order[name])
+        ordered = tuple(sorted(dict.fromkeys(selected), key=lambda name: order[name]))
     checks: list[Check] = []
     for name in ordered:
         check = _specialize_check(name, paths, root=root)
