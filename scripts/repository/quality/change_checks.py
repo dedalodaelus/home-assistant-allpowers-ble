@@ -446,7 +446,11 @@ def deduplicate_consumer_test_checks(checks: Sequence[Check]) -> tuple[Check, ..
         if check.name not in CONSUMER_TEST_CHECKS:
             result.append(check)
             continue
-        boundary = check.command.index("--basetemp=.pytest-tmp-change-impact")
+        boundary = next(
+            index
+            for index, value in enumerate(check.command)
+            if value.startswith("--basetemp=")
+        )
         candidates = check.command[1:boundary]
         unique = tuple(path for path in candidates if path not in seen)
         seen.update(candidates)

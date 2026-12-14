@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shlex
 import subprocess
@@ -229,18 +230,21 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
             raise ValidationError(
                 f"required test mapping for {name} produced no tests; use FULL"
             )
+        scratch_id = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:12]
+        basetemp = f".pytest-tmp-change-impact-{scratch_id}"
+        cachedir = f".pytest_cache-change-impact-{scratch_id}"
         return Check(
             check.name,
             (
                 *check.command,
                 *tests,
-                "--basetemp=.pytest-tmp-change-impact",
+                f"--basetemp={basetemp}",
                 "-o",
-                "cache_dir=.pytest_cache-change-impact",
+                f"cache_dir={cachedir}",
             ),
             check.reason,
             check.env,
-            (".pytest-tmp-change-impact", ".pytest_cache-change-impact"),
+            (basetemp, cachedir),
         )
     existing = tuple(path for path in paths if (root / path).is_file())
     if name == "pre-commit-changed":

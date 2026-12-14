@@ -148,6 +148,37 @@ def test_resource_and_release_notice_profiles_select_real_consumers() -> None:
     assert "tests/repository/ci/test_smoke_release_archive.py" in tests
 
 
+def test_parallel_plan_pytest_artifacts_use_distinct_paths(tmp_path: Path) -> None:
+    commands = []
+    cleanups = []
+    for name in ("first", "second"):
+        root = tmp_path / name
+        mapped = root / "tests/repository/automation/test_pr_body.py"
+        mapped.parent.mkdir(parents=True)
+        mapped.write_text("def test_mapping(): pass\n", encoding="utf-8")
+        check = next(
+            check
+            for check in changes._checks_for(
+                {"AUTOMATION"},
+                (".github/PULL_REQUEST_TEMPLATE.md",),
+                force_full=False,
+                root=root,
+            )
+            if check.name == "automation-tests"
+        )
+        commands.append(check.command)
+        cleanups.append(check.cleanup_paths)
+
+    assert commands[0] != commands[1]
+    assert cleanups[0] != cleanups[1]
+    assert all(
+        value.startswith("--basetemp=")
+        for command in commands
+        for value in command
+        if value.startswith("--basetemp=")
+    )
+
+
 def test_brand_asset_contract_rejects_tampering_and_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
