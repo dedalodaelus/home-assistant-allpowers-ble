@@ -292,6 +292,7 @@ def _copy_markdown_repository(source: Path, destination: Path) -> None:
     for relative in (
         "README.md",
         "README.es.md",
+        "AGENTS.md",
         "CONTRIBUTING.md",
         "SECURITY.md",
         "LICENSE",
