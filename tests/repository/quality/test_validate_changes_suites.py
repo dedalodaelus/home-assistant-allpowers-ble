@@ -400,7 +400,9 @@ def test_deleted_document_checks_incoming_links_and_recovers(
     )
     _commit(root, "repair incoming document link")
     recovered = changes.make_plan(cwd=root)
-    assert changes.run_plan(recovered) == 0
+    result = changes.run_plan(recovered)
+    output = capfd.readouterr()
+    assert result == 0, output
 
 
 def test_documented_pylint_command_contract_fails_and_recovers(
