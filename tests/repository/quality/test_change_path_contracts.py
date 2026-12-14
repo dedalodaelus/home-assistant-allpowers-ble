@@ -48,7 +48,6 @@ def test_path_profiles_keep_shared_and_safety_inputs_full() -> None:
         "new-root-guide.md",
         "branding/README.md",
         "tests/fixtures/ha_test_deps/README.md",
-        ".github/PULL_REQUEST_TEMPLATE/promotion.md",
     ),
 )
 def test_ordinary_markdown_defaults_to_docs_profile(path: str) -> None:
@@ -109,11 +108,44 @@ def test_mixed_workflow_and_template_plans_run_shared_test_once() -> None:
         ".github/workflows/promote-devel.yml",
         ".github/PULL_REQUEST_TEMPLATE/promotion.md",
     )
-    checks = changes._checks_for({"WORKFLOW", "DOCS"}, paths, force_full=False)
+    checks = changes._checks_for({"WORKFLOW", "AUTOMATION"}, paths, force_full=False)
     mapped = "tests/repository/automation/test_promote_devel.py"
     commands = [check.command for check in checks]
     assert sum(command.count(mapped) for command in commands) == 1
     assert not any(check.name == "documentation-tests" for check in checks)
+    assert changes.classify_path(paths[1]) == "AUTOMATION"
+
+
+def test_resource_and_release_notice_profiles_select_real_consumers() -> None:
+    resources = changes._checks_for(
+        {"RESOURCE"},
+        ("branding/assets-manifest.json", "docs/assets/branding/readme-banner.png"),
+        force_full=False,
+    )
+    resource_names = {check.name for check in resources}
+    assert resource_names == {
+        "pre-commit-changed",
+        "repo",
+        "build-release",
+        "archive-layout",
+    }
+
+    notice = changes._checks_for(
+        {"AUTOMATION"}, ("THIRD_PARTY_NOTICES.md",), force_full=False
+    )
+    notice_names = {check.name for check in notice}
+    assert notice_names == {
+        "pre-commit-changed",
+        "automation-tests",
+        "workflow-contracts",
+        "build-release",
+        "release-metadata",
+        "archive-smoke",
+        "archive-layout",
+    }
+    tests = next(check.command for check in notice if check.name == "automation-tests")
+    assert "tests/repository/ci/test_build_release.py" in tests
+    assert "tests/repository/ci/test_smoke_release_archive.py" in tests
 
 
 def test_brand_asset_contract_rejects_tampering_and_recovers(

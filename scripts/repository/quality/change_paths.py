@@ -43,6 +43,9 @@ AUTOMATION_TESTS = {
     ".github/PULL_REQUEST_TEMPLATE.md": (
         "tests/repository/automation/test_pr_body.py",
     ),
+    ".github/PULL_REQUEST_TEMPLATE/promotion.md": (
+        "tests/repository/automation/test_promote_devel.py",
+    ),
     "scripts/repository/automation/generate_pr_body.py": (
         "tests/repository/automation/test_pr_body.py",
     ),
@@ -231,6 +234,8 @@ def _fixed_profile(path: str) -> str | None:
     """Return an explicit path profile before directory-based fallbacks."""
     if path == ".github/PULL_REQUEST_TEMPLATE.md":
         return "AUTOMATION"
+    if path == ".github/PULL_REQUEST_TEMPLATE/promotion.md":
+        return "AUTOMATION"
     if path == "CHANGELOG.md":
         return "FULL"
     if path in RELEASE_INPUTS:
@@ -322,9 +327,10 @@ def _explicit_test_candidates(profile: str, paths: tuple[str, ...]) -> set[str]:
             candidates.update(mapped)
     elif profile == "automation-tests":
         for path in paths:
-            if path != ".github/PULL_REQUEST_TEMPLATE.md" and path not in (
-                AUTOMATION_FILES | RELEASE_FILES
-            ):
+            if path not in {
+                ".github/PULL_REQUEST_TEMPLATE.md",
+                ".github/PULL_REQUEST_TEMPLATE/promotion.md",
+            } and path not in (AUTOMATION_FILES | RELEASE_FILES):
                 continue
             mapped = AUTOMATION_TESTS.get(path)
             if not mapped:

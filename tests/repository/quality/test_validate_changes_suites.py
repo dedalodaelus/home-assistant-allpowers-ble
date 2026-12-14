@@ -457,6 +457,117 @@ def test_documented_pylint_command_contract_fails_and_recovers(
     assert changes.run_plan(recovered) == 0
 
 
+def test_readiness_contract_runs_from_selected_docs_plan_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    _copy_markdown_repository(project_root, root)
+    mapped_test = root / "tests/repository/quality/test_markdown_contracts.py"
+    mapped_test.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(project_root / mapped_test.relative_to(root), mapped_test)
+    quality = root / "docs/quality.md"
+    _commit(root, "seed readiness contract")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    correct = "| Done | None |"
+    broken = "| Unknown | None |"
+    quality.write_text(
+        quality.read_text(encoding="utf-8").replace(correct, broken, 1),
+        encoding="utf-8",
+    )
+    _commit(root, "break readiness status")
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    for name in ("pre-commit-changed", "markdown"):
+        monkeypatch.setitem(
+            changes.CHECKS,
+            name,
+            changes.Check(name, (sys.executable, "-c", "pass"), "isolated no-op"),
+        )
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+    assert plan.profiles == ("DOCS",)
+    assert names == {
+        "pre-commit-changed",
+        "markdown",
+        "readiness-contract",
+        "documentation-tests",
+    }
+    assert changes.run_plan(plan) != 0
+    assert "readiness status must be one of" in capfd.readouterr().out
+
+    quality.write_text(
+        quality.read_text(encoding="utf-8").replace(broken, correct, 1),
+        encoding="utf-8",
+    )
+    _commit(root, "restore readiness status")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0
+
+
+def test_promotion_template_consumer_fails_on_real_marker_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    root = _repository(tmp_path)
+    project_root = Path(__file__).resolve().parents[3]
+    template = root / ".github/PULL_REQUEST_TEMPLATE/promotion.md"
+    template.parent.mkdir(parents=True)
+    shutil.copy2(project_root / template.relative_to(root), template)
+    test_module = root / "tests/repository/automation/test_promote_devel.py"
+    test_module.parent.mkdir(parents=True)
+    shutil.copy2(project_root / test_module.relative_to(root), test_module)
+    _commit(root, "seed real promotion template consumer")
+    _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
+    correct = "<!-- GENERATED_COMMITS -->"
+    template.write_text(
+        template.read_text(encoding="utf-8").replace(correct, "<!-- removed -->", 1),
+        encoding="utf-8",
+    )
+    _commit(root, "break real promotion marker")
+    monkeypatch.setattr(changes, "ROOT", root)
+    monkeypatch.setenv("PYTHONPATH", str(project_root))
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "pre-commit-changed",
+        changes.Check(
+            "pre-commit-changed", (sys.executable, "-c", "pass"), "isolated no-op"
+        ),
+    )
+    monkeypatch.setitem(
+        changes.CHECKS,
+        "workflow-contracts",
+        changes.Check("workflow-contracts", (sys.executable, "-c", "pass"), "no-op"),
+    )
+
+    plan = changes.make_plan(cwd=root)
+    names = {check.name for check in plan.checks}
+    assert plan.profiles == ("AUTOMATION",)
+    assert names == {
+        "pre-commit-changed",
+        "automation-tests",
+        "workflow-contracts",
+    }
+    assert any(
+        "tests/repository/automation/test_promote_devel.py" in check.command
+        for check in plan.checks
+    )
+    assert changes.run_plan(plan) != 0
+    assert "Promotion template must contain exactly one" in capfd.readouterr().out
+
+    template.write_text(
+        template.read_text(encoding="utf-8").replace("<!-- removed -->", correct, 1),
+        encoding="utf-8",
+    )
+    _commit(root, "restore real promotion marker")
+    recovered = changes.make_plan(cwd=root)
+    assert changes.run_plan(recovered) == 0
+
+
 def test_hil_evidence_profile_runs_metadata_validator_and_recovers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
