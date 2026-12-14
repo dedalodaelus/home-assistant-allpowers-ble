@@ -83,9 +83,14 @@ Update `custom_components/allpowers_ble/device_client/model_support.py` only
 after protocol evidence exists and the individual
 control's production evidence has been reviewed. Keep explicit rejections ahead
 of broad family matches. Add tests for capitalization, missing names, exact
-rejected revisions, and generic service-UUID candidates. Candidate HIL eligibility
-and temporary authorization are separate follow-up work in #266 and #275; they
-must not enable normal HA controls.
+rejected revisions, and generic service-UUID candidates. Candidate eligibility
+is determined by the model policy and evidence plan; it is not production
+authorization. The attended experimental grant is enforced at runtime for
+eligible HIL operations and does not enable ordinary Home Assistant controls or
+qualify physical behavior. Follow the [guided HIL CLI contributor procedure](hil-cli.md#contributor-paths-and-evidence-tiers)
+and the grant owner in [`hil/write.py`](../custom_components/allpowers_ble/hil/write.py).
+The policy boundary and transition rationale are recorded in
+[ADR 0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md).
 
 ## 7. Add Home Assistant entities
 
@@ -100,9 +105,11 @@ Use existing platforms and entity descriptions. New entities should:
 
 ## 8. Update user-facing material
 
-Update the compatibility matrix, entity table, protocol notes, diagnostics, tests,
-and changelog. State whether support is verified or experimental and identify the
-specific hardware revision.
+Update the compatibility matrix, entity table, protocol notes, diagnostics, and
+tests. State whether support is verified or experimental and identify the
+specific hardware revision. Release Please owns version and changelog updates;
+do not edit `CHANGELOG.md` or the manifest version manually. See
+[`AGENTS.md`](../AGENTS.md) and the [release process](development.md#release-process).
 
 For verified write-capable profiles, also:
 

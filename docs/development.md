@@ -670,8 +670,8 @@ reuses one draft PR. It does not merge, push, tag, or publish. The repository
 setting **Allow GitHub Actions to create and approve pull requests** must be
 enabled. Because the PR uses `GITHUB_TOKEN`, GitHub may require someone with
 write access to select **Approve workflows to run** before CI begins. The
-existing Merge gate checks promotion metadata again at the PR revisions before
-the PR can pass.
+`Merge gate` workflow's **Gate all required checks** job checks promotion
+metadata again at the PR revisions before the PR can pass.
 
 The workflow file must first reach the default `main` branch before GitHub makes
 it available to `workflow_dispatch`. A reviewed synchronization/bootstrap may
@@ -774,10 +774,20 @@ reviewable PR and reports if GitHub cannot create it; defer or ask the
 maintainer to define a reviewed recovery rather than treating equal files as
 synchronized.
 
-The current `devel` ruleset permits squash merges only, so this workflow is not
-ready for deployment until a maintainer approves an ancestry-preserving merge
-policy and a procedure for revalidating against the current base. The Merge gate
-requires each check's Actions workflow run to carry an immutable display title
+The workflow is deployed on `main`; the return-sync run
+[48836972900](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48836972900)
+successfully observed the branch tips after reviewed [return-sync #553](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/553).
+The active [`devel` merge-method ruleset](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/19717313)
+permits ordinary squash merges; the explicitly
+approved return-sync PR uses a merge commit to preserve ancestry and remains
+subject to required checks. The merge-method rule has a configured
+repository-role bypass limited to pull requests; an authorized actor must use
+that exception for an explicitly maintainer-authorized return-sync merge commit.
+It bypasses only the squash-only merge-method rule, not required checks. The
+separate required-status-check rulesets have no bypass actor, so **Gate all
+required checks** remains mandatory. Do not infer which exception was used for
+historical return-sync merges from the resulting merge commits. The gate requires each check's
+Actions workflow run to carry an immutable display title
 that records workflow/job identity, PR number, repository, base/head SHAs, the
 tested `github.sha` merge revision. The gate reads the latest `run_attempt` from
 Actions, fetches jobs for that exact attempt, and matches the required job's
@@ -787,13 +797,33 @@ PR association fields are mutable and are not accepted as proof.
 A base update alone may not trigger every required workflow. If `devel` advances,
 a maintainer must close and reopen the PR to trigger fresh `reopened` runs, then
 verify every required check links to a successful run whose display title
-records the current revisions, and confirm the Merge gate completed for that
-merge revision. This remains manual guidance; branch protection does not enforce
-current-base revalidation.
+records the current revisions, and confirm the **Gate all required checks** job
+in the `Merge gate` workflow completed for that merge revision. This remains
+manual guidance; the active ruleset does not enforce
+current-base revalidation. The required-check rulesets on
+[`devel`](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/19717368)
+and [`main`](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/26291107)
+require **Gate all required checks**; `main` additionally requires an up-to-date
+base. Approval of `GITHUB_TOKEN`-created PR workflows may be
+required through GitHub's **Approve workflows to run** control. The repository
+setting allowing Actions to create and approve PRs does not approve each run;
+the required-check ruleset has no bypass actor.
 
-The workflow file must reach default `main` before push events or manual
-dispatches can invoke it. First deployment and live trigger/check behavior remain
-unverified until that reviewed deployment occurs.
+At the observed refs on 2026-12-13, `main` (`f88dcaff`) is an ancestor of
+`devel` (`fc4fe66`); this is a commit-graph observation, not an inference from
+equal trees. Reviewed history includes return-sync #551, promotion #552, and
+return-sync #553. Ordinary development PRs to `devel` use squash merges under
+its active ruleset. Return sync is a separately reviewed ancestry-preserving
+merge procedure. If a concurrent `devel` change causes the return PR to conflict
+or invalidates its base evidence, stop and request a maintainer-reviewed recovery;
+never merge unreleased `devel` commits into `main` merely to make the sync pass.
+
+The Release workflow currently runs Release Please on `main`, validates the tag,
+builds `allpowers_ble.zip`, creates and verifies a local SHA-256 file, then uploads
+the ZIP and checksum with `gh release upload --clobber`. It does not run the
+installed-archive smoke test or verify remote asset digests/recover interrupted
+uploads. These repair and idempotence gaps remain tracked by [#570](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/570);
+no proposed recovery mechanism is described here as deployed.
 
 ### Validating the integrated `devel` revision
 
@@ -802,8 +832,8 @@ pull requests. For a push, it checks out and validates the pushed revision; its
 run name identifies the event, branch, and exact SHA. It runs the existing
 quality, short validation, unit, real Home Assistant, and release validation
 jobs and their required aggregate. Push evidence is separate from PR evidence:
-it does not satisfy the PR Merge gate, which continues to require checks tied to
-the exact PR, base, head, and tested merge revision.
+it does not satisfy PR-required checks, which continue to require results tied
+to the exact PR, base, head, and tested merge revision.
 
 After every ordinary PR or reviewed return sync is merged into `devel`, open
 Actions and filter the **CI** workflow to branch `devel`. Confirm that the latest
@@ -814,6 +844,11 @@ old cancellation is not a failure of the newer revision, which still needs its
 own completed successful run. Do not merge unrelated changes or promote
 `devel` while the current revision's run is missing, pending, cancelled, or
 failed.
+
+The successful push run [49147628757](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49147628757)
+validated the observed `devel` base `fc4fe66ef9a407dcf4532030f264c831ff69d522`;
+earlier run [49145083415](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49145083415)
+is historical evidence for its prior SHA, not validation of a later candidate.
 
 If the current run fails, inspect its logs and integrate a focused correction
 through the existing reviewed PR checks. That corrective PR is the necessary

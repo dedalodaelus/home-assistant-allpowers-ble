@@ -416,9 +416,11 @@ the current GATT generation. The normal write helper bounds the initial status
 request at 10 seconds. On an already-loaded client, the connected-state watchdog
 initiates recovery after the configured `watchdog_timeout` (45 seconds by
 default) if no valid status or packet arrives. These are separate readiness and
-recovery contracts, not extensions of the GATT setup deadline. A startup wait
-that expires after the initial status request was sent records the
-`first_telemetry` stage through the connection trace and a sanitized debug log.
+recovery contracts, not extensions of the GATT setup deadline. A readiness
+timeout records `first_telemetry` only when the runtime is still connected, an
+initial status-request timestamp exists, and the active session has accepted no
+status notifications. A timeout after status telemetry was accepted does not by
+itself establish a first-telemetry failure.
 
 Failed-setup cleanup and normal disconnect each use the existing 10-second
 write/disconnect bound. Cancellation is propagated to Bleak or the proxy
@@ -426,7 +428,15 @@ backend. The integration only clears transport ownership after disconnect is
 confirmed; if cleanup fails, it retains the client and stops automatic recovery.
 A timeout or backend cancellation alone does not prove that a radio or proxy
 slot was physically released. Backend behavior before `establish_connection()`
-returns remains owned by the connector and selected backend.
+returns remains owned by the connector and selected backend. Since #596 was
+closed by [PR #600](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/600),
+the HA adapter reserves the normalized address synchronously before runtime
+acquisition and retains that reservation while acquisition or cleanup remains
+unresolved. Runtime and temporary-probe callers therefore cannot concurrently
+claim that address through this adapter. The deterministic fake-GATT lifecycle
+coverage is in [`test_probe_runtime_ownership.py`](../../tests/homeassistant/test_probe_runtime_ownership.py);
+it proves integration behavior, not physical single-link enforcement or radio
+slot release.
 
 ## Runtime traffic contract and IoT class
 
@@ -595,6 +605,12 @@ The integration currently persists config entries at schema version `1.2`.
   - `address` (`str`, normalized uppercase Bluetooth MAC address)
   - `device_name` (`str`, mutable display label)
   - `device_identity` (`str`, model family established by the setup probe)
+  - `device_identity_conflict` (`bool`, fail-closed identity state)
+  - `registry_id` (`str`, current registry namespace)
+  - `previous_registry_id` and `replace_device` (temporary registry-transition
+    markers, consumed after runtime readiness and successful registry transition,
+    before platform forwarding completes)
+  - `entity_id_prefix` (optional replacement entity namespace)
 - `entry.options`
   - `status_interval` (`float`)
   - `stale_timeout` (`float`)
@@ -615,3 +631,19 @@ partially initializing.
 
 Migration does not perform network I/O, does not mutate unique IDs, and is
 idempotent once an entry reaches the latest schema.
+
+The address-change transition fields are not schema-version migration state:
+they are written by the reconfigure flow. After runtime readiness, setup applies
+the registry transition and consumes the markers before forwarding platforms;
+a later platform-forwarding failure does not restore the markers or roll back
+registry changes. Same-device migration preserves registry records and existing
+user-facing entity IDs/customizations while changing internal unique IDs and
+device identifiers to the new namespace. Replacement creates a new namespace,
+sets the optional entity-ID prefix, and retires the prior registry records.
+Entries without `registry_id` use the Bluetooth address fallback for entity and
+device identifiers. See the owning
+[`const.py`](../../custom_components/allpowers_ble/const.py),
+[`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
+[`registry.py`](../../custom_components/allpowers_ble/registry.py),
+[`entity.py`](../../custom_components/allpowers_ble/entity.py), and setup
+ordering in [`__init__.py`](../../custom_components/allpowers_ble/__init__.py).

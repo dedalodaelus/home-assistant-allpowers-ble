@@ -6,9 +6,9 @@
 - Topics: `home-assistant`, `hacs`, `custom-component`, `bluetooth`, `ble`,
   `esphome-bluetooth-proxy`, and `allpowers`.
 - Vulnerability reporting enabled.
-- Branch protection/ruleset requires exactly one status check: `Merge gate`.
-- `Merge gate` transitively enforces CI, HACS, Hassfest, title, dependency review,
-  and CodeQL checks.
+- Branch protection/ruleset requires exactly one status check: `Gate all required checks`.
+- The `Merge gate` workflow's `Gate all required checks` job transitively
+  enforces CI, HACS, Hassfest, title, dependency review, and CodeQL checks.
 - Every applicable required check must have a successful conclusion tied to the
   current PR revision and workflow attempt. `neutral`, `skipped`, missing, and
   pending results do not pass; the optional HIL check is required only for
@@ -16,14 +16,21 @@
 - The HIL check binds evidence to the PR revision and workflow attempt, but does
   not record whether strict mode was enabled for that run. If maintainers enable
   `REQUIRE_HIL_STABLE_GATE` while a qualifying PR is already open, rerun HIL in
-  strict mode and rerun Merge gate before relying on its result as strict
+  strict mode and rerun Gate all required checks before relying on its result as strict
   qualification. A prior green metadata-validation run may have completed while
   the setting was disabled.
-- Workflow permissions allow Release Please to create pull requests and releases.
+- The [repository Actions settings](https://github.com/dedalodaelus/home-assistant-allpowers-ble/settings/actions)
+  reported `default_workflow_permissions: write` and permission for Actions to
+  create and approve pull requests when checked on 2026-12-13. These settings are
+  mutable observations, not required defaults; verify them when operating the
+  workflows. Repository workflows declare top-level `permissions: {}` and grant
+  token scopes at job level.
 - All third-party GitHub Actions are pinned to full immutable commit SHAs with
   version comments and updated via Dependabot pull requests.
-- Workflows default to no token permissions; each job grants only the read or
-  write scopes it needs. Release publication is the only job with write access.
+- Write access is not limited to release publication: promotion and return-sync
+  jobs grant `contents: read` and `pull-requests: write`; Release Please grants
+  `contents: write` and `pull-requests: write`; other workflows have their own
+  scoped permissions. Review the active workflow files when scopes change.
 
 ## Branch workflow and promotion
 
@@ -46,9 +53,15 @@
   carries production commits and Release Please metadata; it neither publishes
   nor verifies a release. Confirm publication and HACS assets through the
   Release Please workflow separately.
-- The current `devel` ruleset permits squash merges only. Do not deploy or merge
-  the return-sync workflow until a maintainer approves an ancestry-preserving
-  merge policy and current-base revalidation procedure. The Merge gate requires
+- The active `devel` ruleset permits squash merges for ordinary PRs. The deployed
+  return-sync process is an explicitly reviewed ancestry-preserving merge
+  exception and does not waive required checks. The merge-method rule's
+  configured repository-role bypass is available only in pull requests; an
+  authorized actor must use it for an explicitly maintainer-authorized
+  return-sync merge commit. This does not bypass the independent required-check
+  ruleset, which has no bypass actor. Do not infer the mechanism used by historic
+  merges. See the [development guide](development.md#returning-production-changes-from-main-to-devel).
+  **Gate all required checks** requires
   an Actions run display title that binds each required check to its workflow/job
   identity, PR number, repository, exact base/head SHAs, tested `github.sha`
   merge revision. The latest run attempt is read from Actions and tied to the
@@ -56,8 +69,9 @@
   the display title does not claim to identify a rerun attempt. Mutable PR
   association fields do not establish this evidence. If `devel` advances, close and reopen the PR to trigger fresh
   `reopened` runs; verify each required check links to a successful run with the
-  current revision evidence and confirm the Merge gate completed for that merge
-  revision. This manual procedure is not enforced by branch protection.
+  current revision evidence and confirm **Gate all required checks** completed for that merge
+  revision. This current-base procedure is manual, not enforced by the active
+  ruleset; no required-check bypass actor is configured.
 - If the sync PR conflicts, branch protection requires updating `main` from
   `devel`, or linear history prevents an ancestry-preserving merge, stop for a
   maintainer-reviewed recovery. Do not update the `main` head from `devel`,
@@ -66,9 +80,19 @@
 - Enable **Allow GitHub Actions to create and approve pull requests**. A
   maintainer with write access may need to select **Approve workflows to run**
   for CI on the `GITHUB_TOKEN`-created PR.
-- The workflow is dispatchable only after its file reaches default `main`.
-  Resolve branch synchronization and release manifest differences through a
-  separate reviewed bootstrap before dispatching it.
+- The workflow is deployed on `main`. The observed return-sync run
+  [48836972900](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48836972900)
+  followed reviewed PRs [#551](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/551),
+  [#552](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/552),
+  and [#553](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/553).
+  At refs `main=f88dcaff` and `devel=fc4fe66` on 2026-12-13, `main` is an
+  ancestor of `devel`; equal trees alone do not establish this.
+- Approval of a `GITHUB_TOKEN`-created PR's workflow runs may require a
+  maintainer to select **Approve workflows to run**. Repository permission for
+  Actions to create and approve PRs does not approve each run. If concurrent
+  changes invalidate current-base evidence or cause conflicts, stop for
+  maintainer-reviewed recovery; never merge unreleased `devel` work into `main`
+  solely to unblock synchronization.
 
 ### Internal stabilization promotion without publication
 
@@ -186,3 +210,9 @@ Release publication is handled only by Release Please on `main`.
   creating stable tags.
 - When Release Please creates a release, both `allpowers_ble.zip` and
   `allpowers_ble.zip.sha256` must be uploaded as release assets.
+- The current workflow validates the tag, builds the archive, writes and verifies
+  a local checksum, and uploads both assets with `--clobber`. It does not run the
+  installed-archive smoke test or verify remote asset digests or recover an
+  interrupted upload. These repair and idempotence gaps remain tracked by
+  [#570](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/570);
+  do not treat a proposed repair mechanism as current behavior.

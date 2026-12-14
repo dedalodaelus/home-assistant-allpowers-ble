@@ -7,8 +7,9 @@ stations. It discovers a station, validates that it speaks the expected BLE
 protocol, maintains a local GATT session, converts protocol notifications into
 Home Assistant entities, and exposes a deliberately constrained set of controls.
 
-This document describes the as-is architecture observed on `devel` on 2026-10-31.
-The architecture documentation target release is `0.3.1`.
+This document describes the as-is architecture observed on `devel` at
+`fc4fe66ef9a407dcf4532030f264c831ff69d522` on 2026-12-13. The architecture
+documentation target release is `0.3.1`.
 
 ## 2. Scope and non-goals
 
@@ -39,7 +40,7 @@ The architecture documentation target release is `0.3.1`.
 | BLE routes may move between adapters and proxies | Resolve a fresh connectable route before every connection attempt. |
 | Notifications may be fragmented, concatenated, or noisy | Use a bounded incremental stream decoder with resynchronization. |
 | A connected socket can still carry stale data | Track status, settings, and packet freshness independently. |
-| Several controls share command bytes | Build commands from fresh state, preserve unrelated bits, serialize writes, and require confirmation. |
+| Several controls share command bytes | Build commands from fresh state, preserve unrelated bits, serialize writes, and observe expected state convergence where supported. |
 | Product names and UUIDs overlap across revisions | Require an active GATT and protocol probe before creating an entry. |
 | The protocol is reverse engineered | Keep unknown data observable and deny writes when semantics are not proved. |
 | Home Assistant can host multiple stations | Give each config entry one isolated client, task set, write lock, and session generation. |
@@ -312,18 +313,36 @@ sequenceDiagram
     P-->>C: Authorized or rejected
     C->>C: Require connected, fresh, semantically safe snapshot
     C->>C: Copy raw/shared state and change only known bits
-    C->>C: Open transaction with session and source version
-    C->>D: Write complete command frame to FFF2
-    C->>D: Request refreshed state
-    D-->>N: Status or settings notification
-    N-->>C: Decoded state and incremented version
-    C->>C: Confirm expected state in same session
-    C-->>U: Complete, or raise a safe error on rejection/timeout
+    alt Requested target already matches (guarded no-op)
+        C-->>U: Return without GATT submission or refresh
+    else State change
+        C->>C: Open transaction with session and source version
+        C->>D: Submit complete command frame to FFF2
+        D-->>C: GATT write returns
+        C->>C: Retire provisional match or enter AWAITING_CONFIRMATION
+        C->>C: Schedule delayed status-refresh task
+        C-->>U: Return after submission, without waiting for convergence
+        Note over C,N: Notifications may arrive independently, including while the write is pending
+        C->>D: Refresh task requests status later
+        D-->>N: Status or settings notification
+        N-->>C: Decoded state and incremented version
+        C->>C: Matching current-session telemetry may resolve the transaction
+    end
 ```
 
-Output and settings commands are not optimistic UI shadows. A later write cannot
-reuse a source state while a previous command remains unconfirmed. Disconnect,
-new-session setup, or confirmation timeout invalidates the pending transaction.
+The guarded no-op returns without a frame or refresh. For a state change, the
+service call completes after the GATT write returns and the delayed refresh is
+scheduled; it does not wait for refreshed telemetry or physical confirmation.
+Notifications may arrive independently at any point, including before the write
+returns. A matching newer notification during submission is provisional: a
+successful write return retires that transaction, while absent matching telemetry
+leaves it awaiting confirmation. Later matching current-session telemetry can
+resolve it. Contradictory telemetry, timeout, or submission failure can block
+reuse until a newer valid snapshot. Matching telemetry records observed
+convergence but does not prove the command caused it. Connection/setup readiness,
+telemetry freshness, and command-specific readiness remain separate runtime
+conditions; no new public readiness API is implied. Intended physical effects
+remain distinct from transport and telemetry evidence.
 
 ## 13. Capability and compatibility model
 
@@ -405,6 +424,51 @@ in the active GATT session. Telemetry, parser fragments, transactions, counters,
 and freshness timestamps are not persisted, so a restart cannot accidentally
 trust old device state.
 
+Identity conflict is a persisted fail-closed marker. `registry_id` is the
+current entity/device-registry namespace. `previous_registry_id` and
+`replace_device` are temporary transition markers consumed after runtime
+readiness and successful application of the registry transition, before platform
+forwarding completes. A later platform-forwarding failure does not restore those
+markers or roll back the registry transition. Same-device migration preserves
+the existing registry records and user-facing entity IDs/customizations while
+updating internal unique IDs and device identifiers to the new namespace; a
+replacement gets a new namespace and retires the old registry records.
+`entity_id_prefix` is an optional replacement namespace; `device_change` is
+config-flow input, not persisted state. These names are owned by
+[`const.py`](../../custom_components/allpowers_ble/const.py), transition
+selection by
+[`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
+and registry effects by [`registry.py`](../../custom_components/allpowers_ble/registry.py).
+For legacy entries without `registry_id`, entities fall back to the Bluetooth
+address namespace ([`entity.py`](../../custom_components/allpowers_ble/entity.py)).
+The transition preserves Home Assistant registry records; it cannot prove
+physical identity. The formerly open acquisition-ownership gap tracked by
+[#596](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/596)
+was addressed in merged [PR #600](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/600):
+the HA adapter reserves an address before runtime acquisition and retains the
+reservation through late handoff and cleanup, coordinating runtime and probe
+callers ([`client.py`](../../custom_components/allpowers_ble/client.py),
+[`test_probe_runtime_ownership.py`](../../tests/homeassistant/test_probe_runtime_ownership.py)).
+This establishes integration-level same-address exclusion; it does not prove a
+BLE backend or radio can establish only one physical link, or that a physical
+adapter/proxy slot was released. Those limits and the session-generation
+contract are detailed in the [implementation architecture](implementation-architecture.md)
+and retain the historical context of [ADR 0007](decisions/0007-publish-immutable-snapshots-and-gate-operations-by-freshness.md)
+and [ADR 0008](decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md).
+Identity and registry behavior is owned by the linked reconfigure and registry
+code and covered by
+[`test_reconfigure.py`](../../tests/_config_flow/test_reconfigure.py) and
+[`test_lifecycle_migration.py`](../../tests/homeassistant/_lifecycle/test_lifecycle_migration.py).
+Related lifecycle issues have distinct contracts: [#556 / PR #582](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/582)
+cover the absolute read-only probe deadline, late results that cannot report
+success, and cleanup reported as confirmed or unresolved; [#558 / PR #588](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/588)
+cover deferred disconnect callbacks rechecking generation and client identity,
+plus point-in-time readiness requiring a connected current session with accepted
+status telemetry. Their deterministic transport tests and real-Home-Assistant
+tests establish integration behavior only, not physical BLE behavior or device
+identity. The separate runtime/probe address reservation from #596/#600 is
+described above.
+
 ## 16. Options
 
 `ConnectionOptions` is immutable and independent of Home Assistant internals.
@@ -460,7 +524,7 @@ loop evidence for a new model or writable command.
 |---|---|
 | Protocol code remains independent from Home Assistant | Protocol modules and protocol-focused tests import pure Python models/codecs rather than HA runtime APIs. |
 | Discovery alone cannot create an entry | Config-flow tests cover active-probe outcomes and unsupported candidates. |
-| Writes require safe state and confirmation | Client tests cover freshness, serialization, transaction versions, disconnect invalidation, and delayed/contradictory confirmations. |
+| Service completion means GATT submission; convergence is observed separately | Client tests cover fresh-state authorization, serialization, transaction versions, disconnect invalidation, and delayed/contradictory telemetry. |
 | Session callbacks cannot cross reconnect boundaries | Deterministic runtime tests inject old-session callbacks and reconnect interleavings. |
 | Unknown bits are preserved | Protocol vectors and command tests exercise raw flag preservation. |
 | Sensitive identifiers do not leave diagnostics | Diagnostics tests cover recursive redaction and serialization. |

@@ -458,10 +458,10 @@ The repository uses an explicit promotion model:
   `devel` into `main`. If conflicts, strict up-to-date rules, or linear-history
   rules block the merge, stop for a maintainer-reviewed recovery rather than
   weakening protections or creating a bypass branch.
-- The current `devel` ruleset permits squash merges only, so the reviewed sync
-  workflow is not ready for deployment. A maintainer must approve an
-  ancestry-preserving merge policy and current-base revalidation procedure
-  first. The Merge gate accepts required checks only when their Actions run is
+- The active `devel` ruleset permits ordinary squash merges. The explicitly
+  approved return-sync PR is an ancestry-preserving exception to that ordinary
+  workflow; it does not waive required checks. **Gate all required checks**
+  accepts required checks only when their Actions run is
   from a `pull_request` event and its immutable run display title records
   workflow/job identity, PR number, repository, base/head SHAs, the checked-out
   `github.sha` merge revision. The gate reads the latest run attempt from
@@ -472,15 +472,18 @@ The repository uses an explicit promotion model:
   advances, a maintainer must close and reopen the PR to trigger fresh
   `reopened` runs, then verify each required check links to a successful workflow
   run whose display title records the current base/head and merge revision. Also
-  confirm the Merge gate itself completed for that revision. This is a manual
-  procedure, not enforced by current branch protection.
+  confirm **Gate all required checks** completed for that revision. Current-base
+  revalidation is manual, not enforced by the active ruleset. See the
+  [development guide](docs/development.md#returning-production-changes-from-main-to-devel)
+  for current workflow state, authorization, conflict recovery, and evidence links.
 - A sync PR does not prove release publication or HACS asset upload. Release
   Please remains responsible for publishing those assets.
 - Direct commits into `devel` and `main` are not permitted.
 - Urgent production fixes may target `main` only from a `hotfix/*` branch cut
   from `main`; the same fix must be propagated back to `devel` in a follow-up PR.
-- Rulesets require a single status check: `Merge gate`. That workflow enforces
-  downstream validation checks transitively.
+- Rulesets require a single status check: `Gate all required checks`. The
+  correspondingly named job in the `Merge gate` workflow enforces downstream
+  validation checks transitively.
 
 When opening a pull request:
 
