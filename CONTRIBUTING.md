@@ -325,10 +325,13 @@ make check
 diff to `origin/devel`, including committed, staged, unstaged, and untracked
 non-ignored paths. Set `BASE=REF` on `make check-plan` or `make check` to use
 another fetched target, for example `make check-plan BASE=origin/main`.
-Promotions targeting `origin/main` always select FULL. Unknown paths, deleted
-paths, shared fixtures/configuration, dependencies, validation-policy changes,
-and BLE/write-safety paths conservatively select the full local CI profile.
-Mixed changes union their checks in a stable prerequisite order; FULL dominates.
+Promotions targeting `origin/main` always select FULL. Unknown paths, unsafe
+deletions, shared fixtures/configuration, dependencies, validation-policy
+changes, and BLE/write-safety paths conservatively select the full local CI
+profile. Reviewed non-script Markdown and asset deletions retain
+incoming-reference and consumer checks. Mixed changes union their checks in a stable prerequisite
+order; FULL dominates and retains any applicable narrow check not covered by an
+equivalent full check.
 `make check-full` forces all locally reproducible CI checks regardless of the
 path profile.
 
@@ -336,18 +339,32 @@ The full profile uses the CI Pylint invocation:
 `PYTHONPATH=. pylint --errors-only --recursive=y custom_components scripts tests`.
 
 Profiles keep global pre-commit invariants, local contracts, and relevant tests
-while omitting unrelated suites. Workflow-only changes use the Actionlint
-release pinned by the Dev Container image, plus repository workflow contracts
-and mapped automation tests. Changes to `.github/PULL_REQUEST_TEMPLATE.md` run
-its consumer contract tests. Only actual `test_*.py` modules select a test-only
-profile; helpers, fixtures, `conftest.py`, package initializers, and ambiguous
-test paths select FULL. Markdown checks validate incoming links from required
-repository documents. Test-only changes run the containing suite, and changes
-under `tests/_config_flow` retain the 100% config-flow coverage gate. Only
-read-only entity adapters such as `sensor.py` and `binary_sensor.py` use the
-narrow HA profile; shared entity authorization and all config-flow source files
-select FULL because they can affect output/settings write safety. Other
-environments must provide the same pinned
+while omitting unrelated suites. Ordinary Markdown in the repository root,
+`docs/`, reviewed template locations, and editorial fixtures selects DOCS by
+default; new guides and non-contract ADRs do not need a filename allowlist.
+Support-baseline documents run their read-only validator, contributor policy
+documents run the Pylint contract test, and `docs/quality.md` runs the readiness
+validator and behavior test. HIL report Markdown remains tied to qualification
+metadata and evidence-provenance checks. `CHANGELOG.md` remains release-managed
+and selects FULL. Workflow-only changes use the Actionlint release pinned by
+the Dev Container image, plus repository workflow contracts and mapped tests.
+Both PR templates run their actual consumer tests. `strings.json` and the
+supported English/Spanish translations run syntax, key-parity, and nonempty
+command-exception message contracts. Reviewed resources use repository and
+packaging checks; release notices retain their archive and fingerprint checks.
+Every change under `scripts/` selects FULL, including additions, modifications,
+deletions, and both sides of renames. This covers release tools, repository
+automation, and HIL helpers.
+
+Only actual `test_*.py` modules select a test-only profile; shared helpers,
+fixtures, global `conftest.py`, package initializers, and ambiguous test paths
+select FULL. Reviewed local fixtures use their demonstrated consumer suites.
+Test-only changes run the containing suite, and changes under
+`tests/_config_flow` retain the 100% config-flow coverage gate. Only read-only
+entity adapters such as `sensor.py` and `binary_sensor.py` use the narrow HA
+profile; shared entity authorization and all config-flow source files select
+FULL because they can affect output/settings write safety. Other environments
+must provide the same pinned
 Actionlint release on `PATH`. The selector does not install dependencies or
 interpret workflow YAML as a CI engine. It reuses the synchronized Python 3.14
 test environment; dependency changes select FULL and require dependency checks.

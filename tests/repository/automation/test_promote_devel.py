@@ -165,6 +165,33 @@ def test_render_body_groups_mixed_commits_in_exact_markdown_order() -> None:
     )
 
 
+def test_repository_promotion_template_markers_are_consumed() -> None:
+    root = Path(__file__).resolve().parents[3]
+    template = (root / ".github/PULL_REQUEST_TEMPLATE/promotion.md").read_text(
+        encoding="utf-8"
+    )
+    with (
+        patch.object(
+            promote_devel,
+            "run",
+            return_value="0123456789abcdef\tfeat: actual template smoke (#602)\n",
+        ),
+        patch.object(
+            promote_devel,
+            "run_git",
+            return_value=subprocess.CompletedProcess(
+                [], 0, b"tests/repository/automation/test_promote_devel.py\0", b""
+            ),
+        ),
+    ):
+        body = promote_devel.render_body(template, "base", "head")
+
+    assert "<!-- GENERATED_COMMITS -->" not in body
+    assert "<!-- GENERATED_TESTS -->" not in body
+    assert "actual template smoke (#602)" in body
+    assert "tests/repository/automation/test_promote_devel.py" in body
+
+
 def test_render_body_fails_when_no_commits_exist() -> None:
     with (
         patch.object(promote_devel, "run", side_effect=[""]),

@@ -71,80 +71,36 @@ in a follow-up pull request.
 - A mature pull request may be opened before remote CI finishes. Fix CI failures
   on the same pull request. Opening a pull request is not approval; passing CI
   alone does not prove correctness or authorize merging.
-- Before a normal push, inspect the current [CI workflow](.github/workflows/ci.yml)
-  and applicable pull-request workflows, fetch the target branch, and use
-  Python 3.14 with the existing test environment. Run `make check-plan` to
-  inspect the cumulative change-aware plan, then `make check` on the final,
-  clean, signed commit tree. `make check-full` forces the complete locally
-  reproducible CI sequence. Unknown paths, shared test/build/validation
-  configuration, dependencies, critical BLE/write-safety changes, and main
-  promotions select FULL. Do not add a blocking pre-push hook.
-- Keep the selector conservative and allowlist-first. Actual `test_*.py` modules
-  have explicit related-suite mappings; test support, fixtures, `conftest.py`,
-  package initializers, and ambiguous test paths select FULL. The PR template
-  selects its consuming automation tests. Any deleted path selects FULL so
-  deletion-only and mixed-delete changes retain global invariants. It includes committed
-  changes since the target merge base plus staged, unstaged, and untracked
-  non-ignored files; deletions and both sides of renames affect classification.
-  Missing/unreliable baselines or unmerged paths fail or select FULL. Planning
-  does not fetch or install dependencies. Do not add persistent validation
-  caches or arbitrary skip options. A changed relevant input requires its check
-  to run again; an autofixing pre-commit hook invalidates the run.
-- The profiles combine in a fixed prerequisite order for mixed changes, with
-  FULL dominating: prose-only
-  Markdown runs affected pre-commit hooks, local document contracts, and link
-  checks; workflow YAML runs changed-file hooks, pinned Actionlint, workflow
-  contracts, and mapped automation tests; CI/release automation runs changed
-  Python lint/type checks and mapped tests; test-only changes run their
-  containing suite, and config-flow test changes retain the 100% coverage gate;
-  known translations run JSON and key-parity checks; only read-only HA entity
-  adapters stay narrow, while write authorization and config-flow source changes
-  use FULL; HIL changes run their relevant suites. Use the
-  exact commands and HA modes in the named check catalog. `make check-full`
-  retains dependency synchronization and `uv pip check`, pre-commit, repository
-  and HA candidate validation, lint/type checks, coverage gates, real HA,
-  simulated transaction safety, HIL metadata and CLI smoke, cache cleanup,
-  release build, metadata dry-run, archive smoke, and archive-layout validation.
+- Before local validation and a normal push, inspect the current
+  [CI workflow](.github/workflows/ci.yml) and applicable pull-request workflows.
+  Update the target branch reference with `git fetch origin <target-branch>` and
+  use Python 3.14 with the existing test environment. Run `make check-plan` to
+  inspect the selected plan, then run `make check` on the final, clean, signed
+  commit tree. The selector alone determines which checks run: do not omit,
+  replace, or manually alter them. Fix failures and repeat the applicable
+  validation after changes or autofixes. Use `make check-full` when a complete
+  local validation is required. Keep the selector conservative and
+  allowlist-first; do not duplicate its classification rules, add persistent
+  validation caches or arbitrary skip options, or add a blocking pre-push hook.
   Do not publish a release.
+- Before local checks, record container detection and Dev Container confirmation
+  separately using runtime or launcher metadata; missing metadata means
+  unconfirmed. Treat sandbox errors separately from environment or tool
+  availability, and retry the same blocked check through an approved path when
+  available without weakening or skipping it.
+- For standalone pytest runs, use invocation-specific `--basetemp` and
+  `cache_dir`; preserve needed diagnostics and HIL evidence, then remove only
+  that invocation's artifacts. After validation, remove remaining generated
+  pytest artifacts from the current session without touching another session's
+  files, and report the cleanup performed.
 - Report checks run, failed checks, and checks omitted with their selected
   profile and reason. A selective local run is not full local validation. All
   required hosted checks, exact-head verification, merge gate, protections,
   promotion audit, and maintainer approval remain mandatory.
-- Before local CI checks, identify whether the session is running in a container
-  and whether it is specifically a Dev Container. Check runtime signals such as
-  `/.dockerenv`, `/run/.containerenv`, `/proc/1/mountinfo`, and
-  `systemd-detect-virt --container`. Use reliable launcher or runtime metadata,
-  including VS Code metadata or explicitly configured Dev Container markers,
-  when available. Support both VS Code and headless Dev Container CLI sessions.
-  Report container detection and Dev Container confirmation separately.
-  Missing metadata means the environment is unconfirmed, not necessarily absent.
-  Neither a workspace path nor the presence of `.devcontainer/` alone proves
-  that the session is running in a Dev Container. Unconfirmed detection must not
-  block local CI or require additional privileges or Docker socket access.
-  A command sandbox failure (for example, failure to create a `bwrap` namespace)
-  is a separate restriction and does not establish that commands such as `gh`
-  cannot run in the container. If the sandbox blocks a locally reproducible CI
-  check, report the exact command and error; when an approved execution path is
-  available, retry the same check without weakening or skipping it. Report any
-  check that could not be completed.
-  Record the observed container and Dev Container detection result during local
-  validation. State whether per-invocation pytest cleanup was exercised, and
-  distinguish observed validation behavior from this intended cleanup policy.
-- After each `pytest` process exits, remove that invocation's own `--basetemp`
-  and `cache_dir`, whether it passed or failed. Before cleanup, preserve any
-  diagnostic output required to investigate failures or substantiate validation
-  claims. Use unique paths for parallel checks so cleanup cannot remove another
-  running check's files. After all checks have finished, remove remaining
-  generated `.pytest_cache*`, `.pytest-tmp-*`, `__pycache__`, and `.pyc` artifacts
-  belonging to the current validation session before the final repository
-  validation. Preserve required HIL reports and diagnostic evidence outside
-  disposable paths. Do not remove another session's artifacts or modify
-  unrelated files.
-- A failing check blocks a green validation claim. After any fix or autofix,
-  rerun the complete applicable local CI pipeline on the final tree. Do not
-  skip failures, suppress results, lower coverage, weaken tests, or change CI to
-  obtain a pass. If an environment limitation prevents a check, name the exact
-  command and blocker; do not present the PR as ready or locally validated.
+- A failing check blocks a green validation claim. Do not skip failures,
+  suppress results, lower coverage, or weaken checks. If an environment
+  limitation prevents validation, report the command and blocker; do not present
+  the PR as locally validated.
 - After pushing, inspect remote PR check results for the exact latest head SHA.
   Verify `Python, tests, and release validation`, `HACS validation`, `Home
   Assistant Hassfest`, `Analyze Python`, `Review dependency changes`,

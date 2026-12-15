@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import argparse
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -166,7 +167,9 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                     )
 
 
-def validate_changed_markdown(paths: list[str]) -> list[str]:
+def validate_changed_markdown(
+    paths: list[str], removed_paths: list[str] | None = None
+) -> list[str]:
     """Check changed document links and repository-wide incoming references."""
     errors: list[str] = []
     for relative in paths:
@@ -206,7 +209,7 @@ def validate_changed_markdown(paths: list[str]) -> list[str]:
                 if normalize_markdown_anchor(fragment) not in linked:
                     errors.append(f"broken markdown fragment in {relative}: {target}")
     validate_markdown_links_and_headings(errors)
-    _validate_incoming_changed_markdown_links(paths, errors)
+    _validate_incoming_changed_markdown_links([*paths, *(removed_paths or [])], errors)
     return errors
 
 
@@ -214,17 +217,33 @@ def _validate_incoming_changed_markdown_links(
     paths: list[str], errors: list[str]
 ) -> None:
     """Check known local docs links that point into changed documents."""
-    changed_targets = {
-        (ROOT / relative).resolve(): relative
-        for relative in paths
-        if (ROOT / relative).is_file()
-    }
-    sources = (
-        *ROOT.glob("*.md"),
-        *ROOT.glob("docs/**/*.md"),
-        *ROOT.glob(".github/**/*.md"),
+    changed_targets = {(ROOT / relative).resolve(): relative for relative in paths}
+    result = subprocess.run(
+        ("git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"),
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
     )
+    if result.returncode:
+        sources = (
+            source
+            for source in ROOT.rglob("*.md")
+            if ".git" not in source.relative_to(ROOT).parts
+        )
+    else:
+        sources = (
+            ROOT / Path(raw.decode("utf-8", errors="surrogateescape"))
+            for raw in result.stdout.split(b"\0")
+            if raw and raw.endswith(b".md")
+        )
     for source in sources:
+        if not source.is_file():
+            continue
+        try:
+            source.resolve().relative_to(ROOT.resolve())
+        except ValueError:
+            continue
         if source.resolve() in changed_targets:
             continue
         try:
@@ -267,10 +286,22 @@ def _validate_incoming_changed_markdown_links(
 
 def main(arguments: list[str] | None = None) -> int:
     """Validate links in changed Markdown files without network crawling."""
+    global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--files", nargs="+", required=True)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--readiness", action="store_true")
+    scope.add_argument("--files", nargs="*", default=[])
+    parser.add_argument("--removed-files", nargs="*", default=[])
+    parser.add_argument("--root", type=Path, default=ROOT)
     options = parser.parse_args(arguments)
-    errors = validate_changed_markdown(options.files)
+    ROOT = options.root.resolve()
+    if options.readiness:
+        errors: list[str] = []
+        validate_quality_readiness_contract(errors)
+        for error in errors:
+            print(error)
+        return int(bool(errors))
+    errors = validate_changed_markdown(options.files, options.removed_files)
     if errors:
         print("Markdown validation failed:")
         for error in errors:

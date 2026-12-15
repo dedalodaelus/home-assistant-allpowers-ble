@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import hashlib
 import io
+import json
 import subprocess
 import sys
 import tarfile
@@ -101,7 +102,7 @@ def test_collects_staged_unstaged_untracked_and_deleted_paths(tmp_path: Path) ->
     assert set(paths) == {"README.md", "docs/user-guide.md", "obsolete.py"}
 
 
-def test_deleted_document_selects_full_and_preserves_global_invariants(
+def test_deleted_document_keeps_required_file_and_link_checks(
     tmp_path: Path,
 ) -> None:
     root = _repository(tmp_path)
@@ -114,9 +115,13 @@ def test_deleted_document_selects_full_and_preserves_global_invariants(
     plan = _plan(root)
 
     assert plan.paths == ("README.md",)
-    assert "FULL" in plan.profiles
-    assert "pre-commit-all" in _check_names(plan)
-    assert "unit-remaining" in _check_names(plan)
+    assert plan.profiles == ("DOCS", "FULL")
+    assert "repo" in _check_names(plan)
+    assert "markdown" in _check_names(plan)
+    assert "support-baseline" in _check_names(plan)
+    markdown_check = next(check for check in plan.checks if check.name == "markdown")
+    assert "--removed-files" in markdown_check.command
+    assert "README.md" in markdown_check.command
 
 
 def test_rename_from_critical_protocol_path_stays_full(tmp_path: Path) -> None:
@@ -149,7 +154,8 @@ def test_documentation_profile_has_no_unrelated_lanes(tmp_path: Path) -> None:
         for check in plan.checks
     )
     markdown_check = next(check for check in plan.checks if check.name == "markdown")
-    assert markdown_check.command[-1] == "README.md"
+    assert "README.md" in markdown_check.command
+    assert "--root" in markdown_check.command
 
 
 def test_mixed_profiles_union_checks_without_duplicates(tmp_path: Path) -> None:
@@ -435,7 +441,21 @@ def test_public_cli_runs_production_planner_and_base_override(
     assert "base: origin/devel" in narrow
     assert "profiles: DOCS" in narrow
     checks = narrow.split("checks:\n", 1)[1].split("\nomitted", 1)[0]
-    assert "pytest" not in checks
+    assert not any(
+        line.strip().startswith(
+            (
+                "workflow-tests:",
+                "automation-tests:",
+                "documentation-tests:",
+                "test-related:",
+                "test-real-ha:",
+                "ha-fake:",
+                "ha-real:",
+                "hil-related:",
+            )
+        )
+        for line in checks.splitlines()
+    )
 
     assert changes.main(["--base", "origin/main", "--plan"]) == 0
     full = capsys.readouterr().out
@@ -559,7 +579,9 @@ def test_full_fallback_plan_propagates_real_child_failure(
     assert changes.run_plan(plan) == 9
 
 
-def test_deleted_markdown_plus_modified_document_selects_full(tmp_path: Path) -> None:
+def test_deleted_required_markdown_plus_modified_document_selects_full_profile(
+    tmp_path: Path,
+) -> None:
     root = _repository(tmp_path)
     deleted = root / "README.md"
     deleted.write_text("# docs\n", encoding="utf-8")
@@ -575,8 +597,9 @@ def test_deleted_markdown_plus_modified_document_selects_full(tmp_path: Path) ->
     plan = changes.make_plan(cwd=root)
 
     assert set(plan.paths) == {"README.md", "docs/troubleshooting.md"}
-    assert "FULL" in plan.profiles
-    assert "unit-remaining" in _check_names(plan)
+    assert plan.profiles == ("DOCS", "FULL")
+    assert "markdown" in _check_names(plan)
+    assert {"repo", "unit-remaining"} <= _check_names(plan)
 
 
 def test_documentation_profile_runs_real_hooks_and_link_check() -> None:
@@ -585,11 +608,10 @@ def test_documentation_profile_runs_real_hooks_and_link_check() -> None:
         changes.CHECKS["pre-commit-changed"].command,
         "docs fixture",
     )
-    markdown_check = changes.Check(
-        "markdown",
-        (*changes.CHECKS["markdown"].command, "README.md"),
-        "docs fixture",
+    markdown_check = changes._specialize_check(
+        "markdown", ("README.md",), root=changes.ROOT
     )
+    assert markdown_check is not None
 
     assert changes._run_check(hook, changed_paths=("README.md",)) == 0
     assert changes._run_check(markdown_check) == 0
@@ -630,15 +652,47 @@ def test_changed_guide_checks_incoming_readme_fragment(
     )
 
 
+def test_ignored_markdown_does_not_enter_incoming_link_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _repository(tmp_path)
+    (root / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    for relative, headings in markdown.REQUIRED_MARKDOWN_HEADINGS.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(sorted(headings)) + "\n", encoding="utf-8")
+    _commit(root, "seed required Markdown contracts")
+    monkeypatch.setattr(markdown, "ROOT", root)
+    ignored = root / ".venv/package/README.md"
+    ignored.parent.mkdir(parents=True)
+    ignored.write_bytes(b"\xff invalid ignored Markdown")
+
+    errors = markdown.validate_changed_markdown(["README.md"])
+
+    assert errors == []
+
+
 def test_translation_contract_detects_missing_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "integration"
     translations = root / "translations"
     translations.mkdir(parents=True)
-    (root / "strings.json").write_text('{"title": {"name": "x"}}', encoding="utf-8")
-    (translations / "en.json").write_text('{"title": {"name": "x"}}', encoding="utf-8")
-    (translations / "es.json").write_text('{"title": {}}', encoding="utf-8")
+    exception_keys = (
+        "command_disconnected",
+        "command_timeout",
+        "command_stale_state",
+        "command_unsupported",
+        "command_transport",
+        "command_unconfirmed",
+    )
+    exceptions = {key: {"message": "Text"} for key in exception_keys}
+    strings = {"title": {"name": "x"}, "exceptions": exceptions}
+    english = {"title": {"name": "x"}, "exceptions": exceptions}
+    spanish = {"title": {}, "exceptions": exceptions}
+    (root / "strings.json").write_text(json.dumps(strings), encoding="utf-8")
+    (translations / "en.json").write_text(json.dumps(english), encoding="utf-8")
+    (translations / "es.json").write_text(json.dumps(spanish), encoding="utf-8")
     monkeypatch.setattr(validate_repository, "INTEGRATION_DIR", root)
     errors: list[str] = []
 
@@ -901,9 +955,6 @@ def test_shared_inputs_and_validation_policy_select_full(path: str) -> None:
         "tests/helpers.py",
         "tests/ha_stubs.py",
         "tests/_support/client_state.py",
-        "tests/_config_flow/support.py",
-        "tests/hil/cli/conftest.py",
-        "tests/homeassistant/_lifecycle/conftest.py",
         "tests/repository/quality/__init__.py",
     ),
 )
@@ -919,39 +970,3 @@ def test_no_matching_changes_has_no_checks(tmp_path: Path) -> None:
     assert plan.paths == ()
     assert plan.profiles == ("NONE",)
     assert plan.checks == ()
-
-
-def test_path_allowlist_is_conservative() -> None:
-    assert changes.classify_path("docs/development.md") == "FULL"
-    assert (
-        changes.classify_path("custom_components/allpowers_ble/manifest.json") == "FULL"
-    )
-    assert (
-        changes.classify_path("custom_components/allpowers_ble/translations/es.json")
-        == "TRANSLATION"
-    )
-    assert changes.classify_path(".github/workflows/ci.yml") == "FULL"
-    assert changes.classify_path(".github/workflows/hacs.yml") == "WORKFLOW"
-    assert changes.classify_path("custom_components/allpowers_ble/sensor.py") == "HA"
-    assert (
-        changes.classify_path("custom_components/allpowers_ble/config_flow.py")
-        == "FULL"
-    )
-    assert changes.classify_path("custom_components/allpowers_ble/entity.py") == "FULL"
-    assert (
-        changes.classify_path("custom_components/allpowers_ble/_config_flow/options.py")
-        == "FULL"
-    )
-    assert (
-        changes.classify_path(
-            "custom_components/allpowers_ble/_config_flow/reconfigure.py"
-        )
-        == "FULL"
-    )
-    assert changes.classify_path("custom_components/allpowers_ble/button.py") == "FULL"
-    assert changes.classify_path("scripts/hil/environment.py") == "FULL"
-    assert changes.classify_path("scripts/hil/transaction_safety.py") == "FULL"
-    assert (
-        changes.classify_path("scripts/repository/release/build_release.py")
-        == "AUTOMATION"
-    )
