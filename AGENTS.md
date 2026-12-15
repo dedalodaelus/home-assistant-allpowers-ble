@@ -80,8 +80,19 @@ in a follow-up pull request.
   replace, or manually alter them. Fix failures and repeat the applicable
   validation after changes or autofixes. Use `make check-full` when a complete
   local validation is required. Keep the selector conservative and
-  allowlist-first. Do not duplicate its classification rules here or add a
-  blocking pre-push hook. Do not publish a release.
+  allowlist-first; do not duplicate its classification rules, add persistent
+  validation caches or arbitrary skip options, or add a blocking pre-push hook.
+  Do not publish a release.
+- Before local checks, record container detection and Dev Container confirmation
+  separately using runtime or launcher metadata; missing metadata means
+  unconfirmed. Treat sandbox errors separately from environment or tool
+  availability, and retry the same blocked check through an approved path when
+  available without weakening or skipping it.
+- For standalone pytest runs, use invocation-specific `--basetemp` and
+  `cache_dir`; preserve needed diagnostics and HIL evidence, then remove only
+  that invocation's artifacts. After validation, remove remaining generated
+  pytest artifacts from the current session without touching another session's
+  files, and report the cleanup performed.
 - Report checks run, failed checks, and checks omitted with their selected
   profile and reason. A selective local run is not full local validation. All
   required hosted checks, exact-head verification, merge gate, protections,
