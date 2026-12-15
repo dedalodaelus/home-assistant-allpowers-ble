@@ -87,10 +87,13 @@ in a follow-up pull request.
   filename allowlist for ordinary prose. Actual `test_*.py` modules have
   explicit related-suite mappings; global test support, fixtures, `conftest.py`,
   package initializers, and ambiguous test paths select FULL. Reviewed local
-  fixtures use their demonstrated consumer suites. Bounded HIL tools, release
-  facades, repository resources, and supported translations use explicit
-  consumer maps; keep FULL for shared validators, merge trust, BLE/write safety,
-  and unvalidated inputs. Reviewed Markdown and asset deletions must run
+  fixtures use their demonstrated consumer suites. Every change under `scripts/`
+  selects FULL, including additions, modifications, deletions, and both sides of
+  renames; script paths do not use narrow consumer maps. Reviewed non-script
+  repository resources, supported translations, templates, release notices,
+  and HIL evidence use their maintained consumer maps. Keep FULL for shared
+  validators, merge trust, BLE/write safety, and unvalidated inputs. Only
+  reviewed non-script Markdown and asset deletions may remain narrow, with
   incoming-reference and required-consumer checks; critical or unknown
   deletions select FULL. The planner includes committed
   changes since the target merge base plus staged, unstaged, and untracked
@@ -103,8 +106,9 @@ in a follow-up pull request.
   FULL dominating: prose-only
   Markdown runs affected pre-commit hooks, local document contracts, and link
   checks; workflow YAML runs changed-file hooks, pinned Actionlint, workflow
-  contracts, and mapped automation tests; CI/release automation runs changed
-  Python lint/type checks and mapped tests; test-only changes run their
+  contracts, and mapped automation tests; reviewed non-script templates and
+  release notices use their mapped consumer checks; every script change runs
+  FULL. Test-only changes run their
   containing suite, and config-flow test changes retain the 100% coverage gate;
   known translations run JSON, key-parity, and command-exception message checks;
   only read-only HA entity adapters stay narrow, while write authorization and

@@ -79,6 +79,53 @@ def test_executable_version_launcher_rejects_mismatched_version() -> None:
     assert f"does not match manifest version {version!r}" in result.stderr
 
 
+def test_pr_body_module_launcher_forwards_success_and_failure(tmp_path: Path) -> None:
+    data_path = tmp_path / "facts.json"
+    output_path = tmp_path / "pr.md"
+    facts = {
+        "title": "docs: exercise PR body launcher",
+        "issue": "#602",
+        "summary": "Verify the public module launcher.",
+        "safety_impact": "No protocol code changed.",
+        "validation": "Ran the compatibility entrypoint test.",
+        "hardware_results": "No physical hardware test was needed.",
+    }
+    data_path.write_text(json.dumps(facts), encoding="utf-8")
+
+    result = run_command(
+        [
+            sys.executable,
+            "-m",
+            "scripts.generate_pr_body",
+            "--data",
+            str(data_path),
+            "--output",
+            str(output_path),
+        ]
+    )
+
+    assert result.returncode == 0
+    assert "PR body written to:" in result.stdout
+    rendered = output_path.read_text(encoding="utf-8")
+    assert "Verify the public module launcher." in rendered
+    assert "pr-body:" not in rendered
+
+    failure = run_command(
+        [
+            sys.executable,
+            "-m",
+            "scripts.generate_pr_body",
+            "--data",
+            str(tmp_path / "missing.json"),
+            "--output",
+            str(output_path),
+        ]
+    )
+
+    assert failure.returncode == 2
+    assert "Unable to generate PR body:" in failure.stderr
+
+
 def test_historical_promotion_module_stops_on_missing_template(tmp_path: Path) -> None:
     """The old module path dispatches and fails before any remote operation."""
     missing_template = tmp_path / "missing-promotion-template.md"

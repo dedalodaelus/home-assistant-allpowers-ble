@@ -328,8 +328,8 @@ another fetched target, for example `make check-plan BASE=origin/main`.
 Promotions targeting `origin/main` always select FULL. Unknown paths, unsafe
 deletions, shared fixtures/configuration, dependencies, validation-policy
 changes, and BLE/write-safety paths conservatively select the full local CI
-profile. Reviewed Markdown and asset deletions retain incoming-reference and
-consumer checks. Mixed changes union their checks in a stable prerequisite
+profile. Reviewed non-script Markdown and asset deletions retain
+incoming-reference and consumer checks. Mixed changes union their checks in a stable prerequisite
 order; FULL dominates and retains any applicable narrow check not covered by an
 equivalent full check.
 `make check-full` forces all locally reproducible CI checks regardless of the

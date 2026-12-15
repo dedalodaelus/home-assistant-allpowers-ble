@@ -73,9 +73,10 @@ run their containing suites, and changes under `tests/_config_flow` retain the
 100% config-flow coverage gate. Shared test helpers, global fixtures, global
 `conftest.py`, package initializers, dependencies, validators, and ambiguous
 inputs use FULL. Reviewed local fixtures use only their demonstrated consumer
-suites. Bounded document or asset deletions retain their incoming-reference,
-required-file, consumer, and repository checks; unknown or critical deletions
-select FULL. Renames retain both paths, so a broken incoming reference to a
+suites. Reviewed non-script document or asset deletions may remain narrow only
+with incoming-reference, required-file, consumer, and repository checks;
+unknown or critical deletions select FULL. Script deletions always select FULL.
+Renames retain both paths, so a broken incoming reference to a
 removed name still fails validation.
 
 For mixed changes the checks are unioned and FULL dominates while preserving
