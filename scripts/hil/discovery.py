@@ -9,9 +9,10 @@ from typing import Any
 
 from .api import HAAPIError, ReadOnlyRefreshButton
 from .interaction import present, prompt_text
+from .model import PUBLIC_MODELS, safe_model
 
 DOMAIN = "allpowers_ble"
-KNOWN_MODELS = {"R600", "VOLIX P1800", "BLE power station", "S500", "S700"}
+KNOWN_MODELS = PUBLIC_MODELS - {"BLE power station"}
 CONFIG_ENTRY_STATES = frozenset(
     {
         "loaded",
@@ -69,15 +70,6 @@ class _DeviceEntityIndex:
     refresh_button: ReadOnlyRefreshButton | None = None
     refresh_candidate_count: int = 0
     invalid_refresh_candidate: bool = False
-
-
-def safe_model(value: Any) -> str:
-    """Permit only integration-generated model families in a public report."""
-    if not isinstance(value, str):
-        return "unknown"
-    if value in KNOWN_MODELS or re.fullmatch(r"S[0-9]{3,4}", value):
-        return value
-    return "unknown"
 
 
 def safe_version(value: Any) -> str | None:

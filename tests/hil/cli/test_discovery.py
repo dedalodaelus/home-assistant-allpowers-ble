@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from scripts.hil import api, discovery
+from scripts.hil.model import is_public_model
+from custom_components.allpowers_ble.device_client.model_support import identify_model
 from tests.hil.support.cli_fixtures import RegistryData
 
 
@@ -68,6 +70,10 @@ def test_unknown_models_and_firmware_never_reveal_device_supplied_strings() -> N
     assert discovery.safe_model("R600 AA:BB:CC:DD:EE:FF") == "unknown"
     assert discovery.safe_version("0.2 secret-name") is None
     assert discovery.safe_model("S300") == "S300"
+    assert discovery.safe_model("AP R1500 LITE") == "AP R1500 LITE"
+    assert discovery.safe_model("BLE power station") == "unknown"
+    assert discovery.safe_model("AP R1500 LITE CE3A") == "unknown"
+    assert discovery.safe_model("AP R1500 LITE AA:BB:CC:DD:EE:FF") == "unknown"
     assert discovery.safe_version("0.2") == "0.2"
     assert discovery.safe_version("0xF1") == "0xF1"
     assert discovery.safe_version("0x03") == "0x03"
@@ -76,6 +82,71 @@ def test_unknown_models_and_firmware_never_reveal_device_supplied_strings() -> N
     assert discovery.safe_version("0xAABBCCDD") is None
     assert discovery.safe_version("0x") is None
     assert discovery.safe_version("0xGG") is None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "R600",
+        "VOLIX P1800",
+        "AP R1500 LITE",
+        "BLE power station",
+        "S500",
+        "S700",
+        "S300",
+    ],
+)
+def test_public_model_predicate_accepts_only_declared_names_and_ascii_s_families(
+    model: str,
+) -> None:
+    assert is_public_model(model)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "AP R1500 LITE CE3A",
+        "AP R1500 LITE V2",
+        "r600",
+        "S٣٠٠",
+        "S30",
+        "S12345",
+        "AA:BB:CC:DD:EE:FF",
+    ],
+)
+def test_public_model_predicate_rejects_aliases_suffixes_and_non_ascii_digits(
+    model: str,
+) -> None:
+    assert not is_public_model(model)
+
+
+@pytest.mark.parametrize(
+    ("advertised_name", "hardware_version", "raw_hardware_version", "expected"),
+    [
+        ("ALLPOWERS R600", "0.3", 0x03, "R600"),
+        ("VOLIX P1800", "0.3", 0x03, "VOLIX P1800"),
+        ("AP R1500 LITE", "0.1", 0x01, "AP R1500 LITE"),
+        ("AP S300", None, None, "S300"),
+        ("AP S500", None, None, "S500"),
+        ("AP S700", None, None, "S700"),
+        ("AP S9999", None, None, "S9999"),
+        ("ALLPOWERS unidentified", None, None, "BLE power station"),
+        ("unidentified service candidate", None, None, "BLE power station"),
+    ],
+)
+def test_runtime_model_projection_is_accepted_by_standalone_model_contract(
+    advertised_name: str,
+    hardware_version: str | None,
+    raw_hardware_version: int | None,
+    expected: str,
+) -> None:
+    support = identify_model(
+        advertised_name,
+        hardware_version=hardware_version,
+        raw_hardware_version=raw_hardware_version,
+    )
+    assert support.model == expected
+    assert is_public_model(support.model)
 
 
 def test_multiple_device_selection_requires_index_in_noninteractive_mode() -> None:
