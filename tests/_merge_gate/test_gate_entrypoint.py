@@ -634,11 +634,15 @@ def _assert_ci_workflow_contract() -> None:
         "-n 4 --dist=loadfile",
     ):
         assert token in unit_branch["run"]
+    assert "--coverage-metadata-output" in unit_branch["run"]
     upload_shards = next(
         step for step in unit_steps if step.get("name") == "Upload unit shard results"
     )
     assert "${{ github.run_attempt }}" in upload_shards["with"]["name"]
     assert upload_shards["with"]["include-hidden-files"] == "true"
+    assert (
+        ".coverage-metadata.${{ matrix.shard }}.json" in upload_shards["with"]["path"]
+    )
     assert "junit-${{ matrix.shard }}.xml" in upload_shards["with"]["path"]
     aggregate_steps = jobs["quality_aggregate"]["steps"]
     shard_download = next(
@@ -652,7 +656,7 @@ def _assert_ci_workflow_contract() -> None:
         for step in aggregate_steps
         if step.get("name") == "Combine and enforce integration coverage"
     )
-    assert "coverage==7.18.0" in combine_step["run"]
+    assert "pip install -r requirements_coverage.txt" in combine_step["run"]
     assert "python -m scripts.ci_job_aggregate" in combine_step["run"]
     assert "--coverage-results-dir .ci-unit-results" in combine_step["run"]
     assert "--coverage-output coverage.xml" in combine_step["run"]
