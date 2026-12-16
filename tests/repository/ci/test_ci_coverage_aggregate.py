@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -15,6 +17,39 @@ from scripts.repository.ci.ci_job_aggregate import (
     validate_unit_shards,
     write_coverage_metadata,
 )
+
+
+def test_job_result_gate_does_not_require_coverage_to_be_installed() -> None:
+    root = Path(__file__).parents[3]
+    script = """
+import sys
+from importlib.abc import MetaPathFinder
+
+class BlockCoverage(MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "coverage" or fullname.startswith("coverage."):
+            raise ModuleNotFoundError("coverage intentionally unavailable")
+        return None
+
+sys.meta_path.insert(0, BlockCoverage())
+from scripts.repository.ci.ci_job_aggregate import main
+raise SystemExit(main([
+    "quality=success",
+    "short_validation=success",
+    "unit_tests=success",
+    "real_ha_tests=success",
+    "release_validation=success",
+]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=root,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def _junit(path: Path, name: str, *, skipped: bool = False) -> None:

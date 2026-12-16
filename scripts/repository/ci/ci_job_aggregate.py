@@ -15,10 +15,6 @@ from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
-import coverage
-from coverage import CoverageData
-from coverage.exceptions import CoverageException
-
 REQUIRED_JOBS = (
     "quality",
     "short_validation",
@@ -107,6 +103,10 @@ def validate_unit_shards(results_dir: Path) -> None:
 
 def _coverage_metadata(data_file: Path, config_file: Path) -> dict[str, str]:
     """Validate one coverage database and describe its producer environment."""
+    import coverage
+    from coverage import CoverageData
+    from coverage.exceptions import CoverageException
+
     try:
         data = CoverageData(basename=str(data_file))
         data.read()
@@ -169,6 +169,7 @@ def combine_unit_coverage(
 ) -> float:
     """Combine only the two shard databases and generate the gated XML report."""
     from coverage import Coverage
+    from coverage.exceptions import CoverageException
 
     validate_unit_shards(results_dir)
     _validate_coverage_shard_metadata(results_dir, config_file=config_file)
