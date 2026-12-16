@@ -13,9 +13,11 @@ from .const import DOMAIN
 from .device_client.models import AllpowersSnapshot
 
 if TYPE_CHECKING:
+    from homeassistant.components.repairs.models import RepairsFlow
+
     from .coordinator import AllpowersConfigEntry
 
-NO_ROUTE_PERSISTENCE_UPDATES = 3
+NO_ROUTE_PERSISTENCE_FAILURES = 3
 WATCHDOG_RESET_PERSISTENCE = 3
 
 ISSUE_NO_ROUTE = "persistent_no_route"
@@ -23,6 +25,21 @@ ISSUE_WATCHDOG = "repeated_watchdog_resets"
 ISSUE_RUNTIME_TASK_FAILURE = "unexpected_runtime_task_failure"
 ISSUE_INVALID_MIGRATION = "invalid_migrated_options"
 ISSUE_FAILED_UNLOAD = "failed_unload"
+
+
+async def async_create_fix_flow(
+    hass: HomeAssistant, issue_id: str, data: dict[str, str | int | float | None] | None
+) -> RepairsFlow:
+    """Reject legacy fix requests without clearing their unresolved issue."""
+    from homeassistant.components.repairs.models import RepairsFlow, RepairsFlowResult
+
+    class GuidanceOnlyFlow(RepairsFlow):
+        async def async_step_init(
+            self, user_input: dict[str, str] | None = None
+        ) -> RepairsFlowResult:
+            return self.async_abort(reason="not_fixable")
+
+    return GuidanceOnlyFlow()
 
 
 def _setup_restart_key(entry: AllpowersConfigEntry) -> str:
@@ -128,8 +145,8 @@ class _RepairTrackingState:
 
     no_route_streak: int = 0
     watchdog_baseline: int = 0
-    active_no_route: bool = False
-    active_watchdog: bool = False
+    last_failure_generation: int = 0
+    last_watchdog_count: int = 0
 
 
 class AllpowersRepairsManager:
@@ -147,7 +164,8 @@ class AllpowersRepairsManager:
         self._entry_id = entry_id
         self._entry_title = entry_title
         self._state = _RepairTrackingState(
-            watchdog_baseline=initial_snapshot.statistics.watchdog_resets
+            watchdog_baseline=initial_snapshot.statistics.watchdog_resets,
+            last_watchdog_count=initial_snapshot.statistics.watchdog_resets,
         )
 
     @callback
@@ -159,12 +177,8 @@ class AllpowersRepairsManager:
     @callback
     def clear(self) -> None:
         """Delete Repairs owned by this config entry."""
-        if self._state.active_no_route:
-            self._delete_issue(ISSUE_NO_ROUTE)
-            self._state.active_no_route = False
-        if self._state.active_watchdog:
-            self._delete_issue(ISSUE_WATCHDOG)
-            self._state.active_watchdog = False
+        self._delete_issue(ISSUE_NO_ROUTE)
+        self._delete_issue(ISSUE_WATCHDOG)
 
     @callback
     def runtime_task_failed(self) -> None:
@@ -173,7 +187,6 @@ class AllpowersRepairsManager:
             ISSUE_RUNTIME_TASK_FAILURE,
             translation_key=ISSUE_RUNTIME_TASK_FAILURE,
             severity=ir.IssueSeverity.ERROR,
-            is_fixable=False,
         )
 
     @callback
@@ -183,27 +196,19 @@ class AllpowersRepairsManager:
 
     @callback
     def _evaluate_persistent_no_route(self, snapshot: AllpowersSnapshot) -> None:
-        no_route = not snapshot.connected and (snapshot.last_error or "").startswith(
-            "DeviceNotFoundError:"
-        )
-        if no_route:
-            self._state.no_route_streak += 1
-            if (
-                self._state.no_route_streak >= NO_ROUTE_PERSISTENCE_UPDATES
-                and not self._state.active_no_route
-            ):
-                self._create_issue(
-                    ISSUE_NO_ROUTE,
-                    translation_key=ISSUE_NO_ROUTE,
-                    severity=ir.IssueSeverity.WARNING,
-                )
-                self._state.active_no_route = True
-            return
+        failure = snapshot.connection_failure
+        if failure is not None:
+            if failure.generation <= self._state.last_failure_generation:
+                return
+            self._state.last_failure_generation = failure.generation
+            if failure.reason == "no_route":
+                self._state.no_route_streak += 1
+                if self._state.no_route_streak >= NO_ROUTE_PERSISTENCE_FAILURES:
+                    self._ensure_warning(ISSUE_NO_ROUTE)
+                return
 
         self._state.no_route_streak = 0
-        if self._state.active_no_route:
-            self._delete_issue(ISSUE_NO_ROUTE)
-            self._state.active_no_route = False
+        self._delete_issue(ISSUE_NO_ROUTE)
 
     @callback
     def _evaluate_repeated_watchdog(
@@ -212,26 +217,27 @@ class AllpowersRepairsManager:
         *,
         status_is_fresh: bool,
     ) -> None:
-        repeated_watchdog = (
-            snapshot.statistics.watchdog_resets - self._state.watchdog_baseline
-            >= WATCHDOG_RESET_PERSISTENCE
-        )
-        should_raise = repeated_watchdog and not status_is_fresh
+        count = snapshot.statistics.watchdog_resets
+        if status_is_fresh:
+            self._state.watchdog_baseline = count
+            self._delete_issue(ISSUE_WATCHDOG)
+        elif (
+            count > self._state.last_watchdog_count
+            and count - self._state.watchdog_baseline >= WATCHDOG_RESET_PERSISTENCE
+        ):
+            self._ensure_warning(ISSUE_WATCHDOG)
+        self._state.last_watchdog_count = count
 
-        if should_raise and not self._state.active_watchdog:
+    def _ensure_warning(self, issue_key: str) -> None:
+        issue = ir.async_get(self._hass).async_get_issue(
+            DOMAIN, self._issue_id(issue_key)
+        )
+        if issue is None:
             self._create_issue(
-                ISSUE_WATCHDOG,
-                translation_key=ISSUE_WATCHDOG,
+                issue_key,
+                translation_key=issue_key,
                 severity=ir.IssueSeverity.WARNING,
             )
-            self._state.active_watchdog = True
-            return
-
-        if status_is_fresh:
-            self._state.watchdog_baseline = snapshot.statistics.watchdog_resets
-            if self._state.active_watchdog:
-                self._delete_issue(ISSUE_WATCHDOG)
-                self._state.active_watchdog = False
 
     def _create_issue(
         self,
@@ -239,14 +245,13 @@ class AllpowersRepairsManager:
         *,
         translation_key: str,
         severity: ir.IssueSeverity,
-        is_fixable: bool = True,
     ) -> None:
         ir.async_create_issue(
             self._hass,
             DOMAIN,
             self._issue_id(issue_key),
             issue_domain=DOMAIN,
-            is_fixable=is_fixable,
+            is_fixable=False,
             is_persistent=True,
             severity=severity,
             translation_key=translation_key,
@@ -258,7 +263,9 @@ class AllpowersRepairsManager:
         )
 
     def _delete_issue(self, issue_key: str) -> None:
-        ir.async_delete_issue(self._hass, DOMAIN, self._issue_id(issue_key))
+        issue_id = self._issue_id(issue_key)
+        if ir.async_get(self._hass).async_get_issue(DOMAIN, issue_id) is not None:
+            ir.async_delete_issue(self._hass, DOMAIN, issue_id)
 
     def _issue_id(self, issue_key: str) -> str:
         return f"{self._entry_id}_{issue_key}"

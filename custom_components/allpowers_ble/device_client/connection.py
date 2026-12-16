@@ -14,7 +14,11 @@ from .model_support import identify_model
 from ..protocol import NotificationStreamDecoder, encode_status_request
 from .constants import _LOGGER
 from .gatt import _required_characteristics
-from .models import DeviceNotFoundError, UnsupportedDeviceError
+from .models import (
+    ConnectionFailureOutcome,
+    DeviceNotFoundError,
+    UnsupportedDeviceError,
+)
 from .reconnect import observe_retry_route
 from .utils import _utcnow
 from typing import TYPE_CHECKING
@@ -94,21 +98,17 @@ async def _discard_invalidated_connection(
     return True
 
 
-async def _connect_once(owner: AllpowersDeviceClient) -> None:
-    session_generation = owner._activate_session_generation()
-    if owner._observer is not None:
-        owner._observer.emit("connection", "connect_attempt", session_generation)
-    owner._statistics = replace(
-        owner._statistics,
-        connection_attempts=owner._statistics.connection_attempts + 1,
-    )
-    owner._emit_update()
-
+async def _acquire_runtime_connection(
+    owner: AllpowersDeviceClient, session_generation: int
+) -> BleakClient | None:
+    """Select a route, acquire the transport, and record acquisition failures."""
     stage = "device_selection"
+    no_route = False
     try:
         device = owner._fresh_ble_device()
         observe_retry_route(owner, device, allow_early_retry=False)
         if device is None:
+            no_route = True
             raise DeviceNotFoundError(
                 "No connectable Bluetooth adapter or proxy can currently reach "
                 f"{owner.address}"
@@ -141,7 +141,7 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             use_services_cache=True,
         )
         if await _discard_invalidated_connection(owner, client, session_generation):
-            return
+            return None
         # Capture the effective backend before HA can untrack on disconnect.
         route = owner._route_provider(client)
         owner._connected_route = (session_generation, route)
@@ -149,9 +149,32 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             owner._observer.emit("route_connected", session_generation, route)
     except BaseException as ex:
         owner._record_connection_failure(stage, session_generation, ex)
+        if (
+            isinstance(ex, Exception)
+            and owner._active_session_generation == session_generation
+        ):
+            owner._connection_failure = ConnectionFailureOutcome(
+                session_generation, "no_route" if no_route else "other"
+            )
         owner._active_session_generation = None
         owner._ready_event.clear()
         raise
+    return client
+
+
+async def _connect_once(owner: AllpowersDeviceClient) -> None:
+    session_generation = owner._activate_session_generation()
+    if owner._observer is not None:
+        owner._observer.emit("connection", "connect_attempt", session_generation)
+    owner._statistics = replace(
+        owner._statistics,
+        connection_attempts=owner._statistics.connection_attempts + 1,
+    )
+    owner._emit_update()
+
+    client = await _acquire_runtime_connection(owner, session_generation)
+    if client is None:
+        return
 
     client_published = False
     setup_deadline: RuntimeSetupDeadline | None = None
@@ -191,7 +214,9 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             owner._last_status_request_monotonic = owner._loop_time()
             owner._wake_maintenance_loop()
     except BaseException as ex:
-        if setup_deadline is None or not setup_deadline.expired:
+        expired = setup_deadline is not None and setup_deadline.expired
+        current_attempt = owner._active_session_generation == session_generation
+        if not expired:
             owner._record_connection_failure(stage, session_generation, ex)
         # Invalidate before yielding so queued writers cannot use this session.
         owner._active_session_generation = None
@@ -216,10 +241,10 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
                 break
         try:
             cleanup_task.result()
-        except (Exception, asyncio.CancelledError) as ex:
+        except (Exception, asyncio.CancelledError) as cleanup_error:
             _LOGGER.error(
                 "Failed to disconnect after GATT setup failure (%s)",
-                type(ex).__name__,
+                type(cleanup_error).__name__,
             )
             if owner._client is None:
                 owner._client = client
@@ -229,13 +254,22 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             owner._write_characteristic = None
             owner._last_error = (
                 "GATT cleanup failed after connection setup failure "
-                f"({type(ex).__name__})"
+                f"({type(cleanup_error).__name__})"
             )
             owner._set_terminal_runtime_failure(
                 "GATT cleanup failed after connection setup failure "
-                f"({type(ex).__name__})"
+                f"({type(cleanup_error).__name__})"
+            )
+        if (
+            isinstance(ex, Exception)
+            and (current_attempt or expired)
+            and owner._session_generation_counter == session_generation
+        ):
+            owner._connection_failure = ConnectionFailureOutcome(
+                session_generation, "other"
             )
         raise
+    owner._connection_failure = None
     owner._emit_update()
 
 

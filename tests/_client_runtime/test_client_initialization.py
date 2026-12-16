@@ -93,6 +93,44 @@ async def test_runtime_write_failure_after_session_revocation_does_not_publish()
 
 
 @pytest.mark.asyncio
+async def test_revoked_setup_cannot_clear_previous_connection_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late successful write cannot turn a revoked setup into route recovery."""
+    client = make_client()
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: None)
+    with pytest.raises(client_module.DeviceNotFoundError):
+        await client._connect_once()
+    failure = client.snapshot().connection_failure
+    assert failure is not None and failure.reason == "no_route"
+
+    class RevokedSetupClient(FakeClient):
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            await super().write_gatt_char(characteristic, data, response=response)
+            client._invalidate_runtime_session()
+
+    fake = RevokedSetupClient()
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> RevokedSetupClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    try:
+        with pytest.raises(client_module.NotConnectedError, match="session changed"):
+            await client._connect_once()
+        assert fake.writes == [client_module.encode_status_request()]
+        assert_no_active_session_generation(client)
+        assert client.snapshot().connection_failure == failure
+    finally:
+        await client._disconnect_client()
+
+
+@pytest.mark.asyncio
 async def test_runtime_setup_deadline_clock_guard_expires_before_timer_callback() -> (
     None
 ):

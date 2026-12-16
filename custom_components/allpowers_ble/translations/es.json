@@ -236,7 +236,7 @@
       "title": "Opciones migradas inválidas en {entry_title}"
     },
     "persistent_no_route": {
-      "description": "Home Assistant no puede encontrar una ruta Bluetooth conectable para {entry_title} tras varios reintentos. Revisa la conectividad del Bluetooth Proxy, la disponibilidad del adaptador y que ninguna otra app mantenga la estación conectada.",
+      "description": "Tres intentos de conexión consecutivos para {entry_title} fallaron porque Home Assistant no encontró una ruta Bluetooth conectable. Revisa la conectividad del Bluetooth Proxy, la disponibilidad del adaptador y que ninguna otra app mantenga la estación conectada.",
       "title": "Sin ruta Bluetooth conectable para {entry_title}"
     },
     "repeated_watchdog_resets": {

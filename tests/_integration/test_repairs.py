@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import sys
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
@@ -20,9 +21,13 @@ from custom_components.allpowers_ble.repairs import (
     ISSUE_RUNTIME_TASK_FAILURE,
     ISSUE_WATCHDOG,
     AllpowersRepairsManager,
+    async_create_fix_flow,
     async_mark_setup_cleanup_failed,
     async_observe_unload_result,
     async_unload_block_reason,
+)
+from custom_components.allpowers_ble.device_client.models import (
+    ConnectionFailureOutcome,
 )
 from tests.ha_stubs import ConfigEntry, ConfigEntryState
 from tests.helpers import FakeHass, snapshot
@@ -123,7 +128,7 @@ def test_no_route_issue_requires_persistence_and_is_deduplicated() -> None:
     no_route = replace(
         snapshot(),
         connected=False,
-        last_error="DeviceNotFoundError: no route",
+        connection_failure=ConnectionFailureOutcome(1, "no_route"),
     )
 
     manager.evaluate(no_route, status_is_fresh=False)
@@ -135,19 +140,41 @@ def test_no_route_issue_requires_persistence_and_is_deduplicated() -> None:
         is None
     )
 
-    manager.evaluate(no_route, status_is_fresh=False)
+    for generation in (2, 3):
+        third_failure = replace(
+            no_route,
+            connection_failure=ConnectionFailureOutcome(generation, "no_route"),
+        )
+        manager.evaluate(third_failure, status_is_fresh=False)
     created = cast(Any, ir.async_get)(hass).async_get_issue(
         DOMAIN, _issue_id(entry_id, ISSUE_NO_ROUTE)
     )
     assert created is not None
 
+    registry = cast(Any, ir.async_get)(hass)
+    issue_id = _issue_id(entry_id, ISSUE_NO_ROUTE)
     manager.evaluate(no_route, status_is_fresh=False)
-    assert (
-        cast(Any, ir.async_get)(hass).async_get_issue(
-            DOMAIN, _issue_id(entry_id, ISSUE_NO_ROUTE)
-        )
-        is created
+    manager.evaluate(
+        replace(no_route, connection_failure=ConnectionFailureOutcome(4, "no_route")),
+        status_is_fresh=False,
     )
+    assert registry.async_get_issue(DOMAIN, issue_id) is created
+
+    manager.evaluate(
+        replace(no_route, connection_failure=ConnectionFailureOutcome(5, "other")),
+        status_is_fresh=False,
+    )
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
+    manager.evaluate(no_route, status_is_fresh=False)
+    for generation in (6, 7):
+        manager.evaluate(
+            replace(
+                no_route,
+                connection_failure=ConnectionFailureOutcome(generation, "no_route"),
+            ),
+            status_is_fresh=False,
+        )
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 def test_no_route_issue_is_removed_after_recovery() -> None:
@@ -163,12 +190,18 @@ def test_no_route_issue_is_removed_after_recovery() -> None:
     no_route = replace(
         snapshot(),
         connected=False,
-        last_error="DeviceNotFoundError: no route",
+        connection_failure=ConnectionFailureOutcome(1, "no_route"),
     )
-    for _ in range(3):
-        manager.evaluate(no_route, status_is_fresh=False)
+    for generation in range(1, 4):
+        manager.evaluate(
+            replace(
+                no_route,
+                connection_failure=ConnectionFailureOutcome(generation, "no_route"),
+            ),
+            status_is_fresh=False,
+        )
 
-    recovered = replace(no_route, connected=True, last_error=None)
+    recovered = replace(no_route, connected=True, connection_failure=None)
     manager.evaluate(recovered, status_is_fresh=True)
 
     assert (
@@ -227,14 +260,20 @@ def test_clear_removes_owned_issues() -> None:
     no_route = replace(
         baseline,
         connected=False,
-        last_error="DeviceNotFoundError: no route",
+        connection_failure=ConnectionFailureOutcome(1, "no_route"),
     )
     unstable = replace(
         no_route,
         statistics=replace(no_route.statistics, watchdog_resets=4),
     )
-    for _ in range(3):
-        manager.evaluate(unstable, status_is_fresh=False)
+    for generation in range(1, 4):
+        manager.evaluate(
+            replace(
+                unstable,
+                connection_failure=ConnectionFailureOutcome(generation, "no_route"),
+            ),
+            status_is_fresh=False,
+        )
 
     manager.clear()
 
@@ -323,3 +362,25 @@ async def test_coordinator_hooks_call_repairs_manager() -> None:
 
     await coordinator.async_shutdown()
     assert ("clear", False) in calls
+
+
+@pytest.mark.asyncio
+async def test_legacy_fix_request_aborts_instead_of_reporting_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallback for legacy records takes the abort path in the flow API."""
+
+    class StubRepairsFlow:
+        def async_abort(self, *, reason: str) -> dict[str, str]:
+            return {"type": "abort", "reason": reason}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "homeassistant.components.repairs.models",
+        SimpleNamespace(RepairsFlow=StubRepairsFlow, RepairsFlowResult=dict),
+    )
+    flow = await async_create_fix_flow(_fake_hass(), "legacy_issue", None)
+    assert await cast(Any, flow).async_step_init() == {
+        "type": "abort",
+        "reason": "not_fixable",
+    }

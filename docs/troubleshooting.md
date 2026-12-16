@@ -149,8 +149,9 @@ actionable conditions and dismisses them automatically after recovery:
   current-session status observed after the poll is armed, and a completed
   maintenance cycle. The protocol has no transaction ID, so the status cannot
   be proven to be causally associated with that poll.
-- `persistent_no_route`: created only after repeated no-route failures where no
-  connectable Bluetooth path is available.
+- `persistent_no_route`: created after three consecutive completed connection
+  attempts fail because there is no connectable Bluetooth route. Successful
+  connection setup or a completed failure for another reason clears this warning.
 - `repeated_watchdog_resets`: created only after repeated watchdog reconnects
   and dismissed once telemetry is fresh again.
 - `invalid_migrated_options`: created when a legacy entry cannot be migrated due
@@ -160,7 +161,12 @@ actionable conditions and dismisses them automatically after recovery:
   is dismissed after successful new setup or entry deletion.
   See [Integration unload failed](#integration-unload-failed).
 
-Normal transient reconnects do not create Repairs.
+These Repairs provide guidance. Home Assistant's Ignore action hides the
+current issue without fixing it. Successful recovery or entry cleanup clears
+the relevant issue. If a route or watchdog issue is deleted while the fault
+persists, a new completed no-route failure or watchdog reset can recreate it
+once its threshold is met. Advertisements and ordinary state updates alone
+cannot recreate it. Normal transient reconnects do not create Repairs.
 
 ## Aggressive timing causes proxy instability
 
