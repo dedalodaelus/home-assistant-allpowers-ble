@@ -90,15 +90,16 @@ def test_r600_unknown_revision_is_read_only_experimental() -> None:
 
 
 def test_s500_and_s700_are_rejected() -> None:
-    for name in (
-        "AP S500",
-        "AP S500 V2 CE3A",
-        "AP S500 V2.0 CE3A",
-        "AP S700 V2",
-        "AP S700 V2 CE3A",
-        "AP S700 V2.0 CE3A",
+    for name, expected in (
+        ("AP S500", "S500"),
+        ("AP S500 V2 CE3A", "S500"),
+        ("AP S500 V2.0 CE3A", "S500"),
+        ("AP S700 V2", "S700"),
+        ("AP S700 V2 CE3A", "S700"),
+        ("AP S700 V2.0 CE3A", "S700"),
     ):
         support = identify_model(name)
+        assert support.model == expected
         assert support.supported is False
         assert support.verified is False
         assert support.classification == "rejected"

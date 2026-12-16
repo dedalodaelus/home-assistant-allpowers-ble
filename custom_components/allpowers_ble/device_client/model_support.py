@@ -444,7 +444,7 @@ def identify_model(
         )
     if identity in {"AP S500", "AP S700"}:
         return ModelSupport(
-            model=normalized.removeprefix("AP "),
+            model=identity.removeprefix("AP "),
             supported=False,
             verified=False,
             classification="rejected",

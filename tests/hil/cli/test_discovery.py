@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from scripts.hil import api, discovery
+from scripts.hil.model import is_public_model
 from tests.hil.support.cli_fixtures import RegistryData
 
 
@@ -68,6 +69,10 @@ def test_unknown_models_and_firmware_never_reveal_device_supplied_strings() -> N
     assert discovery.safe_model("R600 AA:BB:CC:DD:EE:FF") == "unknown"
     assert discovery.safe_version("0.2 secret-name") is None
     assert discovery.safe_model("S300") == "S300"
+    assert discovery.safe_model("AP R1500 LITE") == "AP R1500 LITE"
+    assert discovery.safe_model("BLE power station") == "unknown"
+    assert discovery.safe_model("AP R1500 LITE CE3A") == "unknown"
+    assert discovery.safe_model("AP R1500 LITE AA:BB:CC:DD:EE:FF") == "unknown"
     assert discovery.safe_version("0.2") == "0.2"
     assert discovery.safe_version("0xF1") == "0xF1"
     assert discovery.safe_version("0x03") == "0x03"
@@ -76,6 +81,42 @@ def test_unknown_models_and_firmware_never_reveal_device_supplied_strings() -> N
     assert discovery.safe_version("0xAABBCCDD") is None
     assert discovery.safe_version("0x") is None
     assert discovery.safe_version("0xGG") is None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "R600",
+        "VOLIX P1800",
+        "AP R1500 LITE",
+        "BLE power station",
+        "S500",
+        "S700",
+        "S300",
+    ],
+)
+def test_public_model_predicate_accepts_only_declared_names_and_ascii_s_families(
+    model: str,
+) -> None:
+    assert is_public_model(model)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "AP R1500 LITE CE3A",
+        "AP R1500 LITE V2",
+        "r600",
+        "S٣٠٠",
+        "S30",
+        "S12345",
+        "AA:BB:CC:DD:EE:FF",
+    ],
+)
+def test_public_model_predicate_rejects_aliases_suffixes_and_non_ascii_digits(
+    model: str,
+) -> None:
+    assert not is_public_model(model)
 
 
 def test_multiple_device_selection_requires_index_in_noninteractive_mode() -> None:
