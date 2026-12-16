@@ -264,8 +264,31 @@ def test_complete_bronze_run_is_eligible_for_review(tmp_path: Path) -> None:
     )
 
 
-def test_gold_disabled_optional_control_is_pending_review_not_na(
+@pytest.mark.parametrize(
+    ("raw_fields", "expected_outcome"),
+    [
+        pytest.param({}, None, id="historical-string-only"),
+        pytest.param(
+            {"raw_hardware_revision": 0x03, "raw_firmware_revision": 0x11},
+            None,
+            id="matching-live-pairs",
+        ),
+        pytest.param(
+            {"raw_hardware_revision": 0x03, "raw_firmware_revision": 0x12},
+            "invalid_exclusion",
+            id="contradictory-firmware-byte",
+        ),
+        pytest.param(
+            {"raw_firmware_revision": 0x11},
+            "invalid_exclusion",
+            id="missing-hardware-byte",
+        ),
+    ],
+)
+def test_gold_disabled_optional_control_requires_consistent_revision_identity(
     tmp_path: Path,
+    raw_fields: dict[str, int],
+    expected_outcome: str | None,
 ) -> None:
     private, session, execution, _artifact, status_exchange = _run(tmp_path)
     session["test_plan"]["requested_tier"] = "gold"
@@ -282,6 +305,7 @@ def test_gold_disabled_optional_control_is_pending_review_not_na(
         pending_transaction=False,
         session_generation=1,
     )
+    session["runtime_capabilities"].update(raw_fields)
     session["runtime_capabilities"]["features"]["car_charger"] = {
         "physical_presence": "unknown",
         "runtime_ready": True,
@@ -325,7 +349,11 @@ def test_gold_disabled_optional_control_is_pending_review_not_na(
         requested_tier="gold",
         status_exchange=status_exchange,
     )
-    assert not any(item["step_id"] == "car_charger_reversal" for item in blockers)
+    assert [
+        item["outcome"]
+        for item in blockers
+        if item["step_id"] == "car_charger_reversal"
+    ] == ([expected_outcome] if expected_outcome is not None else [])
     row = next(
         item for item in execution["steps"] if item["step_id"] == "car_charger_reversal"
     )

@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ._api.types import HAAPIError
+from .revision import parse_capability_version
+
 
 _OUTPUTS = ("ac_output", "dc_output", "light_output")
 _SETTINGS = ("eco_mode", "work_mode", "eco_timeout", "car_charger")
@@ -216,6 +219,18 @@ def capability_identity_matches_session(
     plan_device = plan.get("device") if isinstance(plan, dict) else None
     if not isinstance(session_device, dict) or not isinstance(plan_device, dict):
         return False
+    # Public historical snapshots carry strings only. A saved live reply
+    # carries raw fields and must substantiate both revisions before matching.
+    if {"raw_hardware_revision", "raw_firmware_revision"} & capabilities.keys():
+        try:
+            for field in ("hardware_revision", "firmware_revision"):
+                version, _ = parse_capability_version(
+                    capabilities.get(field), capabilities.get("raw_" + field)
+                )
+                if version is None:
+                    return False
+        except HAAPIError:
+            return False
     values = {
         "model": ("model", "model"),
         "hardware_revision": ("hardware_version", "hardware_revision"),
