@@ -6,6 +6,7 @@ import pytest
 
 from scripts.hil import api, discovery
 from scripts.hil.model import is_public_model
+from custom_components.allpowers_ble.device_client.model_support import identify_model
 from tests.hil.support.cli_fixtures import RegistryData
 
 
@@ -117,6 +118,35 @@ def test_public_model_predicate_rejects_aliases_suffixes_and_non_ascii_digits(
     model: str,
 ) -> None:
     assert not is_public_model(model)
+
+
+@pytest.mark.parametrize(
+    ("advertised_name", "hardware_version", "raw_hardware_version", "expected"),
+    [
+        ("ALLPOWERS R600", "0.3", 0x03, "R600"),
+        ("VOLIX P1800", "0.3", 0x03, "VOLIX P1800"),
+        ("AP R1500 LITE", "0.1", 0x01, "AP R1500 LITE"),
+        ("AP S300", None, None, "S300"),
+        ("AP S500", None, None, "S500"),
+        ("AP S700", None, None, "S700"),
+        ("AP S9999", None, None, "S9999"),
+        ("ALLPOWERS unidentified", None, None, "BLE power station"),
+        ("unidentified service candidate", None, None, "BLE power station"),
+    ],
+)
+def test_runtime_model_projection_is_accepted_by_standalone_model_contract(
+    advertised_name: str,
+    hardware_version: str | None,
+    raw_hardware_version: int | None,
+    expected: str,
+) -> None:
+    support = identify_model(
+        advertised_name,
+        hardware_version=hardware_version,
+        raw_hardware_version=raw_hardware_version,
+    )
+    assert support.model == expected
+    assert is_public_model(support.model)
 
 
 def test_multiple_device_selection_requires_index_in_noninteractive_mode() -> None:

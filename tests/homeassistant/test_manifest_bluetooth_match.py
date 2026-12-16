@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.components.bluetooth.match import ble_device_matches
 import pytest
 
+from custom_components.allpowers_ble import config_flow
 from custom_components.allpowers_ble.device_client.model_support import (
     canonical_model_identity,
 )
@@ -40,12 +41,18 @@ def _matches(matcher: Any, advertisement: Any) -> bool:
     return ble_device_matches(matcher, advertisement)
 
 
+def _manual_matches(advertisement: Any) -> bool:
+    """Run the production config-flow predicate on a minimal advertisement."""
+    return config_flow._matches_device(advertisement)
+
+
 def test_manifest_rules_match_home_assistant_ble_matcher() -> None:
     """HA matches provided names and UUIDs directly, including their case.
 
-    Runtime model identity canonicalization uppercases names, while the pinned
-    Home Assistant manifest matcher uses fnmatch on the supplied name and exact
-    service UUID membership. Keep the manifest declarative and preserve both.
+    Manual config-flow discovery uppercases names and lowercases service UUIDs.
+    The pinned Home Assistant manifest matcher uses fnmatch on the supplied
+    name and exact service UUID membership. Preserve both paths' existing case
+    behavior.
     """
     rules: list[dict[str, Any]] = json.loads(MANIFEST.read_text(encoding="utf-8"))[
         "bluetooth"
@@ -62,16 +69,28 @@ def test_manifest_rules_match_home_assistant_ble_matcher() -> None:
         ("ALLPOWERS*", "ALLPOWERS R600"),
     ):
         rule = next(rule for rule in name_rules if rule["local_name"] == prefix)
-        assert _matches(rule, _advertisement(name=name))
+        positive = _advertisement(name=name)
+        assert _matches(rule, positive)
+        assert _manual_matches(positive)
         assert not _matches(
             rule, _advertisement(name=name.lower())
         )  # Home Assistant name matching is case-sensitive.
+        assert _manual_matches(_advertisement(name=name.lower()))
+        negative = _advertisement(name=f"NOT {name}")
+        assert not _matches(rule, negative)
+        assert not _manual_matches(negative)
 
-    assert _matches(service_rule, _advertisement(service_uuids=(FFF0,)))
-    assert not _matches(
-        service_rule,
-        _advertisement(service_uuids=("0000180f-0000-1000-8000-00805f9b34fb",)),
+    service_only = _advertisement(service_uuids=(FFF0,))
+    assert _matches(service_rule, service_only)
+    assert _manual_matches(service_only)
+    unrelated_uuid = _advertisement(
+        service_uuids=("0000180f-0000-1000-8000-00805f9b34fb",)
     )
+    assert not _matches(service_rule, unrelated_uuid)
+    assert not _manual_matches(unrelated_uuid)
+    uppercase_uuid = _advertisement(service_uuids=(FFF0.upper(),))
+    assert not _matches(service_rule, uppercase_uuid)
+    assert _manual_matches(uppercase_uuid)  # Manual discovery lowercases UUIDs.
     assert not any(
         _matches(rule, _advertisement(name="Unrelated power station")) for rule in rules
     )
