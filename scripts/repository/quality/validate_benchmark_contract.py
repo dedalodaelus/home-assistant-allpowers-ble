@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 import yaml
@@ -37,10 +38,17 @@ def validate_pytest_benchmark_dependencies(
         for step in steps
         if isinstance(step, dict) and isinstance(step.get("run"), str)
     ]
-    if len(install_commands) != 1 or not all(
-        requirement in install_commands[0]
-        for requirement in ("requirements_test.txt", "requirements_hil.txt")
-    ):
+    has_test_requirements = len(
+        install_commands
+    ) == 1 and _installs_requirement_manifest(
+        install_commands[0], "requirements_test.txt"
+    )
+    has_hil_requirements = len(
+        install_commands
+    ) == 1 and _installs_requirement_manifest(
+        install_commands[0], "requirements_hil.txt"
+    )
+    if not has_test_requirements or not has_hil_requirements:
         errors.append(
             "pytest benchmark dependency setup must install requirements_test.txt "
             "and requirements_hil.txt"
@@ -80,3 +88,28 @@ def validate_pytest_benchmark_dependencies(
         errors.append(
             "requirements_test.txt must declare pytest-xdist exactly once for benchmarks"
         )
+
+
+def _installs_requirement_manifest(command: str, manifest: str) -> bool:
+    """Check that pip install consumes a manifest as requirements, not constraints."""
+    normalized = re.sub(r"\\\s*\n\s*", " ", command)
+    for line in normalized.splitlines():
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            continue
+        if tokens[:3] == ["uv", "pip", "install"]:
+            args = tokens[3:]
+        elif tokens[:4] == ["python", "-m", "pip", "install"]:
+            args = tokens[4:]
+        elif tokens[:2] == ["pip", "install"]:
+            args = tokens[2:]
+        else:
+            continue
+        for index, token in enumerate(args):
+            if token in {"-r", "--requirement"}:
+                if index + 1 < len(args) and args[index + 1] == manifest:
+                    return True
+            elif token in {f"-r{manifest}", f"--requirement={manifest}"}:
+                return True
+    return False

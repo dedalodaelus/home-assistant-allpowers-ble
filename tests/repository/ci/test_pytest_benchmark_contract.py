@@ -66,6 +66,28 @@ def test_changed_xdist_declaration_is_authoritative_and_override_is_rejected(
     assert any("must not override pytest-xdist" in error for error in errors)
 
 
+def test_benchmark_contract_requires_requirement_install_not_constraint_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(__file__).parents[3]
+    relative = Path(".github/workflows/pytest-benchmark.yml")
+    workflow = (root / relative).read_text(encoding="utf-8")
+    workflow = workflow.replace("-r requirements_test.txt", "-c requirements_test.txt")
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True)
+    target.write_text(workflow, encoding="utf-8")
+    (tmp_path / "requirements_test.txt").write_text(
+        (root / "requirements_test.txt").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(workflow_contracts, "ROOT", tmp_path)
+
+    errors: list[str] = []
+    workflow_contracts._validate_pytest_benchmark_contract(errors)
+
+    assert any("must install requirements_test.txt" in error for error in errors)
+
+
 def test_shared_coverage_requirement_is_included_and_root_managed() -> None:
     root = Path(__file__).parents[3]
     requirements = (root / "requirements_test.txt").read_text(encoding="utf-8")
@@ -114,3 +136,18 @@ def test_shared_coverage_requirement_is_included_and_root_managed() -> None:
             in step.get("with", {}).get("cache-dependency-glob", "")
             for step in steps
         )
+
+    ci = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    unit_test_commands = [
+        step["run"]
+        for step in ci["jobs"]["unit_tests"]["steps"]
+        if step.get("name") == "Unit and simulated transport tests"
+    ]
+    assert len(unit_test_commands) == 1
+    assert "--cov-config=pyproject.toml" in unit_test_commands[0]
+    metadata_commands = [
+        line
+        for line in unit_test_commands[0].splitlines()
+        if "--coverage-config pyproject.toml" in line
+    ]
+    assert len(metadata_commands) == 1

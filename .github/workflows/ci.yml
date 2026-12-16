@@ -378,6 +378,7 @@ jobs:
           pytest "${test_selection[@]}" \
             --basetemp=".pytest-tmp-unit-$shard" \
             -o "cache_dir=.pytest_cache-unit-$shard" \
+            --cov-config=pyproject.toml \
             --cov=custom_components/allpowers_ble \
             --cov-branch \
             --cov-fail-under=0 \
@@ -387,7 +388,8 @@ jobs:
 
           python -m scripts.repository.ci.ci_job_aggregate \
             --coverage-data-file ".coverage.$shard" \
-            --coverage-metadata-output ".coverage-metadata.$shard.json"
+            --coverage-metadata-output ".coverage-metadata.$shard.json" \
+            --coverage-config pyproject.toml
 
       - name: Upload unit shard results
         id: results_artifact

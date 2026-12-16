@@ -76,9 +76,11 @@ def _results_dir(path: Path) -> Path:
     return path
 
 
-def _coverage_data(data_file: Path, source: Path, *functions: str) -> None:
+def _coverage_data(
+    data_file: Path, source: Path, *functions: str, branch: bool = True
+) -> None:
     coverage = Coverage(
-        data_file=str(data_file), branch=True, source=[str(source.parent)]
+        data_file=str(data_file), branch=branch, source=[str(source.parent)]
     )
     coverage.start()
     namespace: dict[str, object] = {}
@@ -285,6 +287,31 @@ def test_missing_branch_fails_even_when_every_line_is_hit(tmp_path: Path) -> Non
     _record_coverage_metadata(results, config)
 
     with pytest.raises(CoverageAggregationError, match="Branch coverage failure"):
+        combine_unit_coverage(results, tmp_path / "coverage.xml", config_file=config)
+
+
+def test_line_only_shard_is_rejected_even_with_matching_metadata(
+    tmp_path: Path,
+) -> None:
+    source, config, results = _coverage_fixture(tmp_path)
+    _coverage_data(results / ".coverage.hil-review", source, "first", "second")
+    _coverage_data(results / ".coverage.remaining", source, "first", "second")
+    _record_coverage_metadata(results, config)
+    _coverage_cases = (("hil-review", "test_review"), ("remaining", "test_rest"))
+    for shard, test_name in _coverage_cases:
+        _junit(results / f"junit-{shard}.xml", test_name)
+
+    shard_file = results / ".coverage.hil-review"
+    shard_file.unlink()
+    _coverage_data(shard_file, source, "first", "second", branch=False)
+
+    with pytest.raises(CoverageAggregationError, match="no branch arcs"):
+        write_coverage_metadata(
+            shard_file,
+            results / ".coverage-metadata.hil-review.json",
+            config_file=config,
+        )
+    with pytest.raises(CoverageAggregationError, match="no branch arcs"):
         combine_unit_coverage(results, tmp_path / "coverage.xml", config_file=config)
 
 

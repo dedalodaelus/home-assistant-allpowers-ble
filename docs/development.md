@@ -573,6 +573,17 @@ gate, HIL metadata validation, and standalone HIL CLI smoke check. Pytest runs
 have separate coverage/cache paths and remove their own temporary and cache
 directories after each invocation.
 
+Coverage settings have separate responsibilities. `requirements_coverage.txt`
+is the single pinned coverage package manifest; `requirements_test.txt` includes
+it, and the aggregate job installs it directly. Both unit shards explicitly use
+`pyproject.toml` and `--cov-fail-under=0` to collect branch data without applying
+the global threshold independently. The aggregate rejects shards without branch
+arcs and applies the 100% line and branch threshold from `pyproject.toml` before
+publishing coverage. The short-validation config-flow job retains its separate
+100% line and branch gate. Update the package pin only in the shared manifest;
+keep the global reporting policy in `pyproject.toml` and the config-flow gate in
+its workflow command.
+
 The aggregate rejects repeated `(classname, name)` identities within or across
 the available shard JUnit reports, including duplicates split between executed
 and skipped states. This proves uniqueness only for cases present in those

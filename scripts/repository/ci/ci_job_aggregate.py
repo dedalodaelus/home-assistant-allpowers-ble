@@ -118,6 +118,10 @@ def _coverage_metadata(data_file: Path, config_file: Path) -> dict[str, str]:
         raise CoverageAggregationError(
             f"Coverage shard database contains no measured files: {data_file}"
         )
+    if not data.has_arcs():
+        raise CoverageAggregationError(
+            f"Coverage shard database contains no branch arcs: {data_file}"
+        )
     try:
         config_digest = hashlib.sha256(config_file.read_bytes()).hexdigest()
     except OSError as error:
