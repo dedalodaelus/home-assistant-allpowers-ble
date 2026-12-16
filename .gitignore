@@ -35,4 +35,5 @@ hil-results/
 .pytest-tmp-*/
 .pytest_cache-*/
 .coverage.*
+.coverage-metadata.*.json
 coverage-*.xml

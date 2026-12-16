@@ -45,7 +45,7 @@ release:
 	python scripts/build_release.py --clean
 
 clean:
-	rm -rf .coverage .coverage.* .mypy_cache .pytest_cache .ruff_cache \
+	rm -rf .coverage .coverage.* .coverage-metadata.*.json .mypy_cache .pytest_cache .ruff_cache \
 		__pycache__ dist htmlcov coverage*.xml junit*.xml
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +
 	find . -type f -name '*.pyc' -delete
