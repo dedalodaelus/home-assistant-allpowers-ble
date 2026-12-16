@@ -41,7 +41,9 @@ jobs:
         with:
           version: "0.13.5"
           enable-cache: true
-          cache-dependency-glob: requirements_test.txt
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_coverage.txt
           cache-suffix: py314-quality-audit
 
       - name: Install audit dependencies

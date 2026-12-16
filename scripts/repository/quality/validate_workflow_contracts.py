@@ -9,6 +9,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from scripts.repository.quality.validate_benchmark_contract import (
+    validate_pytest_benchmark_dependencies,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 DEPENDABOT_TARGET_BRANCH = re.compile(r"^\s*target-branch:\s*(\S+)\s*$", re.MULTILINE)
@@ -418,7 +421,6 @@ def _validate_pytest_benchmark_contract(errors: list[str]) -> None:
         "runs-on: ubuntu-latest",
         "timeout-minutes: 120",
         "contents: read",
-        "pytest-xdist==3.8.0",
         "--durations=0",
         "--dist=loadfile",
         "if: always()",
@@ -441,6 +443,7 @@ def _validate_pytest_benchmark_contract(errors: list[str]) -> None:
         ),
         "pytest benchmark",
     )
+    validate_pytest_benchmark_dependencies(errors, workflow, root=ROOT)
     if workflow.count('--junitxml="$JUNIT_FILE"') != 18:
         errors.append("pytest benchmark must retain one JUnit report per test run")
     if workflow.count("--durations=0") != 18:

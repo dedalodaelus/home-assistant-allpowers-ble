@@ -38,13 +38,13 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements_test.txt
+            requirements_coverage.txt
             requirements_hil.txt
           cache-suffix: py314-pytest-benchmark
 
-      - name: Install test dependencies and optional xdist
+      - name: Install test dependencies
         run: |
           uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
-          uv pip install --python "$(command -v python)" pytest-xdist==3.8.0
           python scripts/sync_ha_test_deps.py --check
           python scripts/validate_ha_candidate.py
           uv pip check --python "$(command -v python)"

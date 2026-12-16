@@ -43,6 +43,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements_test.txt
+            requirements_coverage.txt
             requirements_hil.txt
           cache-suffix: py314
 
@@ -198,6 +199,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements_test.txt
+            requirements_coverage.txt
             requirements_hil.txt
           cache-suffix: py314
 
@@ -338,6 +340,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements_test.txt
+            requirements_coverage.txt
             requirements_hil.txt
           cache-suffix: py314
 
@@ -382,6 +385,10 @@ jobs:
             --junitxml="$JUNIT_FILE" \
             -n 4 --dist=loadfile
 
+          python -m scripts.repository.ci.ci_job_aggregate \
+            --coverage-data-file ".coverage.$shard" \
+            --coverage-metadata-output ".coverage-metadata.$shard.json"
+
       - name: Upload unit shard results
         id: results_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -389,6 +396,7 @@ jobs:
           name: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
             .coverage.${{ matrix.shard }}
+            .coverage-metadata.${{ matrix.shard }}.json
             junit-${{ matrix.shard }}.xml
           include-hidden-files: true
           if-no-files-found: error
@@ -450,6 +458,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements_test.txt
+            requirements_coverage.txt
             requirements_hil.txt
           cache-suffix: py314
 
@@ -533,6 +542,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             requirements_test.txt
+            requirements_coverage.txt
             requirements_hil.txt
           cache-suffix: py314
 
@@ -678,7 +688,7 @@ jobs:
       - name: Combine and enforce integration coverage
         id: coverage
         run: |
-          python -m pip install "coverage==7.18.0"
+          python -m pip install -r requirements_coverage.txt
           python -m scripts.ci_job_aggregate \
             quality=${{ needs.quality.result }} \
             short_validation=${{ needs.short_validation.result }} \
