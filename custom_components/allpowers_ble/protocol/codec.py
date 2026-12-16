@@ -72,6 +72,13 @@ def format_version(raw: int) -> str:
     return f"0x{raw:02X}"
 
 
+def observed_version(value: str | None, raw: int | None) -> str | None:
+    """Return the exact representation of a nonzero observed version byte."""
+    if type(raw) is int and 0 < raw <= 255 and value == format_version(raw):
+        return value
+    return None
+
+
 def decode_notification(data: bytes | bytearray | memoryview) -> ProtocolPacket:
     """Decode and validate one complete GATT notification frame."""
     frame = bytes(data)

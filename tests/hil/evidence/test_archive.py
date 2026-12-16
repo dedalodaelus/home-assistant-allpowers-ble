@@ -8,7 +8,10 @@ import zipfile
 import pytest
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import export_archive, verify_public_archive
+from scripts.hil.guided import build_tier_plan
+from scripts.hil.importer import import_archive
 from scripts.hil.storage import write_run, write_scenario_progress
+from tests.hil.support.archives import _matrix
 from tests.hil.support.export_archive_fixtures import (
     _rewrite_archive_manifest,
     _rewrite_archive_members,
@@ -831,6 +834,102 @@ def test_device_version_export_omits_ip_and_verifier_rejects_forged_ip(
     )
     with pytest.raises(HAAPIError, match="Unsafe public device values"):
         verify_public_archive(forged)
+
+
+@pytest.mark.parametrize(
+    ("firmware", "live_fields", "expected_runtime_firmware"),
+    [
+        ("0xF1", {"raw_hardware_revision": 3, "raw_firmware_revision": 0xF1}, "0xF1"),
+        ("1.2.3", {}, "1.2.3"),
+        (
+            "0xF1",
+            {
+                "raw_hardware_revision": 3,
+                "raw_firmware_revision": 0xF1,
+                "settings_fresh": False,
+            },
+            None,
+        ),
+    ],
+)
+def test_public_archive_preserves_revision_scope(
+    tmp_path: Path,
+    firmware: str,
+    live_fields: dict[str, Any],
+    expected_runtime_firmware: str | None,
+) -> None:
+    runtime = {
+        "schema_version": 2,
+        "model": "VOLIX P1800",
+        "hardware_revision": "0.3",
+        "firmware_revision": firmware,
+        "verified": True,
+        "connected": True,
+        "settings_fresh": True,
+        "identity_conflicted": False,
+        "session_generation": 2,
+        "capabilities": {},
+        "features": {
+            "car_charger": {"physical_presence": "unknown", "runtime_ready": False}
+        },
+        **live_fields,
+    }
+    session = {
+        "schema_version": 1,
+        "run_id": "0123456789abcdef",
+        "qualification_status": "inconclusive",
+        "device": {
+            key: {"value": value, "source": "ha_device_registry", "verified": True}
+            for key, value in (
+                ("model", "VOLIX P1800"),
+                ("hardware_version", "0.3"),
+                ("firmware_version", firmware),
+            )
+        },
+        "runtime_capabilities": runtime,
+        "test_plan": build_tier_plan("bronze", runtime, {}, observed_route=None),
+    }
+    run = write_run(tmp_path, "revision-scope", {"schema_version": 1}, session).parent
+    archive = export_archive(run, confirmed=True)
+    assert _verified_archive(archive)["qualification_status"] == "inconclusive"
+    with zipfile.ZipFile(archive) as exported:
+        public = json.loads(exported.read("public/session.json"))
+    data = public["data"]
+    assert data["device"]["firmware_version"]["value"] == firmware
+    assert data["test_plan"]["device"]["firmware_revision"] == firmware
+    assert (
+        data["runtime_capabilities"].get("firmware_revision")
+        == expected_runtime_firmware
+    )
+    assert "raw_firmware_revision" not in data["runtime_capabilities"]
+    if expected_runtime_firmware is None:
+        return
+
+    data["runtime_capabilities"]["firmware_revision"] = "9.9"
+    forged = tmp_path / "forged-revision.zip"
+    _rewrite_archive_members(
+        archive, forged, {"session.json": json.dumps(public).encode()}
+    )
+    with pytest.raises(
+        HAAPIError, match="Public runtime identity does not match the run scope"
+    ):
+        verify_public_archive(forged)
+    matrix_path = _matrix(tmp_path / "tests" / "hil")
+    previous_matrix = matrix_path.read_bytes()
+    with pytest.raises(
+        HAAPIError, match="Public runtime identity does not match the run scope"
+    ):
+        import_archive(forged, repo_root=tmp_path, apply=True)
+    assert matrix_path.read_bytes() == previous_matrix
+
+    if live_fields:
+        runtime["raw_firmware_revision"] = 0xF2
+        bad_run = write_run(
+            tmp_path, "bad-revision", {"schema_version": 1}, session
+        ).parent
+        with pytest.raises(HAAPIError, match="Malformed HIL version metadata"):
+            export_archive(bad_run, confirmed=True)
+        assert not (bad_run / "hil-evidence.zip").exists()
 
 
 @pytest.mark.parametrize(

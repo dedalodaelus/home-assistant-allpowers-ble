@@ -22,7 +22,10 @@ from custom_components.allpowers_ble import (
     switch,
 )
 from custom_components.allpowers_ble.client import NotConnectedError
+from custom_components.allpowers_ble.coordinator import AllpowersConfigEntry
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.entity import AllpowersEntity
 from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
 
 from tests.helpers import (
@@ -117,6 +120,28 @@ async def test_entity_setup_and_state_values() -> None:
     assert device_info.hw_version == "0.3"
     assert device_info.sw_version == "3.4"
     assert coordinator.data.status is not None
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (snapshot(settings_age=100_000), (None, None)),
+        (snapshot(settings_data=settings(hardware_version="1.3")), (None, "3.4")),
+        (
+            snapshot(
+                settings_data=settings(firmware_version="0.0", raw_firmware_version=0)
+            ),
+            ("0.3", None),
+        ),
+    ],
+    ids=("stale", "inconsistent-hardware", "unknown-firmware"),
+)
+def test_device_info_omits_unusable_observed_versions(
+    state: AllpowersSnapshot, expected: tuple[str | None, str | None]
+) -> None:
+    entry, _, _, _ = configured_entry(state=state)
+    info = AllpowersEntity(cast(AllpowersConfigEntry, entry), "battery").device_info
+    assert (info.hw_version, info.sw_version) == expected
 
 
 @pytest.mark.asyncio

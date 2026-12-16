@@ -177,11 +177,6 @@ def test_coordinator_retries_failed_runtime_repair_dismissal(
     assert "Unable to dismiss the recovered ALLPOWERS BLE Repair" in caplog.text
 
 
-def test_validated_registry_version_accepts_only_bcd_and_non_zero() -> None:
-    assert coordinator_module._validated_registry_version("1.2", 0x12) == "1.2"
-    assert coordinator_module._validated_registry_version(" 3.4 ", 0x34) == "3.4"
-
-
 def test_runtime_support_uses_session_revision_and_conflict_snapshot() -> None:
     _, client, coordinator, _ = configured_entry()
     client.set_snapshot(
@@ -203,10 +198,6 @@ def test_runtime_support_uses_session_revision_and_conflict_snapshot() -> None:
     assert conflicted_support.classification == "identity_conflict"
     assert not conflicted_support.capabilities.write_output_controls
     assert not conflicted_support.capabilities.write_settings_controls
-    assert coordinator_module._validated_registry_version("", 0x12) is None
-    assert coordinator_module._validated_registry_version(None, 0x12) is None
-    assert coordinator_module._validated_registry_version("0xAF", 0xAF) is None
-    assert coordinator_module._validated_registry_version("0.0", 0x00) is None
 
 
 def test_coordinator_registry_refresh_returns_early_without_address_or_device(
@@ -315,10 +306,10 @@ def test_coordinator_does_not_overwrite_valid_registry_values_with_invalid_versi
         replace(
             client.snapshot(),
             settings=settings(
-                hardware_version="0xAF",
-                firmware_version="0xFF",
-                raw_hardware_version=0xAF,
-                raw_firmware_version=0xFF,
+                hardware_version="0.3",
+                firmware_version="0.0",
+                raw_hardware_version=0x13,
+                raw_firmware_version=0x00,
             ),
             settings_monotonic=monotonic(),
         )
@@ -329,7 +320,7 @@ def test_coordinator_does_not_overwrite_valid_registry_values_with_invalid_versi
         replace(
             client.snapshot(),
             settings=settings(
-                hardware_version="0xAF",
+                hardware_version="0.3",
                 firmware_version="3.5",
                 raw_hardware_version=0xAF,
                 raw_firmware_version=0x35,

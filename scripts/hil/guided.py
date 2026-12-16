@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ._api.types import HAAPIError
+from .discovery import safe_version
+from .revision import parse_capability_version
+
 
 _OUTPUTS = ("ac_output", "dc_output", "light_output")
 _SETTINGS = ("eco_mode", "work_mode", "eco_timeout", "car_charger")
@@ -215,6 +219,25 @@ def capability_identity_matches_session(
     plan = session.get("test_plan")
     plan_device = plan.get("device") if isinstance(plan, dict) else None
     if not isinstance(session_device, dict) or not isinstance(plan_device, dict):
+        return False
+    # Public historical snapshots use the archive's string policy. Saved
+    # live replies must substantiate both revisions with raw bytes.
+    has_raw_versions = {
+        "raw_hardware_revision",
+        "raw_firmware_revision",
+    } & capabilities.keys()
+    try:
+        for field in ("hardware_revision", "firmware_revision"):
+            value = capabilities.get(field)
+            if has_raw_versions:
+                version, _ = parse_capability_version(
+                    value, capabilities.get("raw_" + field)
+                )
+            else:
+                version = safe_version(value)
+            if version is None or version != value:
+                return False
+    except HAAPIError:
         return False
     values = {
         "model": ("model", "model"),

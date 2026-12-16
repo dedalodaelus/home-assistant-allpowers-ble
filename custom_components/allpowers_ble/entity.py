@@ -23,6 +23,7 @@ from .device_client.model_support import (
     resolve_runtime_model_support,
 )
 from .protocol import StateUnavailableError
+from .protocol.codec import observed_version
 
 
 def _translated_command_error(key: str) -> HomeAssistantError:
@@ -141,16 +142,26 @@ class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
         """Return device-registry metadata from the latest protocol snapshot."""
         data = self.coordinator.data
         support = runtime_model_support(self.coordinator)
-        settings = data.settings
-        return DeviceInfo(
+        settings = data.settings if self.coordinator.settings_are_fresh else None
+        info = DeviceInfo(
             identifiers={(DOMAIN, self._registry_id)},
             connections={(CONNECTION_BLUETOOTH, self._address)},
             manufacturer=MANUFACTURER,
             model=support.model,
             name=self._entry.title,
-            hw_version=settings.hardware_version if settings else None,
-            sw_version=settings.firmware_version if settings else None,
         )
+        if settings is not None:
+            hardware = observed_version(
+                settings.hardware_version, settings.raw_hardware_version
+            )
+            firmware = observed_version(
+                settings.firmware_version, settings.raw_firmware_version
+            )
+            if hardware is not None:
+                info.hw_version = hardware
+            if firmware is not None:
+                info.sw_version = firmware
+        return info
 
 
 class AllpowersStatusEntity(AllpowersEntity):
