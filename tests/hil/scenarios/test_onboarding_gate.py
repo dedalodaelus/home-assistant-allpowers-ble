@@ -265,20 +265,34 @@ def test_complete_bronze_run_is_eligible_for_review(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("raw_fields", "expected_outcome"),
+    ("revisions", "raw_fields", "expected_outcome"),
     [
-        pytest.param({}, None, id="historical-string-only"),
+        pytest.param(("0.3", "1.1"), {}, None, id="historical-string-only"),
+        pytest.param(("0.3", "1.2.3"), {}, None, id="historical-multicomponent"),
+        pytest.param(("0.3", "0xF1"), {}, None, id="historical-hex"),
         pytest.param(
+            ("0.3", "192.0.2.21"), {}, "invalid_exclusion", id="historical-ip-firmware"
+        ),
+        pytest.param(
+            ("bad-revision", "1.1"),
+            {},
+            "invalid_exclusion",
+            id="historical-bad-hardware",
+        ),
+        pytest.param(
+            ("0.3", "1.1"),
             {"raw_hardware_revision": 0x03, "raw_firmware_revision": 0x11},
             None,
             id="matching-live-pairs",
         ),
         pytest.param(
+            ("0.3", "1.1"),
             {"raw_hardware_revision": 0x03, "raw_firmware_revision": 0x12},
             "invalid_exclusion",
             id="contradictory-firmware-byte",
         ),
         pytest.param(
+            ("0.3", "1.1"),
             {"raw_firmware_revision": 0x11},
             "invalid_exclusion",
             id="missing-hardware-byte",
@@ -287,10 +301,12 @@ def test_complete_bronze_run_is_eligible_for_review(tmp_path: Path) -> None:
 )
 def test_gold_disabled_optional_control_requires_consistent_revision_identity(
     tmp_path: Path,
+    revisions: tuple[str, str],
     raw_fields: dict[str, int],
     expected_outcome: str | None,
 ) -> None:
     private, session, execution, _artifact, status_exchange = _run(tmp_path)
+    hardware, firmware = revisions
     session["test_plan"]["requested_tier"] = "gold"
     session["runtime_capabilities"]["capabilities"] = {"car_charger_enabled": False}
     session["runtime_capabilities"].update(
@@ -298,8 +314,8 @@ def test_gold_disabled_optional_control_requires_consistent_revision_identity(
         verified=True,
         identity_conflicted=False,
         model="R600",
-        hardware_revision="0.3",
-        firmware_revision="1.1",
+        hardware_revision=hardware,
+        firmware_revision=firmware,
         connected=True,
         settings_fresh=True,
         pending_transaction=False,
@@ -315,6 +331,11 @@ def test_gold_disabled_optional_control_requires_consistent_revision_identity(
     }
     for field in ("model", "hardware_version", "firmware_version"):
         session["device"][field]["source"] = "ha_device_registry"
+    session["device"]["hardware_version"]["value"] = hardware
+    session["device"]["firmware_version"]["value"] = firmware
+    session["test_plan"]["device"].update(
+        hardware_revision=hardware, firmware_revision=firmware
+    )
     session["test_plan"]["steps"].append(
         {
             "id": "car_charger_reversal",

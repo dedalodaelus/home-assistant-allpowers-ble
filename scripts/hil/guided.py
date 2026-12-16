@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ._api.types import HAAPIError
+from .discovery import safe_version
 from .revision import parse_capability_version
 
 
@@ -219,18 +220,25 @@ def capability_identity_matches_session(
     plan_device = plan.get("device") if isinstance(plan, dict) else None
     if not isinstance(session_device, dict) or not isinstance(plan_device, dict):
         return False
-    # Public historical snapshots carry strings only. A saved live reply
-    # carries raw fields and must substantiate both revisions before matching.
-    if {"raw_hardware_revision", "raw_firmware_revision"} & capabilities.keys():
-        try:
-            for field in ("hardware_revision", "firmware_revision"):
+    # Public historical snapshots use the archive's string policy. Saved
+    # live replies must substantiate both revisions with raw bytes.
+    has_raw_versions = {
+        "raw_hardware_revision",
+        "raw_firmware_revision",
+    } & capabilities.keys()
+    try:
+        for field in ("hardware_revision", "firmware_revision"):
+            value = capabilities.get(field)
+            if has_raw_versions:
                 version, _ = parse_capability_version(
-                    capabilities.get(field), capabilities.get("raw_" + field)
+                    value, capabilities.get("raw_" + field)
                 )
-                if version is None:
-                    return False
-        except HAAPIError:
-            return False
+            else:
+                version = safe_version(value)
+            if version is None or version != value:
+                return False
+    except HAAPIError:
+        return False
     values = {
         "model": ("model", "model"),
         "hardware_revision": ("hardware_version", "hardware_revision"),
