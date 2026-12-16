@@ -91,7 +91,7 @@ async def test_capability_endpoint_returns_only_bounded_fresh_runtime_facts() ->
         hardware_version="0.3",
         raw_hardware_version=3,
         firmware_version="2.1",
-        raw_firmware_version=21,
+        raw_firmware_version=0x21,
     )
     coordinator = SimpleNamespace(
         data=SimpleNamespace(
@@ -141,7 +141,7 @@ async def test_capability_endpoint_returns_only_bounded_fresh_runtime_facts() ->
     assert result["hardware_revision"] == "0.3"
     assert result["raw_hardware_revision"] == 3
     assert result["firmware_revision"] == "2.1"
-    assert result["raw_firmware_revision"] == 21
+    assert result["raw_firmware_revision"] == 0x21
     assert result["session_generation"] == 7
     assert result["observed_route"] == "active_proxy"
     assert result["status_notification_count"] == 12

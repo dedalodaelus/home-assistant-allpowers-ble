@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import probatio as vol
@@ -14,19 +13,12 @@ from homeassistant.core import HomeAssistant
 from ..const import DOMAIN
 from ..entity import runtime_model_support
 from ..device_client.model_support import ModelFeature, model_feature_capability
+from ..protocol.codec import observed_version
 
 _SCHEMA: dict[Any, Any] = {
     vol.Required("type"): DOMAIN + "/hil/capabilities",
     vol.Required("entry_id"): str,
 }
-_REVISION = re.compile(r"\A[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}\Z")
-
-
-def _safe_revision(value: Any) -> str | None:
-    """Return only bounded protocol revision strings."""
-    if isinstance(value, str) and _REVISION.fullmatch(value):
-        return value
-    return None
 
 
 def _deny(connection: Any, msg: dict[str, Any], code: str) -> None:
@@ -57,10 +49,15 @@ async def ws_capabilities(
     settings = data.settings
     hardware = data.session_hardware_version
     raw_hardware = data.session_raw_hardware_version
-    if hardware is None and coordinator.settings_are_fresh and settings is not None:
+    settings_fresh = coordinator.settings_are_fresh
+    if (
+        hardware is None
+        and raw_hardware is None
+        and settings_fresh
+        and settings is not None
+    ):
         hardware = settings.hardware_version
         raw_hardware = settings.raw_hardware_version
-    settings_fresh = coordinator.settings_are_fresh
     firmware = (
         settings.firmware_version if settings is not None and settings_fresh else None
     )
@@ -73,6 +70,11 @@ async def ws_capabilities(
     generation = getattr(runtime.client, "active_session_generation", None)
     if type(generation) is not int or generation < 1:
         generation = None
+    if coordinator.connected and generation is not None:
+        hardware = observed_version(hardware, raw_hardware)
+        firmware = observed_version(firmware, raw_firmware)
+    else:
+        hardware = firmware = None
     status_notification_count = getattr(
         runtime.client, "session_status_notification_count", None
     )
@@ -123,18 +125,10 @@ async def ws_capabilities(
         "classification": support.classification,
         "verified": support.verified,
         "identity_conflicted": data.identity_conflicted,
-        "hardware_revision": _safe_revision(hardware),
-        "raw_hardware_revision": (
-            raw_hardware
-            if type(raw_hardware) is int and 0 <= raw_hardware <= 255
-            else None
-        ),
-        "firmware_revision": _safe_revision(firmware),
-        "raw_firmware_revision": (
-            raw_firmware
-            if type(raw_firmware) is int and 0 <= raw_firmware <= 255
-            else None
-        ),
+        "hardware_revision": hardware,
+        "raw_hardware_revision": raw_hardware if hardware is not None else None,
+        "firmware_revision": firmware,
+        "raw_firmware_revision": raw_firmware if firmware is not None else None,
         "settings_options": {
             "keepalive_enabled": bool(options.settings_keepalive),
             "keepalive_interval_seconds": options.settings_keepalive_interval,

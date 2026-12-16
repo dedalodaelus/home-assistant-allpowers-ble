@@ -119,6 +119,19 @@ The private environment and session sources use schema version 1, UTC timestamps
 
 The CLI reads `/api/config`, `config/entity_registry/list`, `config/device_registry/list`, `manifest/get` and optionally `config_entries/get`, plus selected `/api/states/<entity_id>` GETs. Registry `model`, hardware and firmware are **last recorded metadata**, not proof of live BLE freshness. The `binary_sensor.connected` state reflects the integration's coordinator-reported connection; `binary_sensor.telemetry_available`, when enabled, reflects its fresh-status check, *not independent hardware causality*. Unavailable states are not replaced with guessed values, and translated entity names are never used to infer functionality.
 
+Live HIL capabilities report each observed revision with its raw settings byte.
+Decimal nibbles are shown with a dot (`0x34` is `3.4`). Other nonzero bytes use
+uppercase hexadecimal digits (`0xF1`). Zero and missing readings are unknown.
+The hardware observation belongs to the active GATT session, and firmware
+requires fresh settings from that session. Guided identity compares these values
+exactly with the registry, saved session and plan. A matching observation carries
+no additional write permission or physical qualification.
+
+Use an updated CLI with an integration that reports hexadecimal live revisions.
+An older CLI rejects those live replies, while the updated CLI treats an older
+integration's hex byte without a formatted value as unknown. Public archives
+still store revision strings and retain their historical schema and scope.
+
 ## Build and attach a privacy-safe report (#231)
 
 Reporting and export operate offline on an existing run; they do not use a Home
@@ -493,10 +506,10 @@ an SSH disconnect or producing a report does not itself imply HIL PASS.
 
 ## Verification
 
-## Guided scenario runner (#230)
+## Guided scenario runner (230)
 
-The scenario interface is being introduced incrementally. List declarations and
-inspect a side-effect-free plan with:
+The scenario interface is being introduced incrementally under issue #230.
+List declarations and inspect a side-effect-free plan with:
 
 ```bash
 python -m scripts.hil run --list-suites
