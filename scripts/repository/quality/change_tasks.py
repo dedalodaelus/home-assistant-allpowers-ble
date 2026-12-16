@@ -9,6 +9,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def record_unit_coverage_metadata(
+    coverage_file: str | None, *, root: Path = ROOT
+) -> int:
+    """Record validated coverage metadata after a local unit shard succeeds."""
+    if coverage_file is None:
+        print("unit shard is missing its COVERAGE_FILE declaration", file=sys.stderr)
+        return 1
+    from scripts.repository.ci.ci_job_aggregate import (
+        CoverageAggregationError,
+        write_coverage_metadata,
+    )
+
+    shard = coverage_file.rsplit(".", 1)[-1]
+    metadata_file = root / f".coverage-metadata.{shard}.json"
+    try:
+        write_coverage_metadata(
+            root / coverage_file,
+            metadata_file,
+            config_file=root / "pyproject.toml",
+        )
+    except (CoverageAggregationError, OSError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"Coverage shard metadata written to {metadata_file}.", flush=True)
+    return 0
+
+
 def run_internal(mode: str, *, root: Path = ROOT) -> int:
     """Run small CI-compatible tasks invoked by named checks."""
     if mode == "--clean":
