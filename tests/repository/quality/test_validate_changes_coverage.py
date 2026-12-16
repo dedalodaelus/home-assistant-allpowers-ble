@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,10 +21,15 @@ def test_runner_records_unit_shard_metadata_and_propagates_failure(
     commands: list[tuple[str, ...]] = []
     metadata_calls: list[tuple[str | None, Path]] = []
     monkeypatch.setattr(changes, "ROOT", tmp_path)
+
+    def run(command: Sequence[str], **_: object) -> SimpleNamespace:
+        commands.append(tuple(command))
+        return SimpleNamespace(returncode=0)
+
     monkeypatch.setattr(
         changes.subprocess,
         "run",
-        lambda command, **_: commands.append(command) or SimpleNamespace(returncode=0),
+        run,
     )
 
     def record(coverage_file: str | None, *, root: Path) -> int:
