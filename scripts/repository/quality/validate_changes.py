@@ -452,9 +452,9 @@ def _run_check(check: Check, *, changed_paths: tuple[str, ...] = ()) -> int | No
         result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
         code = result.returncode
         if code == 0 and check.name in {"unit-review", "unit-remaining"}:
-            code = record_unit_coverage_metadata(
-                dict(check.env).get("COVERAGE_FILE"), root=ROOT
-            )
+            coverage_file = dict(check.env).get("COVERAGE_FILE")
+            if coverage_file is not None:
+                code = record_unit_coverage_metadata(coverage_file, root=ROOT)
     except FileNotFoundError as ex:
         print(f"required tool unavailable: {ex.filename}", file=sys.stderr)
         return 127
