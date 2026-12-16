@@ -559,3 +559,49 @@ async def test_invalid_migration_repair_clears_after_migration_or_removal(
             hass.config_entries.async_update_entry(entry, options={})
             assert await async_migrate_entry(hass, entry)
         assert registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.asyncio
+async def test_legacy_watchdog_warning_becomes_guidance_without_losing_ignore(
+    hass: HomeAssistant,
+) -> None:
+    """Convert the existing stale incident before another watchdog reset."""
+    entry = _make_entry("11:22:33:44:55:66", title="ALLPOWERS R600")
+    entry.add_to_hass(hass)
+    issue_id = f"{entry.entry_id}_repeated_watchdog_resets"
+    registry = ir.async_get(hass)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        issue_domain=DOMAIN,
+        is_fixable=True,
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="repeated_watchdog_resets",
+        translation_placeholders={"entry_title": entry.title},
+    )
+    ignored = registry.async_ignore(DOMAIN, issue_id, True)
+    assert ignored.is_fixable and ignored.dismissed_version is not None
+    baseline = replace(snapshot(), connected=False)
+    repairs = AllpowersRepairsManager(
+        hass,
+        entry_id=entry.entry_id,
+        entry_title=entry.title,
+        initial_snapshot=baseline,
+    )
+
+    repairs.evaluate(baseline, status_is_fresh=False)
+    updated = registry.async_get_issue(DOMAIN, issue_id)
+    assert updated is not None and not updated.is_fixable
+    assert updated.created == ignored.created
+    assert updated.dismissed_version == ignored.dismissed_version
+    assert updated.active
+
+    reset = replace(
+        baseline, statistics=replace(baseline.statistics, watchdog_resets=4)
+    )
+    repairs.evaluate(reset, status_is_fresh=False)
+    assert registry.async_get_issue(DOMAIN, issue_id) is updated
+    repairs.evaluate(replace(reset, connected=True), status_is_fresh=True)
+    assert registry.async_get_issue(DOMAIN, issue_id) is None

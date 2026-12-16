@@ -246,6 +246,32 @@ def test_watchdog_issue_requires_repeated_resets_and_clears_when_fresh() -> None
     )
 
 
+def test_legacy_watchdog_warning_is_updated_during_stale_telemetry() -> None:
+    hass = _fake_hass()
+    entry_id = "entry-legacy-watchdog"
+    baseline = replace(snapshot(), connected=False)
+    manager = AllpowersRepairsManager(
+        hass, entry_id=entry_id, entry_title="ALLPOWERS R600", initial_snapshot=baseline
+    )
+    issue_id = _issue_id(entry_id, ISSUE_WATCHDOG)
+    cast(Any, ir.async_create_issue)(
+        hass,
+        DOMAIN,
+        issue_id,
+        translation_key=ISSUE_WATCHDOG,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+    )
+
+    manager.evaluate(baseline, status_is_fresh=False)
+    registry = cast(Any, ir.async_get)(hass)
+    updated = registry.async_get_issue(DOMAIN, issue_id)
+    assert updated is not None and not updated.is_fixable
+    manager.evaluate(baseline, status_is_fresh=False)
+    assert registry.async_get_issue(DOMAIN, issue_id) is updated
+    manager.clear()
+
+
 def test_clear_removes_owned_issues() -> None:
     hass = _fake_hass()
     entry_id = "entry-clear"

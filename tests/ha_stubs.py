@@ -629,6 +629,7 @@ def _time_tracker_timestamp() -> float:
 class _IssueRecord:
     issue_id: str
     translation_key: str
+    is_fixable: bool
 
 
 class _IssueRegistry:
@@ -655,10 +656,11 @@ def _issue_async_create_issue(
     translation_key: str,
     **kwargs: Any,
 ) -> None:
-    del hass, kwargs
+    del hass
     _ISSUES.issues[(domain, issue_id)] = _IssueRecord(
         issue_id=issue_id,
         translation_key=translation_key,
+        is_fixable=kwargs.get("is_fixable", False),
     )
 
 

@@ -221,18 +221,25 @@ class AllpowersRepairsManager:
         if status_is_fresh:
             self._state.watchdog_baseline = count
             self._delete_issue(ISSUE_WATCHDOG)
-        elif (
-            count > self._state.last_watchdog_count
-            and count - self._state.watchdog_baseline >= WATCHDOG_RESET_PERSISTENCE
-        ):
-            self._ensure_warning(ISSUE_WATCHDOG)
+        else:
+            self._ensure_warning(
+                ISSUE_WATCHDOG,
+                create_if_missing=(
+                    count > self._state.last_watchdog_count
+                    and count - self._state.watchdog_baseline
+                    >= WATCHDOG_RESET_PERSISTENCE
+                ),
+            )
         self._state.last_watchdog_count = count
 
-    def _ensure_warning(self, issue_key: str) -> None:
+    def _ensure_warning(
+        self, issue_key: str, *, create_if_missing: bool = True
+    ) -> None:
         issue = ir.async_get(self._hass).async_get_issue(
             DOMAIN, self._issue_id(issue_key)
         )
-        if issue is None:
+        should_write = create_if_missing if issue is None else issue.is_fixable
+        if should_write:
             self._create_issue(
                 issue_key,
                 translation_key=issue_key,

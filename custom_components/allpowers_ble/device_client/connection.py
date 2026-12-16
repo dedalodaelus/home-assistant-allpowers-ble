@@ -213,6 +213,9 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
             )
             owner._last_status_request_monotonic = owner._loop_time()
             owner._wake_maintenance_loop()
+        # The deadline can revoke the session while leaving the setup context.
+        if setup_deadline.expired:
+            raise TimeoutError("GATT setup deadline expired")
     except BaseException as ex:
         expired = setup_deadline is not None and setup_deadline.expired
         current_attempt = owner._active_session_generation == session_generation
