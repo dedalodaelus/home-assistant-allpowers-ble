@@ -1,6 +1,6 @@
 # BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)
 # These pins come from selected HA component manifests and its matching official pytest fixture.
-aioesphomeapi==46.25.0
+aioesphomeapi==46.30.0
 aiousbwatcher==1.1.2
 bleak==3.0.2
 bleak-esphome==4.0.0
@@ -8,11 +8,11 @@ bleak-retry-connector==4.7.1
 bluetooth-adapters==2.4.0
 bluetooth-auto-recovery==1.6.4
 bluetooth-data-tools==1.29.24
-dbus-fast==5.0.22
+dbus-fast==5.2.0
 esphome-dashboard-api==1.4.0
-habluetooth==7.1.2
-homeassistant==2026.11.3
-pytest-homeassistant[bluetooth]==2026.11.3
+habluetooth==7.2.1
+homeassistant==2026.12.1
+pytest-homeassistant[bluetooth]==2026.12.1
 serialx==1.15.1
 # END HA TEST STACK
 

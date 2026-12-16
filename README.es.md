@@ -1,7 +1,7 @@
 # ALLPOWERS BLE para Home Assistant
 
 <!-- BEGIN HA BASELINE BADGE (managed by scripts/sync_ha_test_deps.py) -->
-[![Base de Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11.3-41BDF5.svg)](https://www.home-assistant.io/)
+[![Base de Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.12.1-41BDF5.svg)](https://www.home-assistant.io/)
 <!-- END HA BASELINE BADGE -->
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
@@ -71,8 +71,8 @@ funciones [aportando resultados de pruebas de hardware](docs/hil-contributor-qui
 ## Requisitos e instalación
 
 <!-- BEGIN HA SUPPORT POLICY (managed by scripts/sync_ha_test_deps.py) -->
-- Home Assistant **2026.11.3** es la versión exacta probada y la base de soporte declarada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
-- El mínimo de HACS (**2026.11.3**) es un requisito de instalación, no una garantía de compatibilidad con todas las versiones posteriores.
+- Home Assistant **2026.12.1** es la versión exacta probada y la base de soporte declarada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
+- El mínimo de HACS (**2026.12.1**) es un requisito de instalación, no una garantía de compatibilidad con todas las versiones posteriores.
 <!-- END HA SUPPORT POLICY -->
 
 - Un adaptador Bluetooth local conectable o un ESPHome Bluetooth Proxy **activo**.

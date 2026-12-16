@@ -39,8 +39,8 @@ Para cualificar hardware real, sigue la [guía de cualificación HIL](hil-qualif
 ## Requisitos
 
 <!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->
-- Base de soporte del proyecto: Home Assistant **2026.11.3** es la versión exacta probada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
-- El mínimo de HACS (**2026.11.3**) es un requisito de instalación, no una garantía de compatibilidad con versiones posteriores.
+- Base de soporte del proyecto: Home Assistant **2026.12.1** es la versión exacta probada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
+- El mínimo de HACS (**2026.12.1**) es un requisito de instalación, no una garantía de compatibilidad con versiones posteriores.
 <!-- END HA SUPPORT BASELINE -->
 
 - Marketplace (integrado en Home Assistant 2026.11 y posteriores) para el método

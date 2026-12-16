@@ -40,8 +40,8 @@ For real hardware qualification workflow, see
 ## Requirements
 
 <!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->
-- Project support baseline: Home Assistant **2026.11.3** is the exact tested release. Later releases may work but are not claimed as tested; older releases are outside declared support.
-- The HACS minimum (**2026.11.3**) is an installation floor, not a compatibility guarantee for later releases.
+- Project support baseline: Home Assistant **2026.12.1** is the exact tested release. Later releases may work but are not claimed as tested; older releases are outside declared support.
+- The HACS minimum (**2026.12.1**) is an installation floor, not a compatibility guarantee for later releases.
 <!-- END HA SUPPORT BASELINE -->
 
 - Marketplace (built into Home Assistant 2026.11 and later) for the recommended
