@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 from pathlib import Path
 import stat
@@ -31,8 +32,7 @@ def _read_public_archive(path: Path) -> tuple[dict[str, bytes], str]:
             if len(archive_bytes) > MAX_ARCHIVE:
                 raise HAAPIError("Invalid HIL archive")
             archive_digest = hashlib.sha256(archive_bytes).hexdigest()
-            archive_file.seek(0)
-            with zipfile.ZipFile(archive_file) as archive:
+            with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
                 infos = archive.infolist()
                 names = [i.filename for i in infos]
                 if (

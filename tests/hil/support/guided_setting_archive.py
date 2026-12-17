@@ -52,12 +52,27 @@ def _guided_setting_action_artifacts(
             }
             for seq, event in enumerate(
                 ("write_attempt", "transaction_submitted", "transaction_confirmed"),
-                start=1,
+                start=2,
             )
         ]
+        events.insert(
+            0,
+            {
+                "schema_version": 2,
+                "seq": 1,
+                "utc": stamp,
+                "elapsed_ms": 100.0,
+                "run_id": source_run_id,
+                "scenario_id": scenario_id,
+                "layer": "gatt_api",
+                "session_generation": 3,
+                "observed_route": observed_route,
+                "event": "route_observed",
+            },
+        )
         frames = [
             {
-                **events[0],
+                **events[1],
                 "direction": "tx",
                 "command_type": "settings_control",
                 "frame_validation": "validated_tx",
@@ -132,9 +147,9 @@ def _guided_setting_action_artifacts(
                 "session_generation": 3,
                 "transaction": {
                     "transaction_id": transaction_id,
-                    "write_seq": 1,
-                    "submitted_seq": 2,
-                    "confirmed_seq": 3,
+                    "write_seq": 2,
+                    "submitted_seq": 3,
+                    "confirmed_seq": 4,
                     "session_generation": 3,
                     "kind": "settings",
                     "command_type": "settings_control",

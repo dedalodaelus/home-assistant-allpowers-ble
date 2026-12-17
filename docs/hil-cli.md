@@ -207,6 +207,17 @@ Archives without verified model or hardware metadata are kept under an
 unattributed revision identifier. Missing capture timestamps or firmware remain
 unknown and cannot satisfy strict qualification.
 
+The verifier computes the ZIP SHA-256 and reads its members from the same
+size-bounded byte snapshot. Within each guided step, it checks nested trace
+counters, completeness, sequence and route evidence, the links to sibling
+event and frame artifacts, and the trace and transaction facts cited by actions.
+Consistent incomplete, mixed, and unverified traces can still be imported for
+review. ZIP and member hashes establish byte integrity. Contributor and device
+authenticity and physical behavior require separate evidence. The public
+format has no binding from a nested trace to a top-level capture or from the
+nested evidence to the enclosing run's scenario, requested route, or build.
+Operators and reviewers establish those claims during qualification.
+
 For physical evidence review, inspect the imported `tier-execution.json` and its
 referenced artifacts in `tier-artifacts.json`. Record only physically reviewed
 claims in the schema-v3 qualification matrix, including the reviewer, timestamp,
