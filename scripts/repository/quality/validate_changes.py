@@ -38,6 +38,7 @@ from .change_paths import (
     related_test_candidates,
 )
 from .change_tasks import run_internal
+from .change_tasks import record_unit_coverage_metadata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -450,6 +451,10 @@ def _run_check(check: Check, *, changed_paths: tuple[str, ...] = ()) -> int | No
     try:
         result = subprocess.run(command, cwd=ROOT, env=environment, check=False)
         code = result.returncode
+        if code == 0 and check.name in {"unit-review", "unit-remaining"}:
+            coverage_file = dict(check.env).get("COVERAGE_FILE")
+            if coverage_file is not None:
+                code = record_unit_coverage_metadata(coverage_file, root=ROOT)
     except FileNotFoundError as ex:
         print(f"required tool unavailable: {ex.filename}", file=sys.stderr)
         return 127

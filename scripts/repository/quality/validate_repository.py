@@ -71,6 +71,7 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/repository/quality/check_module_sizes.py",
     "scripts/repository/quality/validate_repository.py",
     "scripts/repository/quality/validate_markdown_contracts.py",
+    "scripts/repository/quality/validate_benchmark_contract.py",
     "scripts/repository/quality/validate_workflow_contracts.py",
     "scripts/repository/ci/ci_job_aggregate.py",
     "scripts/repository/devcontainer/devcontainer_doctor.py",
