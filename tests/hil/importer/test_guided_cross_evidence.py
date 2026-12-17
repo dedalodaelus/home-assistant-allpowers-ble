@@ -186,7 +186,6 @@ def test_trace_disagrees_with_sibling_rows(gold_archive: Path, tmp_path: Path) -
             ["0" * 64],
             "action references evidence outside its step",
         ),
-        ("trace_valid", False, "action contradicts its trace metadata"),
         ("trace_route", "active_proxy", "action contradicts its trace metadata"),
         ("trace_complete", False, "action contradicts its trace metadata"),
     ],
@@ -362,3 +361,27 @@ def test_trace_transaction_requires_validated_write_frame(
     changed = _rewrite_guided(gold_archive, tmp_path / "changed.zip", bundle)
     with pytest.raises(HAAPIError, match="transaction disagrees with its trace rows"):
         verify_public_archive(changed)
+
+
+def test_inconclusive_action_can_cite_complete_trace(
+    gold_archive: Path, tmp_path: Path
+) -> None:
+    _, bundle = _guided_members(gold_archive)
+    action, trace, _ = _output_action(bundle)
+    assert trace["complete"] is True
+    assert trace["observed_route"] == "local_adapter"
+    # The runner marks the action incomplete when its backend and trace disagree.
+    action.update(
+        outcome="inconclusive",
+        confirmed=False,
+        trace_valid=False,
+        trace_complete=False,
+        route="active_proxy",
+    )
+    changed = _rewrite_guided(gold_archive, tmp_path / "inconclusive.zip", bundle)
+    verify_public_archive(changed)
+    proposal = _build_proposal(changed, _matrix(tmp_path), repo_root=tmp_path)
+    assert proposal["run"]["qualification_status"] == "inconclusive"
+    assert (
+        proposal["run"]["write_capabilities"]["ac_output"]["status"] == "inconclusive"
+    )

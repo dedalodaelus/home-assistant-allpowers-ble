@@ -157,11 +157,10 @@ def _validate_action(
     if not digests <= step_digests:
         raise HAAPIError("Public guided action references evidence outside its step")
     cited_traces = [trace for digest in digests for trace in traces.get(digest, [])]
-    if len(cited_traces) == 1:
+    if len(cited_traces) == 1 and action.get("trace_valid") is True:
         metadata, _ = cited_traces[0]
         if (
-            action.get("trace_valid", True) is not True
-            or action.get("trace_route", metadata["observed_route"])
+            action.get("trace_route", metadata["observed_route"])
             != metadata["observed_route"]
             or action.get("trace_complete", metadata["complete"])
             != metadata["complete"]
