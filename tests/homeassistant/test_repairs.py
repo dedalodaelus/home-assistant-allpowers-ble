@@ -492,25 +492,32 @@ async def test_runtime_failure_repair_survives_failed_reload_and_setup_retry(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "translation_key",
+    # Issue classes that earlier releases registered as fixable.
+    ["persistent_no_route", "repeated_watchdog_resets", "invalid_migrated_options"],
+)
 async def test_repairs_platform_refuses_to_resolve_legacy_fixable_issue(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     caplog: pytest.LogCaptureFixture,
+    translation_key: str,
 ) -> None:
     """A legacy fixable record cannot silently disappear through Core's fallback."""
     from homeassistant.data_entry_flow import FlowResultType
+    from homeassistant.helpers.translation import async_get_translations
 
     del enable_custom_integrations
     assert await async_setup_component(hass, "repairs", {})
     assert await async_setup_component(hass, DOMAIN, {})
-    issue_id = "legacy_persistent_no_route"
+    issue_id = f"legacy_{translation_key}"
     ir.async_create_issue(
         hass,
         DOMAIN,
         issue_id,
         is_fixable=True,
         severity=ir.IssueSeverity.WARNING,
-        translation_key="persistent_no_route",
+        translation_key=translation_key,
     )
     flow_manager = hass.data["repairs"]["flow_manager"]
     result = await flow_manager.async_init(DOMAIN, context={"issue_id": issue_id})
@@ -520,6 +527,16 @@ async def test_repairs_platform_refuses_to_resolve_legacy_fixable_issue(
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
     assert result["type"] is FlowResultType.ABORT
     assert "Invalid repairs platform" not in caplog.text
+
+    # The Repairs dialog resolves the abort reason under the issue's own key.
+    reason_key = (
+        f"component.{DOMAIN}.issues.{translation_key}.fix_flow.abort.{result['reason']}"
+    )
+    english = await async_get_translations(hass, "en", "issues", [DOMAIN])
+    spanish = await async_get_translations(hass, "es", "issues", [DOMAIN])
+    assert english.get(reason_key)
+    assert spanish.get(reason_key)
+    assert spanish[reason_key] != english[reason_key]
 
 
 @pytest.mark.asyncio

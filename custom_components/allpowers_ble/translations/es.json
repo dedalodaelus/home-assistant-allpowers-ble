@@ -233,15 +233,30 @@
     },
     "invalid_migrated_options": {
       "description": "Las opciones migradas para {entry_title} son inválidas y esta entrada no puede cargarse de forma segura. Reconfigura la entrada de la integración y conserva las relaciones por defecto (`status_interval` < `stale_timeout` < `watchdog_timeout`).",
-      "title": "Opciones migradas inválidas en {entry_title}"
+      "title": "Opciones migradas inválidas en {entry_title}",
+      "fix_flow": {
+        "abort": {
+          "not_fixable": "Este aviso solo ofrece una guía de solución de problemas y no se puede reparar automáticamente. Desaparece cuando termina la condición que lo causa; sigue los pasos de su descripción."
+        }
+      }
     },
     "persistent_no_route": {
       "description": "Tres intentos de conexión consecutivos para {entry_title} fallaron porque Home Assistant no encontró una ruta Bluetooth conectable. Revisa la conectividad del Bluetooth Proxy, la disponibilidad del adaptador y que ninguna otra app mantenga la estación conectada.",
-      "title": "Sin ruta Bluetooth conectable para {entry_title}"
+      "title": "Sin ruta Bluetooth conectable para {entry_title}",
+      "fix_flow": {
+        "abort": {
+          "not_fixable": "Este aviso solo ofrece una guía de solución de problemas y no se puede reparar automáticamente. Desaparece cuando termina la condición que lo causa; sigue los pasos de su descripción."
+        }
+      }
     },
     "repeated_watchdog_resets": {
       "description": "La integración tuvo que reconectar {entry_title} repetidamente por resets del watchdog de telemetría/transporte. Mejora la calidad de señal BLE, evita valores de temporización agresivos y verifica que solo un cliente BLE activo controle la estación.",
-      "title": "Reconexiones repetidas por watchdog en {entry_title}"
+      "title": "Reconexiones repetidas por watchdog en {entry_title}",
+      "fix_flow": {
+        "abort": {
+          "not_fixable": "Este aviso solo ofrece una guía de solución de problemas y no se puede reparar automáticamente. Desaparece cuando termina la condición que lo causa; sigue los pasos de su descripción."
+        }
+      }
     },
     "unexpected_runtime_task_failure": {
       "description": "Una tarea necesaria de conexión o mantenimiento de {entry_title} ha fallado repetidamente, o no se pudo liberar la conexión BLE de forma segura. Se ha detenido la recuperación automática y las escrituras están deshabilitadas. Recarga la entrada de la integración para volver a intentarlo. Si Home Assistant no puede descargarla o el problema reaparece, reinicia Home Assistant y revisa los diagnósticos saneados y los registros de la integración. Este aviso solo desaparece tras completar correctamente un ciclo de solicitud de estado y mantenimiento, o al eliminar la entrada.",
