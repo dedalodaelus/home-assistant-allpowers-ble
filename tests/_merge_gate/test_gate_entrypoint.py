@@ -551,7 +551,7 @@ def _assert_ci_workflow_contract() -> None:
     ]
     assert aggregate_job["steps"][0]["name"] == "Check out repository"
     assert aggregate_job["steps"][1]["name"] == "Set up Python"
-    assert aggregate_job["steps"][1]["with"]["python-version"] == "3.14"
+    assert aggregate_job["steps"][1]["with"]["python-version-file"] == ".python-version"
     aggregate = aggregate_job["steps"][2]
     assert aggregate["name"] == "Require every CI job to succeed"
     assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
@@ -568,7 +568,7 @@ def _assert_ci_workflow_contract() -> None:
     short_steps = short_job["steps"]
     assert short_steps[0]["name"] == "Check out repository"
     assert short_steps[1]["name"] == "Set up Python"
-    assert short_steps[1]["with"]["python-version"] == "3.14"
+    assert short_steps[1]["with"]["python-version-file"] == ".python-version"
     assert short_steps[2]["name"] == "Set up uv"
     assert short_steps[3]["name"] == "Install test dependencies"
     assert "requirements_test.txt -r requirements_hil.txt" in short_steps[3]["run"]
