@@ -7,6 +7,7 @@ from typing import Any
 
 from ...api import HAAPIError
 from ..schema.common import _declared_public_target_expected, _load_public_json
+from .guided_traces import validate_guided_traces
 
 
 def _validate_guided_artifact_bindings(data: dict[str, bytes]) -> None:
@@ -29,6 +30,7 @@ def _validate_guided_artifact_bindings(data: dict[str, bytes]) -> None:
         for artifact_id, digest in references.items()
     ):
         raise HAAPIError("Public guided evidence binding mismatch")
+    validate_guided_traces(execution, artifacts)
 
 
 def _load_rows(
