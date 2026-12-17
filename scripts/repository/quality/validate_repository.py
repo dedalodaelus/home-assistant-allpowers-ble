@@ -73,6 +73,7 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/repository/quality/validate_markdown_contracts.py",
     "scripts/repository/quality/validate_benchmark_contract.py",
     "scripts/repository/quality/validate_workflow_contracts.py",
+    "scripts/repository/quality/validate_toolchain_authority.py",
     "scripts/repository/ci/ci_job_aggregate.py",
     "scripts/repository/devcontainer/devcontainer_doctor.py",
     "scripts/hil/qualification_migration.py",
@@ -85,6 +86,7 @@ REQUIRED_REPOSITORY_FILES = {
     "tests/_merge_gate/test_run_attempts.py",
     "tests/_merge_gate/test_gate_entrypoint.py",
     ".github/workflows/prepare-ha-upgrade.yml",
+    ".python-version",
     ".github/workflows/pytest-benchmark.yml",
     ".github/workflows/release.yml",
     ".github/PULL_REQUEST_TEMPLATE/promotion.md",
@@ -510,6 +512,9 @@ def main(arguments: list[str] | None = None) -> int:
         validate_branch_workflow_contract,
         validate_static_analysis_contract,
     )
+    from scripts.repository.quality.validate_toolchain_authority import (
+        validate_toolchain_authority,
+    )
 
     if not options.skip_module_size_check:
         errors.extend(validate_module_sizes(ROOT))
@@ -525,6 +530,7 @@ def main(arguments: list[str] | None = None) -> int:
         errors, validate_ha_candidate=not options.ha_candidate_checked_separately
     )
     validate_static_analysis_contract(errors)
+    validate_toolchain_authority(errors, root=ROOT)
     validate_release_if_present(errors)
 
     for source in sorted(ROOT.rglob("*.py")):
