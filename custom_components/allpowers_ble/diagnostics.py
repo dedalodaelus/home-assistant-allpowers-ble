@@ -98,6 +98,9 @@ def _diagnostics_payload(
             or entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False)
         ),
     )
+    serialized_snapshot = _serialize(snapshot)
+    # The failure identity is local to the client and only used for Repairs.
+    serialized_snapshot.pop("connection_failure", None)
     payload: dict[str, Any] = {
         "entry": {
             "title": entry.title,
@@ -107,7 +110,7 @@ def _diagnostics_payload(
             "options": entry.runtime_data.client.options.as_dict(),
         },
         "model_support": asdict(support),
-        "snapshot": _serialize(snapshot),
+        "snapshot": serialized_snapshot,
         "protocol": {
             "safety": {
                 "combined_output_writes": True,

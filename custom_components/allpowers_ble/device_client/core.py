@@ -26,7 +26,7 @@ from .model_support import (
     identify_model,
     model_feature_capability,
 )
-from .models import ConnectionStatistics
+from .models import ConnectionFailureOutcome, ConnectionStatistics
 from .options import ConnectionOptions
 from ..protocol import (
     NotificationStreamDecoder,
@@ -209,6 +209,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._last_disconnected_at: datetime | None = None
         self._last_packet_at: datetime | None = None
         self._last_error: str | None = None
+        self._connection_failure: ConnectionFailureOutcome | None = None
         self._statistics = ConnectionStatistics()
 
         self._pending_output_transaction: PendingOutputTransaction | None = None

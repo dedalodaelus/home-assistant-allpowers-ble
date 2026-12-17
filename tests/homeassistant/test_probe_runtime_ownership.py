@@ -461,6 +461,7 @@ async def test_runtime_cancellation_keeps_lease_until_connector_finishes(
 
         release_cancellation.set()
         await asyncio.wait_for(stop_task, timeout=1.0)
+        assert runtime.snapshot().connection_failure is None
         result = await client_module.async_probe_device(
             hass,
             address=ADDRESS,

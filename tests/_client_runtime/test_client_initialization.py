@@ -93,6 +93,119 @@ async def test_runtime_write_failure_after_session_revocation_does_not_publish()
 
 
 @pytest.mark.asyncio
+async def test_revoked_setup_cannot_clear_previous_connection_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late successful write cannot turn a revoked setup into route recovery."""
+    client = make_client()
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: None)
+    with pytest.raises(client_module.DeviceNotFoundError):
+        await client._connect_once()
+    failure = client.snapshot().connection_failure
+    assert failure is not None and failure.reason == "no_route"
+
+    class RevokedSetupClient(FakeClient):
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            await super().write_gatt_char(characteristic, data, response=response)
+            client._invalidate_runtime_session()
+
+    fake = RevokedSetupClient()
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> RevokedSetupClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    try:
+        with pytest.raises(client_module.NotConnectedError, match="session changed"):
+            await client._connect_once()
+        assert fake.writes == [client_module.encode_status_request()]
+        assert_no_active_session_generation(client)
+        assert client.snapshot().connection_failure == failure
+    finally:
+        await client._disconnect_client()
+
+
+@pytest.mark.asyncio
+async def test_setup_deadline_expiring_at_exit_is_a_completed_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expiry after the final write check must not look like route recovery."""
+    client = make_client()
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: None)
+    with pytest.raises(client_module.DeviceNotFoundError):
+        await client._connect_once()
+    first_failure = client.snapshot().connection_failure
+    assert first_failure is not None and first_failure.reason == "no_route"
+
+    fake = FakeClient()
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    wake_maintenance = client._wake_maintenance_loop
+
+    def advance_past_deadline() -> None:
+        deadline = client._runtime_setup_deadline
+        if deadline is not None and deadline.active and not deadline.expired:
+            assert fake.writes == [client_module.encode_status_request()]
+            deadline._deadline = asyncio.get_running_loop().time() - 1
+        wake_maintenance()
+
+    connect_once = client._connect_once
+    timeouts: list[TimeoutError] = []
+    last_published = client.snapshot()
+
+    async def observe_attempt_result() -> None:
+        try:
+            await connect_once()
+        except TimeoutError as error:
+            timeouts.append(error)
+            raise
+
+    async def finish_after_retry_boundary(**_kwargs: Any) -> bool:
+        client._stop_event.set()
+        return False
+
+    def observe_update() -> None:
+        nonlocal last_published
+        last_published = client.snapshot()
+        if last_published.last_error == "TimeoutError: initial_status_request":
+            # Let the old implementation reach the retry boundary even if it
+            # mistakenly enters the "connected, wait for disconnect" branch.
+            client._disconnect_event.set()
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_wake_maintenance_loop", advance_past_deadline)
+    monkeypatch.setattr(client, "_connect_once", observe_attempt_result)
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", finish_after_retry_boundary)
+    client.set_update_callback(observe_update)
+    async with asyncio.timeout(2):
+        await client._connection_loop()
+
+    assert [str(error) for error in timeouts] == ["GATT setup deadline expired"]
+    assert fake.disconnect_calls == 1
+    assert_fake_transport_disconnected(fake)
+    assert_client_transport_released(client)
+    assert_no_active_session_generation(client)
+    snapshot = client.snapshot()
+    assert not snapshot.connected
+    assert snapshot.last_error == "TimeoutError: initial_status_request"
+    failure = snapshot.connection_failure
+    assert failure is not None
+    assert failure.reason == "other"
+    assert failure.generation > first_failure.generation
+    assert last_published.connection_failure == failure
+
+
+@pytest.mark.asyncio
 async def test_runtime_setup_deadline_clock_guard_expires_before_timer_callback() -> (
     None
 ):

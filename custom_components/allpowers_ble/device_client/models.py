@@ -30,6 +30,14 @@ class ConnectionStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class ConnectionFailureOutcome:
+    """A completed runtime connection failure, with identity local to its client."""
+
+    generation: int
+    reason: Literal["no_route", "other"]
+
+
+@dataclass(frozen=True, slots=True)
 class AllpowersSnapshot:
     """Immutable state snapshot returned by the standalone device client."""
 
@@ -50,6 +58,7 @@ class AllpowersSnapshot:
     session_hardware_version: str | None = None
     session_raw_hardware_version: int | None = None
     identity_conflicted: bool = False
+    connection_failure: ConnectionFailureOutcome | None = None
 
 
 Route = Literal["local_adapter", "active_proxy", "unverified"]

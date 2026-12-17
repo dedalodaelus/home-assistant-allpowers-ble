@@ -31,7 +31,19 @@ Current implemented Repair classes are:
 
 - persistent no-route failures (`persistent_no_route`);
 - repeated watchdog reconnect failures (`repeated_watchdog_resets`);
-- invalid migrated legacy options (`invalid_migrated_options`).
+- invalid migrated legacy options (`invalid_migrated_options`);
+- terminal runtime-task failure (`unexpected_runtime_task_failure`);
+- failed unload requiring a restart (`failed_unload`).
+
+Count three consecutive completed no-route outcomes per client runtime. An
+attempt in progress or cancelled leaves the count alone. Successful setup or
+another completed failure ends the no-route incident. The watchdog threshold
+continues to count resets independently of connection failures.
+
+Register each issue as guidance without a fix flow that can mark the issue
+resolved. Core's Ignore action preserves the current issue and its fault state.
+A genuinely new incident can warn again after recovery. An externally deleted
+no-route or watchdog issue can return on the next qualifying fault event.
 
 ## Alternatives considered
 
@@ -98,7 +110,7 @@ for all BLE environments.
 - [0013](0013-persist-only-configuration-and-validated-options.md):
   Repair tracking state remains runtime-only and entry-scoped.
 - [0014](0014-apply-runtime-options-without-reloading-the-entry.md):
-  timing changes can influence watchdog/no-route persistence behavior.
+  timing changes can affect subsequent connection attempts and watchdog resets.
 - [0015](0015-redact-device-identifiers-from-diagnostics.md):
   Repairs complement diagnostics while preserving privacy boundaries.
 

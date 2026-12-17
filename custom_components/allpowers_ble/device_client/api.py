@@ -171,6 +171,7 @@ def snapshot(owner: AllpowersDeviceClient) -> AllpowersSnapshot:
             else None
         ),
         identity_conflicted=owner._identity_conflicted,
+        connection_failure=owner._connection_failure,
     )
 
 

@@ -236,7 +236,7 @@
       "title": "Invalid migrated options in {entry_title}"
     },
     "persistent_no_route": {
-      "description": "Home Assistant cannot find a connectable Bluetooth route for {entry_title} after multiple retries. Check Bluetooth Proxy connectivity, adapter availability, and ensure no other app keeps the station connected.",
+      "description": "Three consecutive connection attempts for {entry_title} failed because Home Assistant could not find a connectable Bluetooth route. Check Bluetooth Proxy connectivity, adapter availability, and ensure no other app keeps the station connected.",
       "title": "No connectable Bluetooth route for {entry_title}"
     },
     "repeated_watchdog_resets": {
