@@ -829,3 +829,57 @@ def test_higher_tier_trace_metadata_route_mismatch_fails_closed(
         == "Connected route summary disagrees with its evidence"
     )
     assert matrix_path.read_bytes() == matrix_before
+
+
+@pytest.mark.parametrize("import_preview", [False, True], ids=["verifier", "import"])
+def test_archive_digest_and_members_use_one_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, import_preview: bool
+) -> None:
+    from types import SimpleNamespace
+
+    from scripts.hil import importer
+    from scripts.hil._evidence import archive_io
+
+    archive = _public_archive(tmp_path / "original")
+    replacement = _public_archive(
+        tmp_path / "replacement",
+        source_run_id="0123456789abcdea",
+        firmware_version="1.2",
+    )
+    original_bytes = archive.read_bytes()
+    replacement_bytes = replacement.read_bytes()
+    inode = archive.stat().st_ino
+    expected_digest = hashlib.sha256(original_bytes).hexdigest()
+    original_result = verify_public_archive(archive, include_contents=True)
+    assert isinstance(original_result, tuple)
+    assert verify_public_archive(replacement) != original_result[0]
+
+    def rewrite_after_hash(data: bytes) -> Any:
+        assert data == original_bytes
+        digest = hashlib.sha256(data)
+        archive.write_bytes(replacement_bytes)
+        assert archive.stat().st_ino == inode
+        return digest
+
+    if import_preview:
+        matrix_path = _matrix(tmp_path)
+        matrix_before = matrix_path.read_bytes()
+        expected = importer._build_proposal(archive, matrix_path, repo_root=tmp_path)
+        monkeypatch.setattr(
+            archive_io, "hashlib", SimpleNamespace(sha256=rewrite_after_hash)
+        )
+        proposal = importer._build_proposal(archive, matrix_path, repo_root=tmp_path)
+        assert proposal["run"]["archive_sha256"] == expected_digest
+        assert proposal["run"]["content_sha256"] == expected["run"]["content_sha256"]
+        assert proposal["destination_files"] == expected["destination_files"]
+        assert matrix_path.read_bytes() == matrix_before
+    else:
+        monkeypatch.setattr(
+            archive_io, "hashlib", SimpleNamespace(sha256=rewrite_after_hash)
+        )
+        assert verify_public_archive(archive, include_contents=True) == (
+            original_result[0],
+            original_result[1],
+            expected_digest,
+        )
+    assert archive.read_bytes() == replacement_bytes
