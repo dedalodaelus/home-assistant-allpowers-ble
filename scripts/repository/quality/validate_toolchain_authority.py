@@ -225,12 +225,6 @@ def validate_toolchain_authority(errors: list[str], *, root: Path) -> None:
     }
     for name, (expected, actual) in projections.items():
         normalized = actual
-        if (
-            name == "Ruff"
-            and isinstance(actual, str)
-            and re.fullmatch(r"py\d{3}", actual)
-        ):
-            normalized = "py" + actual[2:]
         if name != "Ruff":
             normalized = ".".join(map(str, _python_minor(actual) or ()))
         if normalized != expected:

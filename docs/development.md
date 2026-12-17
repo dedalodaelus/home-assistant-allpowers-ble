@@ -595,7 +595,12 @@ select from the tested checkout; the HA upgrade and advisory workflows select
 from trusted `devel`. Ruff, Mypy, Pylint, and the Dev Container Python base tag
 are projections of the same major/minor version and are checked by repository
 validation. Tagged release and merge-gate bootstrap workflows intentionally
-retain explicit Python pins.
+retain explicit Python pins: release runs from a released tag with publication
+permissions, and the merge gate evaluates a pull-request revision, so neither
+bootstrap should let the checked-out source choose its interpreter. The
+repository contract keeps the explicit 3.14 pins and their validator constant
+aligned; a Python upgrade must update those pins deliberately along with the
+development authority.
 
 `[tool.uv].required-version` in `pyproject.toml` is the exact uv version
 authority for setup-uv in CI, benchmark, quality-audit, and HA upgrade
@@ -605,6 +610,11 @@ input; uv itself enforces the required version when invoked. The Dev Container
 authorities are independent: changing one does not change the other. The
 repository contract accepts equivalent Python major/minor spellings and fails
 when a Docker or static-analysis projection becomes stale.
+
+Use the Dev Container for a matching local uv. Outside it, install the pinned
+version with the installer used on that machine; `uv self update 0.13.5`
+works for uv installed by the standalone installation script, while
+package-managed installations must be updated through their package manager.
 
 The aggregate rejects repeated `(classname, name)` identities within or across
 the available shard JUnit reports, including duplicates split between executed
