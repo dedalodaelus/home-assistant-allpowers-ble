@@ -1,3 +1,6 @@
+[tool.uv]
+required-version = "==0.13.5"
+
 [tool.pytest.ini_options]
 addopts = "-ra --strict-config --strict-markers -p no:respx"
 asyncio_mode = "auto"
