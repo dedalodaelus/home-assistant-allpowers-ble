@@ -10,6 +10,8 @@ from typing import Any
 
 from ...discovery import BINARY_KEYS, SENSOR_KEYS, safe_model, safe_version
 from ...scenarios import load_scenarios
+from ...tier_contract import PUBLIC_GUIDED_STEP_IDS
+from ...tier_contract import REQUESTED_ROUTES as REQUESTED_ROUTES
 
 
 PUBLIC_SCHEMA = 2
@@ -110,21 +112,7 @@ STEP_IDS.update(
         "soak_segment",
     }
 )
-TIER_STEP_IDS = {
-    "read_only_probe",
-    "physical_plausibility_observation",
-    "ac_output_cycle",
-    "dc_output_cycle",
-    "light_output_cycle",
-    "basic_reconnect",
-    "eco_mode_reversal",
-    "work_mode_reversal",
-    "eco_timeout_reversal",
-    "car_charger_reversal",
-    "guarded_recovery",
-    "minimum_output_requirement",
-}
-REQUESTED_ROUTES = {"auto", "local_adapter", "active_proxy"}
+TIER_STEP_IDS = PUBLIC_GUIDED_STEP_IDS
 PREFLIGHT_CHECKS = {"entry_loaded", "connected", "telemetry_fresh"}
 PREFLIGHT_RESULTS = {"ready", "incomplete", "unknown"}
 RUNTIME_CAPABILITIES = {

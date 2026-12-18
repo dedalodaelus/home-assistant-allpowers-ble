@@ -872,6 +872,74 @@ def test_silver_onboarding_requires_its_tier_specific_plan(
     )
 
 
+_SILVER_REQUIRED_BEYOND_BRONZE = {
+    "ac_output_cycle",
+    "dc_output_cycle",
+    "light_output_cycle",
+    "basic_reconnect",
+    "minimum_output_requirement",
+}
+
+
+@pytest.mark.parametrize(
+    ("tier", "missing"),
+    [
+        ("silver", _SILVER_REQUIRED_BEYOND_BRONZE),
+        (
+            "gold",
+            _SILVER_REQUIRED_BEYOND_BRONZE
+            | {
+                "eco_mode_reversal",
+                "work_mode_reversal",
+                "eco_timeout_reversal",
+                "car_charger_reversal",
+                "guarded_recovery",
+            },
+        ),
+    ],
+)
+def test_tier_gate_reports_exact_missing_required_steps(
+    tmp_path: Path, tier: str, missing: set[str]
+) -> None:
+    private, session, execution, _, status_exchange = _run(tmp_path)
+    session["test_plan"]["requested_tier"] = tier
+    execution["requested_tier"] = tier
+    execution["execution_tier"] = tier
+    _save(private, session, execution)
+
+    blockers = assess_run_gate(
+        private, run_result=0, requested_tier=tier, status_exchange=status_exchange
+    )
+
+    assert {
+        item["step_id"]
+        for item in blockers
+        if item["outcome"] == "missing_or_ambiguous_plan_step"
+    } == missing
+
+
+def test_bronze_gate_rejects_missing_physical_observation_step(
+    tmp_path: Path,
+) -> None:
+    private, session, execution, _, status_exchange = _run(tmp_path)
+    session["test_plan"]["steps"] = [
+        step
+        for step in session["test_plan"]["steps"]
+        if step["id"] != "physical_plausibility_observation"
+    ]
+    _save(private, session, execution)
+
+    blockers = assess_run_gate(
+        private, run_result=0, requested_tier="bronze", status_exchange=status_exchange
+    )
+
+    assert {
+        item["step_id"]
+        for item in blockers
+        if item["outcome"] == "missing_or_ambiguous_plan_step"
+    } == {"physical_plausibility_observation"}
+
+
 def test_artifact_path_cannot_escape_run_tree(tmp_path: Path) -> None:
     private, _, execution, _, status_exchange = _run(tmp_path)
     outside = tmp_path.parent / "outside.json"

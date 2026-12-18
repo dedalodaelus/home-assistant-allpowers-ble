@@ -7,16 +7,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from ...interaction import prompt_text
+from ...tier_contract import GUIDED_STEP_FEATURES
 
-_FEATURE_STEPS = {
-    "ac_output_cycle": "ac_output",
-    "dc_output_cycle": "dc_output",
-    "light_output_cycle": "light_output",
-    "eco_mode_reversal": "eco_mode",
-    "work_mode_reversal": "work_mode",
-    "eco_timeout_reversal": "eco_timeout",
-    "car_charger_reversal": "car_charger",
-}
+_FEATURE_STEPS = GUIDED_STEP_FEATURES
 
 
 def _confirm(message: str) -> bool:

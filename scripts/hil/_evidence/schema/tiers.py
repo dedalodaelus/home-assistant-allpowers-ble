@@ -17,6 +17,7 @@ from .common import (
     _valid_status_measurement,
 )
 from .observations import _valid_public_observation
+from ...tier_contract import valid_feature_state
 from .steps import _valid_guided_state, _valid_public_transaction
 
 
@@ -226,10 +227,10 @@ def _valid_public_gatt_frames(value: dict[str, Any]) -> bool:
             or isinstance(row["setting_states"], dict)
             and set(row["setting_states"])
             == {"eco_mode", "work_mode", "car_charger", "eco_timeout"}
-            and type(row["setting_states"].get("eco_mode")) is bool
-            and row["setting_states"].get("work_mode") in {0, 1, 2}
-            and type(row["setting_states"].get("car_charger")) is bool
-            and row["setting_states"].get("eco_timeout") in {1, 2, 4, 6}
+            and all(
+                valid_feature_state(feature, state)
+                for feature, state in row["setting_states"].items()
+            )
             and row.get("command_type") == "settings_control"
             and row.get("direction") == "tx"
             and row.get("frame_validation") == "validated_tx"

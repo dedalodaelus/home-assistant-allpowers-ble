@@ -1,21 +1,12 @@
 """Shared immutable vocabulary for guided-plan projection and validation."""
 
-PUBLIC_GUIDED_STEP_IDS = frozenset(
-    {
-        "read_only_probe",
-        "physical_plausibility_observation",
-        "ac_output_cycle",
-        "dc_output_cycle",
-        "light_output_cycle",
-        "basic_reconnect",
-        "eco_mode_reversal",
-        "work_mode_reversal",
-        "eco_timeout_reversal",
-        "car_charger_reversal",
-        "guarded_recovery",
-        "minimum_output_requirement",
-    }
-)
+from ...tier_contract import PHYSICAL_INVENTORY_FEATURES, PUBLIC_GUIDED_STEP_IDS
+
+__all__ = [
+    "GUIDED_PLAN_REASONS",
+    "PHYSICAL_INVENTORY_FEATURES",
+    "PUBLIC_GUIDED_STEP_IDS",
+]
 
 GUIDED_PLAN_REASONS = frozenset(
     {
@@ -33,17 +24,5 @@ GUIDED_PLAN_REASONS = frozenset(
         "no present, production-authorized or reviewed candidate output is available",
         "operator physical-inventory preflight permits acquisition only; independent review is still required",
         "optional control is disabled by policy and its normal HA control is unavailable; explicit review is required",
-    }
-)
-
-PHYSICAL_INVENTORY_FEATURES = frozenset(
-    {
-        "ac_output",
-        "dc_output",
-        "light_output",
-        "eco_mode",
-        "work_mode",
-        "eco_timeout",
-        "car_charger",
     }
 )

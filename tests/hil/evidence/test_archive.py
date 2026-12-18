@@ -12,6 +12,7 @@ from scripts.hil.guided import build_tier_plan
 from scripts.hil.importer import import_archive
 from scripts.hil.storage import write_run, write_scenario_progress
 from tests.hil.support.archives import _matrix
+from tests.hil.support.tier_plans import complete_plan_steps
 from tests.hil.support.export_archive_fixtures import (
     _rewrite_archive_manifest,
     _rewrite_archive_members,
@@ -637,29 +638,31 @@ def test_tier_plan_export_drops_unrecognized_sensitive_reason(tmp_path: Path) ->
 
 
 def test_tier_plan_export_and_verifier_reject_forged_pass(tmp_path: Path) -> None:
-    plan: dict[str, Any] = {
-        "schema_version": 1,
-        "requested_tier": "bronze",
-        "attained_tier": None,
-        "review_state": "pending",
-        "device": {
-            "model": "R600",
-            "hardware_revision": "0.3",
-            "firmware_revision": "1.1",
-            "verified_route": None,
-        },
-        "operator_actions_estimate": 1,
-        "steps": [
-            {
-                "id": "read_only_probe",
-                "feature": "telemetry",
-                "eligibility": "eligible",
-                "outcome": "pending",
-                "reasons": [],
-                "human_review": "pending",
-            }
-        ],
-    }
+    plan: dict[str, Any] = complete_plan_steps(
+        {
+            "schema_version": 1,
+            "requested_tier": "bronze",
+            "attained_tier": None,
+            "review_state": "pending",
+            "device": {
+                "model": "R600",
+                "hardware_revision": "0.3",
+                "firmware_revision": "1.1",
+                "verified_route": None,
+            },
+            "operator_actions_estimate": 1,
+            "steps": [
+                {
+                    "id": "read_only_probe",
+                    "feature": "telemetry",
+                    "eligibility": "eligible",
+                    "outcome": "pending",
+                    "reasons": [],
+                    "human_review": "pending",
+                }
+            ],
+        }
+    )
     run = write_run(
         tmp_path,
         "forged-private-tier-pass",
@@ -675,7 +678,8 @@ def test_tier_plan_export_and_verifier_reject_forged_pass(tmp_path: Path) -> Non
                         **plan["steps"][0],
                         "outcome": "pass",
                         "human_review": "accepted",
-                    }
+                    },
+                    *plan["steps"][1:],
                 ],
             },
         },
