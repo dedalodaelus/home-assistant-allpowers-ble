@@ -87,7 +87,16 @@ class GhCliBackend:
             if error.stderr.strip() == "release not found":
                 raise RejectedCandidate(f"release {tag} does not exist") from error
             raise
-        return {asset["name"] for asset in json.loads(output)["assets"]}
+        try:
+            assets = json.loads(output)["assets"]
+            if not isinstance(assets, list):
+                raise TypeError("expected an asset list")
+            names = [asset["name"] for asset in assets]
+            if not all(isinstance(name, str) for name in names):
+                raise TypeError("expected string asset names")
+        except (ValueError, KeyError, TypeError) as error:
+            raise OSError("invalid asset listing from gh release view") from error
+        return set(names)
 
     def download(self, tag: str, name: str, dest: Path) -> None:
         """Download a named asset into dest."""

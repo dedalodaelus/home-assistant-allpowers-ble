@@ -82,7 +82,7 @@ class FakeReleaseBackend:
 
 
 def _publish(
-    backend: FakeReleaseBackend,
+    backend: publisher.ReleaseBackend,
     candidate: Candidate,
     *,
     tag: str = TAG,
@@ -291,6 +291,36 @@ def test_checksum_format_matches_metadata_writer(candidate: Candidate) -> None:
         == candidate.checksum.read_bytes()
     )
     assert candidate.checksum.read_bytes() == f"{candidate.digest}  {ZIP}\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("output", "stderr", "exit_code", "message"),
+    [
+        ("invalid JSON", "", 1, "invalid asset listing"),
+        ("{}", "", 1, "invalid asset listing"),
+        ('{"assets": {}}', "", 1, "invalid asset listing"),
+        ('{"assets": [{"name": 42}]}', "", 1, "invalid asset listing"),
+        ("", "release not found\n", 2, f"release {TAG} does not exist"),
+        ("", "HTTP 503", 1, "INCOMPLETE release"),
+    ],
+)
+def test_gh_cli_listing_failure_prevents_upload(
+    candidate: Candidate, output: str, stderr: str, exit_code: int, message: str
+) -> None:
+    def run(args: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if args[1] == "api":
+            return subprocess.CompletedProcess(args, 0, stdout=COMMIT)
+        assert args[1:3] == ["release", "view"]
+        if stderr:
+            raise subprocess.CalledProcessError(1, args, stderr=stderr)
+        return subprocess.CompletedProcess(args, 0, stdout=output)
+
+    result = _publish(publisher.GhCliBackend("owner/repo", run), candidate)
+
+    assert result.exit_code == exit_code
+    assert not result.verified
+    assert message in result.message
+    assert publisher.RECOVERY in result.message
 
 
 def test_gh_cli_scopes_requests_and_uses_non_clobbering_commands(
