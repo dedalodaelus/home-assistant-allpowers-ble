@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 PYTHON_WORKFLOWS = {
+    ".github/workflows/release.yml": "tested revision",
     ".github/workflows/ci.yml": "tested revision",
     ".github/workflows/hil-qualification.yml": "tested revision",
     ".github/workflows/pytest-benchmark.yml": "tested revision",
@@ -18,13 +19,13 @@ PYTHON_WORKFLOWS = {
     ".github/workflows/reconcile-ha-advisories.yml": "devel",
 }
 UV_WORKFLOWS = {
+    ".github/workflows/release.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/pytest-benchmark.yml",
     ".github/workflows/quality-audit.yml",
     ".github/workflows/prepare-ha-upgrade.yml",
 }
 EXPLICIT_PYTHON_WORKFLOWS = {
-    ".github/workflows/release.yml",
     ".github/workflows/merge-gate.yml",
 }
 EXPLICIT_BOOTSTRAP_PYTHON = (3, 14)

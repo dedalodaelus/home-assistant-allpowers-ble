@@ -191,9 +191,14 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def checksum_bytes(filename: str, digest: str) -> bytes:
+    """Format the canonical release checksum file."""
+    return f"{digest}  {filename}\n".encode()
+
+
 def write_checksum(path: Path, filename: str, digest: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{digest}  {filename}\n", encoding="utf-8")
+    path.write_bytes(checksum_bytes(filename, digest))
 
 
 def parse_checksum(path: Path) -> tuple[str, str]:

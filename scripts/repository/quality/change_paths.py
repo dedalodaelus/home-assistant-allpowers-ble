@@ -78,6 +78,7 @@ WORKFLOW_TESTS = {
         "tests/repository/ha_upgrade/test_ha_upgrade_publisher_review.py",
     ),
     "release.yml": (
+        "tests/repository/ci/test_publish_release_assets.py",
         "tests/repository/ci/test_release_archive_ci_contract.py",
         "tests/repository/ci/test_smoke_release_archive.py",
     ),
