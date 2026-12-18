@@ -449,7 +449,8 @@ _GOLD_PLAN = [
         ["checkpoint", "verified route", "physical confirmation"],
     ),
 ]
-_REQUIREMENT = ("minimum_output_requirement", "output", "requirement", [])
+_PlanRow = tuple[str, str, str, list[str]]
+_REQUIREMENT: _PlanRow = ("minimum_output_requirement", "output", "requirement", [])
 
 
 @pytest.mark.parametrize(
@@ -461,7 +462,7 @@ _REQUIREMENT = ("minimum_output_requirement", "output", "requirement", [])
     ],
 )
 def test_tier_plan_declares_ordered_steps_and_evidence(
-    tier: str, expected: list[tuple[str, str, str, list[str]]]
+    tier: str, expected: list[_PlanRow]
 ) -> None:
     profile_id = "r600-hw-0.3"
     plan = build_tier_plan(
