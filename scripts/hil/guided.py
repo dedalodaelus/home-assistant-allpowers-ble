@@ -9,6 +9,7 @@ from ._api.types import HAAPIError
 from .discovery import safe_version
 from .revision import parse_capability_version
 from .tier_contract import (
+    MINIMUM_OUTPUT_FEATURE,
     MINIMUM_OUTPUT_STEP_ID,
     OUTPUT_FEATURES,
     TIER_PLAN_STEPS,
@@ -353,7 +354,7 @@ def build_tier_plan(
         steps.append(
             {
                 "id": MINIMUM_OUTPUT_STEP_ID,
-                "feature": "output",
+                "feature": MINIMUM_OUTPUT_FEATURE,
                 "action": "requirement",
                 "original_state": None,
                 "target_state": None,

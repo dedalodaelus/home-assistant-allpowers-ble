@@ -8,6 +8,7 @@ from typing import Any, cast
 from scripts.hil.evidence import verify_public_archive
 from tests.hil.support.archives import _captured_archive
 from tests.hil.support.import_archive_fixtures import _rewrite_capture_archive
+from tests.hil.support.tier_plans import complete_plan_steps
 
 
 def _guided_setting_action_artifacts(
@@ -329,7 +330,9 @@ def _guided_setting_review_archive(
                 }
             ],
         }
-        session_data["test_plan"] = _public_tier_plan(session_data["test_plan"])
+        session_data["test_plan"] = _public_tier_plan(
+            complete_plan_steps(session_data["test_plan"])
+        )
         public_execution = json.loads(member_updates["tier-execution.json"])
         public_artifacts = json.loads(member_updates["tier-artifacts.json"])
         captures = cast(Any, _manifest)["captures"]

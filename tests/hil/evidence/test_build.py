@@ -7,6 +7,7 @@ from typing import Any
 from scripts.hil.api import HAAPIError
 from scripts.hil.evidence import export_archive, verify_public_archive
 from scripts.hil.storage import write_run
+from tests.hil.support.tier_plans import complete_plan_steps
 
 
 def _archive_contents(path: Path) -> tuple[dict[str, Any], dict[str, bytes], str]:
@@ -154,35 +155,37 @@ def test_candidate_pending_authorization_survives_real_public_preview_and_export
             "run_id": "0123456789abcdef",
             "qualification_status": "inconclusive",
             "mode": "guided_tier",
-            "test_plan": {
-                "schema_version": 1,
-                "requested_tier": "silver",
-                "execution_tier": "silver",
-                "attained_tier": None,
-                "review_state": "pending",
-                "device": {
-                    "model": "S500",
-                    "hardware_revision": "0.1",
-                    "firmware_revision": "1.0",
-                    "profile": "s500-reviewed-candidate",
-                    "verified_route": "local_adapter",
-                    "build_provenance": {},
-                },
-                "operator_actions_estimate": 7,
-                "restoration_plan": "restore only after separate consent",
-                "steps": [
-                    {
-                        "id": "dc_output_cycle",
-                        "feature": "dc_output",
-                        "eligibility": "pending_authorization",
-                        "outcome": "pending",
-                        "reasons": [
-                            "candidate needs a fresh, single-use backend HIL grant"
-                        ],
-                        "human_review": "pending",
-                    }
-                ],
-            },
+            "test_plan": complete_plan_steps(
+                {
+                    "schema_version": 1,
+                    "requested_tier": "silver",
+                    "execution_tier": "silver",
+                    "attained_tier": None,
+                    "review_state": "pending",
+                    "device": {
+                        "model": "S500",
+                        "hardware_revision": "0.1",
+                        "firmware_revision": "1.0",
+                        "profile": "s500-reviewed-candidate",
+                        "verified_route": "local_adapter",
+                        "build_provenance": {},
+                    },
+                    "operator_actions_estimate": 7,
+                    "restoration_plan": "restore only after separate consent",
+                    "steps": [
+                        {
+                            "id": "dc_output_cycle",
+                            "feature": "dc_output",
+                            "eligibility": "pending_authorization",
+                            "outcome": "pending",
+                            "reasons": [
+                                "candidate needs a fresh, single-use backend HIL grant"
+                            ],
+                            "human_review": "pending",
+                        }
+                    ],
+                }
+            ),
         },
     )
     private = run

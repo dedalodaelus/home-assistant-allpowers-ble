@@ -99,6 +99,14 @@ TIER_REQUIRED_STEP_IDS: Mapping[str, frozenset[str]] = MappingProxyType(
     }
 )
 PUBLIC_GUIDED_STEP_IDS = TIER_REQUIRED_STEP_IDS["gold"]
+MINIMUM_OUTPUT_FEATURE = "output"
+# Declared feature of every public step, used to reject relabelled plan steps.
+PUBLIC_STEP_FEATURES: Mapping[str, str] = MappingProxyType(
+    {
+        **{step.step_id: step.feature for step in TIER_PLAN_STEPS["gold"]},
+        MINIMUM_OUTPUT_STEP_ID: MINIMUM_OUTPUT_FEATURE,
+    }
+)
 # Output and setting steps whose single feature may be substantiated as absent.
 GUIDED_STEP_FEATURES: Mapping[str, str] = MappingProxyType(
     {
