@@ -116,14 +116,14 @@ GUIDED_STEP_FEATURES: Mapping[str, str] = MappingProxyType(
     }
 )
 PHYSICAL_INVENTORY_FEATURES = frozenset(OUTPUT_FEATURES + SETTING_FEATURES)
-# Kept as plain JSON-shaped values because stored plans are compared to them.
+# Deeply immutable; callers convert required_evidence to a list to compare JSON.
 BRONZE_REQUIRED_STEP_CONTRACTS: Mapping[str, Mapping[str, Any]] = MappingProxyType(
     {
         step.step_id: MappingProxyType(
             {
                 "feature": step.feature,
                 "action": step.action,
-                "required_evidence": list(step.required_evidence),
+                "required_evidence": step.required_evidence,
             }
         )
         for step in BRONZE_STEPS

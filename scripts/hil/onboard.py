@@ -364,7 +364,7 @@ def assess_run_gate(
         if (
             planned.get("feature") != contract["feature"]
             or planned.get("action") != contract["action"]
-            or planned.get("required_evidence") != contract["required_evidence"]
+            or planned.get("required_evidence") != list(contract["required_evidence"])
             or planned.get("eligibility") != "eligible"
         ):
             blockers.append(
