@@ -385,3 +385,100 @@ def test_inconclusive_action_can_cite_complete_trace(
     assert (
         proposal["run"]["write_capabilities"]["ac_output"]["status"] == "inconclusive"
     )
+
+
+def _rejected_at_archive_boundary(changed: Path, tmp_path: Path, message: str) -> None:
+    with pytest.raises(HAAPIError, match=message):
+        verify_public_archive(changed)
+    matrix = _matrix(tmp_path)
+    before = matrix.read_bytes()
+    with pytest.raises(HAAPIError, match=message):
+        _build_proposal(changed, matrix, repo_root=tmp_path)
+    assert matrix.read_bytes() == before
+
+
+def _set_nested_setting_states(bundle: dict[str, Any], key: str, replace: Any) -> int:
+    """Rewrite one setting-state scalar in every trace and sibling frame row."""
+    changed = 0
+    for entry in bundle["artifacts"]:
+        content = entry["content"]
+        channel = {"gatt_trace_metadata": "frames", "gatt_frames": "rows"}
+        for row in content.get(channel.get(content["kind"], ""), []):
+            states = row.get("setting_states")
+            if isinstance(states, dict):
+                replacement = replace(states[key])
+                if replacement is not states[key]:
+                    states[key] = replacement
+                    changed += 1
+    return changed
+
+
+def test_unchanged_rewritten_guided_archive_still_verifies(
+    gold_archive: Path, tmp_path: Path
+) -> None:
+    _, bundle = _guided_members(gold_archive)
+    assert _set_nested_setting_states(bundle, "work_mode", lambda value: value) == 0
+    verify_public_archive(_rewrite_guided(gold_archive, tmp_path / "same.zip", bundle))
+
+
+@pytest.mark.parametrize(
+    ("key", "replace"),
+    [
+        pytest.param("work_mode", float, id="work-mode-float"),
+        pytest.param(
+            "work_mode",
+            lambda value: bool(value) if value in (0, 1) else value,
+            id="work-mode-bool",
+        ),
+        pytest.param("work_mode", lambda _: 3, id="work-mode-out-of-range"),
+        pytest.param("eco_timeout", float, id="eco-timeout-float"),
+        pytest.param(
+            "eco_timeout",
+            lambda value: True if value == 1 else value,
+            id="eco-timeout-bool",
+        ),
+        pytest.param("eco_timeout", lambda _: 3, id="eco-timeout-out-of-range"),
+        pytest.param("eco_mode", int, id="eco-mode-int"),
+        pytest.param("car_charger", lambda value: "on", id="car-charger-string"),
+    ],
+)
+def test_nested_setting_state_scalar_types_are_rejected(
+    gold_archive: Path, tmp_path: Path, key: str, replace: Any
+) -> None:
+    _, bundle = _guided_members(gold_archive)
+    assert _set_nested_setting_states(bundle, key, replace) > 0
+    changed = _rewrite_guided(gold_archive, tmp_path / "scalar.zip", bundle)
+    _rejected_at_archive_boundary(
+        changed, tmp_path, "Invalid public guided artifact entry"
+    )
+
+
+@pytest.mark.parametrize(
+    ("step_id", "field", "value"),
+    [
+        ("work_mode_reversal", "target_state", 2.0),
+        ("work_mode_reversal", "initial_state", False),
+        ("eco_timeout_reversal", "target_state", 4.0),
+        ("eco_timeout_reversal", "restored_state", True),
+        ("work_mode_reversal", "step_id", "platinum_probe"),
+    ],
+)
+def test_guided_step_evidence_vocabulary_and_scalars_are_rejected(
+    gold_archive: Path, tmp_path: Path, step_id: str, field: str, value: Any
+) -> None:
+    _, bundle = _guided_members(gold_archive)
+    evidence = next(
+        entry["content"]
+        for entry in bundle["artifacts"]
+        if entry["content"]["kind"] == "guided_step_evidence"
+        and entry["content"]["step_id"] == step_id
+    )
+    if field != "step_id":
+        # Equal-valued lookalikes isolate the JSON scalar type from semantics.
+        assert evidence[field] == value
+        assert type(evidence[field]) is not type(value)
+    evidence[field] = value
+    changed = _rewrite_guided(gold_archive, tmp_path / "step.zip", bundle)
+    _rejected_at_archive_boundary(
+        changed, tmp_path, "Invalid public guided artifact entry"
+    )
