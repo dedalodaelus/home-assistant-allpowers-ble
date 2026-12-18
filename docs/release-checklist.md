@@ -204,15 +204,31 @@ does not enable or weaken the stable HIL gate.
 
 ## Publishing
 
-Release publication is handled only by Release Please on `main`.
+Release Please creates the public release and tag from `main`. The Release
+workflow checks that the tag commit is on `main`, then builds the HACS archive
+at that commit and validates its version, metadata, checksum, installed-archive
+smoke test, and layout. The candidate summary records the tag, commit, tree,
+and SHA-256. The publishing job uses that candidate and reports completion
+after downloading and verifying both published assets against the approved digest.
 
-- Use CI or workflow-dispatch dry-run paths for release validation without
-  creating stable tags.
-- When Release Please creates a release, both `allpowers_ble.zip` and
-  `allpowers_ble.zip.sha256` must be uploaded as release assets.
-- The current workflow validates the tag, builds the archive, writes and verifies
-  a local checksum, and uploads both assets with `--clobber`. It does not run the
-  installed-archive smoke test or verify remote asset digests or recover an
-  interrupted upload. These repair and idempotence gaps remain tracked by
-  [#570](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/570);
-  do not treat a proposed repair mechanism as current behavior.
+The public release can appear before `allpowers_ble.zip` and
+`allpowers_ble.zip.sha256` are available. Treat a failed Release run as
+incomplete until a publishing run verifies the pair.
+
+### Release asset recovery
+
+1. Inspect the existing release with `gh release view TAG --json assets`.
+2. From `main`, run **Actions → Release → Run workflow** with `tag=TAG` and
+   `dry_run=true`. Review the candidate summary and upload plan. The tag must
+   already have a release, point to a commit on `main`, and contain the build
+   and installed-archive smoke tooling.
+3. Run again with the same tag and `dry_run=false`. Recovery uploads only
+   missing assets, rechecks both remote files, and leaves matching assets in
+   place on subsequent runs. The tagged dispatch skips Release Please.
+4. If recovery detects conflicting bytes, the maintainer must establish which
+   bytes are correct before removing an asset. After confirming the bad asset,
+   use `gh release delete-asset TAG ASSET_NAME` for that asset and repeat
+   recovery. A different Python or zlib build can change ZIP bytes and trigger
+   this review.
+5. Keep the existing tag and version during recovery. If the validated content
+   itself is defective, ship a fix through the ordinary Release Please path.

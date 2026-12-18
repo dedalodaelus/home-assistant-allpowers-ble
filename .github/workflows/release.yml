@@ -5,6 +5,19 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to recover (blank runs Release Please)
+        type: string
+        default: ""
+      dry_run:
+        description: Inspect existing assets without uploading (requires a tag)
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions: {}
 
@@ -21,48 +34,177 @@ jobs:
     steps:
       - name: Prepare semantic release
         id: release
+        if: github.event_name != 'workflow_dispatch' || inputs.tag == ''
         uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-          include-v-in-tag: false
+
+  build-candidate:
+    needs: release-please
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main'
+          && needs.release-please.result == 'success'
+          && (needs.release-please.outputs.release_created == 'true'
+              || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.select-tag.outputs.tag }}
+      commit: ${{ steps.revision.outputs.commit }}
+      tree: ${{ steps.revision.outputs.tree }}
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - name: Select release tag
+        id: select-tag
+        env:
+          CREATED_TAG: ${{ needs.release-please.outputs.tag_name }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "$CREATED_TAG" && -n "$REQUESTED_TAG" && "$CREATED_TAG" != "$REQUESTED_TAG" ]]; then
+            echo "Created release tag differs from the requested tag" >&2
+            exit 1
+          fi
+          TAG="${CREATED_TAG:-$REQUESTED_TAG}"
+          git check-ref-format "refs/tags/$TAG"
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Check out released revision
-        if: steps.release.outputs.release_created == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ steps.release.outputs.tag_name }}
+          ref: refs/tags/${{ steps.select-tag.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the tag is authorized by main
+        id: revision
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "The release tag must point to a revision on main" >&2
+            exit 1
+          fi
+          commit="$(git rev-parse HEAD)"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          printf 'commit=%s\ntree=%s\n' "$commit" "$tree" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
-        if: steps.release.outputs.release_created == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.14"
+          python-version-file: .python-version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: pyproject.toml
+
+      - name: Install test dependencies
+        run: uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+
+      - name: Remove generated caches
+        run: make clean
 
       - name: Validate release version
-        if: steps.release.outputs.release_created == 'true'
-        run: python scripts/check_version.py "${{ steps.release.outputs.tag_name }}"
+        env:
+          TAG: ${{ steps.select-tag.outputs.tag }}
+        run: python scripts/check_version.py "$TAG"
 
       - name: Build HACS asset
-        if: steps.release.outputs.release_created == 'true'
         run: python scripts/build_release.py --clean
 
       - name: Validate release metadata and checksum
-        if: steps.release.outputs.release_created == 'true'
+        env:
+          TAG: ${{ steps.select-tag.outputs.tag }}
         run: >-
           python scripts/validate_release_metadata.py
-          --tag "${{ steps.release.outputs.tag_name }}"
+          --tag "$TAG"
           --zip-path dist/allpowers_ble.zip
           --checksum-path dist/allpowers_ble.zip.sha256
           --write-checksum
           --verify-checksum
 
-      - name: Upload HACS asset
-        if: steps.release.outputs.release_created == 'true'
+      - name: Smoke test installed release archive with real Home Assistant
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: >-
+          python scripts/smoke_release_archive.py
+          --archive dist/allpowers_ble.zip
+          --checksum dist/allpowers_ble.zip.sha256
+
+      - name: Validate archive layout
+        run: python scripts/validate_repository.py --release-archive
+
+      - name: Record approved release digest
+        id: digest
+        env:
+          TAG: ${{ steps.select-tag.outputs.tag }}
+          COMMIT: ${{ steps.revision.outputs.commit }}
+          TREE: ${{ steps.revision.outputs.tree }}
+        run: |
+          read -r sha256 filename < dist/allpowers_ble.zip.sha256
+          [[ "$sha256" =~ ^[0-9a-f]{64}$ && "$filename" == allpowers_ble.zip ]]
+          printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+          printf 'Validated candidate `%s` commit=`%s` tree=`%s` sha256=`%s`\n' \
+            "$TAG" "$COMMIT" "$TREE" "$sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-candidate
+          path: |
+            dist/allpowers_ble.zip
+            dist/allpowers_ble.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Report failed candidate validation
+        if: failure()
+        run: |
+          echo 'INCOMPLETE. Candidate validation failed. See docs/release-checklist.md#release-asset-recovery.' >> "$GITHUB_STEP_SUMMARY"
+
+  publish-assets:
+    needs: [release-please, build-candidate]
+    if: ${{ !cancelled() && needs.build-candidate.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out trusted publisher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version-file: .python-version
+
+      - name: Download release candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+
+      - name: Publish and verify release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >-
-          gh release upload "${{ steps.release.outputs.tag_name }}"
-          dist/allpowers_ble.zip
-          dist/allpowers_ble.zip.sha256
-          --clobber
+          TAG: ${{ needs.build-candidate.outputs.tag }}
+          COMMIT: ${{ needs.build-candidate.outputs.commit }}
+          SHA256: ${{ needs.build-candidate.outputs.sha256 }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' && inputs.dry_run }}
+        run: |
+          args=()
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          fi
+          python -m scripts.repository.release.publish_release_assets \
+            --repo "$GITHUB_REPOSITORY" --tag "$TAG" --commit "$COMMIT" --sha256 "$SHA256" \
+            --zip "$RUNNER_TEMP/release-candidate/allpowers_ble.zip" \
+            --checksum "$RUNNER_TEMP/release-candidate/allpowers_ble.zip.sha256" "${args[@]}"
+
+      - name: Report failed publication
+        if: failure()
+        run: |
+          echo 'INCOMPLETE. Asset publication or verification failed. See docs/release-checklist.md#release-asset-recovery.' >> "$GITHUB_STEP_SUMMARY"

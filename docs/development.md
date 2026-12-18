@@ -594,17 +594,15 @@ candidate or baseline files into separate directories. Ordinary test workflows
 select from the tested checkout; the HA upgrade and advisory workflows select
 from trusted `devel`. Ruff, Mypy, Pylint, and the Dev Container Python base tag
 are projections of the same major/minor version and are checked by repository
-validation. Tagged release and merge-gate bootstrap workflows intentionally
-retain explicit Python pins: release runs from a released tag with publication
-permissions, and the merge gate evaluates a pull-request revision, so neither
-bootstrap should let the checked-out source choose its interpreter. The
-repository contract keeps the explicit 3.14 pins and their validator constant
-aligned; a Python upgrade must update those pins deliberately along with the
-development authority.
+validation. The release build selects Python from the authorized tag checkout,
+and the publishing job selects Python from the trusted workflow revision on
+`main`. The merge gate retains an explicit Python bootstrap pin because it
+evaluates a pull-request revision. A Python upgrade must update that pin and
+its validator constant alongside the development authority.
 
 `[tool.uv].required-version` in `pyproject.toml` is the exact uv version
-authority for setup-uv in CI, benchmark, quality-audit, and HA upgrade
-preparation. The setup action reads that field through its `version-file`
+authority for setup-uv in CI, release builds, benchmark, quality-audit, and
+HA upgrade preparation. The setup action reads that field through its `version-file`
 input; uv itself enforces the required version when invoked. The Dev Container
 `UV_VERSION` build argument is a checked projection. These Python and uv
 authorities are independent: changing one does not change the other. The
@@ -879,12 +877,17 @@ merge procedure. If a concurrent `devel` change causes the return PR to conflict
 or invalidates its base evidence, stop and request a maintainer-reviewed recovery;
 never merge unreleased `devel` commits into `main` merely to make the sync pass.
 
-The Release workflow currently runs Release Please on `main`, validates the tag,
-builds `allpowers_ble.zip`, creates and verifies a local SHA-256 file, then uploads
-the ZIP and checksum with `gh release upload --clobber`. It does not run the
-installed-archive smoke test or verify remote asset digests/recover interrupted
-uploads. These repair and idempotence gaps remain tracked by [#570](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/570);
-no proposed recovery mechanism is described here as deployed.
+The Release workflow validates the actual HACS ZIP from the released tag
+with the existing real Home Assistant installed-archive smoke using simulated
+transport. Its build job records the approved commit, tree, and SHA-256. The
+publishing job checks the tag commit and candidate digest, uploads missing
+assets, and checks the remote pair before reporting completion.
+
+For an incomplete public release, inspect `gh release view TAG --json assets`.
+Dispatch **Release** from `main` with the existing tag and `dry_run=true`,
+review the plan, then repeat with `dry_run=false` to upload missing assets.
+Follow the [release asset recovery procedure](release-checklist.md#release-asset-recovery)
+for conflicts and defective releases.
 
 ### Validating the integrated `devel` revision
 

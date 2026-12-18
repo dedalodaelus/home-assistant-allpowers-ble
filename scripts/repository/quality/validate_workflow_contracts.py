@@ -24,8 +24,6 @@ RELEASE_MAIN_IF_GUARD = re.compile(
 )
 RELEASE_TAG_TRIGGER = re.compile(r"^\s*tags:\s*$", re.MULTILINE)
 RELEASE_TAGGED_JOB = re.compile(r"^\s*tagged-release:\s*$", re.MULTILINE)
-RELEASE_METADATA_VALIDATION_STEP = re.compile(r"scripts/validate_release_metadata\.py")
-RELEASE_CHECKSUM_ASSET = re.compile(r"dist/allpowers_ble\.zip\.sha256")
 BLOCKED_RUFF_IGNORE_RULES = {"ALL"}
 BLOCKED_REPO_CODE_GLOBS = {
     "*",
@@ -100,12 +98,17 @@ def _validate_release_contract(errors: list[str], workflow: str) -> None:
         errors.append("release workflow must not publish from pushed tags")
     if RELEASE_TAGGED_JOB.search(workflow) is not None:
         errors.append("release workflow must not define a tagged-release job")
-    if RELEASE_METADATA_VALIDATION_STEP.search(workflow) is None:
-        errors.append("release workflow must validate release metadata before upload")
-    if RELEASE_CHECKSUM_ASSET.search(workflow) is None:
-        errors.append(
-            "release workflow must upload checksum asset for allpowers_ble.zip"
-        )
+    label = "release workflow"
+    required = (
+        "scripts/validate_release_metadata.py",
+        "dist/allpowers_ble.zip.sha256",
+        "scripts/smoke_release_archive.py",
+        "scripts.repository.release.publish_release_assets",
+    )
+    _validate_required_tokens(errors, workflow, required, label)
+    _validate_forbidden_tokens(
+        errors, workflow, ("--clobber", "include-v-in-tag"), label
+    )
 
 
 def _validate_required_tokens(
