@@ -145,7 +145,7 @@ jobs:
           read -r sha256 filename < dist/allpowers_ble.zip.sha256
           [[ "$sha256" =~ ^[0-9a-f]{64}$ && "$filename" == allpowers_ble.zip ]]
           printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
-          printf 'Validated candidate `%s` commit=`%s` tree=`%s` sha256=`%s`\n' \
+          printf 'Validated candidate %s commit=%s tree=%s sha256=%s\n' \
             "$TAG" "$COMMIT" "$TREE" "$sha256" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release candidate
