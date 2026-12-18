@@ -5,23 +5,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from ...tier_contract import valid_feature_state
-
-
-_GUIDED_STEP_FEATURES = {
-    "ac_output_cycle": "ac_output",
-    "dc_output_cycle": "dc_output",
-    "light_output_cycle": "light_output",
-    "eco_mode_reversal": "eco_mode",
-    "work_mode_reversal": "work_mode",
-    "eco_timeout_reversal": "eco_timeout",
-    "car_charger_reversal": "car_charger",
-}
+from ...tier_contract import GUIDED_STEP_FEATURES, valid_feature_state
 
 
 def _valid_guided_state(step_id: Any, value: Any) -> bool:
     """Validate the state type encoded by one guided feature step."""
-    feature = _GUIDED_STEP_FEATURES.get(step_id) if isinstance(step_id, str) else None
+    feature = GUIDED_STEP_FEATURES.get(step_id) if isinstance(step_id, str) else None
     return valid_feature_state(feature, value)
 
 
