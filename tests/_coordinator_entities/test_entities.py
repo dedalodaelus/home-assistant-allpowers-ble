@@ -6,7 +6,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from collections.abc import Callable
 
 import pytest
@@ -21,6 +21,7 @@ from custom_components.allpowers_ble import (
     sensor,
     switch,
 )
+from custom_components.allpowers_ble import entity as entity_module
 from custom_components.allpowers_ble.client import NotConnectedError
 from custom_components.allpowers_ble.coordinator import AllpowersConfigEntry
 from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
@@ -142,6 +143,58 @@ def test_device_info_omits_unusable_observed_versions(
     entry, _, _, _ = configured_entry(state=state)
     info = AllpowersEntity(cast(AllpowersConfigEntry, entry), "battery").device_info
     assert (info.hw_version, info.sw_version) == expected
+
+
+class _LegacyDeviceInfo(TypedDict, total=False):
+    """Home Assistant <=2026.10 DeviceInfo: a TypedDict, i.e. a plain dict."""
+
+    identifiers: set[tuple[str, str]]
+    connections: set[tuple[str, str]]
+    manufacturer: str
+    model: str
+    name: str
+    hw_version: str
+    sw_version: str
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (snapshot(), {"hw_version": "0.3", "sw_version": "3.4"}),
+        (snapshot(settings_age=100_000), {}),
+        (
+            snapshot(settings_data=settings(hardware_version="1.3")),
+            {"sw_version": "3.4"},
+        ),
+        (
+            snapshot(
+                settings_data=settings(firmware_version="0.0", raw_firmware_version=0)
+            ),
+            {"hw_version": "0.3"},
+        ),
+    ],
+    ids=("fresh", "stale", "inconsistent-hardware", "unknown-firmware"),
+)
+def test_device_info_builds_mapping_style_device_info(
+    monkeypatch: pytest.MonkeyPatch,
+    state: AllpowersSnapshot,
+    expected: dict[str, str],
+) -> None:
+    """Guard the HA boundary contract: DeviceInfo may be a plain dict (#625).
+
+    Fails if device_info mutates DeviceInfo by attribute, or passes an unusable
+    version as None instead of omitting it.
+    """
+    monkeypatch.setattr(entity_module, "DeviceInfo", _LegacyDeviceInfo)
+    entry, _, _, _ = configured_entry(state=state)
+    info = cast(
+        Any,
+        AllpowersEntity(cast(AllpowersConfigEntry, entry), "battery").device_info,
+    )
+    assert type(info) is dict
+    assert {k: info[k] for k in ("hw_version", "sw_version") if k in info} == expected
+    assert info["model"] == "R600"
+    assert info["identifiers"] == {("allpowers_ble", ADDRESS)}
 
 
 @pytest.mark.asyncio
