@@ -89,6 +89,70 @@ class ConnectedRoute:
     proxy_id: str | None = None
 
 
+DiagnosticRouteState = Literal["verified", "unverified", "none"]
+DiagnosticTelemetryState = Literal[
+    "current_session_fresh", "current_session_stale", "historical", "absent"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticSession:
+    """Logical and transport state of the sampled session."""
+
+    generation: int | None = None
+    logical_connected: bool = False
+    transport_connected: bool = False
+    status_notifications_in_session: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticRoute:
+    """Effective route categories without transport identifiers."""
+
+    state: DiagnosticRouteState = "none"
+    observed_route: Route | None = None
+    backend_kind: BackendKind | None = None
+    evidence: RouteEvidence | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticReading:
+    """Presence, session freshness and age in seconds of one cached reading."""
+
+    state: DiagnosticTelemetryState = "absent"
+    age_s: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticTelemetry:
+    """Freshness of both telemetry streams at the same sample time."""
+
+    status: DiagnosticReading = DiagnosticReading()
+    settings: DiagnosticReading = DiagnosticReading()
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticRecovery:
+    """Bounded recovery facts for the client and the current session."""
+
+    runtime_recovery_in_progress: bool = False
+    terminal_failure: bool = False
+    functional_recovery_count: int = 0
+    functionally_healthy_this_session: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticSummary:
+    """One read-only sample. A pending operation grants no readiness or reservation."""
+
+    sampled_monotonic: float
+    session: DiagnosticSession = DiagnosticSession()
+    route: DiagnosticRoute = DiagnosticRoute()
+    telemetry: DiagnosticTelemetry = DiagnosticTelemetry()
+    pending_operation: bool = False
+    recovery: DiagnosticRecovery = DiagnosticRecovery()
+
+
 @dataclass(frozen=True, slots=True)
 class CandidatePolicy:
     """Exact reviewed HIL candidate contract, independent of HA authorization."""

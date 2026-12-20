@@ -6,7 +6,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from enum import Enum
 import re
-from typing import Any
+from typing import Any, get_args
 
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.const import CONF_ADDRESS
@@ -22,7 +22,20 @@ from .const import (
     CONF_REGISTRY_ID,
 )
 from .coordinator import AllpowersConfigEntry
-from .device_client.model_support import resolve_runtime_model_support
+from .device_client.model_support import (
+    FallbackProfile,
+    MODEL_FEATURE_PROFILES,
+    ModelClassification,
+    is_public_model_display,
+    resolve_runtime_model_support,
+)
+from .device_client.models import (
+    BackendKind,
+    DiagnosticRouteState,
+    DiagnosticTelemetryState,
+    Route,
+    RouteEvidence,
+)
 
 TO_REDACT = {
     CONF_ADDRESS,
@@ -44,6 +57,18 @@ _LAST_ERROR_FIELD = "last_error"
 _EXCEPTION_TYPE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:Error|Exception)$")
 _BLE_COLON_OR_HYPHEN_RE = re.compile(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b")
 _BLE_PLAIN_HEX_RE = re.compile(r"(?i)\b[0-9a-f]{12}\b")
+_TELEMETRY_STATES = frozenset(get_args(DiagnosticTelemetryState))
+_PUBLIC_VOCABULARY = {
+    ("model_support", "classification"): frozenset(ModelClassification),
+    ("model_support", "profile"): frozenset(MODEL_FEATURE_PROFILES)
+    | frozenset(FallbackProfile),
+    ("runtime", "route", "state"): frozenset(get_args(DiagnosticRouteState)),
+    ("runtime", "route", "observed_route"): frozenset(get_args(Route)),
+    ("runtime", "route", "backend_kind"): frozenset(get_args(BackendKind)),
+    ("runtime", "route", "evidence"): frozenset(get_args(RouteEvidence)),
+    ("runtime", "telemetry", "status", "state"): _TELEMETRY_STATES,
+    ("runtime", "telemetry", "settings", "state"): _TELEMETRY_STATES,
+}
 
 
 async def async_get_config_entry_diagnostics(
@@ -62,55 +87,28 @@ async def async_get_device_diagnostics(
 ) -> dict[str, Any]:
     """Return redacted diagnostics for a device-registry entry."""
     del hass
-    payload = _diagnostics_payload(entry, device_name=device.name)
-    payload["device_registry"] = {
-        "name": device.name,
-        "model": device.model,
-        "manufacturer": device.manufacturer,
-    }
-    return _sanitize_diagnostics(payload, {device.name} if device.name else set())
+    return _diagnostics_payload(entry, device=device)
 
 
 def _diagnostics_payload(
     entry: AllpowersConfigEntry,
     *,
-    device_name: str | None = None,
+    device: DeviceEntry | None = None,
 ) -> dict[str, Any]:
-    snapshot = entry.runtime_data.coordinator.data
-    settings = (
-        snapshot.settings if entry.runtime_data.coordinator.settings_are_fresh else None
-    )
-    hardware_version = snapshot.session_hardware_version
-    raw_hardware_version = snapshot.session_raw_hardware_version
-    if (
-        hardware_version is None
-        and raw_hardware_version is None
-        and entry.runtime_data.coordinator.settings_are_fresh
-    ):
-        hardware_version = settings.hardware_version if settings else None
-        raw_hardware_version = settings.raw_hardware_version if settings else None
-    support = resolve_runtime_model_support(
-        snapshot.model_identity,
-        hardware_version=hardware_version,
-        raw_hardware_version=raw_hardware_version,
-        identity_conflicted=(
-            snapshot.identity_conflicted
-            or entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False)
-        ),
-    )
-    serialized_snapshot = _serialize(snapshot)
-    # The failure identity is local to the client and only used for Repairs.
-    serialized_snapshot.pop("connection_failure", None)
+    runtime = getattr(entry, "runtime_data", None)
     payload: dict[str, Any] = {
         "entry": {
             "title": entry.title,
             "state": entry.state.value,
             "restart_required": entry.state is ConfigEntryState.FAILED_UNLOAD,
             "data": dict(entry.data),
-            "options": entry.runtime_data.client.options.as_dict(),
+            "options": (
+                runtime.client.options.as_dict()
+                if runtime is not None
+                else dict(entry.options)
+            ),
         },
-        "model_support": asdict(support),
-        "snapshot": serialized_snapshot,
+        "runtime": {"available": False},
         "protocol": {
             "safety": {
                 "combined_output_writes": True,
@@ -121,21 +119,59 @@ def _diagnostics_payload(
         },
     }
     payload["entry"]["data"].pop(CONF_DEVICE_NAME, None)
-    sensitive_names = {
-        str(value)
-        for value in (
-            entry.title,
-            snapshot.advertised_name,
-            entry.data.get(CONF_DEVICE_NAME),
-            device_name,
+    names = [entry.title, entry.data.get(CONF_DEVICE_NAME)]
+    if device is not None:
+        names.append(device.name)
+        payload["device_registry"] = {
+            "name": device.name,
+            "model": device.model,
+            "manufacturer": device.manufacturer,
+        }
+    if runtime is not None:
+        client = runtime.client
+        snapshot = client.snapshot()
+        summary = client.diagnostic_summary()
+        names.append(snapshot.advertised_name)
+        hardware_version = snapshot.session_hardware_version
+        raw_hardware_version = snapshot.session_raw_hardware_version
+        if (
+            hardware_version is None
+            and raw_hardware_version is None
+            and summary.telemetry.settings.state == "current_session_fresh"
+            and snapshot.settings is not None
+        ):
+            hardware_version = snapshot.settings.hardware_version
+            raw_hardware_version = snapshot.settings.raw_hardware_version
+        support = resolve_runtime_model_support(
+            snapshot.model_identity,
+            hardware_version=hardware_version,
+            raw_hardware_version=raw_hardware_version,
+            identity_conflicted=(
+                snapshot.identity_conflicted
+                or entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False)
+            ),
         )
-        if value
-    }
+        payload["model_support"] = asdict(support)
+        serialized_snapshot = _serialize(snapshot)
+        # The failure identity is local to the client and only used for Repairs.
+        serialized_snapshot.pop("connection_failure", None)
+        if (
+            summary.recovery.terminal_failure
+            and snapshot.last_error == client.runtime_failure_reason
+        ):
+            # The terminal reason is also stored as the last error by the supervisor.
+            serialized_snapshot["last_error"] = "RuntimeError:"
+        payload["snapshot"] = serialized_snapshot
+        payload["runtime"] = {"available": True, **_serialize(summary)}
     redacted_payload = async_redact_data(payload, TO_REDACT)
-    return _sanitize_diagnostics(redacted_payload, sensitive_names)
+    return _sanitize_diagnostics(
+        redacted_payload, {str(name) for name in names if name}
+    )
 
 
-def _sanitize_diagnostics(value: Any, sensitive_names: set[str]) -> Any:
+def _sanitize_diagnostics(
+    value: Any, sensitive_names: set[str], path: tuple[str, ...] = ()
+) -> Any:
     if isinstance(value, dict):
         sanitized: dict[str, Any] = {}
         for key, item in value.items():
@@ -146,13 +182,26 @@ def _sanitize_diagnostics(value: Any, sensitive_names: set[str]) -> Any:
             if key_str == _LAST_ERROR_FIELD:
                 sanitized[key_str] = _sanitize_last_error(item, sensitive_names)
                 continue
-            sanitized[key_str] = _sanitize_diagnostics(item, sensitive_names)
+            sanitized[key_str] = _sanitize_diagnostics(
+                item, sensitive_names, (*path, key_str)
+            )
         return sanitized
     if isinstance(value, list):
-        return [_sanitize_diagnostics(item, sensitive_names) for item in value]
+        return [
+            _sanitize_diagnostics(item, sensitive_names, (*path, "[]"))
+            for item in value
+        ]
     if isinstance(value, str):
+        if _is_public_value(path, value):
+            return value
         return _sanitize_text(value, sensitive_names)
     return value
+
+
+def _is_public_value(path: tuple[str, ...], value: str) -> bool:
+    if path == ("model_support", "model"):
+        return is_public_model_display(value)
+    return value in _PUBLIC_VOCABULARY.get(path, ())
 
 
 def _sanitize_last_error(value: Any, sensitive_names: set[str]) -> Any:

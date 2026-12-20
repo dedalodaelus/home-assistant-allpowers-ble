@@ -44,6 +44,7 @@ body:
         - Local Home Assistant adapter
         - ESPHome Bluetooth Proxy
         - Both / automatic failover
+        - Unknown / not sure
     validations:
       required: true
   - type: textarea

@@ -161,8 +161,8 @@ Diagnostic and advanced tuning entities are disabled by default where appropriat
 The car-charger control is unavailable until it is explicitly enabled in the
 integration options. Experimental profiles are telemetry-only and do not create
 write entities.
-Diagnostic counters are session-scoped values and intentionally do not expose a
-long-term statistics state class.
+Diagnostic counter entities accumulate over the client lifetime, including
+reconnects, and intentionally do not expose a long-term statistics state class.
 
 ## Safety model
 
@@ -387,6 +387,11 @@ payload includes:
 - last connection, disconnection, packet, and error information;
 - current cached protocol state and freshness metadata;
 - active options and model-support classification.
+
+The [runtime summary](troubleshooting.md#reading-the-runtime-diagnostics)
+reports the effective route, session, telemetry freshness and recovery state.
+Validated public model, profile and category values remain visible even when
+they overlap a redacted name.
 
 Bluetooth identifiers are redacted recursively across structured fields and
 nested strings. Device-provided names and user entry names are replaced with a
