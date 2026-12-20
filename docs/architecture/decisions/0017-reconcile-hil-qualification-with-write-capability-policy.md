@@ -188,10 +188,6 @@ controls.
 - Maintainers propose changing the transitional R600/VOLIX allowance.
 - Candidate grant implementation or tier definitions diverge from this policy.
 
-## Related decisions
-
-- [0018](0018-allow-reviewed-experimental-controls-from-community-evidence.md)
-
 ## Notes
 
 ### 2026-12-20: qualified by ADR 0018

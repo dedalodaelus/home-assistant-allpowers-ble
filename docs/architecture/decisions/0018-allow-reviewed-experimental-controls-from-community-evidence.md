@@ -112,10 +112,10 @@ existing evidence and review standards.
 
 ## Per-operation eligibility review
 
-The following proposals are for maintainer confirmation in the policy and
-implementation reviews. They do not constitute a physical PASS, production
-authorization or a separate administrative approval mechanism. Implementation
-must still demonstrate all applicable software and runtime prerequisites.
+The tables record the [maintainer's eligibility decisions of 2026-12-20][eligibility].
+Eligibility is conditional on the checklist and its software and runtime
+prerequisites. A physical PASS, production authorization and HIL qualification
+each require their own applicable evidence and review.
 
 Evidence labels are **[P]** reported physical observation, **[L]** log/frame
 evidence and **[I]** inference. A contributor's description of confirmation
@@ -129,15 +129,25 @@ AC mask `0x02` and DC mask `0x01`. The current profile expects HW 0.1 and raw
 [#248][248]. The station has no physical light even though it echoes `0x20`.
 Preserve that bit and keep light, settings and keepalive outside this scope.
 
-| Operation | Provenance | Identity/revision facts | Observed route | Evidence class and outcome | Restoration | Anomalies | Missing evidence | Proposed decision | Residual-risk rationale |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| AC | [#248][248], @healixx, 2026-11-08/09 | HW 0.1 / FW 0.6 from the HA device registry | Active ESPHome proxy, locally patched build | **[P]** Proxy lost its AC supply when the station output went off. **[I]** This indirectly supports physical AC-off. **[L]** Repeated off/on status confirmations with DC unaffected. | Manually restored AC after the proxy lost power. Later cycled off/on with independent proxy power. | Old `E2` fault cleared on restart, with no established link to AC. About 20 seconds of telemetry silence after a power cycle. One HA-accepted AC-off action left AC on until a new request after reconnect. | Direct physical confirmation in both directions, current-build results and other route evidence. Raw revision was unreported. | Eligible for experimental access, conditional on the checklist and #499. | Indirect physical evidence and repeated state confirmations support a narrow proposal. Fail-closed pending and ambiguous handling, no blind replay and the submission-versus-effect warning address the lost-command observation. A submitted write can still fail to take effect. |
-| DC | [#248][248], @healixx, 2026-11-08/09 | HW 0.1 / FW 0.6 from the HA device registry | Active ESPHome proxy, locally patched build | **[L]** Off/on confirmed by reported status frames with AC unaffected. No explicit physical output observation. | Reported off/on cycle returned DC to on. Physical restoration was unconfirmed. | One DC write had about 20 seconds of post-power-cycle telemetry silence and was confirmed only after reconnect. | Independent physical DC response and restoration, current-build results, raw revision and other route evidence. | Deferred. | A frame echo can diverge from physical behavior, as the absent-light observation shows. The reported frames alone leave too much uncertainty. |
+The [2026-11-11 disposition][r1500-disposition] withheld production authorization
+from #248 alone and summarized the AC off/on follow-up as physically reported.
+The experimental path qualifies the earlier disposition by allowing #248 to
+support eligibility after explicit per-operation review and with the checklist
+prerequisites. The report still confers no write permission or physical
+qualification on its own. The original observation of the proxy losing power
+indirectly supports physical AC-off. The later HA AC-on and DC transitions are
+classified as reported status-frame readback. The contributor did not watch
+the display during the later AC cycle. The contributor also reported that the
+AC/DC output flags matched the station's display, which supports the credibility
+of readback for both outputs. That comparison does not independently confirm the
+physical effect of each reported transition.
 
-**Maintainer decision point.** Confirm the R1500 DC deferral or explicitly
-decide whether the reported status-frame confirmation is sufficient for
-preliminary eligibility. Record any such decision and its rationale in review.
-[#499][499] must also decide whether raw hardware revision is required for R1500
+| Operation | Provenance | Identity/revision facts | Observed route | Evidence class and outcome | Restoration | Anomalies | Missing evidence | Maintainer decision (2026-12-20) | Residual-risk rationale |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| AC | [#248][248], @healixx, 2026-11-08/09 | HW 0.1 / FW 0.6 from the HA device registry | Active ESPHome proxy, locally patched build | **[P]** Proxy lost its AC supply when the station output went off. **[I]** This indirectly supports physical AC-off. **[L]** Repeated off/on status confirmations with DC unaffected. The reporter observed agreement between AC flags and the station's display in general. | Manually restored AC after the proxy lost power. Later cycled off/on with independent proxy power. | Old `E2` fault cleared on restart, with no established link to AC. About 20 seconds of telemetry silence after a power cycle. One HA-accepted AC-off action left AC on until a new request after reconnect. | Direct physical confirmation in both directions, current-build results and other route evidence. Raw revision was unreported. | Eligible for experimental access under the checklist, subject to #499 and #554. | Indirect physical evidence for AC-off and repeated state confirmations support eligibility. Fail-closed pending and ambiguous handling, no blind replay and the submission-versus-effect warning address the lost-command observation. A submitted write can still fail to take effect. |
+| DC | [#248][248], @healixx, 2026-11-08/09 | HW 0.1 / FW 0.6 from the HA device registry | Active ESPHome proxy, locally patched build | **[L]** Off/on confirmed by reported status frames with AC unaffected. The reporter observed agreement between DC flags and the station's display in general. No explicit physical output observation of those transitions. | Reported off/on cycle returned DC to on. Physical restoration was unconfirmed. | One DC write had about 20 seconds of post-power-cycle telemetry silence and was confirmed only after reconnect. | Independent physical DC response and restoration, current-build results, raw revision and other route evidence. | Eligible for experimental access under the checklist, subject to #499 and #554. | A frame echo can diverge from physical behavior, as the absent-light observation shows. The reported DC readback and display agreement support preliminary eligibility while physical effect and restoration remain unconfirmed. Fail closed on stale or ambiguous state, and never blindly replay after reconnect. |
+
+[#499][499] must decide whether raw hardware revision is required for R1500
 experimental writes. The current read-only branch accepts
 `raw_hardware_version is None` with normalized HW 0.1. That match provides no
 write authority. If raw hardware revision is required, a missing value must
@@ -154,10 +164,10 @@ identification, passive acquisition, XOR framing, preservation of frequency,
 light, baseline and sibling bits, and explicit semantic checks. Light, frequency,
 settings and automatic settings keepalive are excluded.
 
-| Operation | Provenance | Identity/revision facts | Observed route | Evidence class and outcome | Restoration | Anomalies | Missing evidence | Proposed decision | Residual-risk rationale |
+| Operation | Provenance | Identity/revision facts | Observed route | Evidence class and outcome | Restoration | Anomalies | Missing evidence | Maintainer decision (2026-12-20) | Residual-risk rationale |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| AC | [#608][608], @ahaghshenas, 2026-12-14 | Label AP-SS-007 / V2.0. Firmware unavailable in the report. DIS was not read. | Local adapter, independent client | **[P]** Operator observed on/off with DC on, at 50 Hz and no load. **[L]** Complete before/write/after frames. | AC restored to off with DC on and light off. | Remaining-time estimate fluctuated. Corrected frames resolve the initial checksum hypothesis. | One unit and session. No loaded operation, AC with DC off, machine-readable revision, proxy observation or current-build verification. | Eligible for experimental access, conditional on the checklist and #608. | Physical effects and frames support the operation in the observed scope. Runtime identity and semantic guards must bound firmware and flag uncertainty. Other combinations have no physical validation here. |
-| DC | [#608][608], @ahaghshenas, 2026-12-14 | Label AP-SS-007 / V2.0. Firmware unavailable in the report. DIS was not read. | Local adapter, independent client | **[P]** Operator observed off/on with AC off, at 50 Hz and no load. **[L]** Complete before/write/after frames. | DC restored to on with AC and light off. | Remaining-time estimate fluctuated. Corrected frames resolve the initial checksum hypothesis. | One unit and session. No loaded operation, DC with AC on, machine-readable revision, proxy observation or current-build verification. | Eligible for experimental access, conditional on the checklist and #608. | Physical effects and frames support the operation in the observed scope. Runtime identity and semantic guards must bound firmware and flag uncertainty. Other combinations have no physical validation here. |
+| AC | [#608][608], @ahaghshenas, 2026-12-14 | Label AP-SS-007 / V2.0. Firmware unavailable in the report. DIS was not read. | Local adapter, independent client | **[P]** Operator observed on/off with DC on, at 50 Hz and no load. **[L]** Complete before/write/after frames. | AC restored to off with DC on and light off. | Remaining-time estimate fluctuated. Corrected frames resolve the initial checksum hypothesis. | One unit and session. No loaded operation, AC with DC off, machine-readable revision, proxy observation or current-build verification. | Eligible for experimental access, under the checklist, subject to #608 and #554. | Physical effects and frames support the operation in the observed scope. Runtime identity and semantic guards must bound firmware and flag uncertainty. Other combinations have no physical validation here. |
+| DC | [#608][608], @ahaghshenas, 2026-12-14 | Label AP-SS-007 / V2.0. Firmware unavailable in the report. DIS was not read. | Local adapter, independent client | **[P]** Operator observed off/on with AC off, at 50 Hz and no load. **[L]** Complete before/write/after frames. | DC restored to on with AC and light off. | Remaining-time estimate fluctuated. Corrected frames resolve the initial checksum hypothesis. | One unit and session. No loaded operation, DC with AC on, machine-readable revision, proxy observation or current-build verification. | Eligible for experimental access, under the checklist, subject to #608 and #554. | Physical effects and frames support the operation in the observed scope. Runtime identity and semantic guards must bound firmware and flag uncertainty. Other combinations have no physical validation here. |
 
 AP S300 ([#609][609]) remains telemetry-only with no control opt-in. The VOLIX
 P300 report ([#189][189]) and the V2 catalog work ([#207][207]) remain
@@ -247,3 +257,5 @@ consistency and accurate evidence attribution.
 [s700-acquisition]: https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608#issuecomment-7706270859
 [s700-transitions]: https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608#issuecomment-7707545296
 [s700-label]: https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608#issuecomment-7710580786
+[eligibility]: https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/621#issuecomment-7890267908
+[r1500-disposition]: https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248#issuecomment-6793658511
