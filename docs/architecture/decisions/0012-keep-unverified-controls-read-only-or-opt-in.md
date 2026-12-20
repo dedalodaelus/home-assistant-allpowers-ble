@@ -98,3 +98,13 @@ harder.
 - [0008](0008-authorize-writes-with-verified-capabilities-and-semantic-state.md)
 - [0017](0017-reconcile-hil-qualification-with-write-capability-policy.md)
 - [0014](0014-apply-runtime-options-without-reloading-the-entry.md)
+- [0018](0018-allow-reviewed-experimental-controls-from-community-evidence.md)
+
+## Notes
+
+### 2026-12-20: qualified by ADR 0018
+
+[ADR 0018](0018-allow-reviewed-experimental-controls-from-community-evidence.md) permits a
+reviewed experimental production control behind explicit, default-off opt-in
+per config entry and per control. The read-only default and the separation
+of the attended #275 candidate grant still apply.

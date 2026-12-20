@@ -93,7 +93,7 @@ and Gold guided plans and the [qualification runbook](hil-qualification.md) for
 evidence review.
 
 Production write authorization is reviewed per model/revision and individual
-control. Before adding or newly enabling a control, require an understood command
+control. For physically validated controls, require an understood command
 frame and masks, representative read/write vectors and negative regression tests,
 fresh pre/post GATT observations, operator-confirmed physical effect in both
 directions (or a safe reversible change and restoration), preservation of
@@ -103,12 +103,19 @@ other firmware or routes; maintainers must review an equivalence rationale.
 Full matrix completion, both routes, vendor-app contention, and a 24-hour soak
 are not prerequisites for each individual control.
 
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md) defines three
+access categories: read-only candidates, individually reviewed experimental
+production controls with default-off opt-in per entry and per control, and
+physically validated controls. Experimental review uses preliminary physical
+observations and retains the production runtime guards. HIL support tiers and
+the attended #275 test grant have separate criteria and purposes.
+
 The per-feature qualification validator and evidence-backed tier evaluator
 (#268/#269) are implemented. The per-feature production authorization guards
 (#266/#267) and experimental HIL grant infrastructure (#275) are also
 implemented. Legacy grouped R600/VOLIX flags remain in the code for
 compatibility; their presence does not mean individual authorization checks are
-missing. Experimental grants use a separate attended, temporary path and do not
+missing. The #275 candidate grants use a separate attended, temporary path and do not
 expose normal Home Assistant write entities or authorize production writes.
 The scoped qualification validator does not itself authorize Home Assistant
 writes. A support tier never grants a write capability. Unknown, absent,
@@ -303,8 +310,8 @@ not evidence that other firmware is qualified or a newly approved firmware polic
 
 ### Read-only mode for experimental devices
 
-Devices that pass active protocol validation but cannot be matched to a verified
-hardware revision profile operate in read-only mode. This includes:
+Devices that pass bounded protocol validation but lack a reviewed production
+control operate in read-only mode. This includes:
 
 - R600 devices with an unverified hardware revision signature.
 - AP S* protocol family candidates.
@@ -316,7 +323,7 @@ monitoring and data gathering to support future hardware verification.
 
 ### Adding a new profile with write capabilities
 
-To add or newly enable an individual production write control requires:
+To add or newly enable a physically validated production control:
 
 1. Capturing representative traffic from the exact hardware revision on your
    physical device.
@@ -333,7 +340,9 @@ To add or newly enable an individual production write control requires:
 
 Completing every HIL route, scenario, or 24-hour soak is not required to authorize
 one individually evidenced control. Qualification and support-tier claims remain
-separately scoped to the matrix.
+separately scoped to the matrix. For experimental access, follow
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md)'s
+operation-specific checklist and explicit, default-off opt-in policy.
 
 Contributing a new unverified device that merely exposes the FFF0 service will
 not enable writes. The integration distinguishes between "device is working" and

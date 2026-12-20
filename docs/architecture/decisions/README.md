@@ -33,6 +33,7 @@ decision date.
 | [0015](0015-redact-device-identifiers-from-diagnostics.md) | Accepted | 2026-07-26 | Redact device identifiers from exported diagnostics. |
 | [0016](0016-emit-persistent-repairs-only-for-actionable-failures.md) | Accepted | 2026-07-28 | Emit persistent Repairs only for actionable failures. |
 | [0017](0017-reconcile-hil-qualification-with-write-capability-policy.md) | Accepted | 2026-11-11 | Separate operation-level production authorization, candidate HIL testing, and support tiers. |
+| [0018](0018-allow-reviewed-experimental-controls-from-community-evidence.md) | Accepted | 2026-12-20 | Allow reviewed experimental controls from preliminary community evidence behind explicit opt-in. |
 
 ## Relationship map
 
@@ -56,6 +57,7 @@ flowchart TB
     A15[0015 Diagnostic redaction]
     A16[0016 Persistent actionable Repairs]
     A17[0017 operation authorization and HIL support tiers, accepted]
+    A18[0018 Experimental production controls]
 
     A0 --> A1
     A0 --> A5
@@ -82,6 +84,10 @@ flowchart TB
     A15 --> A16
     A8 --> A17
     A17 -. supersedes .-> A8
+    A12 --> A18
+    A17 --> A18
+    A18 -. qualifies .-> A12
+    A18 -. qualifies .-> A17
 ```
 
 ## Governance
