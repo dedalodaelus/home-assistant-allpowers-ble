@@ -17,7 +17,7 @@ marked as `Blocked` with an issue reference, or `N/A` with an explicit rationale
 |---|---|---|---|---|
 | IQS-01 custom integration scope is explicit | The landing page and roadmap state this is a community custom integration and not Home Assistant Core certification | [Roadmap quality flow](roadmap.md#release-and-quality-flow) | Done | None |
 | IQS-02 rule-by-rule quality contract is maintained | This section exists with measurable criteria, evidence links, and explicit status per criterion | [Quality contract](#10-readiness-contract), [Repository validator](../scripts/validate_repository.py) | Done | None |
-| IQS-03 lifecycle, reconfigure, and repairs behavior is regression-tested | CI executes lifecycle, config-flow, and repairs tests and enforces coverage thresholds | [Lifecycle tests](../tests/homeassistant/_lifecycle/), [Config flow tests](../tests/_config_flow/), [Repairs tests](../tests/_integration/test_repairs.py), [CI workflow](../.github/workflows/ci.yml) | Done | None |
+| IQS-03 lifecycle, reconfigure, and repairs behavior is regression-tested | CI executes lifecycle, config-flow, and repairs tests and enforces coverage thresholds | [Lifecycle setup tests](../tests/homeassistant/_lifecycle/test_lifecycle_setup.py), [Config flow reconfigure tests](../tests/_config_flow/test_reconfigure.py), [Repairs tests](../tests/_integration/test_repairs.py), [CI workflow](../.github/workflows/ci.yml) | Done | None |
 | IQS-04 diagnostics redaction and repository safety checks are enforced | Diagnostics tests and repository checks verify redaction, required files, metadata, and static-analysis contracts | [Diagnostics tests](../tests/_integration/test_diagnostics.py), [Repository validator](../scripts/validate_repository.py) | Done | None |
 | IQS-05 HIL qualification status and evidence scope are tracked for every verified code profile | Matrix records routes, scenarios, write capabilities, evidence scope, and pending results without implying completion | [Qualification matrix](../tests/hil/qualification_matrix.json), [HIL runbook](hil-qualification.md), [HIL validator](../scripts/validate_hil_qualification.py) | Done | None |
 | IQS-06 stable promotion is blocked until release blockers are cleared | Stable milestone close requires zero open `release-blocker` issues and all criteria marked `Done` or justified `N/A` | [Release checklist](release-checklist.md), [Merge gate workflow](../.github/workflows/merge-gate.yml), [Issue #55](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/55) | Done | None |
@@ -163,8 +163,8 @@ hardware revision. Software code-profile classification, per-control production
 authorization, attended HIL candidate testing, and physical support-tier
 qualification are separate. Accepted [ADR 0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md)
 supersedes [ADR 0008](architecture/decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md)
-while retaining its five runtime safety gates. Before adding or newly enabling an
-individual production control, require operation-specific reviewed physical
+while retaining its five runtime safety gates. For a physically validated
+control, require operation-specific reviewed physical
 evidence, regression tests, fresh pre/post observations, preservation checks, and
 transaction/reconnect safety checks. The complete HIL matrix, both routes, and a
 24-hour soak are not prerequisites for each individual control.
@@ -188,10 +188,12 @@ applicable basic output controls; Gold is verified declared settings/functions
 and recovery. Platinum is an optional tier; earning it requires Gold plus a
 verified, uninterrupted 86,400-second soak. The soak is not required for Bronze
 or Gold, or for authorizing an individual control. These tiers classify support
-evidence and never grant writes. First-time
-experiments require a separately reviewed candidate and the temporary, attended,
-single-use HIL-only authorization implemented under #275; they never expose
-normal Home Assistant write controls.
+evidence and never grant writes. The temporary, attended, single-use #275
+authorization is reserved for separately reviewed candidate HIL testing.
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md) defines the
+separate experimental production path, with preliminary per-operation evidence,
+the existing runtime guards and explicit default-off opt-in per entry and per
+control.
 
 ## Python source-size guardrails
 

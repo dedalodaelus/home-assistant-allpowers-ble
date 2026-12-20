@@ -172,10 +172,12 @@ does not enable or weaken the stable HIL gate.
 - Keep a schema-v3 revision record for every verified hardware revision and separate run
   records for each firmware and observed route. Do not share results across
   firmware versions or routes.
-- Review new or newly enabled production controls against ADR 0017's per-control
+- Review physically validated controls against ADR 0017's per-control
   physical evidence and runtime safety requirements. A support tier never grants
   write access; the complete matrix and 24-hour soak are separate release/support
   evidence gates.
+- Review experimental production controls under [ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md).
+  The existing HIL tiers and qualification requirements continue to apply.
 - Import verified public guided-run evidence with
   `python -m scripts.hil import <zip> --dry-run`, inspect the proposed profile,
   scope, evidence paths, and limitations, then use `--apply` to write it.

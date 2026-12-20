@@ -66,7 +66,7 @@ values observable for diagnostics while denying writes that depend on them.
 
 Do not add a guessed default frame as a fallback.
 
-Before adding or newly enabling an individual production control, require
+Before adding or newly enabling a physically validated control, require
 maintainer-reviewed evidence for the exact model/revision and operation:
 understood frame and masks; representative read/write vectors and negative tests;
 fresh pre/post GATT observations; operator-confirmed physical effect in both
@@ -75,7 +75,8 @@ bits; and transaction/reconnect checks. Record tested firmware and observed BLE
 route. Require a reviewed equivalence rationale before generalizing to another
 firmware or route. Completing both routes, vendor-app contention, the full HIL
 scenario set, or a 24-hour soak is not a prerequisite for each individual
-control.
+control. Experimental production controls follow [ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md)
+while HIL tiers and qualification continue under the existing requirements.
 
 ## 6. Extend model policy
 
@@ -85,7 +86,7 @@ control's production evidence has been reviewed. Keep explicit rejections ahead
 of broad family matches. Add tests for capitalization, missing names, exact
 rejected revisions, and generic service-UUID candidates. Candidate eligibility
 is determined by the model policy and evidence plan; it is not production
-authorization. The attended experimental grant is enforced at runtime for
+authorization. The #275 attended candidate grant is enforced at runtime for
 eligible HIL operations and does not enable ordinary Home Assistant controls or
 qualify physical behavior. Follow the [guided HIL CLI contributor procedure](hil-cli.md#contributor-paths-and-evidence-tiers)
 and the grant owner in [`hil/write.py`](../custom_components/allpowers_ble/hil/write.py).
