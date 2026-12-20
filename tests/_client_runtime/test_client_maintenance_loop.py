@@ -284,3 +284,72 @@ async def test_cancellation_is_not_recorded_as_status_poll_failure(
         assert fake.writes == []
     assert not client._disconnect_event.is_set()
     assert client._active_session_generation == 1
+
+
+@pytest.mark.asyncio
+async def test_overdue_poll_on_silently_dropped_transport_does_not_spin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A due poll on a dropped transport must make progress, not busy-retry.
+
+    The logical session is still current, but the transport has disconnected
+    and its disconnect callback has not been delivered. The real maintenance
+    status request reaches the real pre-write guard, which rejects it. Before
+    the #564 correction this repeated every 1 ms without any GATT write.
+    """
+    options = ConnectionOptions(
+        status_interval=30, stale_timeout=60, watchdog_timeout=300
+    )
+    options.validate()
+    client = make_client(options)
+    fake = connect_fake(client)
+    fake.is_connected = False  # the disconnect callback is never delivered here
+    client._connected_monotonic = 100.0
+    client._status_monotonic = 125.0
+    client._last_packet_monotonic = 125.0
+    client._last_status_request_monotonic = 100.0  # ordinary poll due at 130
+    now = [130.0]
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+
+    write_calls = 0
+    original_write = fake.write_gatt_char
+
+    async def counting_write(*args: object, **kwargs: object) -> None:
+        nonlocal write_calls
+        write_calls += 1
+        await original_write(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(fake, "write_gatt_char", counting_write)
+
+    status_requests = 0
+    real_request_status = client.async_request_status
+
+    async def counting_request_status(**kwargs: object) -> None:
+        nonlocal status_requests
+        status_requests += 1
+        await real_request_status(**kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(client, "async_request_status", counting_request_status)
+
+    waits: list[float | None] = []
+    max_waits = 5
+
+    async def bounded_wait(timeout: float | None) -> None:
+        # Independent bound: stop after a fixed number of loop waits, advancing
+        # the controlled clock by each requested timeout.
+        waits.append(timeout)
+        if timeout is not None:
+            now[0] += timeout
+        if len(waits) >= max_waits:
+            client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", bounded_wait)
+
+    await asyncio.wait_for(client._maintenance_loop(), timeout=1)
+
+    assert write_calls == 0
+    assert status_requests == 1, waits
+    assert all(timeout is None or timeout >= 1.0 for timeout in waits), waits
+    assert fake.disconnect_calls == 1
+    assert client._active_session_generation is None
+    assert client.functional_recovery_count == 0
