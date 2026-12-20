@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from tests._client_runtime.support import connect_fake
 from tests._support.bleak_types import (
     require_bleak_characteristic,
     require_bleak_client,
@@ -181,3 +183,104 @@ async def test_keepalive_recovery_with_conflicting_model_identity(
         assert retry_deadline == pytest.approx(180.0)
         assert clock[0] < retry_deadline <= clock[0] + options.status_interval
         assert waits == [pytest.approx(20.0)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_interval", "stale_timeout", "expected_delay", "expected_deadline"),
+    [(10, 20, 10.0, 110.0), (45, 90, 30.0, 130.0)],
+    ids=["short-interval", "capped"],
+)
+async def test_status_poll_retry_delay_is_capped_by_interval(
+    status_interval: int,
+    stale_timeout: int,
+    expected_delay: float,
+    expected_deadline: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=status_interval,
+        stale_timeout=stale_timeout,
+        watchdog_timeout=300,
+    )
+    options.validate()
+    client = make_client(options)
+    fake = connect_fake(client)
+    client._connected_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._last_status_request_monotonic = None
+    monkeypatch.setattr(client, "_loop_time", lambda: 100.0)
+    waits: list[float | None] = []
+
+    async def fail_request() -> None:
+        raise TimeoutError
+
+    async def wait_for_wakeup(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_request_maintenance_status", fail_request)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
+    await client._maintenance_loop()
+
+    assert client._status_poll_retry_not_before_monotonic == expected_deadline
+    assert waits == [pytest.approx(expected_delay)]
+    assert client._last_status_request_monotonic is None
+    assert fake.writes == []
+    assert not client._disconnect_event.is_set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["in-flight-request", "retry-wait"])
+async def test_cancellation_is_not_recorded_as_status_poll_failure(
+    phase: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(status_interval=30))
+    fake = connect_fake(client)
+    client._connected_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: 100.0)
+
+    if phase == "in-flight-request":
+        client._last_status_request_monotonic = None
+        entered = asyncio.Event()
+        never = asyncio.Event()
+
+        async def hold_request() -> None:
+            entered.set()
+            await never.wait()
+
+        monkeypatch.setattr(client, "_request_maintenance_status", hold_request)
+        task = asyncio.create_task(client._maintenance_loop())
+        await asyncio.wait_for(entered.wait(), timeout=1)
+    else:
+        client._status_poll_retry_not_before_monotonic = 130.0
+        client._last_status_request_monotonic = 95.0
+        waiting = asyncio.Event()
+        wait_timeouts: list[float | None] = []
+        real_wait = client._wait_for_maintenance_wakeup
+
+        async def observed_wait(timeout: float | None) -> None:
+            wait_timeouts.append(timeout)
+            waiting.set()
+            await real_wait(timeout)
+
+        monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", observed_wait)
+        task = asyncio.create_task(client._maintenance_loop())
+        await asyncio.wait_for(waiting.wait(), timeout=1)
+        assert wait_timeouts == [pytest.approx(30.0)]
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=1)
+
+    if phase == "in-flight-request":
+        assert client._status_poll_retry_not_before_monotonic is None
+    else:
+        assert client._status_poll_retry_not_before_monotonic == 130.0
+        assert fake.writes == []
+    assert not client._disconnect_event.is_set()
+    assert client._active_session_generation == 1

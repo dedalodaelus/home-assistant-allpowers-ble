@@ -134,6 +134,81 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
     assert calls == ["keepalive", "status"]
 
 
+@pytest.mark.asyncio
+async def test_due_keepalive_runs_while_status_poll_retry_is_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=60,
+        stale_timeout=120,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+        settings_stale_timeout=120,
+    )
+    options.validate()
+    client = make_client(options)
+    client._connected = True
+    client._active_session_generation = 1
+    for field in (
+        "_connected_monotonic",
+        "_status_monotonic",
+        "_last_packet_monotonic",
+        "_settings_monotonic",
+    ):
+        setattr(client, field, 100.0)
+    client._settings = settings()
+    client._last_status_request_monotonic = 40.0
+    client._last_settings_keepalive_monotonic = 40.0
+    client._initial_settings_keepalive_pending = False
+    client._status_poll_retry_not_before_monotonic = 130.0
+    now = [100.0]
+    calls: list[str] = []
+    waits: list[float | None] = []
+
+    def loop_time() -> float:
+        return now[0]
+
+    async def send_keepalive(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
+        assert expected_session_generation == 1
+        assert automatic
+        calls.append("keepalive")
+        client._last_settings_keepalive_monotonic = now[0]
+
+    async def request_status(
+        *,
+        expected_session_generation: int | None = None,
+        _maintenance_poll_id: int | None = None,
+    ) -> None:
+        assert expected_session_generation == 1
+        assert _maintenance_poll_id is not None
+        calls.append("status")
+        client._last_status_request_monotonic = now[0]
+
+    async def wait_for_wakeup(timeout: float | None) -> None:
+        waits.append(timeout)
+        if len(waits) == 1:
+            now[0] = 101.0
+        elif len(waits) == 2:
+            now[0] = 130.0
+        elif len(waits) == 3:
+            client._stop_event.set()
+        else:
+            raise AssertionError("maintenance loop waited more than three times")
+
+    client._loop_time = loop_time  # type: ignore[method-assign]
+    monkeypatch.setattr(client, "async_send_settings_keepalive", send_keepalive)
+    monkeypatch.setattr(client, "async_request_status", request_status)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
+    await client._maintenance_loop()
+
+    assert calls == ["keepalive", "status"]
+    assert waits == [pytest.approx(30.0), pytest.approx(29.0), pytest.approx(30.0)]
+    assert client._status_poll_retry_not_before_monotonic is None
+
+
 def test_next_maintenance_deadline_prefers_earliest_deadline() -> None:
     options = ConnectionOptions(
         status_interval=60,

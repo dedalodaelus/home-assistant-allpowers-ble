@@ -19,6 +19,7 @@ from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.route_attribution import ConnectedRoute
 
 from tests.ha_stubs import (
+    FakeBleakError,
     FakeCharacteristic,
     FakeDevice,
 )
@@ -31,6 +32,7 @@ from tests._client_runtime.support import (
     _grant_is_present,
     _pending_output_transaction_is_clear,
     _runtime_owned_tasks_are_clear,
+    _status_poll_retry_deadline_is_clear,
     connect_fake,
     make_client,
 )
@@ -413,6 +415,133 @@ async def test_delayed_transport_disconnect_recovers_to_new_functional_session(
         await client.async_stop()
     assert _runtime_owned_tasks_are_clear(client)
     assert client._client is None
+
+
+@pytest.mark.asyncio
+async def test_stop_during_pending_status_retry_releases_runtime_without_poll(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        stale_timeout=60,
+        watchdog_timeout=300,
+    )
+    client = make_client(options)
+    fake = AutoStatusClient(status_frame)
+    calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        del args, kwargs
+        return fake
+
+    async def immediate_retry_wait(*, after_generation: int, timeout: float) -> bool:
+        del after_generation, timeout
+        return False
+
+    async def fail_request() -> None:
+        nonlocal calls
+        calls += 1
+        raise TimeoutError("injected pending retry")
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", immediate_retry_wait)
+    try:
+        await client.async_start()
+        await asyncio.wait_for(fake.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        writes_before = list(fake.write_attempts)
+        monkeypatch.setattr(client, "_request_maintenance_status", fail_request)
+        client._last_status_request_monotonic = monotonic() - 21
+        client._wake_maintenance_loop()
+        for _ in range(200):
+            if client._status_poll_retry_not_before_monotonic is not None:
+                break
+            await asyncio.sleep(0)
+        assert client._status_poll_retry_not_before_monotonic is not None
+        await client.async_stop()
+    finally:
+        if client._connection_task is not None or client._maintenance_task is not None:
+            await client.async_stop()
+
+    assert calls == 1
+    assert fake.write_attempts == writes_before
+    assert fake.disconnect_calls == 1
+    assert _status_poll_retry_deadline_is_clear(client)
+    assert _runtime_owned_tasks_are_clear(client)
+    assert client._client is None
+    assert client.functional_recovery_count == 0
+
+
+@pytest.mark.asyncio
+async def test_rejected_status_write_is_recovered_by_supervisor(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        stale_timeout=60,
+        watchdog_timeout=300,
+    )
+    client = make_client(options)
+    first = AutoStatusClient(
+        status_frame,
+        fail_maintenance_requests=1,
+        maintenance_failure=FakeBleakError,
+    )
+    recovered = AutoStatusClient(status_frame)
+    clients = iter((first, recovered))
+    connect_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        nonlocal connect_calls
+        del args, kwargs
+        connect_calls += 1
+        return next(clients)
+
+    async def immediate_retry_wait(*, after_generation: int, timeout: float) -> bool:
+        del after_generation, timeout
+        return False
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", immediate_retry_wait)
+    try:
+        await client.async_start()
+        await asyncio.wait_for(first.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        old_generation = client.active_session_generation
+        assert old_generation is not None
+        client._last_status_request_monotonic = monotonic() - 21
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(first.maintenance_failed.wait(), timeout=3)
+        await asyncio.wait_for(recovered.notify_started.wait(), timeout=3)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=3)
+        new_generation = client.active_session_generation
+        assert new_generation is not None
+        # Functional health later resets this counter, so check it before then:
+        # a handled BLE error must not use the unexpected-task recovery path.
+        assert client._runtime_failure_count == 0
+        client._last_status_request_monotonic = monotonic() - 21
+        client._wake_maintenance_loop()
+        await asyncio.wait_for(recovered.maintenance_status_received.wait(), timeout=3)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=3)
+
+        assert connect_calls == 2
+        assert new_generation != old_generation
+        assert first.disconnect_calls == 1
+        assert not first.is_connected
+        assert first.write_attempts == [
+            client_module.encode_status_request(),
+            client_module.encode_status_request(),
+        ]
+        assert _status_poll_retry_deadline_is_clear(client)
+        assert client._functional_health_generation == new_generation
+    finally:
+        await client.async_stop()
+
+    assert _runtime_owned_tasks_are_clear(client)
 
 
 @pytest.mark.asyncio
