@@ -3,7 +3,17 @@
 from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
-from .models import AllpowersSnapshot
+from .decisions.session import freshness_state
+from .models import (
+    AllpowersSnapshot,
+    ConnectedRoute,
+    DiagnosticReading,
+    DiagnosticRecovery,
+    DiagnosticRoute,
+    DiagnosticSession,
+    DiagnosticSummary,
+    DiagnosticTelemetry,
+)
 from .options import ConnectionOptions
 from ..protocol import encode_status_request
 from .models import NotConnectedError
@@ -26,14 +36,22 @@ def active_session_generation(owner: AllpowersDeviceClient) -> int | None:
 
 def observed_route(owner: AllpowersDeviceClient) -> str:
     """Return the route verified for the currently active GATT session."""
+    route = _current_connected_route(owner, transport_connected=owner.is_connected)
+    return route.observed_route if route is not None else "unverified"
+
+
+def _current_connected_route(
+    owner: AllpowersDeviceClient, *, transport_connected: bool
+) -> ConnectedRoute | None:
     route = owner._connected_route
     if (
-        not owner.is_connected
+        not transport_connected
+        or owner._active_session_generation is None
         or route is None
         or route[0] != owner._active_session_generation
     ):
-        return "unverified"
-    return route[1].observed_route
+        return None
+    return route[1]
 
 
 def session_status_notification_count(owner: AllpowersDeviceClient) -> int | None:
@@ -175,6 +193,84 @@ def snapshot(owner: AllpowersDeviceClient) -> AllpowersSnapshot:
     )
 
 
+def diagnostic_summary(owner: AllpowersDeviceClient) -> DiagnosticSummary:
+    """Sample diagnostics synchronously without expiring or advancing runtime state."""
+    now = owner._loop_time()
+    generation = owner.active_session_generation
+    transport_connected = owner.is_connected
+    active = transport_connected and generation is not None
+    route = _current_connected_route(owner, transport_connected=transport_connected)
+    status_fresh, settings_fresh = freshness_state(
+        connected=active,
+        status_monotonic=owner._status_monotonic,
+        settings_monotonic=owner._settings_monotonic,
+        now=now,
+        stale_timeout=owner.options.stale_timeout,
+        settings_stale_timeout=owner.options.settings_stale_timeout,
+    )
+    return DiagnosticSummary(
+        sampled_monotonic=now,
+        session=DiagnosticSession(
+            generation,
+            owner._connected,
+            transport_connected,
+            owner.session_status_notification_count,
+        ),
+        route=_diagnostic_route(route, transport_connected=transport_connected),
+        telemetry=DiagnosticTelemetry(
+            status=_diagnostic_reading(
+                owner._status is not None,
+                owner._status_monotonic,
+                active,
+                status_fresh,
+                now,
+            ),
+            settings=_diagnostic_reading(
+                owner._settings is not None,
+                owner._settings_monotonic,
+                active,
+                settings_fresh,
+                now,
+            ),
+        ),
+        pending_operation=owner.has_pending_transaction,
+        recovery=DiagnosticRecovery(
+            runtime_recovery_in_progress=owner._runtime_recovery_in_progress,
+            terminal_failure=owner.runtime_failure_reason is not None,
+            functional_recovery_count=owner.functional_recovery_count,
+            functionally_healthy_this_session=(
+                active and owner._functional_health_generation == generation
+            ),
+        ),
+    )
+
+
+def _diagnostic_route(
+    route: ConnectedRoute | None, *, transport_connected: bool
+) -> DiagnosticRoute:
+    if route is None:
+        return DiagnosticRoute(state="unverified" if transport_connected else "none")
+    return DiagnosticRoute(
+        state="unverified" if route.observed_route == "unverified" else "verified",
+        observed_route=route.observed_route,
+        backend_kind=route.backend_kind,
+        evidence=route.evidence,
+    )
+
+
+def _diagnostic_reading(
+    present: bool, timestamp: float | None, active: bool, fresh: bool, now: float
+) -> DiagnosticReading:
+    if not present:
+        return DiagnosticReading()
+    age_s = None if timestamp is None else round(max(0.0, now - timestamp), 1)
+    if not active or timestamp is None:
+        return DiagnosticReading("historical", age_s)
+    return DiagnosticReading(
+        "current_session_fresh" if fresh else "current_session_stale", age_s
+    )
+
+
 async def async_request_status(
     owner: AllpowersDeviceClient,
     *,
@@ -289,6 +385,9 @@ class DeviceClientPublicAPI:
 
     def snapshot(self: Any) -> AllpowersSnapshot:
         return snapshot(self)
+
+    def diagnostic_summary(self: Any) -> DiagnosticSummary:
+        return diagnostic_summary(self)
 
     async def async_request_status(
         self: Any,

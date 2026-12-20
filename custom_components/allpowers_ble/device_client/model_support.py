@@ -342,6 +342,42 @@ def has_specific_model_identity(name: str | None) -> bool:
     return canonical_model_identity(name) is not None
 
 
+class ModelClassification(StrEnum):
+    """Public classifications used by model support."""
+
+    VERIFIED = "verified"
+    EXPERIMENTAL_READ_ONLY = "experimental_read_only"
+    REJECTED = "rejected"
+    IDENTITY_CONFLICT = "identity_conflict"
+
+
+class FallbackProfile(StrEnum):
+    """Public profile identifiers for models without verified revision support."""
+
+    R1500_LITE_UNVERIFIED = "ap-r1500-lite-unverified-revision"
+    R600_UNVERIFIED = "r600-unverified-revision"
+    KNOWN_DIFFERENT_PROTOCOL = "rejected-known-different-protocol"
+    AP_S_EXPERIMENTAL = "ap-s-experimental"
+    GENERIC_ALLPOWERS = "generic-allpowers-experimental"
+    SERVICE_UUID_EXPERIMENTAL = "service-uuid-experimental"
+    IDENTITY_CONFLICT = "identity-conflict-read-only"
+
+
+GENERIC_MODEL_DISPLAY = "BLE power station"
+
+
+def is_public_model_display(value: str) -> bool:
+    """Match the exact display forms produced by model support."""
+    return (
+        value == GENERIC_MODEL_DISPLAY
+        or (not value.startswith("AP S") and canonical_model_identity(value) == value)
+        or (
+            value.startswith("S")
+            and canonical_model_identity(f"AP {value}") == f"AP {value}"
+        )
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ModelSupport:
     """Known compatibility information for an advertised device name."""
@@ -377,7 +413,7 @@ def identify_model(
             model="VOLIX P1800",
             supported=True,
             verified=True,
-            classification="verified",
+            classification=ModelClassification.VERIFIED.value,
             profile=revision_profile,
             capabilities=FULL_R600_CAPABILITIES,
             evidence=(
@@ -391,7 +427,7 @@ def identify_model(
             model="R600",
             supported=True,
             verified=True,
-            classification="verified",
+            classification=ModelClassification.VERIFIED.value,
             profile=revision_profile,
             capabilities=FULL_R600_CAPABILITIES,
             evidence=(
@@ -405,7 +441,7 @@ def identify_model(
                 model="AP R1500 LITE",
                 supported=True,
                 verified=False,
-                classification="experimental_read_only",
+                classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
                 profile="ap-r1500-lite-hw-0.1-evidence",
                 capabilities=READ_ONLY_CAPABILITIES,
                 evidence=(
@@ -418,8 +454,8 @@ def identify_model(
             model="AP R1500 LITE",
             supported=True,
             verified=False,
-            classification="experimental_read_only",
-            profile="ap-r1500-lite-unverified-revision",
+            classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
+            profile=FallbackProfile.R1500_LITE_UNVERIFIED.value,
             capabilities=READ_ONLY_CAPABILITIES,
             evidence="AP R1500 LITE identity without the exact hardware 0.1 revision",
             reason="Only the documented hardware 0.1 evidence profile is known",
@@ -430,8 +466,8 @@ def identify_model(
             model="R600",
             supported=True,
             verified=False,
-            classification="experimental_read_only",
-            profile="r600-unverified-revision",
+            classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
+            profile=FallbackProfile.R600_UNVERIFIED.value,
             capabilities=READ_ONLY_CAPABILITIES,
             evidence=(
                 "R600 family detected but hardware revision is not in the verified "
@@ -447,8 +483,8 @@ def identify_model(
             model=identity.removeprefix("AP "),
             supported=False,
             verified=False,
-            classification="rejected",
-            profile="rejected-known-different-protocol",
+            classification=ModelClassification.REJECTED.value,
+            profile=FallbackProfile.KNOWN_DIFFERENT_PROTOCOL.value,
             capabilities=READ_ONLY_CAPABILITIES,
             evidence="Known incompatible protocol family",
             reason="This hardware revision is known to use a different protocol",
@@ -458,8 +494,8 @@ def identify_model(
             model=identity.removeprefix("AP "),
             supported=True,
             verified=False,
-            classification="experimental_read_only",
-            profile="ap-s-experimental",
+            classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
+            profile=FallbackProfile.AP_S_EXPERIMENTAL.value,
             capabilities=READ_ONLY_CAPABILITIES,
             evidence=(
                 "Protocol family candidate passed discovery/probe gates but lacks "
@@ -472,11 +508,11 @@ def identify_model(
         )
     if normalized.startswith("ALLPOWERS"):
         return ModelSupport(
-            model="BLE power station",
+            model=GENERIC_MODEL_DISPLAY,
             supported=True,
             verified=False,
-            classification="experimental_read_only",
-            profile="generic-allpowers-experimental",
+            classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
+            profile=FallbackProfile.GENERIC_ALLPOWERS.value,
             capabilities=READ_ONLY_CAPABILITIES,
             evidence="Generic advertisement with probe-only validation",
             reason=(
@@ -485,11 +521,11 @@ def identify_model(
             ),
         )
     return ModelSupport(
-        model="BLE power station",
+        model=GENERIC_MODEL_DISPLAY,
         supported=True,
         verified=False,
-        classification="experimental_read_only",
-        profile="service-uuid-experimental",
+        classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
+        profile=FallbackProfile.SERVICE_UUID_EXPERIMENTAL.value,
         capabilities=READ_ONLY_CAPABILITIES,
         evidence="Service UUID candidate with probe-only validation",
         reason=(
@@ -517,8 +553,8 @@ def resolve_runtime_model_support(
     return replace(
         support,
         verified=False,
-        classification="identity_conflict",
-        profile="identity-conflict-read-only",
+        classification=ModelClassification.IDENTITY_CONFLICT.value,
+        profile=FallbackProfile.IDENTITY_CONFLICT.value,
         capabilities=READ_ONLY_CAPABILITIES,
         reason="Conflicting model identities require a fresh identifying observation",
     )

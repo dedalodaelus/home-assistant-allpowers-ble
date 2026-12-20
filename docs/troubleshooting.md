@@ -127,7 +127,27 @@ requires fresh settings.
 - Keep `stale_timeout` above the status interval and the watchdog above both.
 - Review `last_error`, `parser_discards`, `protocol_errors`, `write_errors`, `watchdog_resets`,
   `telemetry_watchdog_resets`, and `transport_watchdog_resets` in diagnostics.
-  Those counters are session-scoped diagnostics and can reset after reloads or reconnects.
+  Counters in `snapshot.statistics` accumulate for the lifetime of the integration
+  client. They survive BLE reconnects and reset when an entry reload or Home
+  Assistant restart creates a new client.
+
+### Reading the runtime diagnostics
+
+| Field | Meaning and scope |
+| --- | --- |
+| `runtime.available` | Whether the entry has an integration client to sample. An unloaded entry can report entry details without runtime data. |
+| `runtime.sampled_monotonic` | Same-process monotonic reference in seconds for the sample and the timestamps in `snapshot`. It has no wall-clock meaning. |
+| `runtime.session` | Active GATT generation within this client, logical connection state, live transport state, and `status_notifications_in_session`. The notification count starts at zero for each new generation and is unavailable without an active generation. |
+| `runtime.route` | `verified` for an attributed live connection, `unverified` when the live transport lacks verified current-session evidence, or `none` without a live transport. The observed route, backend and evidence category describe the effective connection when available. Requested or discovered candidates and adapter/proxy identifiers are omitted. |
+| `runtime.telemetry.status` and `runtime.telemetry.settings` | `current_session_fresh` or `current_session_stale` according to the stream's timeout, `historical` for a cached value without a live current-session timestamp, or `absent` when there is no value. `age_s` is measured from the sample time, rounded to one decimal place, or null when the age is unknown. |
+| `runtime.pending_operation` | Whether a control transaction is awaiting an outcome. This observation gives neither a readiness decision nor a reservation. |
+| `runtime.recovery` | Whether bounded recovery is in progress or has stopped with a terminal failure, whether the live session completed its functional health check, and how many functional recoveries this client completed. The count survives reconnects and resets with a new client. |
+
+These are observations at download time. Cached status and settings describe
+reported telemetry and do not establish write authorization or physical success.
+Free-text model-support evidence and reasons still undergo name redaction.
+When the terminal runtime reason is also the last error, the download reports
+the generic `RuntimeError` category without the internal detail.
 
 ## Home Assistant Repairs
 
