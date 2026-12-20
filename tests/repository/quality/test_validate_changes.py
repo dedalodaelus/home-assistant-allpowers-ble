@@ -687,10 +687,8 @@ def test_translation_contract_detects_missing_key(
         "command_unconfirmed",
     )
     exceptions = {key: {"message": "Text"} for key in exception_keys}
-    strings = {"title": {"name": "x"}, "exceptions": exceptions}
     english = {"title": {"name": "x"}, "exceptions": exceptions}
     spanish = {"title": {}, "exceptions": exceptions}
-    (root / "strings.json").write_text(json.dumps(strings), encoding="utf-8")
     (translations / "en.json").write_text(json.dumps(english), encoding="utf-8")
     (translations / "es.json").write_text(json.dumps(spanish), encoding="utf-8")
     monkeypatch.setattr(validate_repository, "INTEGRATION_DIR", root)

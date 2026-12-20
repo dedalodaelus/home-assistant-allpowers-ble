@@ -352,8 +352,8 @@ validator and behavior test. HIL report Markdown remains tied to qualification
 metadata and evidence-provenance checks. `CHANGELOG.md` remains release-managed
 and selects FULL. Workflow-only changes use the Actionlint release pinned by
 the Dev Container image, plus repository workflow contracts and mapped tests.
-Both PR templates run their actual consumer tests. `strings.json` and the
-supported English/Spanish translations run syntax, key-parity, and nonempty
+Both PR templates run their actual consumer tests. The supported English/Spanish
+translations run syntax, key-parity, and nonempty
 command-exception message contracts. Reviewed resources use repository and
 packaging checks; release notices retain their archive and fingerprint checks.
 Every change under `scripts/` selects FULL, including additions, modifications,
@@ -522,6 +522,18 @@ A pull request should include:
 - a changelog fragment in the pull request description;
 - no generated caches, local configuration, diagnostics, or packet captures with
   identifying data.
+
+## Translations
+
+`translations/en.json` is the authoritative English text and key structure; there
+is no `strings.json` (see [#549](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/549)).
+When changing or adding a key, edit `en.json` first, then add the same key and
+the same `{placeholder}` names to every supported locale (`es.json`). A new
+locale tracked by [#137](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/137)
+needs a file under `translations/`; update the validator's locale list and
+validation profile in the same PR. Until then, changes to a new locale select
+FULL validation. Run `make check`; the validator checks keys and placeholders,
+not wording.
 
 ## Protocol changes
 

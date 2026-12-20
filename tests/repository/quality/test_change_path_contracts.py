@@ -74,8 +74,9 @@ def test_ordinary_markdown_defaults_to_docs_profile(path: str) -> None:
 def test_reviewed_consumer_exceptions_select_their_profiles() -> None:
     assert changes.classify_path("CHANGELOG.md") == "FULL"
     assert changes.classify_path("THIRD_PARTY_NOTICES.md") == "AUTOMATION"
-    assert changes.classify_path("custom_components/allpowers_ble/strings.json") == (
-        "TRANSLATION"
+    assert (
+        changes.classify_path("custom_components/allpowers_ble/translations/es.json")
+        == "TRANSLATION"
     )
     assert changes.classify_path("tests/hil/fixtures/r600-hw03/README.md") == "HIL"
     assert changes.classify_path("branding/assets-manifest.json") == "RESOURCE"

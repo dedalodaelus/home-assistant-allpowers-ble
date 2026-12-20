@@ -13,8 +13,10 @@ from typing import Any
 import pytest
 import pytest_socket
 from pytest_homeassistant.common import MockConfigEntry  # type: ignore[import-untyped]
+from homeassistant import loader
 from homeassistant.const import PERCENTAGE
 from homeassistant.helpers.entity_registry import async_get as async_get_entity_registry
+from homeassistant.helpers.translation import async_get_translations
 
 
 MODULES = (
@@ -163,6 +165,32 @@ async def test_installed_archive_setup_entity_and_unload(
     package_dir = Path(hass.config.config_dir) / "custom_components" / DOMAIN
     assert package_dir.is_dir(), f"extracted integration missing: {package_dir}"
     _assert_extracted_origins(package_dir)
+    assert not (package_dir / "strings.json").exists()
+    if not fallback:
+        integration = await loader.async_get_integration(hass, DOMAIN)
+        assert integration.file_path.resolve() == package_dir.resolve()
+
+    expected_english = {
+        "connect_timeout": (
+            "Connection setup exceeded the probe timeout before a BLE session "
+            "could be established."
+        ),
+        "gatt_unavailable": (
+            "The device connected but the required ALLPOWERS GATT service or "
+            "characteristics were unavailable."
+        ),
+        "notify_failed": (
+            "The device connected but notification setup failed before "
+            "telemetry could be validated."
+        ),
+    }
+    for language in ("en", "es"):
+        translations = await async_get_translations(hass, language, "config", {DOMAIN})
+        for key in expected_english:
+            value = translations[f"component.{DOMAIN}.config.error.{key}"]
+            assert isinstance(value, str) and value
+            if language == "en":
+                assert value == expected_english[key]
 
     from homeassistant.components import bluetooth
 

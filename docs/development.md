@@ -61,8 +61,8 @@ including additions, modifications, deletions, and both sides of renames;
 this covers release tools, repository automation, and HIL helpers. Release
 notices retain the archive checks. Resource metadata uses existing repository
 validation, while distributed brand assets also build and validate the HACS
-archive. `strings.json` and the supported English/Spanish translations run JSON
-syntax, key parity, and nonempty command-exception message checks. Other locales
+archive. The supported English/Spanish translations run JSON syntax, key and
+placeholder parity, and nonempty command-exception message checks. Other locales
 remain FULL until their contracts are explicitly validated. Transaction safety
 and qualification/build-identity trust boundaries remain FULL.
 

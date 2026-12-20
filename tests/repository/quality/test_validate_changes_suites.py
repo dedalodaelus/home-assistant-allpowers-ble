@@ -842,7 +842,6 @@ def test_translation_plan_rejects_empty_command_message_and_recovers(
     target_dir = root / "custom_components/allpowers_ble"
     target_dir.mkdir(parents=True)
     for relative in (
-        "strings.json",
         "translations/en.json",
         "translations/es.json",
     ):
@@ -851,11 +850,11 @@ def test_translation_plan_rejects_empty_command_message_and_recovers(
         shutil.copy2(source_dir / relative, target)
     _commit(root, "seed valid translation contracts")
     _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
-    strings = target_dir / "strings.json"
-    original = strings.read_text(encoding="utf-8")
+    english = target_dir / "translations/en.json"
+    original = english.read_text(encoding="utf-8")
     payload = json.loads(original)
     payload["exceptions"]["command_timeout"]["message"] = ""
-    strings.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    english.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     _commit(root, "empty command timeout message")
     monkeypatch.setattr(changes, "ROOT", root)
     monkeypatch.setenv("PYTHONPATH", str(project_root))
@@ -871,11 +870,11 @@ def test_translation_plan_rejects_empty_command_message_and_recovers(
     assert names == {"pre-commit-changed", "translation"}
     assert not {"unit-remaining", "real-ha", "transaction-safety"} & names
     assert changes.run_plan(plan) == 1
-    assert "strings exception 'command_timeout' must have a non-empty message" in (
+    assert "en exception 'command_timeout' must have a non-empty message" in (
         capfd.readouterr().err
     )
 
-    strings.write_text(original, encoding="utf-8")
+    english.write_text(original, encoding="utf-8")
     _commit(root, "restore command timeout message")
     recovered = changes.make_plan(cwd=root)
     assert changes.run_plan(recovered) == 0
