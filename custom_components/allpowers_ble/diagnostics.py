@@ -20,6 +20,7 @@ from .const import (
     CONF_ENTITY_ID_PREFIX,
     CONF_PREVIOUS_REGISTRY_ID,
     CONF_REGISTRY_ID,
+    MANUFACTURER,
 )
 from .coordinator import AllpowersConfigEntry
 from .device_client.model_support import (
@@ -59,6 +60,7 @@ _BLE_COLON_OR_HYPHEN_RE = re.compile(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b
 _BLE_PLAIN_HEX_RE = re.compile(r"(?i)\b[0-9a-f]{12}\b")
 _TELEMETRY_STATES = frozenset(get_args(DiagnosticTelemetryState))
 _PUBLIC_VOCABULARY = {
+    ("device_registry", "manufacturer"): frozenset({MANUFACTURER}),
     ("model_support", "classification"): frozenset(ModelClassification),
     ("model_support", "profile"): frozenset(MODEL_FEATURE_PROFILES)
     | frozenset(FallbackProfile),
@@ -199,7 +201,7 @@ def _sanitize_diagnostics(
 
 
 def _is_public_value(path: tuple[str, ...], value: str) -> bool:
-    if path == ("model_support", "model"):
+    if path in {("model_support", "model"), ("device_registry", "model")}:
         return is_public_model_display(value)
     return value in _PUBLIC_VOCABULARY.get(path, ())
 

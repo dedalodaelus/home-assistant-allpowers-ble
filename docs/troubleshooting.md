@@ -146,8 +146,8 @@ requires fresh settings.
 These are observations at download time. Cached status and settings describe
 reported telemetry and do not establish write authorization or physical success.
 Free-text model-support evidence and reasons still undergo name redaction.
-When the terminal runtime reason is also the last error, the download includes
-its error category without the internal detail.
+When the terminal runtime reason is also the last error, the download reports
+the generic `RuntimeError` category without the internal detail.
 
 ## Home Assistant Repairs
 

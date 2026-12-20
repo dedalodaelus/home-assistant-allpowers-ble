@@ -83,7 +83,7 @@ async def test_device_diagnostics_include_registry_metadata() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "title", ["R600", "r600", "ALLPOWERS R600", "hw", "0.3", "Garage"]
+    "title", ["R600", "r600", "ALLPOWERS R600", "ALLPOWERS", "hw", "0.3", "Garage"]
 )
 async def test_device_diagnostics_preserve_only_public_vocabulary(
     title: str, monkeypatch: pytest.MonkeyPatch
@@ -91,7 +91,7 @@ async def test_device_diagnostics_preserve_only_public_vocabulary(
     entry, client, _, hass = configured_entry()
     entry.title = title
     entry.data["device_name"] = "bluez"
-    device = DeviceEntry(name="verified", model="Garage", manufacturer="ALLPOWERS")
+    device = DeviceEntry(name="verified", model="R600", manufacturer="ALLPOWERS")
     client.set_snapshot(
         replace(
             client.snapshot(),
@@ -111,7 +111,11 @@ async def test_device_diagnostics_preserve_only_public_vocabulary(
     assert ADDRESS not in encoded
     assert "ALLPOWERS R600" not in encoded
     assert payload["entry"]["title"] == "**REDACTED_NAME**"
-    assert payload["device_registry"]["name"] == "**REDACTED_NAME**"
+    assert payload["device_registry"] == {
+        "name": "**REDACTED_NAME**",
+        "model": "R600",
+        "manufacturer": "ALLPOWERS",
+    }
     assert payload["snapshot"]["last_error"]["detail"] == (
         "**REDACTED_NAME** and **REDACTED_NAME** lost **REDACTED_ADDRESS**"
     )
@@ -149,7 +153,12 @@ async def test_diagnostics_redact_unknown_values_even_at_public_paths(
     monkeypatch.setattr(
         client, "diagnostic_summary", lambda: DiagnosticSummary(123.0, route=route)
     )
-    raw = await cast(Any, diagnostics.async_get_config_entry_diagnostics)(hass, entry)
+    device = DeviceEntry(
+        name="Private site",
+        model=f"R600 {forged_value}",
+        manufacturer=f"ALLPOWERS {forged_value}",
+    )
+    raw = await cast(Any, diagnostics.async_get_device_diagnostics)(hass, entry, device)
     encoded = json.dumps(raw)
     assert "Private site" not in encoded
     assert ADDRESS not in encoded
@@ -158,6 +167,11 @@ async def test_diagnostics_redact_unknown_values_even_at_public_paths(
     for field in ("model", "profile", "classification", "evidence"):
         assert payload["model_support"][field] == redacted
     assert payload["runtime"]["route"]["evidence"] == redacted
+    assert payload["device_registry"] == {
+        "name": "**REDACTED_NAME**",
+        "model": f"R600 {redacted}",
+        "manufacturer": f"ALLPOWERS {redacted}",
+    }
 
 
 @pytest.mark.asyncio
