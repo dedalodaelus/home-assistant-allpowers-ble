@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import NoReturn
+from typing import NoReturn, TypedDict
 
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
@@ -100,6 +100,13 @@ def runtime_model_support(coordinator: AllpowersCoordinator) -> ModelSupport:
     )
 
 
+class _ObservedVersions(TypedDict, total=False):
+    """Device-registry versions included only when observed and usable."""
+
+    hw_version: str
+    sw_version: str
+
+
 def feature_is_production_authorized(
     coordinator: AllpowersCoordinator, key: str
 ) -> bool:
@@ -143,13 +150,10 @@ class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
         data = self.coordinator.data
         support = runtime_model_support(self.coordinator)
         settings = data.settings if self.coordinator.settings_are_fresh else None
-        info = DeviceInfo(
-            identifiers={(DOMAIN, self._registry_id)},
-            connections={(CONNECTION_BLUETOOTH, self._address)},
-            manufacturer=MANUFACTURER,
-            model=support.model,
-            name=self._entry.title,
-        )
+        # Omit unusable versions instead of passing None so the registry keeps
+        # the last valid value; never mutate DeviceInfo, which is a TypedDict
+        # (plain dict) before Home Assistant 2026.11.
+        versions: _ObservedVersions = {}
         if settings is not None:
             hardware = observed_version(
                 settings.hardware_version, settings.raw_hardware_version
@@ -158,10 +162,17 @@ class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
                 settings.firmware_version, settings.raw_firmware_version
             )
             if hardware is not None:
-                info.hw_version = hardware
+                versions["hw_version"] = hardware
             if firmware is not None:
-                info.sw_version = firmware
-        return info
+                versions["sw_version"] = firmware
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._registry_id)},
+            connections={(CONNECTION_BLUETOOTH, self._address)},
+            manufacturer=MANUFACTURER,
+            model=support.model,
+            name=self._entry.title,
+            **versions,
+        )
 
 
 class AllpowersStatusEntity(AllpowersEntity):
