@@ -100,13 +100,6 @@ def runtime_model_support(coordinator: AllpowersCoordinator) -> ModelSupport:
     )
 
 
-class _ObservedVersions(TypedDict, total=False):
-    """Device-registry versions included only when observed and usable."""
-
-    hw_version: str
-    sw_version: str
-
-
 def feature_is_production_authorized(
     coordinator: AllpowersCoordinator, key: str
 ) -> bool:
@@ -122,6 +115,13 @@ def feature_is_production_authorized(
     return capability.production_authorized and (
         capability.physical_presence is not PhysicalPresence.ABSENT
     )
+
+
+class _ObservedVersions(TypedDict, total=False):
+    """Device-registry versions included only when observed and usable."""
+
+    hw_version: str
+    sw_version: str
 
 
 class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
@@ -151,8 +151,8 @@ class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
         support = runtime_model_support(self.coordinator)
         settings = data.settings if self.coordinator.settings_are_fresh else None
         # Omit unusable versions instead of passing None so the registry keeps
-        # the last valid value; never mutate DeviceInfo, which is a TypedDict
-        # (plain dict) before Home Assistant 2026.11.
+        # the last valid value. HA 2026.10.4 exposes DeviceInfo as a TypedDict,
+        # so pass versions to its constructor instead of mutating the object.
         versions: _ObservedVersions = {}
         if settings is not None:
             hardware = observed_version(
