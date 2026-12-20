@@ -9,7 +9,6 @@ from typing import Any
 
 from bleak.backends.device import BLEDevice
 import pytest
-from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.const import CONF_ADDRESS
@@ -142,6 +141,3 @@ async def test_config_flow_probe_errors_have_loaded_english_translations(
     translations = await async_get_translations(hass, "en", "config", {DOMAIN})
     assert f"component.{DOMAIN}.config.error.{translation_key}" in translations
     hass.config_entries.flow.async_abort(result["flow_id"])
-
-    async_fire_time_changed(hass)
-    await hass.async_block_till_done(wait_background_tasks=True)
