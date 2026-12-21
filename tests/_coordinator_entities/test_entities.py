@@ -115,11 +115,11 @@ async def test_entity_setup_and_state_values() -> None:
     assert all(entity.available for entity in binary_entities)
 
     device_info = ordinary.device_info
-    assert device_info.identifiers == {("allpowers_ble", ADDRESS)}
-    assert device_info.connections == {("bluetooth", ADDRESS)}
-    assert device_info.model == "R600"
-    assert device_info.hw_version == "0.3"
-    assert device_info.sw_version == "3.4"
+    assert device_info["identifiers"] == {("allpowers_ble", ADDRESS)}
+    assert device_info["connections"] == {("bluetooth", ADDRESS)}
+    assert device_info["model"] == "R600"
+    assert device_info["hw_version"] == "0.3"
+    assert device_info["sw_version"] == "3.4"
     assert coordinator.data.status is not None
 
 
@@ -142,7 +142,7 @@ def test_device_info_omits_unusable_observed_versions(
 ) -> None:
     entry, _, _, _ = configured_entry(state=state)
     info = AllpowersEntity(cast(AllpowersConfigEntry, entry), "battery").device_info
-    assert (info.hw_version, info.sw_version) == expected
+    assert (info.get("hw_version"), info.get("sw_version")) == expected
 
 
 class _LegacyDeviceInfo(TypedDict, total=False):
