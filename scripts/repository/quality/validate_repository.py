@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile
 
+from scripts.repository.quality.translation_contracts import validate_translation_tree
+
 ROOT = Path(__file__).resolve().parents[3]
 
 if TYPE_CHECKING:
@@ -31,7 +33,6 @@ BRAND_ASSETS = {
     "docs/assets/branding/social-preview.png": (1280, 640),
 }
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].+)?$")
-PLACEHOLDER_PATTERN = re.compile(r"\{([A-Za-z0-9_]+)\}")
 REQUIRED_REPOSITORY_FILES = {
     ".github/CODEOWNERS",
     ".github/dependabot.yml",
@@ -144,16 +145,6 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
-def leaf_values(value: Any, prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], Any]:
-    """Return JSON leaf values keyed by their translation paths."""
-    if isinstance(value, dict):
-        leaves: dict[tuple[str, ...], Any] = {}
-        for key, child in value.items():
-            leaves.update(leaf_values(child, (*prefix, str(key))))
-        return leaves
-    return {prefix: value}
-
-
 def png_size(path: Path) -> tuple[int, int]:
     """Read PNG dimensions without an imaging dependency."""
     data = path.read_bytes()
@@ -222,81 +213,12 @@ def validate_json_contracts(errors: list[str]) -> None:
     if hacs.get("filename") != "allpowers_ble.zip":
         errors.append("hacs.json filename must be allpowers_ble.zip")
 
-    _validate_translation_trees(errors)
-
-
-def _validate_translation_trees(errors: list[str]) -> None:
-    """Validate supported locale values, keys, placeholders, and messages."""
-    if (INTEGRATION_DIR / "strings.json").exists():
-        errors.append(
-            "strings.json must not exist; translations/en.json is the English source"
-        )
-    try:
-        english = load_json(INTEGRATION_DIR / "translations" / "en.json")
-        spanish = load_json(INTEGRATION_DIR / "translations" / "es.json")
-    except (OSError, ValueError, json.JSONDecodeError) as ex:
-        errors.append(f"translation JSON validation failed: {ex}")
-        return
-
-    locale_leaves: dict[str, dict[tuple[str, ...], Any]] = {}
-    for label, translation in (("en", english), ("es", spanish)):
-        leaves = leaf_values(translation)
-        locale_leaves[label] = leaves
-        for path, value in leaves.items():
-            if not isinstance(value, str) or not value:
-                errors.append(
-                    f"{label} translation value at {'.'.join(path)} "
-                    "must be a non-empty string"
-                )
-        _validate_command_exception_messages(translation, label, errors)
-
-    reference = locale_leaves["en"]
-    translated = locale_leaves["es"]
-    missing = sorted(reference.keys() - translated.keys())
-    extra = sorted(translated.keys() - reference.keys())
-    if missing:
-        errors.append(f"es translation missing keys: {missing}")
-    if extra:
-        errors.append(f"es translation has extra keys: {extra}")
-    for path in sorted(reference.keys() & translated.keys()):
-        expected_value = reference[path]
-        actual_value = translated[path]
-        if not isinstance(expected_value, str) or not isinstance(actual_value, str):
-            continue
-        expected = sorted(set(PLACEHOLDER_PATTERN.findall(expected_value)))
-        actual = sorted(set(PLACEHOLDER_PATTERN.findall(actual_value)))
-        if expected != actual:
-            errors.append(
-                f"es translation placeholders differ at {'.'.join(path)}: "
-                f"expected {expected}, got {actual}"
-            )
-
-
-def _validate_command_exception_messages(
-    payload: dict[str, Any], label: str, errors: list[str]
-) -> None:
-    """Keep every command failure localized with a usable message."""
-    required = {
-        "command_disconnected",
-        "command_timeout",
-        "command_stale_state",
-        "command_unsupported",
-        "command_transport",
-        "command_unconfirmed",
-    }
-    exceptions = payload.get("exceptions", {})
-    if not isinstance(exceptions, dict):
-        errors.append(f"{label} exceptions must be an object")
-        return
-    for key in sorted(required):
-        item = exceptions.get(key)
-        if not isinstance(item, dict) or not item.get("message"):
-            errors.append(f"{label} exception {key!r} must have a non-empty message")
+    validate_translation_tree(INTEGRATION_DIR, errors)
 
 
 def validate_translations(errors: list[str]) -> None:
-    """Validate translation JSON and key parity without unrelated repository checks."""
-    _validate_translation_trees(errors)
+    """Validate reference and community translation contracts."""
+    validate_translation_tree(INTEGRATION_DIR, errors)
 
 
 def _validate_brand_manifest(errors: list[str]) -> None:
@@ -473,7 +395,7 @@ def main(arguments: list[str] | None = None) -> int:
     scope.add_argument(
         "--translations-only",
         action="store_true",
-        help="check translation JSON syntax and key parity only",
+        help="check reference and community translation contracts only",
     )
     parser.add_argument(
         "--skip-module-size-check",

@@ -27,6 +27,8 @@ pytestmark = pytest.mark.homeassistant
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
+TRANSLATIONS_DIR = SOURCE_ROOT / "custom_components/allpowers_ble/translations"
+LOCALES = tuple(sorted(path.stem for path in TRANSLATIONS_DIR.glob("*.json")))
 ERROR_TEXT = {
     "connect_timeout": (
         "Connection setup exceeded the probe timeout before a BLE session "
@@ -61,31 +63,22 @@ def _discovery() -> BluetoothServiceInfoBleak:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("language", ("en", "es"))
+@pytest.mark.parametrize("language", LOCALES)
 async def test_real_home_assistant_loads_supported_translation(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     language: str,
 ) -> None:
-    """Load both locale trees through Home Assistant's translation loader."""
+    """Load every shipped locale through HA, falling back to English per key."""
     del enable_custom_integrations
     translations = await async_get_translations(hass, language, "config", {DOMAIN})
-    keys = {key: f"component.{DOMAIN}.config.error.{key}" for key in ERROR_TEXT}
-    for translation_key in keys.values():
-        assert isinstance(translations.get(translation_key), str)
-        assert translations[translation_key]
-
-    if language == "en":
-        for key, expected in ERROR_TEXT.items():
-            assert translations[keys[key]] == expected
-    else:
-        spanish = json.loads(
-            (
-                SOURCE_ROOT / "custom_components/allpowers_ble/translations/es.json"
-            ).read_text(encoding="utf-8")
-        )
-        for key in ERROR_TEXT:
-            assert translations[keys[key]] == spanish["config"]["error"][key]
+    locale = json.loads(
+        (TRANSLATIONS_DIR / f"{language}.json").read_text(encoding="utf-8")
+    )
+    locale_errors = locale.get("config", {}).get("error", {})
+    for key, english in ERROR_TEXT.items():
+        expected = english if language == "en" else locale_errors.get(key, english)
+        assert translations[f"component.{DOMAIN}.config.error.{key}"] == expected
 
     description = translations[f"component.{DOMAIN}.config.step.confirm.description"]
     assert "{name}" in description

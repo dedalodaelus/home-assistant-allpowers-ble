@@ -61,10 +61,12 @@ including additions, modifications, deletions, and both sides of renames;
 this covers release tools, repository automation, and HIL helpers. Release
 notices retain the archive checks. Resource metadata uses existing repository
 validation, while distributed brand assets also build and validate the HACS
-archive. The supported English/Spanish translations run JSON syntax, key and
-placeholder parity, and nonempty command-exception message checks. Other locales
-remain FULL until their contracts are explicitly validated. Transaction safety
-and qualification/build-identity trust boundaries remain FULL.
+archive. Every top-level `translations/<language>.json` selects the translation
+profile: the English/Spanish reference locales run JSON syntax, key and
+placeholder parity, and nonempty command-exception message checks, while
+community locales run JSON syntax, language-tag file name, unknown-key and
+placeholder checks and may omit keys. Transaction safety and
+qualification/build-identity trust boundaries remain FULL.
 
 Only read-only HA entity adapters use the narrow HA profile. Shared entity
 authorization and all config-flow source files use FULL because they include
@@ -682,7 +684,7 @@ The validator checks:
 - one HACS integration under `custom_components`;
 - required metadata and brand files;
 - manifest/HACS contracts and semantic version;
-- translation-key parity;
+- reference-locale key parity and community-locale key and placeholder contracts;
 - PNG dimensions;
 - text encoding, line endings, whitespace, and generated caches;
 - Python syntax;

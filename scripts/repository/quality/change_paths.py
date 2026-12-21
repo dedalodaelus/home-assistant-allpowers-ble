@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-TRANSLATION_FILES = {
-    "custom_components/allpowers_ble/translations/en.json",
-    "custom_components/allpowers_ble/translations/es.json",
-}
+TRANSLATION_DIR = "custom_components/allpowers_ble/translations/"
 HA_ENTITY_FILES = {
     "custom_components/allpowers_ble/binary_sensor.py",
     "custom_components/allpowers_ble/sensor.py",
@@ -193,7 +190,7 @@ def _fixed_profile(path: str) -> str | None:
         return "FULL"
     if path in RELEASE_INPUTS:
         return "AUTOMATION"
-    if path in TRANSLATION_FILES:
+    if _is_translation_file(path):
         return "TRANSLATION"
     if path in HIL_FILES:
         return "HIL"
@@ -240,6 +237,13 @@ def _is_resource_path(path: str) -> bool:
             "custom_components/allpowers_ble/brand/",
         )
     )
+
+
+def _is_translation_file(path: str) -> bool:
+    """Allow only top-level JSON locale files under the integration translations."""
+    if not path.startswith(TRANSLATION_DIR) or not path.endswith(".json"):
+        return False
+    return "/" not in path.removeprefix(TRANSLATION_DIR)
 
 
 def _is_ordinary_markdown(path: str) -> bool:

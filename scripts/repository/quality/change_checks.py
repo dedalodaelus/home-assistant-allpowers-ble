@@ -61,7 +61,7 @@ CHECKS: dict[str, Check] = {
             "scripts.repository.quality.validate_repository",
             "--translations-only",
         ),
-        "JSON syntax and translation key parity",
+        "reference and community translation contracts",
     ),
     "ruff-changed": Check(
         "ruff-changed", ("ruff", "check"), "lint changed Python files"
