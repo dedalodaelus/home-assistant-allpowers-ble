@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 import datetime as dt
 from enum import Enum
@@ -11,7 +11,7 @@ import json
 from types import ModuleType
 import sys
 import time
-from typing import Any, Generic, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeVar, TypedDict
 
 
 class FakeBleakError(Exception):
@@ -134,15 +134,17 @@ class _EntityDescription:
     translation_key: str | None = None
     icon: str | None = None
     device_class: Any = None
-    native_unit_of_measurement: Any = None
-    state_class: Any = None
-    suggested_display_precision: int | None = None
     entity_category: Any = None
     entity_registry_enabled_default: bool = True
 
 
+@dataclass(frozen=True, kw_only=True)
 class SensorEntityDescription(_EntityDescription):
     """Sensor description stub."""
+
+    native_unit_of_measurement: Any = None
+    state_class: Any = None
+    suggested_display_precision: int | None = None
 
 
 class BinarySensorEntityDescription(_EntityDescription):
@@ -227,14 +229,12 @@ class ConfigEntry(Generic[T]):
         self._unload_callbacks: list[Callable[..., Any]] = []
         self._state_callbacks: list[Callable[..., Any]] = []
 
-    def async_on_state_change(
-        self, callback_fn: Callable[..., Any]
-    ) -> Callable[[], None]:
-        self._state_callbacks.append(callback_fn)
-        return lambda: self._state_callbacks.remove(callback_fn)
+    def async_on_state_change(self, func: Callable[..., Any]) -> Callable[[], None]:
+        self._state_callbacks.append(func)
+        return lambda: self._state_callbacks.remove(func)
 
-    def async_on_unload(self, callback_fn: Callable[..., Any]) -> None:
-        self._unload_callbacks.append(callback_fn)
+    def async_on_unload(self, func: Callable[..., Any]) -> None:
+        self._unload_callbacks.append(func)
 
     def add_update_listener(self, listener: Callable[..., Any]) -> Callable[[], None]:
         self.update_listeners.append(listener)
@@ -301,14 +301,13 @@ class _FlowBase:
     def async_create_entry(
         self,
         *,
-        title: str,
+        title: str | None = None,
         data: Mapping[str, Any],
-        options: Mapping[str, Any] | None = None,
+        description: str | None = None,
+        description_placeholders: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
-        result = {"type": "create_entry", "title": title, "data": dict(data)}
-        if options is not None:
-            result["options"] = dict(options)
-        return result
+        del description, description_placeholders
+        return {"type": "create_entry", "title": title, "data": dict(data)}
 
     def async_update_and_abort(
         self,
@@ -333,7 +332,9 @@ class _FlowBase:
 
 
 class ConfigFlow(_FlowBase):
-    pass
+    def async_create_entry(self, *, options: Any = None, **kw: Any) -> dict[str, Any]:
+        result = super().async_create_entry(**kw)
+        return result if options is None else {**result, "options": dict(options)}
 
 
 class OptionsFlow(_FlowBase):
@@ -354,15 +355,13 @@ class section:
 class HomeAssistantError(RuntimeError):
     def __init__(
         self,
-        message: str | None = None,
-        *,
+        *args: object,
         translation_domain: str | None = None,
         translation_key: str | None = None,
         translation_placeholders: Mapping[str, str] | None = None,
     ) -> None:
-        if message is None and translation_key is not None:
-            message = translation_key
-        super().__init__(message or "")
+        args = args or ((translation_key,) if translation_key is not None else ())
+        super().__init__(*args)
         self.translation_domain = translation_domain
         self.translation_key = translation_key
         self.translation_placeholders = (
@@ -422,15 +421,14 @@ class CoordinatorEntity(Generic[C], _Entity):
         self.hass = getattr(coordinator, "hass", None)
 
 
-@dataclass
-class DeviceInfo:
+class DeviceInfo(TypedDict, total=False):
     identifiers: set[tuple[str, str]]
     connections: set[tuple[str, str]]
     manufacturer: str
     model: str
     name: str
-    hw_version: str | None = None
-    sw_version: str | None = None
+    hw_version: str
+    sw_version: str
 
 
 @dataclass
@@ -464,8 +462,8 @@ def _empty_registry(hass: Any) -> EmptyRegistry:
     return EmptyRegistry()
 
 
-def _empty_registry_entries(registry: Any, entry_id: str) -> list[Any]:
-    del registry, entry_id
+def _empty_registry_entries(registry: Any, config_entry_id: str) -> list[Any]:
+    del registry, config_entry_id
     return []
 
 
@@ -537,8 +535,10 @@ async def _async_request_active_scan(hass: Any) -> None:
     del hass
 
 
-def _async_ble_device_from_address(*args: Any, **kwargs: Any) -> FakeDevice:
-    del args, kwargs
+def _async_ble_device_from_address(
+    hass: Any, address: str, connectable: bool = True
+) -> FakeDevice:
+    del hass, address, connectable
     return FakeDevice()
 
 
@@ -557,25 +557,27 @@ async def _establish_connection(*args: Any, **kwargs: Any) -> FakeClient:
     return FakeClient()
 
 
-def _async_redact_data(value: Any, keys: set[str]) -> Any:
-    if isinstance(value, dict):
+def _async_redact_data(data: Any, to_redact: set[str]) -> Any:
+    if isinstance(data, dict):
         return {
-            key: "**REDACTED**" if key in keys else _async_redact_data(item, keys)
-            for key, item in value.items()
+            key: "**REDACTED**"
+            if key in to_redact
+            else _async_redact_data(item, to_redact)
+            for key, item in data.items()
         }
-    if isinstance(value, list):
-        return [_async_redact_data(item, keys) for item in value]
-    return value
+    if isinstance(data, list):
+        return [_async_redact_data(item, to_redact) for item in data]
+    return data
 
 
 def _utcnow() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
 
 
-def _as_utc(value: dt.datetime) -> dt.datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=dt.UTC)
-    return value.astimezone(dt.UTC)
+def _as_utc(dattim: dt.datetime) -> dt.datetime:
+    if dattim.tzinfo is None:
+        return dattim.replace(tzinfo=dt.UTC)
+    return dattim.astimezone(dt.UTC)
 
 
 def _utc_from_timestamp(value: float) -> dt.datetime:
@@ -590,8 +592,8 @@ def _get_default_time_zone() -> dt.tzinfo:
     return dt.UTC
 
 
-def _set_default_time_zone(value: dt.tzinfo) -> None:
-    del value
+def _set_default_time_zone(time_zone: dt.tzinfo) -> None:
+    del time_zone
 
 
 def _create_eager_task(coro: Any) -> asyncio.Task[Any]:
@@ -603,17 +605,17 @@ def _get_scheduled_timer_handles(loop: asyncio.AbstractEventLoop) -> list[Any]:
     return []
 
 
-def _json_loads(value: str | bytes) -> Any:
-    return json.loads(value)
+def _json_loads(obj: str | bytes) -> Any:
+    return json.loads(obj)
 
 
-def _json_loads_object(value: str | bytes) -> dict[str, Any]:
-    result = json.loads(value)
+def _json_loads_object(obj: str | bytes) -> dict[str, Any]:
+    result = json.loads(obj)
     return result if isinstance(result, dict) else {}
 
 
-def _load_yaml_dict(value: str) -> dict[str, Any]:
-    del value
+def _load_yaml_dict(fname: str) -> dict[str, Any]:
+    del fname
     return {}
 
 
@@ -747,8 +749,9 @@ def _create_util_stubs() -> tuple[ModuleType, dict[str, ModuleType]]:
     }
 
 
-def install() -> None:
-    """Install all dependency stubs into ``sys.modules``."""
+def install(target: MutableMapping[str, ModuleType] | None = None) -> None:
+    """Install all dependency stubs into ``sys.modules`` or ``target``."""
+    modules = sys.modules if target is None else target
     bleak = ModuleType("bleak")
     _set_module_attributes(bleak, BleakClient=FakeClient)
     bleak_exc = ModuleType("bleak.exc")
@@ -786,8 +789,8 @@ def install() -> None:
     _set_module_attributes(
         websocket_api,
         websocket_command=lambda schema: lambda fn: fn,
-        async_response=lambda fn: fn,
-        async_register_command=lambda hass, fn: None,
+        async_response=lambda func: func,
+        async_register_command=lambda hass, command_or_handler: None,
     )
     _set_module_attributes(components, websocket_api=websocket_api)
 
@@ -863,7 +866,6 @@ def install() -> None:
         UnitOfPower=UnitOfPower,
         UnitOfTime=UnitOfTime,
     )
-
     core = ModuleType("homeassistant.core")
     _set_module_attributes(core, HomeAssistant=HomeAssistant, callback=callback)
 
@@ -956,7 +958,7 @@ def install() -> None:
         In=_In,
     )
 
-    sys.modules.update(
+    modules.update(
         {
             "bleak": bleak,
             "bleak.exc": bleak_exc,
