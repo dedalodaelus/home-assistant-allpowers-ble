@@ -540,9 +540,16 @@ Translations are validated in two tiers:
   [#137](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/137))
   may omit keys; Home Assistant shows English for them. They must be valid JSON,
   must not contain keys that `en.json` lacks, must use non-empty strings, and
-  must keep the `{placeholder}` names of every key they translate. A change to
-  `en.json` therefore never requires updating community locales in the same
-  pull request.
+  must keep the `{placeholder}` names of every key they translate. Adding a key
+  to `en.json` therefore never requires updating community locales in the same
+  pull request. Removing or renaming a key does, because the validator rejects
+  community keys that `en.json` lacks.
+- **Meaning changes:** the validator cannot detect a community translation whose
+  meaning is out of date. When a pull request changes the meaning of an
+  existing English string, it must update that key in every community locale
+  or remove it there, so Home Assistant shows the current English text instead
+  of outdated wording. This is mandatory for safety, warning, and recovery
+  text; never keep a translation that softens or contradicts the English.
 
 A locale file name must be a Home Assistant language tag such as `de`, `pt-BR`
 or `zh-Hans`. To correct or add a community translation, edit or create only
