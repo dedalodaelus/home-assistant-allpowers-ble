@@ -306,7 +306,6 @@ class _FlowBase:
         description: str | None = None,
         description_placeholders: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
-        del description, description_placeholders
         return {"type": "create_entry", "title": title, "data": dict(data)}
 
     def async_update_and_abort(
@@ -332,8 +331,10 @@ class _FlowBase:
 
 
 class ConfigFlow(_FlowBase):
-    def async_create_entry(self, *, options: Any = None, **kw: Any) -> dict[str, Any]:
-        result = super().async_create_entry(**kw)
+    def async_create_entry(  # type: ignore[override]
+        self, *, title: str, options: Any = None, **kw: Any
+    ) -> dict[str, Any]:
+        result = super().async_create_entry(title=title, **kw)
         return result if options is None else {**result, "options": dict(options)}
 
 
@@ -538,17 +539,16 @@ async def _async_request_active_scan(hass: Any) -> None:
 def _async_ble_device_from_address(
     hass: Any, address: str, connectable: bool = True
 ) -> FakeDevice:
-    del hass, address, connectable
     return FakeDevice()
 
 
-def _async_discovered_service_info(*args: Any, **kwargs: Any) -> list[Any]:
-    del args, kwargs
+def _async_discovered_service_info(hass: Any, connectable: bool = True) -> list[Any]:
     return []
 
 
-def _async_register_callback(*args: Any, **kwargs: Any) -> Callable[[], None]:
-    del args, kwargs
+def _async_register_callback(
+    hass: Any, callback: Callable[..., Any], match_dict: Any, mode: Any
+) -> Callable[[], None]:
     return lambda: None
 
 
@@ -646,7 +646,6 @@ _ISSUES = _IssueRegistry()
 
 
 def _issue_async_get(hass: Any) -> _IssueRegistry:
-    del hass
     return _ISSUES
 
 
@@ -655,14 +654,16 @@ def _issue_async_create_issue(
     domain: str,
     issue_id: str,
     *,
+    is_fixable: bool,
+    severity: IssueSeverity,
     translation_key: str,
-    **kwargs: Any,
+    is_persistent: bool = False,
+    issue_domain: str | None = None,
+    translation_placeholders: Mapping[str, str] | None = None,
+    learn_more_url: str | None = None,
 ) -> None:
-    del hass
     _ISSUES.issues[(domain, issue_id)] = _IssueRecord(
-        issue_id=issue_id,
-        translation_key=translation_key,
-        is_fixable=kwargs.get("is_fixable", False),
+        issue_id, translation_key, is_fixable
     )
 
 

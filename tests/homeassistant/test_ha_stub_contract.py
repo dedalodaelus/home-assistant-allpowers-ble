@@ -68,7 +68,9 @@ def _public_names(cls: type) -> set[str]:
     return names
 
 
-def _assert_params_accepted(stub: Any, real: Any, label: str) -> None:
+def _assert_params_accepted(
+    stub: Any, real: Any, label: str, *, check_shape: bool = False
+) -> None:
     """Every named stub parameter must be accepted by real HA."""
     try:
         stub_sig, real_sig = (
@@ -84,6 +86,11 @@ def _assert_params_accepted(stub: Any, real: Any, label: str) -> None:
             assert parameter.name in real_sig.parameters, (
                 f"{label}: {parameter.name!r} not in real {real_sig}"
             )
+            if check_shape:
+                real_parameter = real_sig.parameters[parameter.name]
+                assert parameter.kind is real_parameter.kind, label
+                if real_parameter.default is inspect.Parameter.empty:
+                    assert parameter.default is inspect.Parameter.empty, label
 
 
 @pytest.mark.parametrize(
@@ -118,12 +125,22 @@ def test_stub_symbol_matches_real_home_assistant(symbol: Symbol, stub: object) -
             if klass.__module__ != "tests.ha_stubs":
                 continue
             for member_name, member in vars(klass).items():
+                if getattr(stub, member_name, None) is not member:
+                    continue
                 real_member = inspect.getattr_static(real, member_name, None)
                 if member_name.startswith("_") or not callable(member):
                     continue
                 if callable(real_member):
                     label = f"{module}.{name}.{member_name}"
-                    _assert_params_accepted(member, real_member, label)
+                    _assert_params_accepted(
+                        member,
+                        real_member,
+                        label,
+                        check_shape=(
+                            symbol == ("homeassistant.config_entries", "ConfigFlow")
+                            and member_name == "async_create_entry"
+                        ),
+                    )
                     assert inspect.iscoroutinefunction(
                         member
                     ) == inspect.iscoroutinefunction(real_member), label
