@@ -84,6 +84,48 @@ async def test_real_home_assistant_loads_supported_translation(
     assert "{name}" in description
 
 
+def _locale_leaves(language: str) -> dict[tuple[str, ...], str]:
+    """Flatten a shipped locale file into translation-key paths."""
+    pending: list[tuple[tuple[str, ...], Any]] = [
+        ((), json.loads((TRANSLATIONS_DIR / f"{language}.json").read_text("utf-8")))
+    ]
+    leaves: dict[tuple[str, ...], str] = {}
+    while pending:
+        path, value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(((*path, key), child) for key, child in value.items())
+        else:
+            leaves[path] = value
+    return leaves
+
+
+ENGLISH_LEAVES = _locale_leaves("en")
+CATEGORIES = tuple(sorted({path[0] for path in ENGLISH_LEAVES if len(path) > 1}))
+COMMUNITY_LOCALES = tuple(locale for locale in LOCALES if locale not in {"en", "es"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", CATEGORIES)
+@pytest.mark.parametrize("language", COMMUNITY_LOCALES)
+async def test_real_home_assistant_falls_back_to_english_per_community_key(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    language: str,
+    category: str,
+) -> None:
+    """Serve each shipped community text, and English for every omitted key."""
+    del enable_custom_integrations
+    translations = await async_get_translations(hass, language, category, {DOMAIN})
+    locale = _locale_leaves(language)
+    expected = {
+        f"component.{DOMAIN}.{'.'.join(path)}": locale.get(path, english)
+        for path, english in ENGLISH_LEAVES.items()
+        if path[0] == category
+    }
+
+    assert {key: translations.get(key) for key in expected} == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("error_type", "translation_key"),
