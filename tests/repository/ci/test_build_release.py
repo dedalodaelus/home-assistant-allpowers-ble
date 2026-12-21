@@ -14,7 +14,8 @@ import scripts.repository.release.build_release as release_builder
 REQUIRED_SOURCE_FILES = {
     "__init__.py": "integration package",
     "manifest.json": '{"domain":"allpowers_ble"}',
-    "strings.json": "{}",
+    "translations/en.json": "{}",
+    "translations/es.json": "{}",
     "nested/module.py": "VALUE = 1\n",
 }
 REQUIRED_NOTICE_FILES = {
@@ -75,14 +76,16 @@ def test_changed_input_replaces_archive_and_returns_published_digest(
     sentinel.write_text("keep me", encoding="utf-8")
 
     _, original_digest = release_builder.build_release(output, clean=True)
-    source.joinpath("strings.json").write_text('{"changed":true}', encoding="utf-8")
+    source.joinpath("translations/en.json").write_text(
+        '{"changed":true}', encoding="utf-8"
+    )
     _, rebuilt_digest = release_builder.build_release(output, clean=clean)
     published_bytes = output.read_bytes()
 
     assert rebuilt_digest == hashlib.sha256(published_bytes).hexdigest()
     assert rebuilt_digest != original_digest
     with RealZipFile(output) as archive:
-        assert archive.read("strings.json") == b'{"changed":true}'
+        assert archive.read("translations/en.json") == b'{"changed":true}'
     assert sentinel.read_text(encoding="utf-8") == "keep me"
     assert not list(output_dir.glob(".candidate.zip.*.tmp"))
 

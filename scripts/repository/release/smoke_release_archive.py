@@ -20,7 +20,8 @@ SMOKE_CASE = ROOT / "tests" / "release_archive_smoke_case.py"
 REQUIRED_FILES = {
     "__init__.py",
     "manifest.json",
-    "strings.json",
+    "translations/en.json",
+    "translations/es.json",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "device_client/core.py",
@@ -28,7 +29,12 @@ REQUIRED_FILES = {
     "protocol/__init__.py",
     "hil/__init__.py",
 }
-REQUIRED_LAYOUT = {"__init__.py", "manifest.json", "strings.json"}
+REQUIRED_LAYOUT = {
+    "__init__.py",
+    "manifest.json",
+    "translations/en.json",
+    "translations/es.json",
+}
 NOTICE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 MISSING_MODULE = "device_client/core.py"
 MISSING_MODULE_IMPORT = "custom_components.allpowers_ble.device_client.core"

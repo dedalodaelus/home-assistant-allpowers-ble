@@ -680,7 +680,6 @@ def test_command_exception_translations_are_present() -> None:
     }
     root = Path(__file__).resolve().parents[2]
     for relative in (
-        "custom_components/allpowers_ble/strings.json",
         "custom_components/allpowers_ble/translations/en.json",
         "custom_components/allpowers_ble/translations/es.json",
     ):

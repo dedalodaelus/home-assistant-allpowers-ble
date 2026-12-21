@@ -102,7 +102,12 @@ def build_release(output: Path, *, clean: bool) -> tuple[Path, str]:
     output = _validate_output_path(output)
 
     files = iter_release_files()
-    required = {"__init__.py", "manifest.json", "strings.json"}
+    required = {
+        "__init__.py",
+        "manifest.json",
+        "translations/en.json",
+        "translations/es.json",
+    }
     names = {name for _, name in files}
     missing = required - names
     if missing:

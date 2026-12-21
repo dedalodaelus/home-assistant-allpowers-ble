@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 TRANSLATION_FILES = {
-    "custom_components/allpowers_ble/strings.json",
     "custom_components/allpowers_ble/translations/en.json",
     "custom_components/allpowers_ble/translations/es.json",
 }

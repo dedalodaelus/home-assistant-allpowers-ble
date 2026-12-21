@@ -78,7 +78,6 @@ alert spam for transient conditions.
   - [custom_components/allpowers_ble/coordinator.py](../../../custom_components/allpowers_ble/coordinator.py)
   - [custom_components/allpowers_ble/__init__.py](../../../custom_components/allpowers_ble/__init__.py)
 - User-visible translations:
-  - [custom_components/allpowers_ble/strings.json](../../../custom_components/allpowers_ble/strings.json)
   - [custom_components/allpowers_ble/translations/en.json](../../../custom_components/allpowers_ble/translations/en.json)
   - [custom_components/allpowers_ble/translations/es.json](../../../custom_components/allpowers_ble/translations/es.json)
 - Tests:

@@ -117,7 +117,7 @@ not a release and does not satisfy physical HIL criteria.
 - `manifest.json` version is valid SemVer.
 - Release tags use plain `X.Y.Z` (no `v` prefix).
 - Minimum Home Assistant version is still justified.
-- English and Spanish translation trees match `strings.json`.
+- Spanish translation tree matches the keys and placeholders of `translations/en.json`.
 - Compatibility documentation distinguishes code-profile recognition, feature
   inventory, per-feature evidence, and project hardware support tiers. Tier
   claims are scoped to model, hardware revision, firmware, and observed route;
