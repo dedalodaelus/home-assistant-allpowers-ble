@@ -4,28 +4,28 @@
       "no_devices_found": "接続可能な互換 ALLPOWERS デバイスが見つかりませんでした。デバイスの電源が入っており、Bluetooth プロキシまたはローカルアダプターから検出できることを確認してください。",
       "not_connectable": "検出元はアクティブな Bluetooth 接続を確立できません。接続可能な ESPHome Bluetooth プロキシまたは対応するローカルアダプターを使用してください。",
       "not_supported": "この ALLPOWERS モデルは、サポートされていないプロトコルバージョンを使用しています。",
-      "reconfigure_changed": "再設定の開始中にこのエントリーが変更されました。現在の設定を使用するには、再設定を開き直してください。",
-      "reconfigure_entry_removed": "再設定の開始中にこのエントリーが削除されました。"
+      "reconfigure_changed": "再設定の開始中にこのエントリが変更されました。現在の設定を使用するには、再設定を開き直してください。",
+      "reconfigure_entry_removed": "再設定の開始中にこのエントリが削除されました。"
     },
     "error": {
-      "already_configured": "この Bluetooth アドレスは、別の ALLPOWERS BLE エントリーですでに設定されています。",
-      "reconfigure_changed": "再設定でデバイスを確認している間に、このエントリーが変更または削除されました。現在の設定を確認して、もう一度お試しください。",
+      "already_configured": "この Bluetooth アドレスは、別の ALLPOWERS BLE エントリですでに設定されています。",
+      "reconfigure_changed": "再設定でデバイスを確認している間に、このエントリが変更または削除されました。現在の設定を確認して、もう一度お試しください。",
       "device_change_required": "Bluetooth アドレスを変更する場合、同じ物理デバイスか交換用デバイスかを選択してください。",
-      "registry_conflict": "対象のレジストリー識別情報はすでに使用されています。設定およびレジストリーの記録は変更されていません。",
+      "registry_conflict": "対象のレジストリ識別情報はすでに使用されています。設定およびレジストリの記録は変更されていません。",
       "failed_unload": "統合をアンロードできませんでした。再設定の前に Home Assistant を再起動してください。再読み込みではこの状態を復旧できません。変更は適用されていません。",
       "unload_in_progress": "統合をアンロードしています。完了するまで再設定しないでください。アンロードに失敗した場合は Home Assistant を再起動してください。変更は適用されていません。",
       "cannot_connect": "利用可能な Bluetooth アダプターまたはプロキシから接続できません。",
       "connect_timeout": "BLE セッションを確立する前に、接続設定がプローブのタイムアウトを超過しました。",
-      "gatt_unavailable": "デバイスは接続しましたが、必要な ALLPOWERS GATT サービスまたは特性を利用できませんでした。",
+      "gatt_unavailable": "デバイスに接続しましたが、必要な ALLPOWERS GATT サービスまたは特性を利用できませんでした。",
       "not_supported": "選択したデバイスはこの統合に対応していません。",
-      "notify_failed": "デバイスは接続しましたが、テレメトリーの検証前に通知の設定に失敗しました。",
-      "timeout": "デバイスは接続しましたが、タイムアウトまでに有効なステータスフレームを返しませんでした。",
+      "notify_failed": "デバイスに接続しましたが、テレメトリーの検証前に通知の設定に失敗しました。",
+      "timeout": "デバイスに接続しましたが、タイムアウトまでに有効なステータスフレームを返しませんでした。",
       "transport_cleanup_failed": "前回の Bluetooth プローブで接続の解放を確認できませんでした。再試行する前に Home Assistant を再起動してください。",
       "unknown": "デバイスの検証中に予期しないエラーが発生しました。詳細はログを確認してください。"
     },
     "step": {
       "confirm": {
-        "description": "{name} に接続し、FFF0/FFF1/FFF2 GATT インターフェースを確認して、チェックサムが有効なステータスフレームを受信してからエントリーを作成しますか？",
+        "description": "{name} に接続し、FFF0/FFF1/FFF2 GATT インターフェースを確認して、チェックサムが有効なステータスフレームを受信してからエントリを作成しますか？",
         "title": "ALLPOWERS ポータブル電源を追加"
       },
       "user": {
@@ -49,7 +49,7 @@
   "selector": {
     "device_change": {
       "options": {
-        "same_device": "同じ物理デバイス：レジストリー識別情報を維持",
+        "same_device": "同じ物理デバイス：レジストリ識別情報を維持",
         "replacement": "交換用デバイス：古い記録を削除して新しい識別情報を作成"
       }
     }
@@ -177,9 +177,9 @@
       "invalid_boolean": "true または false を入力してください。",
       "invalid_number": "有効な数値を入力してください。",
       "out_of_range": "値が許容範囲外です。",
-      "settings_stale_timeout_must_exceed_keepalive_interval": "キープアライブが有効な場合、設定の古さのタイムアウトはキープアライブ間隔より長くしてください。",
-      "stale_timeout_must_exceed_status_interval": "テレメトリーの古さのタイムアウトはステータス要求間隔より長くしてください。",
-      "watchdog_timeout_must_exceed_stale_timeout": "プロトコルウォッチドッグのタイムアウトはテレメトリーの古さのタイムアウトより長くしてください。"
+      "settings_stale_timeout_must_exceed_keepalive_interval": "キープアライブが有効な場合、設定データ失効タイムアウトはキープアライブ間隔より長くしてください。",
+      "stale_timeout_must_exceed_status_interval": "テレメトリー失効タイムアウトはステータス要求間隔より長くしてください。",
+      "watchdog_timeout_must_exceed_stale_timeout": "プロトコルウォッチドッグのタイムアウトはテレメトリー失効タイムアウトより長くしてください。"
     },
     "step": {
       "init": {
@@ -190,15 +190,15 @@
           "reconnect_max_delay": "最大再接続遅延（秒）",
           "settings_keepalive": "設定のキープアライブを有効化",
           "settings_keepalive_interval": "設定キープアライブ間隔（秒）",
-          "stale_timeout": "テレメトリーの古さのタイムアウト（秒）",
+          "stale_timeout": "テレメトリー失効タイムアウト（秒）",
           "status_interval": "ステータス要求間隔（秒）",
           "watchdog_timeout": "プロトコルウォッチドッグのタイムアウト（秒）",
-          "settings_stale_timeout": "設定の古さのタイムアウト（秒）"
+          "settings_stale_timeout": "設定データ失効タイムアウト（秒）"
         },
         "data_description": {
           "enable_car_charger": "実験的な書き込み経路です。モデルとリビジョンの対応が確認されていない場合は無効のままにしてください。",
           "settings_keepalive": "BLE 環境で設定データが安定して更新されなくなった場合にのみ使用してください。",
-          "settings_keepalive_interval": "値を小さくすると BLE 通信量が増えます。設定の古さのタイムアウトより十分短くしてください。"
+          "settings_keepalive_interval": "値を小さくすると BLE 通信量が増えます。設定データ失効タイムアウトより十分短くしてください。"
         },
         "title": "ALLPOWERS BLE オプション"
       }
@@ -226,24 +226,24 @@
   },
   "issues": {
     "failed_unload": {
-      "description": "Home Assistant が {entry_title} をアンロードできなかったため、このエントリーは復旧できない FAILED_UNLOAD 状態です。再読み込みや再設定では復旧できません。Home Assistant を再起動してください。エントリーを削除して作り直さないでください。保存済みのオプションは再起動まで保留されます。問題が再発した場合は、診断情報をダウンロードし、ログのアンロードエラーを確認してください。新しいセットアップが正常に完了すると、この警告は解消されます。",
+      "description": "Home Assistant が {entry_title} をアンロードできなかったため、このエントリは復旧できない FAILED_UNLOAD 状態です。再読み込みや再設定では復旧できません。Home Assistant を再起動してください。エントリを削除して作り直さないでください。保存済みのオプションは再起動まで保留されます。問題が再発した場合は、診断情報をダウンロードし、ログのアンロードエラーを確認してください。新しいセットアップが正常に完了すると、この警告は解消されます。",
       "title": "{entry_title} のアンロード失敗後に再起動が必要"
     },
     "invalid_migrated_options": {
-      "description": "{entry_title} の移行済みオプションが無効なため、このエントリーを安全に読み込めません。統合エントリーを再設定し、オプションの既定の関係（`status_interval` < `stale_timeout` < `watchdog_timeout`）を維持してください。",
+      "description": "{entry_title} の移行済みオプションが無効なため、このエントリを安全に読み込めません。統合エントリを再設定し、オプションの既定の関係（`status_interval` < `stale_timeout` < `watchdog_timeout`）を維持してください。",
       "title": "{entry_title} の移行済みオプションが無効"
     },
     "persistent_no_route": {
-      "description": "Home Assistant が接続可能な Bluetooth ルートを見つけられず、{entry_title} への接続が 3 回連続で失敗しました。Bluetooth プロキシの接続とアダプターの可用性を確認し、別のアプリが電源ステーションへの接続を維持していないことを確認してください。",
+      "description": "Home Assistant が接続可能な Bluetooth ルートを見つけられず、{entry_title} への接続が 3 回連続で失敗しました。Bluetooth プロキシの接続とアダプターの可用性を確認し、別のアプリがポータブル電源への接続を維持していないことを確認してください。",
       "title": "{entry_title} に接続可能な Bluetooth ルートがありません"
     },
     "repeated_watchdog_resets": {
-      "description": "テレメトリーまたはトランスポートのウォッチドッグリセットが繰り返されたため、統合は {entry_title} に何度も再接続しました。BLE 信号品質を改善し、過度に短いタイミング値を避け、アクティブな BLE クライアントが 1 つだけ電源ステーションを制御していることを確認してください。",
+      "description": "テレメトリーまたはトランスポートのウォッチドッグリセットが繰り返されたため、統合は {entry_title} に何度も再接続しました。BLE 信号品質を改善し、過度に短いタイミング値を避け、アクティブな BLE クライアントが 1 つだけポータブル電源を制御していることを確認してください。",
       "title": "{entry_title} でウォッチドッグによる再接続が繰り返されています"
     },
     "unexpected_runtime_task_failure": {
-      "description": "{entry_title} に必要な接続またはメンテナンスタスクが繰り返し失敗したか、BLE 接続を安全に解放できませんでした。自動復旧は停止し、書き込みは無効になっています。統合エントリーを再読み込みして再試行してください。Home Assistant がエントリーをアンロードできない場合、または問題が再発した場合は、Home Assistant を再起動し、サニタイズ済みの統合診断情報とログを確認してください。ステータスのポーリングとメンテナンスの一連の処理が正常に完了するか、エントリーが削除された場合にのみ、この警告は解消されます。",
-      "title": "{entry_title} の実行時復旧が停止しました"
+      "description": "{entry_title} に必要な接続またはメンテナンスタスクが繰り返し失敗したか、BLE 接続を安全に解放できませんでした。自動復旧は停止し、書き込みは無効になっています。統合エントリを再読み込みして再試行してください。Home Assistant がエントリをアンロードできない場合、または問題が再発した場合は、Home Assistant を再起動し、サニタイズ済みの統合診断情報とログを確認してください。ステータスのポーリングとメンテナンスの一連の処理が正常に完了するか、エントリが削除された場合にのみ、この警告は解消されます。",
+      "title": "{entry_title} の自動復旧が停止しました"
     }
   },
   "title": "ALLPOWERS BLE"

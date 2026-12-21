@@ -15,12 +15,12 @@
       "failed_unload": "Nie udało się wyładować integracji. Uruchom ponownie Home Assistant przed ponowną konfiguracją; ponowne wczytanie nie naprawi tego stanu. Nie zastosowano żadnych zmian.",
       "unload_in_progress": "Integracja jest wyładowywana. Poczekaj na zakończenie, zanim rozpoczniesz ponowną konfigurację. Jeśli wyładowanie się nie powiedzie, uruchom ponownie Home Assistant. Nie zastosowano żadnych zmian.",
       "cannot_connect": "Nie można połączyć się za pomocą żadnego dostępnego adaptera ani proxy Bluetooth.",
-      "connect_timeout": "Konfiguracja połączenia przekroczyła limit czasu sondy, zanim udało się ustanowić sesję BLE.",
+      "connect_timeout": "Konfiguracja połączenia przekroczyła limit czasu testu połączenia, zanim udało się ustanowić sesję BLE.",
       "gatt_unavailable": "Urządzenie połączyło się, ale wymagane usługi lub charakterystyki ALLPOWERS GATT są niedostępne.",
       "not_supported": "Wybrane urządzenie nie jest zgodne z tą integracją.",
       "notify_failed": "Urządzenie połączyło się, ale konfiguracja powiadomień nie powiodła się przed sprawdzeniem telemetrii.",
       "timeout": "Urządzenie połączyło się, ale przed upływem limitu czasu nie zwróciło prawidłowej ramki stanu.",
-      "transport_cleanup_failed": "Poprzednia sonda Bluetooth nie mogła potwierdzić zwolnienia połączenia. Uruchom ponownie Home Assistant przed kolejną próbą.",
+      "transport_cleanup_failed": "Poprzedni test połączenia Bluetooth nie mógł potwierdzić zwolnienia połączenia. Uruchom ponownie Home Assistant przed kolejną próbą.",
       "unknown": "Nieoczekiwany błąd podczas sprawdzania urządzenia. Szczegóły znajdziesz w dziennikach."
     },
     "step": {
@@ -151,7 +151,7 @@
         "name": "Siła sygnału"
       },
       "watchdog_resets": {
-        "name": "Resetowania watchdoga"
+        "name": "Resety watchdoga"
       }
     },
     "switch": {
@@ -226,7 +226,7 @@
   },
   "issues": {
     "failed_unload": {
-      "description": "Home Assistant nie mógł wyładować {entry_title}, pozostawiając ten wpis w niemożliwym do odzyskania stanie FAILED_UNLOAD. Ponowne wczytanie lub konfiguracja nie naprawi tego stanu. Uruchom ponownie Home Assistant; nie usuwaj ani nie twórz ponownie wpisu. Zapisane opcje pozostaną oczekujące do ponownego uruchomienia. Jeśli błąd się powtórzy, pobierz diagnostykę i sprawdź błąd wyładowania w dziennikach. To ostrzeżenie zniknie po pomyślnym nowym skonfigurowaniu.",
+      "description": "Home Assistant nie mógł wyładować {entry_title}, pozostawiając ten wpis w niemożliwym do odzyskania stanie FAILED_UNLOAD. Ponowne wczytanie lub konfiguracja nie naprawi tego stanu. Uruchom ponownie Home Assistant; nie usuwaj ani nie twórz ponownie wpisu. Zapisane opcje pozostaną oczekujące do ponownego uruchomienia. Jeśli błąd się powtórzy, pobierz diagnostykę i sprawdź błąd wyładowania w dziennikach. To ostrzeżenie zniknie po ponownej pomyślnej konfiguracji.",
       "title": "Wymagane ponowne uruchomienie po błędzie wyładowania {entry_title}"
     },
     "invalid_migrated_options": {
@@ -243,7 +243,7 @@
     },
     "unexpected_runtime_task_failure": {
       "description": "Wymagane zadanie połączenia lub konserwacji dla {entry_title} wielokrotnie kończyło się niepowodzeniem albo nie udało się bezpiecznie zwolnić połączenia BLE. Automatyczne odzyskiwanie zostało zatrzymane, a zapisywanie wyłączone. Wczytaj ponownie wpis integracji, aby spróbować ponownie. Jeśli Home Assistant nie może wyładować wpisu lub problem powróci, uruchom ponownie Home Assistant i sprawdź oczyszczoną diagnostykę oraz dzienniki integracji. To ostrzeżenie zniknie dopiero po pomyślnym zakończeniu pełnego cyklu odpytywania stanu i konserwacji albo po usunięciu wpisu.",
-      "title": "Odzyskiwanie działania zatrzymane dla {entry_title}"
+      "title": "Automatyczne odzyskiwanie zatrzymane dla {entry_title}"
     }
   },
   "title": "ALLPOWERS BLE"

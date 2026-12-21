@@ -1,47 +1,47 @@
 {
   "config": {
     "abort": {
-      "no_devices_found": "未找到可连接的兼容 ALLPOWERS 设备。请确认设备已开机，并且 Bluetooth 代理或本地适配器可以发现该设备。",
-      "not_connectable": "发现来源无法建立主动 Bluetooth 连接。请使用支持连接的 ESPHome Bluetooth 代理或受支持的本地适配器。",
+      "no_devices_found": "未找到可连接的兼容 ALLPOWERS 设备。请确认设备已开机，并且蓝牙代理或本地适配器可以发现该设备。",
+      "not_connectable": "发现来源无法建立主动蓝牙连接。请使用支持连接的 ESPHome 蓝牙代理或受支持的本地适配器。",
       "not_supported": "此 ALLPOWERS 型号使用了不受支持的协议版本。",
       "reconfigure_changed": "开始重新配置时，此条目已更改。请重新打开重新配置以使用当前设置。",
       "reconfigure_entry_removed": "开始重新配置时，此条目已被移除。"
     },
     "error": {
-      "already_configured": "此 Bluetooth 地址已在另一个 ALLPOWERS BLE 条目中配置。",
+      "already_configured": "此蓝牙地址已在另一个 ALLPOWERS BLE 条目中配置。",
       "reconfigure_changed": "重新配置正在检查设备时，此条目已更改或被移除。请检查当前设置并重试。",
-      "device_change_required": "更改 Bluetooth 地址时，请选择这是同一台实体设备还是替换设备。",
+      "device_change_required": "更改蓝牙地址时，请选择这是同一台物理设备还是替换设备。",
       "registry_conflict": "目标注册表标识已被使用。配置和注册表记录均未更改。",
       "failed_unload": "无法卸载集成。重新配置前请重启 Home Assistant；重新加载无法恢复此状态。未应用任何更改。",
       "unload_in_progress": "正在卸载集成。请等待卸载完成后再重新配置。如果卸载失败，请重启 Home Assistant。未应用任何更改。",
-      "cannot_connect": "无法通过任何可用的 Bluetooth 适配器或代理连接。",
+      "cannot_connect": "无法通过任何可用的蓝牙适配器或代理连接。",
       "connect_timeout": "建立连接的时间超过探测超时，未能建立 BLE 会话。",
       "gatt_unavailable": "设备已连接，但所需的 ALLPOWERS GATT 服务或特征不可用。",
       "not_supported": "所选设备与此集成不兼容。",
       "notify_failed": "设备已连接，但在验证遥测数据之前未能设置通知。",
       "timeout": "设备已连接，但在超时前未返回有效状态帧。",
-      "transport_cleanup_failed": "之前的 Bluetooth 探测无法确认连接已释放。请重启 Home Assistant 后再试。",
+      "transport_cleanup_failed": "之前的蓝牙探测无法确认连接已释放。请重启 Home Assistant 后再试。",
       "unknown": "验证设备时发生意外错误。请查看日志了解详情。"
     },
     "step": {
       "confirm": {
         "description": "连接到 {name}，验证 FFF0/FFF1/FFF2 GATT 接口，并要求收到校验和有效的状态帧后再创建条目？",
-        "title": "添加 ALLPOWERS 电源站"
+        "title": "添加 ALLPOWERS 便携式电源"
       },
       "user": {
         "data": {
           "address": "设备"
         },
-        "description": "选择当前可由支持连接的 Bluetooth 适配器或 ESPHome Bluetooth 代理发现的兼容设备。",
+        "description": "选择当前可由支持连接的蓝牙适配器或 ESPHome 蓝牙代理发现的兼容设备。",
         "title": "选择 ALLPOWERS 设备"
       },
       "reconfigure": {
         "data": {
-          "address": "Bluetooth 地址",
-          "device_change": "实体设备关系（更改地址时必填）",
+          "address": "蓝牙地址",
+          "device_change": "物理设备关系（更改地址时必填）",
           "device_name": "显示名称"
         },
-        "description": "同一台实体设备会保留实体 ID 和自定义设置。替换设备会移除旧记录并使用新的默认实体 ID；请自行更新自动化和仪表盘。对于尚未完成的转换，请在当前地址选择任一选项以重试或替换设备。返回已注册的原始地址并选择“同一台实体设备”，即可取消尚未完成的替换。集成无法验证实体设备身份。",
+        "description": "同一台物理设备会保留实体 ID 和自定义设置。替换设备会移除旧记录并使用新的默认实体 ID；请自行更新自动化和仪表盘。对于尚未完成的转换，请在当前地址选择任一选项以重试或替换设备。返回已注册的原始地址并选择“同一台物理设备”，即可取消尚未完成的替换。集成无法验证物理设备身份。",
         "title": "重新配置 ALLPOWERS BLE"
       }
     }
@@ -49,7 +49,7 @@
   "selector": {
     "device_change": {
       "options": {
-        "same_device": "同一台实体设备：保留注册表标识",
+        "same_device": "同一台物理设备：保留注册表标识",
         "replacement": "替换设备：移除旧记录并创建新标识"
       }
     }
@@ -196,8 +196,8 @@
           "settings_stale_timeout": "设置过期超时（秒）"
         },
         "data_description": {
-          "enable_car_charger": "实验性写入路径。除非已验证你的型号和硬件版本支持此功能，否则请保持禁用。",
-          "settings_keepalive": "仅当设置数据在你的 BLE 环境中停止稳定更新时使用。",
+          "enable_car_charger": "实验性写入路径。除非已验证您的型号和硬件版本支持此功能，否则请保持禁用。",
+          "settings_keepalive": "仅当设置数据在您的 BLE 环境中停止稳定更新时使用。",
           "settings_keepalive_interval": "数值越低，BLE 流量越大。此值应明显低于设置过期超时。"
         },
         "title": "ALLPOWERS BLE 选项"
@@ -206,10 +206,10 @@
   },
   "exceptions": {
     "command_disconnected": {
-      "message": "设备当前未连接。请等待 Bluetooth 重新连接后重试。"
+      "message": "设备当前未连接。请等待蓝牙重新连接后重试。"
     },
     "command_timeout": {
-      "message": "设备确认前命令已超时。请稍后几秒再试。"
+      "message": "设备确认前命令已超时。请几秒后重试。"
     },
     "command_stale_state": {
       "message": "发送此命令前需要获取最新设备快照。请等待遥测更新后重试。"
@@ -218,7 +218,7 @@
       "message": "当前型号或协议状态不支持此命令。"
     },
     "command_transport": {
-      "message": "发送命令时 Bluetooth 传输失败。请检查连接并重试。"
+      "message": "发送命令时蓝牙传输失败。请检查连接并重试。"
     },
     "command_unconfirmed": {
       "message": "设备尚未确认上一条命令。请等待更新后重试。"
@@ -234,16 +234,16 @@
       "title": "{entry_title} 中的迁移选项无效"
     },
     "persistent_no_route": {
-      "description": "Home Assistant 找不到可连接的 Bluetooth 路由，导致针对 {entry_title} 的连续三次连接尝试均失败。请检查 Bluetooth 代理连接和适配器是否可用，并确保没有其他应用持续连接到电源站。",
-      "title": "{entry_title} 没有可连接的 Bluetooth 路由"
+      "description": "Home Assistant 找不到可连接的蓝牙路由，导致针对 {entry_title} 的连续三次连接尝试均失败。请检查蓝牙代理连接和适配器是否可用，并确保没有其他应用持续连接到便携式电源。",
+      "title": "{entry_title} 没有可连接的蓝牙路由"
     },
     "repeated_watchdog_resets": {
-      "description": "由于遥测或传输看门狗反复重置，集成不得不多次重新连接 {entry_title}。请改善 BLE 信号质量，避免过于激进的计时值，并确认只有一个活动 BLE 客户端控制电源站。",
+      "description": "由于遥测或传输看门狗反复重置，集成不得不多次重新连接 {entry_title}。请改善 BLE 信号质量，避免过于激进的计时值，并确认只有一个活动 BLE 客户端控制便携式电源。",
       "title": "{entry_title} 的看门狗反复触发重新连接"
     },
     "unexpected_runtime_task_failure": {
-      "description": "{entry_title} 所需的连接或维护任务反复失败，或者 BLE 连接无法安全释放。自动恢复已停止，写入功能已禁用。请重新加载集成条目以重试。如果 Home Assistant 无法卸载该条目或问题再次出现，请重启 Home Assistant，并检查已清理的集成诊断信息和日志。只有在完整的状态轮询和维护周期成功完成，或条目被移除后，此警告才会消失。",
-      "title": "{entry_title} 的运行时恢复已停止"
+      "description": "{entry_title} 所需的连接或维护任务反复失败，或者 BLE 连接无法安全释放。自动恢复已停止，写入功能已禁用。请重新加载集成条目以重试。如果 Home Assistant 无法卸载该条目或问题再次出现，请重启 Home Assistant，并检查已脱敏的集成诊断信息和日志。只有在完整的状态轮询和维护周期成功完成，或条目被移除后，此警告才会消失。",
+      "title": "{entry_title} 的自动恢复已停止"
     }
   },
   "title": "ALLPOWERS BLE"

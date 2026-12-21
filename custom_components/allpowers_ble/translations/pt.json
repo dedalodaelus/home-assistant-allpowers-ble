@@ -243,7 +243,7 @@
     },
     "unexpected_runtime_task_failure": {
       "description": "Uma tarefa necessária de ligação ou manutenção para {entry_title} falhou repetidamente, ou não foi possível libertar a ligação BLE em segurança. A recuperação automática foi interrompida e as escritas estão desativadas. Volte a carregar a entrada da integração para tentar novamente. Se o Home Assistant não conseguir descarregar a entrada ou o problema voltar, reinicie o Home Assistant e consulte os diagnósticos e registos sanitizados da integração. Este aviso só desaparece após a conclusão bem-sucedida de um ciclo completo de consulta de estado e manutenção, ou após a remoção da entrada.",
-      "title": "Recuperação em execução interrompida para {entry_title}"
+      "title": "Recuperação automática interrompida para {entry_title}"
     }
   },
   "title": "ALLPOWERS BLE"

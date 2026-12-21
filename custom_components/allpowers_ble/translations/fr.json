@@ -15,12 +15,12 @@
       "failed_unload": "L'intégration n'a pas pu être déchargée. Redémarrez Home Assistant avant de la reconfigurer ; un rechargement ne peut pas rétablir cet état. Aucune modification n'a été appliquée.",
       "unload_in_progress": "L'intégration est en cours de déchargement. Attendez la fin avant de la reconfigurer. Si le déchargement échoue, redémarrez Home Assistant. Aucune modification n'a été appliquée.",
       "cannot_connect": "Impossible de se connecter via les adaptateurs ou proxies Bluetooth disponibles.",
-      "connect_timeout": "La configuration de la connexion a dépassé le délai de sonde avant l'établissement d'une session BLE.",
+      "connect_timeout": "La configuration de la connexion a dépassé le délai du test de connexion avant l'établissement d'une session BLE.",
       "gatt_unavailable": "L'appareil s'est connecté, mais le service GATT ALLPOWERS ou les caractéristiques requis étaient indisponibles.",
       "not_supported": "L'appareil sélectionné n'est pas compatible avec cette intégration.",
       "notify_failed": "L'appareil s'est connecté, mais la configuration des notifications a échoué avant la validation de la télémétrie.",
       "timeout": "L'appareil s'est connecté, mais n'a pas renvoyé de trame d'état valide avant l'expiration du délai.",
-      "transport_cleanup_failed": "Une sonde Bluetooth précédente n'a pas pu confirmer la fermeture de sa connexion. Redémarrez Home Assistant avant de réessayer.",
+      "transport_cleanup_failed": "Un précédent test de connexion Bluetooth n'a pas pu confirmer la fermeture de la connexion. Redémarrez Home Assistant avant de réessayer.",
       "unknown": "Erreur inattendue lors de la validation de l'appareil. Consultez les journaux pour plus de détails."
     },
     "step": {
@@ -230,8 +230,8 @@
       "title": "Redémarrage requis après l'échec du déchargement de {entry_title}"
     },
     "invalid_migrated_options": {
-      "description": "Les options migrées de {entry_title} sont invalides et cette entrée ne peut pas être chargée en toute sécurité. Reconfigurez l'entrée de l'intégration et conservez les relations par défaut entre les options (`status_interval` < `stale_timeout` < `watchdog_timeout`).",
-      "title": "Options migrées invalides dans {entry_title}"
+      "description": "Les options migrées de {entry_title} ne sont pas valides et cette entrée ne peut pas être chargée en toute sécurité. Reconfigurez l'entrée de l'intégration et conservez les relations par défaut entre les options (`status_interval` < `stale_timeout` < `watchdog_timeout`).",
+      "title": "Options migrées non valides dans {entry_title}"
     },
     "persistent_no_route": {
       "description": "Trois tentatives de connexion consécutives pour {entry_title} ont échoué, car Home Assistant n'a pas trouvé de route Bluetooth connectable. Vérifiez la connexion du proxy Bluetooth et la disponibilité de l'adaptateur ; assurez-vous qu'aucune autre application ne maintient la station connectée.",
@@ -242,8 +242,8 @@
       "title": "Reconnexions répétées du watchdog pour {entry_title}"
     },
     "unexpected_runtime_task_failure": {
-      "description": "Une tâche requise de connexion ou de maintenance pour {entry_title} a échoué à plusieurs reprises, ou la connexion BLE n'a pas pu être fermée en toute sécurité. La récupération automatique s'est arrêtée et les écritures sont désactivées. Rechargez l'entrée de l'intégration pour réessayer. Si Home Assistant ne peut pas décharger l'entrée ou si le problème revient, redémarrez Home Assistant et consultez les diagnostics et journaux assainis de l'intégration. Cet avertissement disparaît uniquement après la réussite d'un cycle complet d'interrogation d'état et de maintenance, ou après la suppression de l'entrée.",
-      "title": "Récupération à l'exécution arrêtée pour {entry_title}"
+      "description": "Une tâche requise de connexion ou de maintenance pour {entry_title} a échoué à plusieurs reprises, ou la connexion BLE n'a pas pu être fermée en toute sécurité. La récupération automatique s'est arrêtée et les écritures sont désactivées. Rechargez l'entrée de l'intégration pour réessayer. Si Home Assistant ne peut pas décharger l'entrée ou si le problème revient, redémarrez Home Assistant et consultez les diagnostics et journaux anonymisés de l'intégration. Cet avertissement disparaît uniquement après la réussite d'un cycle complet d'interrogation d'état et de maintenance, ou après la suppression de l'entrée.",
+      "title": "Récupération automatique arrêtée pour {entry_title}"
     }
   },
   "title": "ALLPOWERS BLE"

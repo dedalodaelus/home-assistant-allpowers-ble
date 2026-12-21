@@ -15,12 +15,12 @@
       "failed_unload": "Die Integration konnte nicht entladen werden. Starte Home Assistant vor der Neukonfiguration neu; ein erneutes Laden kann diesen Zustand nicht beheben. Es wurden keine Änderungen übernommen.",
       "unload_in_progress": "Die Integration wird entladen. Warte, bis der Vorgang abgeschlossen ist, bevor du sie neu konfigurierst. Falls das Entladen fehlschlägt, starte Home Assistant neu. Es wurden keine Änderungen übernommen.",
       "cannot_connect": "Über keinen verfügbaren Bluetooth-Adapter oder Proxy konnte eine Verbindung hergestellt werden.",
-      "connect_timeout": "Der Verbindungsaufbau hat das Probe-Zeitlimit überschritten, bevor eine BLE-Sitzung hergestellt werden konnte.",
+      "connect_timeout": "Der Verbindungsaufbau hat das Zeitlimit des Verbindungstests überschritten, bevor eine BLE-Sitzung hergestellt werden konnte.",
       "gatt_unavailable": "Das Gerät wurde verbunden, aber der erforderliche ALLPOWERS-GATT-Dienst oder die benötigten Merkmale waren nicht verfügbar.",
       "not_supported": "Das ausgewählte Gerät ist mit dieser Integration nicht kompatibel.",
       "notify_failed": "Das Gerät wurde verbunden, aber die Benachrichtigungen konnten nicht eingerichtet werden, bevor die Telemetrie geprüft wurde.",
       "timeout": "Das Gerät wurde verbunden, hat aber vor Ablauf des Zeitlimits keinen gültigen Statusrahmen zurückgegeben.",
-      "transport_cleanup_failed": "Bei einer vorherigen Bluetooth-Probe konnte nicht bestätigt werden, dass die Verbindung getrennt wurde. Starte Home Assistant neu, bevor du es erneut versuchst.",
+      "transport_cleanup_failed": "Bei einem vorherigen Bluetooth-Verbindungstest konnte nicht bestätigt werden, dass die Verbindung getrennt wurde. Starte Home Assistant neu, bevor du es erneut versuchst.",
       "unknown": "Unerwarteter Fehler beim Überprüfen des Geräts. Weitere Informationen findest du in den Protokollen."
     },
     "step": {
@@ -142,7 +142,7 @@
         "name": "Verworfene Parserdaten"
       },
       "reconnects": {
-        "name": "Erneute Verbindungen"
+        "name": "Neuverbindungen"
       },
       "remaining_time": {
         "name": "Verbleibende Zeit"
@@ -196,7 +196,7 @@
           "settings_stale_timeout": "Zeitlimit für veraltete Einstellungsdaten (Sekunden)"
         },
         "data_description": {
-          "enable_car_charger": "Experimenteller Schreibpfad. Deaktiviere ihn, sofern die Unterstützung für dein Modell und deine Revision nicht verifiziert wurde.",
+          "enable_car_charger": "Experimenteller Schreibpfad. Lass ihn deaktiviert, sofern die Unterstützung für dein Modell und deine Revision nicht verifiziert wurde.",
           "settings_keepalive": "Nur verwenden, wenn Einstellungsdaten in deiner BLE-Umgebung nicht mehr zuverlässig aktualisiert werden.",
           "settings_keepalive_interval": "Niedrigere Werte erhöhen den BLE-Datenverkehr. Wähle einen Wert deutlich unter dem Zeitlimit für veraltete Einstellungsdaten."
         },
@@ -209,10 +209,10 @@
       "message": "Das Gerät ist derzeit nicht verbunden. Warte auf die Bluetooth-Verbindung und versuche es erneut."
     },
     "command_timeout": {
-      "message": "Für die Bestätigung durch das Gerät ist das Zeitlimit des Befehls abgelaufen. Versuche es in einigen Sekunden erneut."
+      "message": "Das Zeitlimit des Befehls ist abgelaufen, bevor das Gerät ihn bestätigt hat. Versuche es in einigen Sekunden erneut."
     },
     "command_stale_state": {
-      "message": "Vor dem Senden dieses Befehls ist eine aktuelle Geräteaufnahme erforderlich. Warte, bis die Telemetrie aktualisiert wurde, und versuche es erneut."
+      "message": "Vor dem Senden dieses Befehls wird ein aktueller Gerätezustand benötigt. Warte, bis die Telemetrie aktualisiert wurde, und versuche es erneut."
     },
     "command_unsupported": {
       "message": "Dieser Befehl wird vom aktuellen Modell oder Protokollstatus nicht unterstützt."
@@ -221,7 +221,7 @@
       "message": "Beim Senden des Befehls ist ein Bluetooth-Transportfehler aufgetreten. Prüfe die Verbindung und versuche es erneut."
     },
     "command_unconfirmed": {
-      "message": "Das Gerät hat den vorherigen Befehl noch nicht bestätigt. Warte auf eine aktuelle Aktualisierung und versuche es erneut."
+      "message": "Das Gerät hat den vorherigen Befehl noch nicht bestätigt. Warte auf neue Daten und versuche es erneut."
     }
   },
   "issues": {
@@ -243,7 +243,7 @@
     },
     "unexpected_runtime_task_failure": {
       "description": "Eine erforderliche Verbindungs- oder Wartungsaufgabe für {entry_title} ist wiederholt fehlgeschlagen, oder die BLE-Verbindung konnte nicht sicher getrennt werden. Die automatische Wiederherstellung wurde angehalten und Schreibvorgänge sind deaktiviert. Lade den Integrationseintrag erneut, um es zu versuchen. Falls Home Assistant den Eintrag nicht entladen kann oder das Problem erneut auftritt, starte Home Assistant neu und prüfe die bereinigten Integrationsdiagnosen und Protokolle. Diese Warnung wird erst gelöscht, wenn ein vollständiger Statusabfrage- und Wartungszyklus erfolgreich ist oder der Eintrag entfernt wurde.",
-      "title": "Laufzeitwiederherstellung für {entry_title} angehalten"
+      "title": "Automatische Wiederherstellung für {entry_title} angehalten"
     }
   },
   "title": "ALLPOWERS BLE"

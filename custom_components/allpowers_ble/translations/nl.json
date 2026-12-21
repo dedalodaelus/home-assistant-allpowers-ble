@@ -15,12 +15,12 @@
       "failed_unload": "De integratie kon niet worden ontladen. Start Home Assistant opnieuw voordat je opnieuw configureert; opnieuw laden kan deze toestand niet herstellen. Er zijn geen wijzigingen toegepast.",
       "unload_in_progress": "De integratie wordt ontladen. Wacht tot dit is voltooid voordat je opnieuw configureert. Als het ontladen mislukt, start Home Assistant opnieuw. Er zijn geen wijzigingen toegepast.",
       "cannot_connect": "Verbinding maken via een beschikbare Bluetooth-adapter of proxy is niet mogelijk.",
-      "connect_timeout": "Het instellen van de verbinding duurde langer dan de proeftijd voordat een BLE-sessie tot stand kon worden gebracht.",
+      "connect_timeout": "Het instellen van de verbinding duurde langer dan de time-out van de verbindingstest voordat een BLE-sessie tot stand kon worden gebracht.",
       "gatt_unavailable": "Het apparaat is verbonden, maar de vereiste ALLPOWERS GATT-service of kenmerken waren niet beschikbaar.",
       "not_supported": "Het geselecteerde apparaat is niet compatibel met deze integratie.",
       "notify_failed": "Het apparaat is verbonden, maar het instellen van meldingen is mislukt voordat de telemetrie kon worden gevalideerd.",
       "timeout": "Het apparaat is verbonden, maar heeft vóór de time-out geen geldig statusframe geretourneerd.",
-      "transport_cleanup_failed": "Een eerdere Bluetooth-probe kon niet bevestigen dat de verbinding was vrijgegeven. Start Home Assistant opnieuw voordat je het opnieuw probeert.",
+      "transport_cleanup_failed": "Een eerdere Bluetooth-verbindingstest kon niet bevestigen dat de verbinding was vrijgegeven. Start Home Assistant opnieuw voordat je het opnieuw probeert.",
       "unknown": "Onverwachte fout bij het valideren van het apparaat. Bekijk de logboeken voor meer informatie."
     },
     "step": {
@@ -142,7 +142,7 @@
         "name": "Door parser verworpen gegevens"
       },
       "reconnects": {
-        "name": "Opnieuw verbonden"
+        "name": "Herverbindingen"
       },
       "remaining_time": {
         "name": "Resterende tijd"
@@ -243,7 +243,7 @@
     },
     "unexpected_runtime_task_failure": {
       "description": "Een vereiste verbindings- of onderhoudstaak voor {entry_title} is herhaaldelijk mislukt, of de BLE-verbinding kon niet veilig worden vrijgegeven. Automatisch herstel is gestopt en schrijven is uitgeschakeld. Laad de integratie-invoer opnieuw om het opnieuw te proberen. Als Home Assistant de invoer niet kan ontladen of het probleem terugkeert, start Home Assistant opnieuw en bekijk de opgeschoonde integratiediagnostiek en logboeken. Deze waarschuwing verdwijnt pas nadat een volledige cyclus van statuspolling en onderhoud is geslaagd of nadat de invoer is verwijderd.",
-      "title": "Herstel tijdens uitvoering gestopt voor {entry_title}"
+      "title": "Automatisch herstel gestopt voor {entry_title}"
     }
   },
   "title": "ALLPOWERS BLE"
