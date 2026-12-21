@@ -130,7 +130,7 @@ def _community(root: Path, language: str = "de") -> dict[str, Any]:
     return payload
 
 
-@pytest.mark.parametrize("language", ["de", "pt", "pt-BR", "zh-Hans", "uk"])
+@pytest.mark.parametrize("language", ["de", "pt", "pt-BR", "zh-Hans", "uk", "es-419"])
 def test_partial_community_locale_is_accepted(
     translation_root: Path, language: str
 ) -> None:
@@ -145,6 +145,26 @@ def test_community_locale_unknown_key_is_rejected(translation_root: Path) -> Non
     _write_locale(translation_root, "de", payload)
 
     assert _validate() == ["de translation has extra keys: [('unexpected',)]"]
+
+
+@pytest.mark.parametrize(
+    ("nested", "expected_path"),
+    [(False, "unexpected"), (True, "issues.unexpected")],
+)
+def test_community_locale_empty_object_unknown_key_is_rejected(
+    translation_root: Path, nested: bool, expected_path: str
+) -> None:
+    payload = _community(translation_root)
+    if nested:
+        payload["issues"]["unexpected"] = {}
+    else:
+        payload["unexpected"] = {}
+    _write_locale(translation_root, "de", payload)
+
+    assert _validate() == [
+        f"de translation value at {expected_path} must be a non-empty string",
+        f"de translation has extra keys: [{tuple(expected_path.split('.'))!r}]",
+    ]
 
 
 def test_community_locale_string_replacing_object_is_rejected(

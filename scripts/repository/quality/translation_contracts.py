@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 REFERENCE_LOCALES = ("en", "es")
-LOCALE_FILE_PATTERN = re.compile(r"[a-z]{2,3}(?:-(?:[A-Z]{2}|[A-Z][a-z]{3}))?")
+LOCALE_FILE_PATTERN = re.compile(r"[a-z]{2,3}(?:-(?:[A-Z]{2}|[A-Z][a-z]{3}|\d{3}))?")
 PLACEHOLDER_PATTERN = re.compile(r"\{([A-Za-z0-9_]+)\}")
 COMMAND_EXCEPTION_KEYS = (
     "command_disconnected",
@@ -22,7 +22,7 @@ COMMAND_EXCEPTION_KEYS = (
 
 def leaf_values(value: Any, prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], Any]:
     """Return JSON leaf values keyed by their translation paths."""
-    if isinstance(value, dict):
+    if isinstance(value, dict) and value:
         leaves: dict[tuple[str, ...], Any] = {}
         for key, child in value.items():
             leaves.update(leaf_values(child, (*prefix, str(key))))
