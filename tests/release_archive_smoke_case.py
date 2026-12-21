@@ -191,6 +191,8 @@ async def test_installed_archive_setup_entity_and_unload(
             assert isinstance(value, str) and value
             if language == "en":
                 assert value == expected_english[key]
+            else:
+                assert value != expected_english[key]
 
     from homeassistant.components import bluetooth
 

@@ -353,9 +353,10 @@ metadata and evidence-provenance checks. `CHANGELOG.md` remains release-managed
 and selects FULL. Workflow-only changes use the Actionlint release pinned by
 the Dev Container image, plus repository workflow contracts and mapped tests.
 Both PR templates run their actual consumer tests. The supported English/Spanish
-translations run syntax, key-parity, and nonempty
-command-exception message contracts. Reviewed resources use repository and
-packaging checks; release notices retain their archive and fingerprint checks.
+translations run syntax, key parity, placeholder parity, nonempty string leaf,
+and nonempty command-exception message contracts. Reviewed resources use
+repository and packaging checks; release notices retain their archive and
+fingerprint checks.
 Every change under `scripts/` selects FULL, including additions, modifications,
 deletions, and both sides of renames. This covers release tools, repository
 automation, and HIL helpers.
