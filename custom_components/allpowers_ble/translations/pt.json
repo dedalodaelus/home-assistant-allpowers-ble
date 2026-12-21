@@ -1,0 +1,250 @@
+{
+  "config": {
+    "abort": {
+      "no_devices_found": "Não foi encontrado nenhum dispositivo ALLPOWERS compatível e conectável. Confirme se o dispositivo está ligado e visível para um proxy Bluetooth ou adaptador local.",
+      "not_connectable": "A origem da deteção não pode estabelecer ligações Bluetooth ativas. Use um proxy Bluetooth ESPHome conectável ou um adaptador local compatível.",
+      "not_supported": "Este modelo ALLPOWERS utiliza uma revisão de protocolo não suportada.",
+      "reconfigure_changed": "Esta entrada foi alterada durante o início da reconfiguração. Abra novamente a reconfiguração para utilizar as definições atuais.",
+      "reconfigure_entry_removed": "Esta entrada foi removida durante o início da reconfiguração."
+    },
+    "error": {
+      "already_configured": "Este endereço Bluetooth já está configurado noutra entrada ALLPOWERS BLE.",
+      "reconfigure_changed": "Esta entrada foi alterada ou removida enquanto a reconfiguração verificava o dispositivo. Reveja as definições atuais e tente novamente.",
+      "device_change_required": "Ao alterar o endereço Bluetooth, indique se se trata do mesmo dispositivo físico ou de um dispositivo de substituição.",
+      "registry_conflict": "A identidade de destino no registo já está a ser utilizada. Não foram alteradas quaisquer configurações ou entradas do registo.",
+      "failed_unload": "Não foi possível descarregar a integração. Reinicie o Home Assistant antes de reconfigurar; recarregar não consegue recuperar deste estado. Não foram aplicadas alterações.",
+      "unload_in_progress": "A integração está a ser descarregada. Aguarde que termine antes de reconfigurar. Se o descarregamento falhar, reinicie o Home Assistant. Não foram aplicadas alterações.",
+      "cannot_connect": "Não foi possível ligar através de nenhum adaptador ou proxy Bluetooth disponível.",
+      "connect_timeout": "A configuração da ligação excedeu o tempo limite da sonda antes de ser possível estabelecer uma sessão BLE.",
+      "gatt_unavailable": "O dispositivo ligou-se, mas o serviço GATT ALLPOWERS ou as características necessárias não estavam disponíveis.",
+      "not_supported": "O dispositivo selecionado não é compatível com esta integração.",
+      "notify_failed": "O dispositivo ligou-se, mas a configuração das notificações falhou antes de a telemetria ser validada.",
+      "timeout": "O dispositivo ligou-se, mas não devolveu uma trama de estado válida antes do fim do tempo limite.",
+      "transport_cleanup_failed": "Uma sonda Bluetooth anterior não conseguiu confirmar que a ligação foi libertada. Reinicie o Home Assistant antes de tentar novamente.",
+      "unknown": "Ocorreu um erro inesperado ao validar o dispositivo. Consulte os registos para obter detalhes."
+    },
+    "step": {
+      "confirm": {
+        "description": "Ligar a {name}, verificar a interface GATT FFF0/FFF1/FFF2 e exigir uma trama de estado com soma de verificação válida antes de criar a entrada?",
+        "title": "Adicionar estação de energia ALLPOWERS"
+      },
+      "user": {
+        "data": {
+          "address": "Dispositivo"
+        },
+        "description": "Selecione um dispositivo compatível atualmente visível para um adaptador Bluetooth conectável ou proxy Bluetooth ESPHome.",
+        "title": "Selecionar dispositivo ALLPOWERS"
+      },
+      "reconfigure": {
+        "data": {
+          "address": "Endereço Bluetooth",
+          "device_change": "Relação com o dispositivo físico (obrigatória ao alterar o endereço)",
+          "device_name": "Nome apresentado"
+        },
+        "description": "O mesmo dispositivo físico mantém os IDs das entidades e as personalizações. Um dispositivo de substituição remove os registos antigos e utiliza novos IDs predefinidos para as entidades; atualize manualmente as automatizações e os painéis. Para uma transição pendente, escolha qualquer uma das opções no endereço atual para tentar novamente ou substituir. Regresse ao endereço original registado e escolha Mesmo dispositivo físico para cancelar uma substituição não concluída. A integração não consegue verificar a identidade física.",
+        "title": "Reconfigurar ALLPOWERS BLE"
+      }
+    }
+  },
+  "selector": {
+    "device_change": {
+      "options": {
+        "same_device": "Mesmo dispositivo físico: manter as identidades do registo",
+        "replacement": "Dispositivo de substituição: remover registos antigos e criar novas identidades"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "ac_output": {
+        "name": "Saída CA"
+      },
+      "charging": {
+        "name": "Entrada ativa"
+      },
+      "connected": {
+        "name": "Ligado"
+      },
+      "dc_output": {
+        "name": "Saída CC"
+      },
+      "discharging": {
+        "name": "Saída ativa"
+      },
+      "light_output": {
+        "name": "Saída de luz"
+      },
+      "settings_available": {
+        "name": "Definições disponíveis"
+      },
+      "telemetry_available": {
+        "name": "Telemetria disponível"
+      }
+    },
+    "button": {
+      "reconnect": {
+        "name": "Voltar a ligar"
+      },
+      "refresh": {
+        "name": "Atualizar estado"
+      },
+      "settings_keepalive": {
+        "name": "Enviar keepalive das definições"
+      }
+    },
+    "number": {
+      "settings_keepalive_interval": {
+        "name": "Intervalo de keepalive das definições"
+      },
+      "status_interval": {
+        "name": "Intervalo de pedido de estado"
+      }
+    },
+    "select": {
+      "eco_timeout": {
+        "name": "Tempo para desligar ECO",
+        "state": {
+          "four_hours": "4 horas",
+          "one_hour": "1 hora",
+          "six_hours": "6 horas",
+          "two_hours": "2 horas"
+        }
+      },
+      "work_mode": {
+        "name": "Modo de funcionamento",
+        "state": {
+          "fast": "Rápido",
+          "mute": "Silencioso",
+          "standard": "Padrão"
+        }
+      }
+    },
+    "sensor": {
+      "battery": {
+        "name": "Bateria"
+      },
+      "firmware_version": {
+        "name": "Versão do firmware"
+      },
+      "hardware_version": {
+        "name": "Versão do hardware"
+      },
+      "input_power": {
+        "name": "Potência de entrada"
+      },
+      "output_power": {
+        "name": "Potência de saída"
+      },
+      "protocol_errors": {
+        "name": "Erros de protocolo"
+      },
+      "parser_discards": {
+        "name": "Descartes do analisador"
+      },
+      "reconnects": {
+        "name": "Religações"
+      },
+      "remaining_time": {
+        "name": "Tempo restante"
+      },
+      "rssi": {
+        "name": "Intensidade do sinal"
+      },
+      "watchdog_resets": {
+        "name": "Reinícios do watchdog"
+      }
+    },
+    "switch": {
+      "ac_output": {
+        "name": "Saída CA"
+      },
+      "car_charger": {
+        "name": "Carregador automóvel"
+      },
+      "dc_output": {
+        "name": "Saída CC"
+      },
+      "eco_mode": {
+        "name": "Modo ECO"
+      },
+      "light": {
+        "name": "Luz"
+      }
+    }
+  },
+  "options": {
+    "error": {
+      "invalid_boolean": "Introduza true ou false.",
+      "invalid_number": "Introduza um número válido.",
+      "out_of_range": "O valor está fora do intervalo permitido.",
+      "settings_stale_timeout_must_exceed_keepalive_interval": "Quando o keepalive está ativado, o tempo limite de dados de definições desatualizados tem de ser superior ao respetivo intervalo.",
+      "stale_timeout_must_exceed_status_interval": "O tempo limite da telemetria desatualizada tem de ser superior ao intervalo de pedido de estado.",
+      "watchdog_timeout_must_exceed_stale_timeout": "O tempo limite do watchdog de protocolo tem de ser superior ao tempo limite da telemetria desatualizada."
+    },
+    "step": {
+      "init": {
+        "data": {
+          "advanced_timing": "Temporização avançada",
+          "connection_health": "Estado da ligação",
+          "enable_car_charger": "Ativar o controlo experimental do carregador automóvel",
+          "reconnect_max_delay": "Atraso máximo para voltar a ligar (segundos)",
+          "settings_keepalive": "Ativar keepalive das definições",
+          "settings_keepalive_interval": "Intervalo de keepalive das definições (segundos)",
+          "stale_timeout": "Tempo limite de telemetria desatualizada (segundos)",
+          "status_interval": "Intervalo de pedido de estado (segundos)",
+          "watchdog_timeout": "Tempo limite do watchdog de protocolo (segundos)",
+          "settings_stale_timeout": "Tempo limite de definições desatualizadas (segundos)"
+        },
+        "data_description": {
+          "enable_car_charger": "Percurso de escrita experimental. Mantenha-o desativado, a menos que o suporte para o seu modelo e revisão tenha sido verificado.",
+          "settings_keepalive": "Utilize apenas se os dados das definições deixarem de ser atualizados regularmente no seu ambiente BLE.",
+          "settings_keepalive_interval": "Valores mais baixos aumentam o tráfego BLE. Mantenha este valor confortavelmente abaixo do tempo limite de definições desatualizadas."
+        },
+        "title": "Opções ALLPOWERS BLE"
+      }
+    }
+  },
+  "exceptions": {
+    "command_disconnected": {
+      "message": "O dispositivo não está ligado neste momento. Aguarde que a ligação Bluetooth seja restabelecida e tente novamente."
+    },
+    "command_timeout": {
+      "message": "O comando excedeu o tempo limite antes de o dispositivo o confirmar. Tente novamente dentro de alguns segundos."
+    },
+    "command_stale_state": {
+      "message": "É necessário um estado recente do dispositivo antes de enviar este comando. Aguarde a atualização da telemetria e tente novamente."
+    },
+    "command_unsupported": {
+      "message": "Este comando não é suportado pelo modelo ou estado de protocolo atual."
+    },
+    "command_transport": {
+      "message": "O transporte Bluetooth falhou ao enviar o comando. Verifique a ligação e tente novamente."
+    },
+    "command_unconfirmed": {
+      "message": "O dispositivo ainda não confirmou o comando anterior. Aguarde uma atualização recente e tente novamente."
+    }
+  },
+  "issues": {
+    "failed_unload": {
+      "description": "O Home Assistant não conseguiu descarregar {entry_title}, deixando esta entrada no estado FAILED_UNLOAD, que não pode ser recuperado. Recarregar ou reconfigurar não consegue recuperar deste estado. Reinicie o Home Assistant; não elimine nem volte a criar a entrada. As opções guardadas ficam pendentes até ao reinício. Se a falha se repetir, transfira os diagnósticos e consulte o erro de descarregamento nos registos. Este aviso desaparece após uma nova configuração bem-sucedida.",
+      "title": "É necessário reiniciar após a falha ao descarregar {entry_title}"
+    },
+    "invalid_migrated_options": {
+      "description": "As opções migradas de {entry_title} são inválidas e esta entrada não pode ser carregada em segurança. Reconfigure a entrada da integração e mantenha as relações predefinidas entre as opções (`status_interval` < `stale_timeout` < `watchdog_timeout`).",
+      "title": "Opções migradas inválidas em {entry_title}"
+    },
+    "persistent_no_route": {
+      "description": "Três tentativas de ligação consecutivas para {entry_title} falharam porque o Home Assistant não encontrou uma rota Bluetooth conectável. Verifique a ligação do proxy Bluetooth e a disponibilidade do adaptador; confirme que nenhuma outra aplicação mantém a estação ligada.",
+      "title": "Não existe uma rota Bluetooth conectável para {entry_title}"
+    },
+    "repeated_watchdog_resets": {
+      "description": "A integração teve de voltar a ligar {entry_title} repetidamente devido a reinícios do watchdog de telemetria ou transporte. Melhore a qualidade do sinal BLE, evite valores de temporização demasiado agressivos e confirme que apenas um cliente BLE ativo controla a estação.",
+      "title": "Religações repetidas do watchdog para {entry_title}"
+    },
+    "unexpected_runtime_task_failure": {
+      "description": "Uma tarefa necessária de ligação ou manutenção para {entry_title} falhou repetidamente, ou não foi possível libertar a ligação BLE em segurança. A recuperação automática foi interrompida e as escritas estão desativadas. Volte a carregar a entrada da integração para tentar novamente. Se o Home Assistant não conseguir descarregar a entrada ou o problema voltar, reinicie o Home Assistant e consulte os diagnósticos e registos sanitizados da integração. Este aviso só desaparece após a conclusão bem-sucedida de um ciclo completo de consulta de estado e manutenção, ou após a remoção da entrada.",
+      "title": "Recuperação automática interrompida para {entry_title}"
+    }
+  },
+  "title": "ALLPOWERS BLE"
+}
