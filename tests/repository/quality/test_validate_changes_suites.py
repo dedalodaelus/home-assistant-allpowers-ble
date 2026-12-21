@@ -372,7 +372,7 @@ def test_mixed_automation_inputs_fail_when_notice_mapping_is_missing(
         changes.make_plan(cwd=root)
 
 
-def test_unreviewed_translation_locale_selects_full_with_known_locale(
+def test_community_translation_locale_selects_translation_profile(
     tmp_path: Path,
 ) -> None:
     root = _repository(tmp_path)
@@ -388,8 +388,10 @@ def test_unreviewed_translation_locale_selects_full_with_known_locale(
         "custom_components/allpowers_ble/translations/es.json",
         "custom_components/allpowers_ble/translations/fr.json",
     )
-    assert plan.profiles == ("FULL", "TRANSLATION")
-    assert "pre-commit-all" in {check.name for check in plan.checks}
+    assert plan.profiles == ("TRANSLATION",)
+    check_names = {check.name for check in plan.checks}
+    assert "translation" in check_names
+    assert "pre-commit-all" not in check_names
 
 
 def test_hil_build_identity_selects_full_catalog_in_real_git_repo(
