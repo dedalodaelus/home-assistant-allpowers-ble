@@ -16,6 +16,7 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 - [Contrato de comunicación y clase IoT](#contrato-de-comunicación-y-clase-iot)
 - [Opciones](#opciones)
 - [Reconfiguración de la entrada](#reconfiguración-de-la-entrada)
+- [Idiomas](#idiomas)
 - [Diagnósticos](#diagnósticos)
 - [Repairs de Home Assistant](#repairs-de-home-assistant)
 
@@ -375,6 +376,16 @@ reiniciar Home Assistant; no basta con recargar la integracion.
 
 Usa **Opciones** para el ajuste en runtime (`status_interval`, watchdog y
 keepalive). No uses reconfiguracion para esos valores opcionales.
+
+## Idiomas
+
+Las traducciones distintas del inglés y el español son traducciones
+comunitarias asistidas por máquina y pueden contener errores; los textos que
+falten se muestran en inglés. Las correcciones de hablantes nativos son
+bienvenidas: edita solo el archivo
+`custom_components/allpowers_ble/translations/<idioma>.json` correspondiente y
+abre una pull request (consulta
+[Contribuir](../CONTRIBUTING.md#translations)).
 
 ## Diagnósticos
 

@@ -1,0 +1,250 @@
+{
+  "config": {
+    "abort": {
+      "no_devices_found": "接続可能な互換 ALLPOWERS デバイスが見つかりませんでした。デバイスの電源が入っており、Bluetooth プロキシまたはローカルアダプターから検出できることを確認してください。",
+      "not_connectable": "検出元はアクティブな Bluetooth 接続を確立できません。接続可能な ESPHome Bluetooth プロキシまたは対応するローカルアダプターを使用してください。",
+      "not_supported": "この ALLPOWERS モデルは、サポートされていないプロトコルバージョンを使用しています。",
+      "reconfigure_changed": "再設定の開始中にこのエントリーが変更されました。現在の設定を使用するには、再設定を開き直してください。",
+      "reconfigure_entry_removed": "再設定の開始中にこのエントリーが削除されました。"
+    },
+    "error": {
+      "already_configured": "この Bluetooth アドレスは、別の ALLPOWERS BLE エントリーですでに設定されています。",
+      "reconfigure_changed": "再設定でデバイスを確認している間に、このエントリーが変更または削除されました。現在の設定を確認して、もう一度お試しください。",
+      "device_change_required": "Bluetooth アドレスを変更する場合、同じ物理デバイスか交換用デバイスかを選択してください。",
+      "registry_conflict": "対象のレジストリー識別情報はすでに使用されています。設定およびレジストリーの記録は変更されていません。",
+      "failed_unload": "統合をアンロードできませんでした。再設定の前に Home Assistant を再起動してください。再読み込みではこの状態を復旧できません。変更は適用されていません。",
+      "unload_in_progress": "統合をアンロードしています。完了するまで再設定しないでください。アンロードに失敗した場合は Home Assistant を再起動してください。変更は適用されていません。",
+      "cannot_connect": "利用可能な Bluetooth アダプターまたはプロキシから接続できません。",
+      "connect_timeout": "BLE セッションを確立する前に、接続設定がプローブのタイムアウトを超過しました。",
+      "gatt_unavailable": "デバイスは接続しましたが、必要な ALLPOWERS GATT サービスまたは特性を利用できませんでした。",
+      "not_supported": "選択したデバイスはこの統合に対応していません。",
+      "notify_failed": "デバイスは接続しましたが、テレメトリーの検証前に通知の設定に失敗しました。",
+      "timeout": "デバイスは接続しましたが、タイムアウトまでに有効なステータスフレームを返しませんでした。",
+      "transport_cleanup_failed": "前回の Bluetooth プローブで接続の解放を確認できませんでした。再試行する前に Home Assistant を再起動してください。",
+      "unknown": "デバイスの検証中に予期しないエラーが発生しました。詳細はログを確認してください。"
+    },
+    "step": {
+      "confirm": {
+        "description": "{name} に接続し、FFF0/FFF1/FFF2 GATT インターフェースを確認して、チェックサムが有効なステータスフレームを受信してからエントリーを作成しますか？",
+        "title": "ALLPOWERS ポータブル電源を追加"
+      },
+      "user": {
+        "data": {
+          "address": "デバイス"
+        },
+        "description": "接続可能な Bluetooth アダプターまたは ESPHome Bluetooth プロキシから現在検出できる互換デバイスを選択してください。",
+        "title": "ALLPOWERS デバイスを選択"
+      },
+      "reconfigure": {
+        "data": {
+          "address": "Bluetooth アドレス",
+          "device_change": "物理デバイスとの関係（アドレス変更時に必須）",
+          "device_name": "表示名"
+        },
+        "description": "同じ物理デバイスの場合、エンティティ ID とカスタマイズは維持されます。交換用デバイスの場合、古い記録が削除され、新しい既定のエンティティ ID が使われます。自動化とダッシュボードは自分で更新してください。移行が保留中の場合、現在のアドレスでいずれかの選択肢を選び、再試行または交換できます。登録済みの元のアドレスに戻し、「同じ物理デバイス」を選ぶと、未完了の交換をキャンセルできます。統合は物理的な同一性を確認できません。",
+        "title": "ALLPOWERS BLE を再設定"
+      }
+    }
+  },
+  "selector": {
+    "device_change": {
+      "options": {
+        "same_device": "同じ物理デバイス：レジストリー識別情報を維持",
+        "replacement": "交換用デバイス：古い記録を削除して新しい識別情報を作成"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "ac_output": {
+        "name": "AC 出力"
+      },
+      "charging": {
+        "name": "入力中"
+      },
+      "connected": {
+        "name": "接続済み"
+      },
+      "dc_output": {
+        "name": "DC 出力"
+      },
+      "discharging": {
+        "name": "出力中"
+      },
+      "light_output": {
+        "name": "ライト出力"
+      },
+      "settings_available": {
+        "name": "設定を利用可能"
+      },
+      "telemetry_available": {
+        "name": "テレメトリーを利用可能"
+      }
+    },
+    "button": {
+      "reconnect": {
+        "name": "再接続"
+      },
+      "refresh": {
+        "name": "ステータスを更新"
+      },
+      "settings_keepalive": {
+        "name": "設定のキープアライブを送信"
+      }
+    },
+    "number": {
+      "settings_keepalive_interval": {
+        "name": "設定キープアライブ間隔"
+      },
+      "status_interval": {
+        "name": "ステータス要求間隔"
+      }
+    },
+    "select": {
+      "eco_timeout": {
+        "name": "ECO シャットダウン時間",
+        "state": {
+          "four_hours": "4 時間",
+          "one_hour": "1 時間",
+          "six_hours": "6 時間",
+          "two_hours": "2 時間"
+        }
+      },
+      "work_mode": {
+        "name": "動作モード",
+        "state": {
+          "fast": "高速",
+          "mute": "静音",
+          "standard": "標準"
+        }
+      }
+    },
+    "sensor": {
+      "battery": {
+        "name": "バッテリー"
+      },
+      "firmware_version": {
+        "name": "ファームウェアバージョン"
+      },
+      "hardware_version": {
+        "name": "ハードウェアバージョン"
+      },
+      "input_power": {
+        "name": "入力電力"
+      },
+      "output_power": {
+        "name": "出力電力"
+      },
+      "protocol_errors": {
+        "name": "プロトコルエラー"
+      },
+      "parser_discards": {
+        "name": "パーサー破棄数"
+      },
+      "reconnects": {
+        "name": "再接続回数"
+      },
+      "remaining_time": {
+        "name": "残り時間"
+      },
+      "rssi": {
+        "name": "信号強度"
+      },
+      "watchdog_resets": {
+        "name": "ウォッチドッグリセット数"
+      }
+    },
+    "switch": {
+      "ac_output": {
+        "name": "AC 出力"
+      },
+      "car_charger": {
+        "name": "カーチャージャー"
+      },
+      "dc_output": {
+        "name": "DC 出力"
+      },
+      "eco_mode": {
+        "name": "ECO モード"
+      },
+      "light": {
+        "name": "ライト"
+      }
+    }
+  },
+  "options": {
+    "error": {
+      "invalid_boolean": "true または false を入力してください。",
+      "invalid_number": "有効な数値を入力してください。",
+      "out_of_range": "値が許容範囲外です。",
+      "settings_stale_timeout_must_exceed_keepalive_interval": "キープアライブが有効な場合、設定の古さのタイムアウトはキープアライブ間隔より長くしてください。",
+      "stale_timeout_must_exceed_status_interval": "テレメトリーの古さのタイムアウトはステータス要求間隔より長くしてください。",
+      "watchdog_timeout_must_exceed_stale_timeout": "プロトコルウォッチドッグのタイムアウトはテレメトリーの古さのタイムアウトより長くしてください。"
+    },
+    "step": {
+      "init": {
+        "data": {
+          "advanced_timing": "詳細なタイミング設定",
+          "connection_health": "接続状態",
+          "enable_car_charger": "実験的なカーチャージャー制御を有効化",
+          "reconnect_max_delay": "最大再接続遅延（秒）",
+          "settings_keepalive": "設定のキープアライブを有効化",
+          "settings_keepalive_interval": "設定キープアライブ間隔（秒）",
+          "stale_timeout": "テレメトリーの古さのタイムアウト（秒）",
+          "status_interval": "ステータス要求間隔（秒）",
+          "watchdog_timeout": "プロトコルウォッチドッグのタイムアウト（秒）",
+          "settings_stale_timeout": "設定の古さのタイムアウト（秒）"
+        },
+        "data_description": {
+          "enable_car_charger": "実験的な書き込み経路です。モデルとリビジョンの対応が確認されていない場合は無効のままにしてください。",
+          "settings_keepalive": "BLE 環境で設定データが安定して更新されなくなった場合にのみ使用してください。",
+          "settings_keepalive_interval": "値を小さくすると BLE 通信量が増えます。設定の古さのタイムアウトより十分短くしてください。"
+        },
+        "title": "ALLPOWERS BLE オプション"
+      }
+    }
+  },
+  "exceptions": {
+    "command_disconnected": {
+      "message": "デバイスは現在接続されていません。Bluetooth の再接続を待ってから、もう一度お試しください。"
+    },
+    "command_timeout": {
+      "message": "デバイスが確認する前にコマンドがタイムアウトしました。数秒後にもう一度お試しください。"
+    },
+    "command_stale_state": {
+      "message": "このコマンドを送信する前に最新のデバイス状態が必要です。テレメトリーの更新を待ってから、もう一度お試しください。"
+    },
+    "command_unsupported": {
+      "message": "現在のモデルまたはプロトコル状態では、このコマンドはサポートされていません。"
+    },
+    "command_transport": {
+      "message": "コマンド送信中に Bluetooth トランスポートでエラーが発生しました。接続を確認して、もう一度お試しください。"
+    },
+    "command_unconfirmed": {
+      "message": "前回のコマンドはまだ確認されていません。最新の更新を待ってから、もう一度お試しください。"
+    }
+  },
+  "issues": {
+    "failed_unload": {
+      "description": "Home Assistant が {entry_title} をアンロードできなかったため、このエントリーは復旧できない FAILED_UNLOAD 状態です。再読み込みや再設定では復旧できません。Home Assistant を再起動してください。エントリーを削除して作り直さないでください。保存済みのオプションは再起動まで保留されます。問題が再発した場合は、診断情報をダウンロードし、ログのアンロードエラーを確認してください。新しいセットアップが正常に完了すると、この警告は解消されます。",
+      "title": "{entry_title} のアンロード失敗後に再起動が必要"
+    },
+    "invalid_migrated_options": {
+      "description": "{entry_title} の移行済みオプションが無効なため、このエントリーを安全に読み込めません。統合エントリーを再設定し、オプションの既定の関係（`status_interval` < `stale_timeout` < `watchdog_timeout`）を維持してください。",
+      "title": "{entry_title} の移行済みオプションが無効"
+    },
+    "persistent_no_route": {
+      "description": "Home Assistant が接続可能な Bluetooth ルートを見つけられず、{entry_title} への接続が 3 回連続で失敗しました。Bluetooth プロキシの接続とアダプターの可用性を確認し、別のアプリが電源ステーションへの接続を維持していないことを確認してください。",
+      "title": "{entry_title} に接続可能な Bluetooth ルートがありません"
+    },
+    "repeated_watchdog_resets": {
+      "description": "テレメトリーまたはトランスポートのウォッチドッグリセットが繰り返されたため、統合は {entry_title} に何度も再接続しました。BLE 信号品質を改善し、過度に短いタイミング値を避け、アクティブな BLE クライアントが 1 つだけ電源ステーションを制御していることを確認してください。",
+      "title": "{entry_title} でウォッチドッグによる再接続が繰り返されています"
+    },
+    "unexpected_runtime_task_failure": {
+      "description": "{entry_title} に必要な接続またはメンテナンスタスクが繰り返し失敗したか、BLE 接続を安全に解放できませんでした。自動復旧は停止し、書き込みは無効になっています。統合エントリーを再読み込みして再試行してください。Home Assistant がエントリーをアンロードできない場合、または問題が再発した場合は、Home Assistant を再起動し、サニタイズ済みの統合診断情報とログを確認してください。ステータスのポーリングとメンテナンスの一連の処理が正常に完了するか、エントリーが削除された場合にのみ、この警告は解消されます。",
+      "title": "{entry_title} の実行時復旧が停止しました"
+    }
+  },
+  "title": "ALLPOWERS BLE"
+}
