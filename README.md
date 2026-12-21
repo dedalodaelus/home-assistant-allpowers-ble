@@ -29,8 +29,17 @@ Bluetooth Proxy.
   connectable adapters or proxies.
 - **Diagnostics:** monitor connection health and receive actionable Home
   Assistant Repairs.
+- **Languages:** English and Spanish, plus machine-assisted community
+  translations (German, French, Ukrainian, Polish, Italian, Dutch, Portuguese
+  (Brazil and Portugal), Simplified Chinese and Japanese).
 
 Available features depend on the station model and hardware revision.
+
+Translations other than English and Spanish are machine-assisted community
+translations and may contain errors; missing texts are shown in English.
+Corrections from native speakers are welcome: edit only the corresponding
+`custom_components/allpowers_ble/translations/<language>.json` file and open a
+pull request (see [Contributing](CONTRIBUTING.md#translations)).
 
 ## Compatibility
 

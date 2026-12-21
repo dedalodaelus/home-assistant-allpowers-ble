@@ -352,11 +352,12 @@ validator and behavior test. HIL report Markdown remains tied to qualification
 metadata and evidence-provenance checks. `CHANGELOG.md` remains release-managed
 and selects FULL. Workflow-only changes use the Actionlint release pinned by
 the Dev Container image, plus repository workflow contracts and mapped tests.
-Both PR templates run their actual consumer tests. The supported English/Spanish
+Both PR templates run their actual consumer tests. Reference (English/Spanish)
 translations run syntax, key parity, placeholder parity, nonempty string leaf,
-and nonempty command-exception message contracts. Reviewed resources use
-repository and packaging checks; release notices retain their archive and
-fingerprint checks.
+and nonempty command-exception message contracts; community locales run syntax,
+language-tag file name, unknown-key, placeholder, and nonempty string leaf
+contracts and may omit keys. Reviewed resources use repository and packaging
+checks; release notices retain their archive and fingerprint checks.
 Every change under `scripts/` selects FULL, including additions, modifications,
 deletions, and both sides of renames. This covers release tools, repository
 automation, and HIL helpers.
@@ -526,15 +527,35 @@ A pull request should include:
 
 ## Translations
 
-`translations/en.json` is the authoritative English text and key structure; there
-is no `strings.json` (see [#549](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/549)).
-When changing or adding a key, edit `en.json` first, then add the same key and
-the same `{placeholder}` names to every supported locale (`es.json`). A new
-locale tracked by [#137](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/137)
-needs a file under `translations/`; update the validator's locale list and
-validation profile in the same PR. Until then, changes to a new locale select
-FULL validation. Run `make check`; the validator checks keys and placeholders,
-not wording.
+`translations/en.json` is the authoritative English text and key structure;
+there is no `strings.json` (see
+[#549](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/549)).
+Translations are validated in two tiers:
+
+- **Reference locales** (`en.json`, `es.json`) must have the same keys as
+  `en.json`, non-empty string values, the same `{placeholder}` names, and a
+  message for every command exception. When changing or adding a key, edit
+  `en.json` first, then `es.json` in the same pull request.
+- **Community locales** (any other `translations/<language>.json`, tracked by
+  [#137](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/137))
+  may omit keys; Home Assistant shows English for them. They must be valid JSON,
+  must not contain keys that `en.json` lacks, must use non-empty strings, and
+  must keep the `{placeholder}` names of every key they translate. Adding a key
+  to `en.json` therefore never requires updating community locales in the same
+  pull request. Removing or renaming a key does, because the validator rejects
+  community keys that `en.json` lacks.
+- **Meaning changes:** the validator cannot detect a community translation whose
+  meaning is out of date. When a pull request changes the meaning of an
+  existing English string, it must update that key in every community locale
+  or remove it there, so Home Assistant shows the current English text instead
+  of outdated wording. This is mandatory for safety, warning, and recovery
+  text; never keep a translation that softens or contradicts the English.
+
+A locale file name must be a Home Assistant language tag such as `de`, `pt-BR`
+or `zh-Hans`. To correct or add a community translation, edit or create only
+that file and open a pull request; changes to top-level locale files select the
+TRANSLATION validation profile. Run `make check`; the validator checks keys and
+placeholders, not wording.
 
 ## Protocol changes
 

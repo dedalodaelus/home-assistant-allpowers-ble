@@ -85,6 +85,18 @@ def test_reviewed_consumer_exceptions_select_their_profiles() -> None:
     )
 
 
+@pytest.mark.parametrize("name", ["en.json", "de.json", "pt-BR.json", "zh-Hans.json"])
+def test_top_level_locale_files_select_translation_profile(name: str) -> None:
+    path = f"custom_components/allpowers_ble/translations/{name}"
+    assert changes.classify_path(path) == "TRANSLATION"
+
+
+@pytest.mark.parametrize("name", ["sub/de.json", "notes.txt"])
+def test_other_translation_directory_paths_stay_full(name: str) -> None:
+    path = f"custom_components/allpowers_ble/translations/{name}"
+    assert changes.classify_path(path) == "FULL"
+
+
 def test_dependabot_changes_retain_candidate_policy_in_full_plan() -> None:
     path = ".github/dependabot.yml"
     assert changes.classify_path(path) == "FULL"

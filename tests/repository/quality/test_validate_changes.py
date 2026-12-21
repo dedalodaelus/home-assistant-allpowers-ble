@@ -688,7 +688,7 @@ def test_translation_contract_detects_missing_key(
     )
     exceptions = {key: {"message": "Text"} for key in exception_keys}
     english = {"title": {"name": "x"}, "exceptions": exceptions}
-    spanish = {"title": {}, "exceptions": exceptions}
+    spanish = {"exceptions": exceptions}
     (translations / "en.json").write_text(json.dumps(english), encoding="utf-8")
     (translations / "es.json").write_text(json.dumps(spanish), encoding="utf-8")
     monkeypatch.setattr(validate_repository, "INTEGRATION_DIR", root)

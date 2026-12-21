@@ -30,8 +30,18 @@ local o un ESPHome Bluetooth Proxy **activo**.
   adaptadores o proxies disponibles con capacidad de conexión.
 - **Diagnósticos:** consulta el estado de la conexión y recibe avisos de
   reparación de Home Assistant que requieren acción.
+- **Idiomas:** inglés y español, además de traducciones comunitarias asistidas
+  por máquina (alemán, francés, ucraniano, polaco, italiano, neerlandés,
+  portugués (Brasil y Portugal), chino simplificado y japonés).
 
 Las funciones disponibles dependen del modelo y la revisión de hardware.
+
+Las traducciones distintas del inglés y el español son traducciones
+comunitarias asistidas por máquina y pueden contener errores; los textos que
+falten se muestran en inglés. Las correcciones de hablantes nativos son
+bienvenidas: edita solo el archivo
+`custom_components/allpowers_ble/translations/<idioma>.json` correspondiente y
+abre una pull request (consulta [Contribuir](CONTRIBUTING.md#translations)).
 
 ## Compatibilidad
 

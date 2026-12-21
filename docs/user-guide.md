@@ -16,6 +16,7 @@ This guide contains the full setup, operation, safety, and recovery details for 
 - [Communication contract and IoT class](#communication-contract-and-iot-class)
 - [Runtime options](#runtime-options)
 - [Reconfigure entry data](#reconfigure-entry-data)
+- [Languages](#languages)
 - [Diagnostics and logging](#diagnostics-and-logging)
 - [Home Assistant Repairs](#home-assistant-repairs)
 
@@ -375,6 +376,14 @@ entry until Home Assistant restarts; an integration reload is not sufficient.
 
 Use **Options** for runtime tuning (`status_interval`, watchdog and keepalive
 settings). Do not use reconfigure for those option values.
+
+## Languages
+
+Translations other than English and Spanish are machine-assisted community
+translations and may contain errors; missing texts are shown in English.
+Corrections from native speakers are welcome: edit only the corresponding
+`custom_components/allpowers_ble/translations/<language>.json` file and open a
+pull request (see [Contributing](../CONTRIBUTING.md#translations)).
 
 ## Diagnostics and logging
 
