@@ -324,7 +324,8 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
     )
 
     client.errors["set_ac"] = StateUnavailableError(
-        "Unsupported output command for active model profile: r600-unverified-revision"
+        "Output writes are blocked by semantic validation: no semantic contract "
+        "is defined for active model profile r600-unverified-revision"
     )
     with pytest.raises(HomeAssistantError) as error_info:
         await by_key["ac_output"].async_turn_on()
