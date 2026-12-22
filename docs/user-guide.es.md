@@ -312,13 +312,18 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Opción | Valor inicial | Restricción |
 |---|---:|---|
 | Intervalo de solicitud de estado | 20 s | 10–120 s |
-| Caducidad de telemetría | 30 s | Debe superar el intervalo de estado |
-| Tiempo del watchdog de telemetría y transporte | 45 s | Debe superar la caducidad de telemetría |
+| Caducidad de telemetría | 30 s | 15–300 s |
+| Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
 | Keepalive de ajustes | Desactivado | Experimental |
-| Intervalo de keepalive | 540 s | 60–540 s; la caducidad de ajustes debe ser mayor |
+| Intervalo de keepalive | 540 s | 60–540 s |
 | Cargador de coche | Desactivado | Experimental y requiere activación expresa |
+
+El orden estricto es `status_interval < stale_timeout < watchdog_timeout`.
+Cuando el keepalive de ajustes está activado,
+`settings_keepalive_interval` debe ser menor que `settings_stale_timeout`. Cada
+rango temporal se aplica también cuando el keepalive está desactivado.
 
 Los cambios de opciones se aplican en caliente, incluso durante la inicialización,
 sin reiniciar el cliente Bluetooth ni recargar la integración.

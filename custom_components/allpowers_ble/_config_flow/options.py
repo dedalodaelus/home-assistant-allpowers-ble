@@ -18,20 +18,8 @@ from ..const import (
     CONF_STALE_TIMEOUT,
     CONF_STATUS_INTERVAL,
     CONF_WATCHDOG_TIMEOUT,
-    MAX_RECONNECT_MAX_DELAY,
-    MAX_SETTINGS_KEEPALIVE_INTERVAL,
-    MAX_SETTINGS_STALE_TIMEOUT,
-    MAX_STALE_TIMEOUT,
-    MAX_STATUS_INTERVAL,
-    MAX_WATCHDOG_TIMEOUT,
-    MIN_RECONNECT_MAX_DELAY,
-    MIN_SETTINGS_KEEPALIVE_INTERVAL,
-    MIN_SETTINGS_STALE_TIMEOUT,
-    MIN_STALE_TIMEOUT,
-    MIN_STATUS_INTERVAL,
-    MIN_WATCHDOG_TIMEOUT,
 )
-from ..device_client.options import ConnectionOptions
+from ..device_client.options import TIMING_BOUNDS, ConnectionOptions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,33 +58,15 @@ class AllpowersOptionsFlow(OptionsFlow):
                                 vol.Required(
                                     CONF_STATUS_INTERVAL,
                                     default=current.status_interval,
-                                ): vol.All(
-                                    vol.Coerce(float),
-                                    vol.Range(
-                                        min=MIN_STATUS_INTERVAL,
-                                        max=MAX_STATUS_INTERVAL,
-                                    ),
-                                ),
+                                ): _timing_validator(CONF_STATUS_INTERVAL),
                                 vol.Required(
                                     CONF_STALE_TIMEOUT,
                                     default=current.stale_timeout,
-                                ): vol.All(
-                                    vol.Coerce(float),
-                                    vol.Range(
-                                        min=MIN_STALE_TIMEOUT,
-                                        max=MAX_STALE_TIMEOUT,
-                                    ),
-                                ),
+                                ): _timing_validator(CONF_STALE_TIMEOUT),
                                 vol.Required(
                                     CONF_WATCHDOG_TIMEOUT,
                                     default=current.watchdog_timeout,
-                                ): vol.All(
-                                    vol.Coerce(float),
-                                    vol.Range(
-                                        min=MIN_WATCHDOG_TIMEOUT,
-                                        max=MAX_WATCHDOG_TIMEOUT,
-                                    ),
-                                ),
+                                ): _timing_validator(CONF_WATCHDOG_TIMEOUT),
                             }
                         ),
                     ),
@@ -106,23 +76,11 @@ class AllpowersOptionsFlow(OptionsFlow):
                                 vol.Required(
                                     CONF_RECONNECT_MAX_DELAY,
                                     default=current.reconnect_max_delay,
-                                ): vol.All(
-                                    vol.Coerce(float),
-                                    vol.Range(
-                                        min=MIN_RECONNECT_MAX_DELAY,
-                                        max=MAX_RECONNECT_MAX_DELAY,
-                                    ),
-                                ),
+                                ): _timing_validator(CONF_RECONNECT_MAX_DELAY),
                                 vol.Required(
                                     CONF_SETTINGS_STALE_TIMEOUT,
                                     default=current.settings_stale_timeout,
-                                ): vol.All(
-                                    vol.Coerce(float),
-                                    vol.Range(
-                                        min=MIN_SETTINGS_STALE_TIMEOUT,
-                                        max=MAX_SETTINGS_STALE_TIMEOUT,
-                                    ),
-                                ),
+                                ): _timing_validator(CONF_SETTINGS_STALE_TIMEOUT),
                                 vol.Required(
                                     CONF_SETTINGS_KEEPALIVE,
                                     default=current.settings_keepalive,
@@ -130,13 +88,7 @@ class AllpowersOptionsFlow(OptionsFlow):
                                 vol.Required(
                                     CONF_SETTINGS_KEEPALIVE_INTERVAL,
                                     default=current.settings_keepalive_interval,
-                                ): vol.All(
-                                    vol.Coerce(float),
-                                    vol.Range(
-                                        min=MIN_SETTINGS_KEEPALIVE_INTERVAL,
-                                        max=MAX_SETTINGS_KEEPALIVE_INTERVAL,
-                                    ),
-                                ),
+                                ): _timing_validator(CONF_SETTINGS_KEEPALIVE_INTERVAL),
                             }
                         ),
                         {"collapsed": True},
@@ -203,61 +155,6 @@ def _validate_options_input(
     assert settings_keepalive is not None
     assert enable_car_charger is not None
 
-    _validate_range(
-        CONF_STATUS_INTERVAL,
-        status_interval,
-        MIN_STATUS_INTERVAL,
-        MAX_STATUS_INTERVAL,
-        errors,
-    )
-    _validate_range(
-        CONF_STALE_TIMEOUT,
-        stale_timeout,
-        MIN_STALE_TIMEOUT,
-        MAX_STALE_TIMEOUT,
-        errors,
-    )
-    _validate_range(
-        CONF_WATCHDOG_TIMEOUT,
-        watchdog_timeout,
-        MIN_WATCHDOG_TIMEOUT,
-        MAX_WATCHDOG_TIMEOUT,
-        errors,
-    )
-    _validate_range(
-        CONF_RECONNECT_MAX_DELAY,
-        reconnect_max_delay,
-        MIN_RECONNECT_MAX_DELAY,
-        MAX_RECONNECT_MAX_DELAY,
-        errors,
-    )
-    _validate_range(
-        CONF_SETTINGS_STALE_TIMEOUT,
-        settings_stale_timeout,
-        MIN_SETTINGS_STALE_TIMEOUT,
-        MAX_SETTINGS_STALE_TIMEOUT,
-        errors,
-    )
-    _validate_range(
-        CONF_SETTINGS_KEEPALIVE_INTERVAL,
-        settings_keepalive_interval,
-        MIN_SETTINGS_KEEPALIVE_INTERVAL,
-        MAX_SETTINGS_KEEPALIVE_INTERVAL,
-        errors,
-    )
-
-    if stale_timeout <= status_interval:
-        errors[CONF_STALE_TIMEOUT] = "stale_timeout_must_exceed_status_interval"
-    if watchdog_timeout <= stale_timeout:
-        errors[CONF_WATCHDOG_TIMEOUT] = "watchdog_timeout_must_exceed_stale_timeout"
-    if settings_keepalive and settings_stale_timeout <= settings_keepalive_interval:
-        errors[CONF_SETTINGS_STALE_TIMEOUT] = (
-            "settings_stale_timeout_must_exceed_keepalive_interval"
-        )
-
-    if errors:
-        return None, errors
-
     options = ConnectionOptions(
         status_interval=status_interval,
         stale_timeout=stale_timeout,
@@ -268,7 +165,15 @@ def _validate_options_input(
         settings_keepalive_interval=settings_keepalive_interval,
         enable_car_charger=enable_car_charger,
     )
+    errors = {issue.field: issue.reason for issue in options.validation_issues()}
+    if errors:
+        return None, errors
     return options, errors
+
+
+def _timing_validator(key: str) -> vol.All:
+    minimum, maximum = TIMING_BOUNDS[key]
+    return vol.All(vol.Coerce(float), vol.Range(min=minimum, max=maximum))
 
 
 def _parse_float(
@@ -297,14 +202,3 @@ def _parse_bool(
         return raw
     errors[key] = "invalid_boolean"
     return None
-
-
-def _validate_range(
-    key: str,
-    value: float,
-    minimum: float,
-    maximum: float,
-    errors: dict[str, str],
-) -> None:
-    if not minimum <= value <= maximum:
-        errors[key] = "out_of_range"

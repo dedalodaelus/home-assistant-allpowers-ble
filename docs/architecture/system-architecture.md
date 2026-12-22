@@ -471,14 +471,22 @@ described above.
 
 ## 16. Options
 
-`ConnectionOptions` is immutable and independent of Home Assistant internals.
-Validation covers both individual ranges and safety relationships:
+`ConnectionOptions` is immutable and independent of Home Assistant internals. It
+is the sole semantic validator for individual timing ranges and relationships;
+the options flow owns parsing and presents its field-specific reasons:
 
 - telemetry stale timeout must exceed the status-request interval;
 - watchdog timeout must exceed the telemetry stale timeout;
 - when settings keepalive is enabled, settings stale timeout must exceed the
   keepalive interval;
 - booleans accept only real booleans or the integer values zero and one.
+
+The options flow requires every field and accepts only literal booleans. Stored
+options use defaults for missing keys and accept integer zero or one for
+booleans. The flow reports all malformed fields and skips semantic validation
+when parsing fails; runtime mapping validation raises on the first invalid
+value. Nonfinite numbers are semantic range errors in the flow and `ValueError`
+in runtime mapping validation.
 
 Valid option changes are applied to the running client without forcing a BLE
 reload. Existing entities recalculate availability from the new thresholds.

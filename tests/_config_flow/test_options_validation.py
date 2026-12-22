@@ -1,0 +1,248 @@
+"""Shared semantic option validation through both public entry points."""
+
+from __future__ import annotations
+
+from typing import Any, cast
+
+import pytest
+
+from custom_components.allpowers_ble._config_flow import options as flow_options
+from custom_components.allpowers_ble.const import (
+    CONF_RECONNECT_MAX_DELAY,
+    CONF_SETTINGS_KEEPALIVE,
+    CONF_SETTINGS_KEEPALIVE_INTERVAL,
+    CONF_SETTINGS_STALE_TIMEOUT,
+    CONF_STALE_TIMEOUT,
+    CONF_STATUS_INTERVAL,
+    CONF_WATCHDOG_TIMEOUT,
+)
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from tests._config_flow.support import _config_entry
+
+
+def _flow() -> flow_options.AllpowersOptionsFlow:
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = _config_entry(options=ConnectionOptions().as_dict())
+    return flow
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "minimum", "maximum"),
+    [
+        (CONF_STATUS_INTERVAL, 10, 120),
+        (CONF_STALE_TIMEOUT, 15, 300),
+        (CONF_WATCHDOG_TIMEOUT, 25, 600),
+        (CONF_RECONNECT_MAX_DELAY, 5, 300),
+        (CONF_SETTINGS_STALE_TIMEOUT, 60, 3600),
+        (CONF_SETTINGS_KEEPALIVE_INTERVAL, 60, 540),
+    ],
+)
+async def test_flow_and_runtime_accept_timing_boundaries(
+    field: str, minimum: float, maximum: float
+) -> None:
+    for boundary in (minimum, maximum):
+        values = ConnectionOptions().as_dict()
+        values.update(
+            {
+                CONF_STATUS_INTERVAL: 20,
+                CONF_STALE_TIMEOUT: 30,
+                CONF_WATCHDOG_TIMEOUT: 45,
+                CONF_SETTINGS_STALE_TIMEOUT: 600,
+                CONF_SETTINGS_KEEPALIVE_INTERVAL: 540,
+                CONF_SETTINGS_KEEPALIVE: False,
+            }
+        )
+        values[field] = boundary
+        if field == CONF_STATUS_INTERVAL:
+            values[CONF_STALE_TIMEOUT] = max(30, boundary + 1)
+            values[CONF_WATCHDOG_TIMEOUT] = max(45, values[CONF_STALE_TIMEOUT] + 1)
+        elif field == CONF_STALE_TIMEOUT:
+            values[CONF_STATUS_INTERVAL] = min(20, boundary - 1)
+            values[CONF_WATCHDOG_TIMEOUT] = max(45, boundary + 1)
+        elif field == CONF_WATCHDOG_TIMEOUT:
+            values[CONF_STATUS_INTERVAL] = 10
+            values[CONF_STALE_TIMEOUT] = 15
+        options = ConnectionOptions.from_mapping(values)
+        result = await _flow().async_step_init(values)
+        assert result["type"] == "create_entry"
+        assert result["data"] == options.as_dict()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("values", "errors", "message"),
+    [
+        (
+            {CONF_STATUS_INTERVAL: 30, CONF_STALE_TIMEOUT: 30},
+            {CONF_STALE_TIMEOUT: "stale_timeout_must_exceed_status_interval"},
+            "stale_timeout must be greater than status_interval",
+        ),
+        (
+            {CONF_STALE_TIMEOUT: 50, CONF_WATCHDOG_TIMEOUT: 50},
+            {CONF_WATCHDOG_TIMEOUT: "watchdog_timeout_must_exceed_stale_timeout"},
+            "watchdog_timeout must be greater than stale_timeout",
+        ),
+        (
+            {
+                CONF_SETTINGS_KEEPALIVE: True,
+                CONF_SETTINGS_STALE_TIMEOUT: 540,
+                CONF_SETTINGS_KEEPALIVE_INTERVAL: 540,
+            },
+            {
+                CONF_SETTINGS_STALE_TIMEOUT: "settings_stale_timeout_must_exceed_keepalive_interval"
+            },
+            "settings_stale_timeout must be greater than settings_keepalive_interval when keepalive is enabled",
+        ),
+    ],
+)
+async def test_ordering_errors_match_runtime_and_flow(
+    values: dict[str, Any], errors: dict[str, str], message: str
+) -> None:
+    submitted = ConnectionOptions().as_dict() | values
+    result = await _flow().async_step_init(submitted)
+    assert result["type"] == "form"
+    assert result["errors"] == errors
+    with pytest.raises(ValueError, match=".") as raised:
+        ConnectionOptions.from_mapping(submitted)
+    assert str(raised.value) == message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settings_stale", [540, 300])
+async def test_keepalive_disabled_skips_only_its_ordering_rule(
+    settings_stale: float,
+) -> None:
+    submitted = ConnectionOptions().as_dict() | {
+        CONF_SETTINGS_KEEPALIVE: False,
+        CONF_SETTINGS_KEEPALIVE_INTERVAL: 540,
+        CONF_SETTINGS_STALE_TIMEOUT: settings_stale,
+    }
+    assert (
+        ConnectionOptions.from_mapping(submitted).settings_stale_timeout
+        == settings_stale
+    )
+    result = await _flow().async_step_init(submitted)
+    assert result["type"] == "create_entry"
+
+
+@pytest.mark.asyncio
+async def test_multiple_errors_and_range_ordering_precedence() -> None:
+    submitted = ConnectionOptions().as_dict() | {
+        CONF_STATUS_INTERVAL: 9,
+        CONF_STALE_TIMEOUT: 10,
+        CONF_WATCHDOG_TIMEOUT: 10,
+        CONF_SETTINGS_KEEPALIVE: True,
+        CONF_SETTINGS_STALE_TIMEOUT: 60,
+        CONF_SETTINGS_KEEPALIVE_INTERVAL: 60,
+    }
+    result = await _flow().async_step_init(submitted)
+    assert result["errors"] == {
+        CONF_STATUS_INTERVAL: "out_of_range",
+        CONF_STALE_TIMEOUT: "out_of_range",
+        CONF_WATCHDOG_TIMEOUT: "watchdog_timeout_must_exceed_stale_timeout",
+        CONF_SETTINGS_STALE_TIMEOUT: "settings_stale_timeout_must_exceed_keepalive_interval",
+    }
+    with pytest.raises(ValueError, match=".") as raised:
+        ConnectionOptions.from_mapping(submitted)
+    assert str(raised.value) == "status_interval must be between 10 and 120"
+
+    precedence = ConnectionOptions().as_dict() | {
+        CONF_STATUS_INTERVAL: 10,
+        CONF_STALE_TIMEOUT: 10,
+    }
+    result = await _flow().async_step_init(precedence)
+    assert result["errors"] == {
+        CONF_STALE_TIMEOUT: "stale_timeout_must_exceed_status_interval"
+    }
+    with pytest.raises(ValueError, match=".") as raised:
+        ConnectionOptions.from_mapping(precedence)
+    assert str(raised.value) == "stale_timeout must be between 15 and 300"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+async def test_nonfinite_is_semantic_range_error(value: float) -> None:
+    submitted = ConnectionOptions().as_dict() | {
+        CONF_STATUS_INTERVAL: value,
+        CONF_STALE_TIMEOUT: 120,
+        CONF_WATCHDOG_TIMEOUT: 150,
+    }
+    result = await _flow().async_step_init(submitted)
+    assert result["type"] == "form"
+    expected = {CONF_STATUS_INTERVAL: "out_of_range"}
+    if value == float("inf"):
+        expected[CONF_STALE_TIMEOUT] = "stale_timeout_must_exceed_status_interval"
+    assert result["errors"] == expected
+    with pytest.raises(ValueError, match="status_interval must be between 10 and 120"):
+        ConnectionOptions.from_mapping(submitted)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        (CONF_STATUS_INTERVAL, 9),
+        (CONF_STATUS_INTERVAL, 121),
+        (CONF_STALE_TIMEOUT, 14),
+        (CONF_STALE_TIMEOUT, 301),
+        (CONF_WATCHDOG_TIMEOUT, 24),
+        (CONF_WATCHDOG_TIMEOUT, 601),
+        (CONF_RECONNECT_MAX_DELAY, 4),
+        (CONF_RECONNECT_MAX_DELAY, 301),
+        (CONF_SETTINGS_STALE_TIMEOUT, 59),
+        (CONF_SETTINGS_STALE_TIMEOUT, 3601),
+        (CONF_SETTINGS_KEEPALIVE_INTERVAL, 59),
+        (CONF_SETTINGS_KEEPALIVE_INTERVAL, 541),
+    ],
+)
+async def test_out_of_range_is_rejected_by_both_entry_points(
+    field: str, value: float
+) -> None:
+    submitted = ConnectionOptions().as_dict() | {field: value}
+    if field == CONF_STATUS_INTERVAL:
+        submitted[CONF_STALE_TIMEOUT] = 150
+        submitted[CONF_WATCHDOG_TIMEOUT] = 200
+    elif field == CONF_STALE_TIMEOUT:
+        submitted[CONF_STATUS_INTERVAL] = 10
+        submitted[CONF_WATCHDOG_TIMEOUT] = 400 if value > 300 else 45
+    elif field == CONF_WATCHDOG_TIMEOUT:
+        submitted[CONF_STATUS_INTERVAL] = 10
+        submitted[CONF_STALE_TIMEOUT] = 15
+    result = await _flow().async_step_init(submitted)
+    assert result["type"] == "form"
+    assert result["errors"] == {field: "out_of_range"}
+    with pytest.raises(ValueError, match="."):
+        ConnectionOptions.from_mapping(submitted)
+
+
+@pytest.mark.asyncio
+async def test_changed_shared_bounds_reach_flow_and_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        cast(Any, flow_options.TIMING_BOUNDS),
+        CONF_STATUS_INTERVAL,
+        (22, 120),
+    )
+    flow = _flow()
+    cast(Any, flow.config_entry).options = ConnectionOptions(
+        status_interval=22
+    ).as_dict()
+    submitted = ConnectionOptions(status_interval=21).as_dict()
+    result = await flow.async_step_init(submitted)
+    assert result["errors"] == {CONF_STATUS_INTERVAL: "out_of_range"}
+    with pytest.raises(ValueError, match="."):
+        ConnectionOptions.from_mapping(submitted)
+
+
+@pytest.mark.asyncio
+async def test_parse_errors_precede_semantic_errors_and_runtime_is_strict() -> None:
+    submitted = ConnectionOptions().as_dict() | {
+        CONF_STATUS_INTERVAL: "broken",
+        CONF_STALE_TIMEOUT: 1,
+    }
+    result = await _flow().async_step_init(submitted)
+    assert result["errors"] == {CONF_STATUS_INTERVAL: "invalid_number"}
+    with pytest.raises(ValueError, match="could not convert string to float"):
+        ConnectionOptions.from_mapping(submitted)
