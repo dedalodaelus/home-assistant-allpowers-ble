@@ -481,12 +481,15 @@ the options flow owns parsing and presents its field-specific reasons:
   keepalive interval;
 - booleans accept only real booleans or the integer values zero and one.
 
-The options flow requires every field and accepts only literal booleans. Stored
+The Home Assistant form marks fields as required but supplies each current
+option as its default, so omitted submissions use the current value. Its schema
+coerces timing input to floats and rejects malformed, nonfinite, or out-of-range
+values before the submit handler; boolean fields must be literal booleans. The
+submit handler's parser reports all malformed fields and skips semantic
+validation when parsing fails if it receives such input directly. Stored
 options use defaults for missing keys and accept integer zero or one for
-booleans. The flow reports all malformed fields and skips semantic validation
-when parsing fails; runtime mapping validation raises on the first invalid
-value. Nonfinite numbers are semantic range errors in the flow and `ValueError`
-in runtime mapping validation.
+booleans. Runtime mapping validation raises on the first invalid value,
+including `ValueError` for nonfinite timing values.
 
 Valid option changes are applied to the running client without forcing a BLE
 reload. Existing entities recalculate availability from the new thresholds.
