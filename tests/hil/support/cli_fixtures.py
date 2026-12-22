@@ -5,6 +5,7 @@ import argparse
 from typing import Any, TypeAlias
 
 from scripts.hil import cli
+from scripts.hil.ha_version import minimum_ha_version
 
 
 # Registry rows stay heterogeneous so tests exercise runtime validation of API data.
@@ -96,7 +97,7 @@ class FakeHA:
     def config(self) -> dict[str, str | float]:
         self.calls.append(("get", "/api/config"))
         return {
-            "version": "2026.11.3",
+            "version": minimum_ha_version(),
             "latitude": 39.4699,
             "longitude": -0.3763,
             "location_name": "My House",
