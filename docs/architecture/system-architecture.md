@@ -181,7 +181,7 @@ flowchart TB
 | `repairs.py` | Entry-scoped persistent/debounced Repairs for actionable no-route, repeated watchdog, and invalid-migration states. |
 | `protocol/codec.py` | Frame validation, incremental stream recovery, packet decoding, command encoding, and bit-preserving mutation. |
 | `protocol/models.py` | Immutable protocol values and enums. |
-| `protocol/semantics.py` | Profile-specific checks that decide whether decoded state can authorize a write. |
+| `protocol/semantics.py` | Runtime-profile output and settings contracts plus checks that decide whether decoded state is safe for a write. |
 | `diagnostics.py` | Structured runtime diagnostics and recursive identifier sanitization. |
 
 ## 8. Deployment view

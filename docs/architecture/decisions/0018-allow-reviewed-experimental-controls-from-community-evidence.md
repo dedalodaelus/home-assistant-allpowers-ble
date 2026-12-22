@@ -81,8 +81,9 @@ enabled. Otherwise, defer it and keep it read-only.
    and a fresh source snapshot, require profile-specific semantic authorization,
    and block reuse of state made unsafe by a pending or ambiguous transaction.
    [#543][543] requires revalidation under the write lock and was
-   implemented in [#575][575]. The explicit per-operation semantic contract
-   in [#554][554] is open and must land before enablement.
+   implemented in [#575][575]. Production writes also require an explicit
+   semantic contract for the runtime profile and command group; HIL candidates
+   retain their own mandatory validator as described in [#554][554].
 8. Record anomalies, negative evidence and missing observations. Document the
    maintainer's acceptance or rejection of residual risk per operation.
 9. Defer when evidence or semantic understanding is insufficient, an anomaly

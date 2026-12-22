@@ -201,15 +201,15 @@ async def _write_dependent_command(
 
 
 def _connected_pair(
-    *, settings_keepalive: bool = False
+    *, settings_keepalive: bool = False, device_name: str = "ALLPOWERS R600"
 ) -> tuple[StationClient, StatefulStation]:
     station = StatefulStation()
     # FakeHass supplies the small config-entry interface exercised in this setup.
     client = StationClient(
         hass=FakeHass(),  # type: ignore[arg-type]
         address="AA:BB:CC:DD:EE:FF",
-        advertised_name="ALLPOWERS R600",
-        device_identity="ALLPOWERS R600",
+        advertised_name=device_name,
+        device_identity=device_name,
         options=ConnectionOptions(settings_keepalive=settings_keepalive),
     )
     now = asyncio.get_running_loop().time()
@@ -232,8 +232,11 @@ def _connected_pair(
 
 
 @pytest.mark.asyncio
-async def test_station_applies_output_and_settings_sequences_from_wire_bytes() -> None:
-    client, station = _connected_pair()
+@pytest.mark.parametrize("device_name", ["ALLPOWERS R600", "VOLIX P1800"])
+async def test_station_applies_output_and_settings_sequences_from_wire_bytes(
+    device_name: str,
+) -> None:
+    client, station = _connected_pair(device_name=device_name, settings_keepalive=True)
 
     await client.async_set_ac(True)
     assert station.command_vectors == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
@@ -263,6 +266,59 @@ async def test_station_applies_output_and_settings_sequences_from_wire_bytes() -
     snapshot = client.snapshot()
     assert snapshot.settings is not None
     assert snapshot.settings.raw_flags == 0xA5
+
+    await client.async_send_settings_keepalive()
+    assert station.command_vectors[-1] == bytes.fromhex("a5 65 00 b1 01 02 02 a5 02 d7")
+    assert station.state.setting_bits == 0xA5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("device_name", ["ALLPOWERS R600", "VOLIX P1800"])
+async def test_notifications_with_unsafe_values_block_each_write_group_until_recovery(
+    device_name: str,
+) -> None:
+    client, station = _connected_pair(device_name=device_name, settings_keepalive=True)
+    receiver = station.notification_callback
+    assert receiver is not None
+
+    receiver(
+        FakeCharacteristic(),
+        bytearray(_notification(0x01, bytes((0x14, 73, 1, 44, 0, 150, 0, 120)))),
+    )
+    with pytest.raises(StateUnavailableError, match="unknown flag bits"):
+        await client.async_set_ac(True)
+    assert station.writes == []
+
+    receiver(
+        FakeCharacteristic(),
+        bytearray(_notification(0x03, bytes((0xA6, 9, 0, 0, 3, 0x34)))),
+    )
+    with pytest.raises(StateUnavailableError, match="reserved work mode"):
+        await client.async_set_eco(True)
+    with pytest.raises(StateUnavailableError, match="reserved work mode"):
+        await client.async_send_settings_keepalive()
+    assert station.writes == []
+
+    receiver(
+        FakeCharacteristic(),
+        bytearray(_notification(0x03, bytes((0xA0, 9, 0, 0, 3, 0x34)))),
+    )
+    with pytest.raises(StateUnavailableError, match="unsupported ECO timeout"):
+        await client.async_set_eco(True)
+    with pytest.raises(StateUnavailableError, match="unsupported ECO timeout"):
+        await client.async_send_settings_keepalive()
+    assert station.writes == []
+
+    station.publish("output")
+    station.publish("settings")
+    await client.async_set_ac(True)
+    await client.async_set_eco(True)
+    await client.async_send_settings_keepalive()
+    assert station.command_vectors == [
+        bytes.fromhex("a5 65 00 b1 01 01 00 22 53"),
+        bytes.fromhex("a5 65 00 b1 01 02 02 a1 02 d3"),
+        bytes.fromhex("a5 65 00 b1 01 02 02 a1 02 d3"),
+    ]
 
 
 @pytest.mark.asyncio

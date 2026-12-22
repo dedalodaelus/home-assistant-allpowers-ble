@@ -63,6 +63,14 @@ The preferred pattern is:
 In addition to structural payload parsing, define profile-driven semantic checks
 that decide whether a snapshot may authorize writes. Keep semantically invalid
 values observable for diagnostics while denying writes that depend on them.
+`protocol/semantics.py` owns these value contracts; `device_client/model_support.py`
+owns feature authorization. A production write needs both. Contracts are keyed
+by the runtime profile resolved from current-session revision evidence, so
+metadata aliases such as VOLIX's profile key do not create a second contract
+when the runtime code profile remains `r600-hw-0.3`. Register output and
+settings separately; settings updates and keepalive share one settings
+contract. A profile with no additional value restrictions still needs an
+explicit contract that returns no errors.
 
 Do not add a guessed default frame as a fallback.
 

@@ -6,6 +6,8 @@ from typing import Any, cast
 import pytest
 
 from custom_components.allpowers_ble.device_client.model_support import (
+    MODEL_FEATURE_PROFILES,
+    _VERIFIED_R600_REVISIONS,
     FeatureQualification,
     ModelFeature,
     ModelSupport,
@@ -15,6 +17,10 @@ from custom_components.allpowers_ble.device_client.model_support import (
     identify_model,
     model_feature_capability,
     resolve_runtime_model_support,
+)
+from custom_components.allpowers_ble.protocol import (
+    has_output_write_contract,
+    has_settings_write_contract,
 )
 
 
@@ -87,6 +93,33 @@ def test_r600_unknown_revision_is_read_only_experimental() -> None:
     assert support.capabilities.write_output_controls is False
     assert support.capabilities.write_settings_controls is False
     assert support.capabilities.write_settings_keepalive is False
+
+
+def test_every_verified_r600_revision_has_contracts_for_authorized_groups() -> None:
+    for identity in ("ALLPOWERS R600", "VOLIX P1800"):
+        for (
+            hardware_version,
+            raw_hardware_version,
+        ), _profile in _VERIFIED_R600_REVISIONS.items():
+            support = identify_model(
+                identity,
+                hardware_version=hardware_version,
+                raw_hardware_version=raw_hardware_version,
+            )
+            assert support.capabilities.write_output_controls
+            assert support.capabilities.write_settings_controls
+            assert support.capabilities.write_settings_keepalive
+            assert has_output_write_contract(support.profile)
+            assert has_settings_write_contract(support.profile)
+
+
+def test_writable_feature_profiles_are_explicitly_allowlisted() -> None:
+    writable = {
+        profile_id
+        for profile_id, profile in MODEL_FEATURE_PROFILES.items()
+        if any(cap.production_authorized for cap in profile.features.values())
+    }
+    assert writable == {"r600-hw-0.3", "volix-p1800-hw-0.3"}
 
 
 def test_s500_and_s700_are_rejected() -> None:

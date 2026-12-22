@@ -9,6 +9,8 @@ from custom_components.allpowers_ble.protocol import (
     updated_settings,
 )
 from custom_components.allpowers_ble.protocol.semantics import (
+    has_output_write_contract,
+    has_settings_write_contract,
     settings_write_validation_errors,
     status_write_validation_errors,
 )
@@ -116,7 +118,9 @@ def test_verified_profile_rejects_unsupported_eco_timeout() -> None:
     assert "unsupported ECO timeout" in errors[0]
 
 
-def test_unverified_profiles_do_not_apply_r600_semantic_rules() -> None:
+def test_empty_errors_for_unverified_profile_are_not_authorization() -> None:
+    assert not has_output_write_contract("r600-unverified-revision")
+    assert not has_settings_write_contract("r600-unverified-revision")
     status_errors = status_write_validation_errors(
         "r600-unverified-revision",
         _status(raw_flags=0xFF),
@@ -128,6 +132,11 @@ def test_unverified_profiles_do_not_apply_r600_semantic_rules() -> None:
 
     assert status_errors == ()
     assert settings_errors == ()
+
+
+def test_verified_profile_has_output_and_settings_contracts() -> None:
+    assert has_output_write_contract("r600-hw-0.3")
+    assert has_settings_write_contract("r600-hw-0.3")
 
 
 def test_updated_settings_preserves_reserved_work_mode() -> None:

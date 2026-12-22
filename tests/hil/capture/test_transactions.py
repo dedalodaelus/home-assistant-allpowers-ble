@@ -451,6 +451,7 @@ async def test_gatt_setup_first_write_failure_preserves_original_generation(
         ("settings", "timed_out", "confirmation_timed_out"),
         ("output", "invalid", "semantic_validation"),
         ("settings", "invalid", "semantic_validation"),
+        ("keepalive", "invalid", "semantic_validation"),
     ],
 )
 async def test_pre_gatt_guards_record_safe_rejection_without_writes(

@@ -22,6 +22,8 @@ from .model_support import (
     resolve_runtime_model_support,
 )
 from ..protocol import (
+    has_output_write_contract,
+    has_settings_write_contract,
     SettingsData,
     StateUnavailableError,
     StatusData,
@@ -372,6 +374,17 @@ def _require_feature_write_capability_unlocked(
         capability.production_authorized
         and capability.physical_presence is not PhysicalPresence.ABSENT
     ):
+        group = (
+            "output"
+            if feature
+            in {
+                ModelFeature.AC_OUTPUT,
+                ModelFeature.DC_OUTPUT,
+                ModelFeature.LIGHT_OUTPUT,
+            }
+            else "settings"
+        )
+        _require_semantic_contract(owner, group=group, profile=support.profile)
         return
     group = (
         "output"
@@ -401,9 +414,32 @@ def _require_settings_keepalive_capability_unlocked(
     """Reject keepalive writes when the active model profile disallows them."""
     support = owner._runtime_model_support()
     if support.capabilities.write_settings_keepalive:
+        _require_semantic_contract(owner, group="keepalive", profile=support.profile)
         return
     owner._observe_rejection("keepalive", "unsupported_capability")
     raise StateUnavailableError(
         "Unsupported settings keepalive command for active model profile: "
         f"{support.profile}"
+    )
+
+
+def _require_semantic_contract(
+    owner: AllpowersDeviceClient,
+    *,
+    group: Literal["output", "settings", "keepalive"],
+    profile: str,
+) -> None:
+    """Reject production writes whose runtime profile has no value contract."""
+    has_contract = (
+        has_output_write_contract(profile)
+        if group == "output"
+        else has_settings_write_contract(profile)
+    )
+    if has_contract:
+        return
+    owner._observe_rejection(group, "semantic_validation")
+    label = "Output" if group == "output" else "Settings"
+    raise StateUnavailableError(
+        f"{label} writes are blocked by semantic validation: no semantic contract "
+        f"is defined for active model profile {profile}"
     )

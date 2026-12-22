@@ -516,11 +516,18 @@ mask, and sends the complete value. Unknown bits are preserved. Settings writes
 use the same pending-transaction model as output writes.
 
 Before any write frame is built, the client enforces revision-aware model
-capabilities at the transport boundary under the operation lock:
+capabilities and an explicit semantic contract for the runtime profile at the
+transport boundary under the operation lock:
 
 - output writes require `write_output_controls`;
 - settings updates require `write_settings_controls`;
 - settings keepalive requires `write_settings_keepalive`.
+
+Output commands require an output contract; settings updates and keepalive
+require a settings contract. Semantic validators check snapshot values, while
+contract presence authorizes the validator to be used for production writes.
+HIL candidates continue to use their candidate policy's own mandatory semantic
+validator and do not pass through these production gates.
 
 Entity availability remains a UI guard only. Runtime profile downgrades are
 therefore enforced even for direct internal client calls.
