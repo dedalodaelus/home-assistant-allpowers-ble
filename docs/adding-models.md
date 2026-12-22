@@ -88,12 +88,16 @@ while HIL tiers and qualification continue under the existing requirements.
 
 ## 6. Extend model policy
 
-Put profile data in `custom_components/allpowers_ble/device_client/model_profiles.py`; keep identity matching and model selection policy in `custom_components/allpowers_ble/device_client/model_support.py`. Add a profile data record when evidence is ready, and change policy logic only when the evidence requires a new classification or selection rule. Preserve explicit rejection branches ahead of broad family matches.
-
-after protocol evidence exists and the individual
-control's production evidence has been reviewed. Keep explicit rejections ahead
-of broad family matches. Add tests for capitalization, missing names, exact
-rejected revisions, and generic service-UUID candidates. Candidate eligibility
+Put profile data in
+`custom_components/allpowers_ble/device_client/model_profiles.py`; keep identity
+matching and model selection policy in
+`custom_components/allpowers_ble/device_client/model_support.py`. Update either
+module only after protocol evidence exists and the individual control's
+production evidence has been reviewed. Add a profile data record when evidence
+is ready, and change policy logic only when the evidence requires a new
+classification or selection rule. Keep explicit rejections ahead of broad
+family matches. Add tests for capitalization, missing names, exact rejected
+revisions, and generic service-UUID candidates.
 is determined by the model policy and evidence plan; it is not production
 authorization. The #275 attended candidate grant is enforced at runtime for
 eligible HIL operations and does not enable ordinary Home Assistant controls or

@@ -189,7 +189,6 @@ class AllpowersConfigFlow(ReconfigureFlow, domain=DOMAIN):
                 continue
             self._discovered_devices[address] = discovery_info
 
-    @callback
     async def _async_probe_and_create(
         self,
         discovery_info: BluetoothServiceInfoBleak,
