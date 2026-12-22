@@ -374,7 +374,7 @@ def _require_feature_write_capability_unlocked(
         capability.production_authorized
         and capability.physical_presence is not PhysicalPresence.ABSENT
     ):
-        group = (
+        group: Literal["output", "settings"] = (
             "output"
             if feature
             in {
