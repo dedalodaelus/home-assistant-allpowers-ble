@@ -77,6 +77,11 @@ def write_valid_graph(root: Path) -> None:
     write_module(
         root,
         f"{INTEGRATION}/device_client/model_support.py",
+        "from .model_profiles import ModelFeature\n",
+    )
+    write_module(
+        root,
+        f"{INTEGRATION}/device_client/model_profiles.py",
         "class ModelFeature: ...\n",
     )
     write_module(
@@ -162,6 +167,52 @@ def test_device_client_and_hil_package_initializers_enforce_parent_import_safety
         target=target,
         rule=rule,
     )
+
+
+def test_model_profiles_stays_below_model_support_and_outside_decisions_and_hil(
+    tmp_path: Path,
+) -> None:
+    write_valid_graph(tmp_path)
+    assert check_architecture(tmp_path) == []
+
+    profiles = f"{INTEGRATION}/device_client/model_profiles.py"
+    write_module(
+        tmp_path,
+        profiles,
+        "from .gatt import Gatt\nclass ModelFeature: ...\n",
+    )
+    find_violation(
+        tmp_path,
+        source=profiles,
+        line=1,
+        target="custom_components.allpowers_ble.device_client.gatt",
+        rule="device-client value modules may depend only on their declared pure value dependencies",
+    )
+
+    write_module(tmp_path, profiles, "class ModelFeature: ...\n")
+    for relative, source_text in (
+        (
+            f"{INTEGRATION}/device_client/decisions/identity.py",
+            "from ..model_profiles import ModelFeature\n",
+        ),
+        (
+            f"{INTEGRATION}/hil/core.py",
+            "from ..device_client.model_profiles import ModelFeature\n",
+        ),
+    ):
+        write_module(tmp_path, relative, source_text)
+        find_violation(
+            tmp_path,
+            source=relative,
+            line=1,
+            target="custom_components.allpowers_ble.device_client.model_profiles",
+            rule=(
+                "pure decisions may use only standard-library, protocol, sibling decisions, and model_support modules"
+                if "/decisions/" in relative
+                else "reusable HIL core/client may depend only on standard-library, protocol, and device-client value/observer APIs"
+            ),
+        )
+        write_module(tmp_path, relative, "class Placeholder: ...\n")
 
 
 def test_mixed_package_import_preserves_unresolved_alias_dependency(

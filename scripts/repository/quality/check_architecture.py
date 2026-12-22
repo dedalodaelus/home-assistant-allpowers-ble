@@ -15,9 +15,11 @@ DECISIONS = f"{DEVICE_CLIENT}.decisions"
 HIL = f"{PACKAGE}.hil"
 REUSABLE_HIL = {f"{HIL}.core", f"{HIL}.client"}
 MODEL_SUPPORT = f"{DEVICE_CLIENT}.model_support"
+MODEL_PROFILES = f"{DEVICE_CLIENT}.model_profiles"
 VALUE_MODULES = {
     f"{DEVICE_CLIENT}.constants",
     MODEL_SUPPORT,
+    MODEL_PROFILES,
     f"{DEVICE_CLIENT}.models",
     f"{DEVICE_CLIENT}.observer",
 }
@@ -29,7 +31,8 @@ HIL_ALLOWED_DEVICE_CLIENT_MODULES = {
 }
 VALUE_MODULE_DEPENDENCIES = {
     f"{DEVICE_CLIENT}.constants": set(),
-    MODEL_SUPPORT: set(),
+    MODEL_SUPPORT: {MODEL_PROFILES},
+    MODEL_PROFILES: set(),
     f"{DEVICE_CLIENT}.models": {MODEL_SUPPORT, PROTOCOL},
     f"{DEVICE_CLIENT}.observer": {f"{DEVICE_CLIENT}.models"},
 }

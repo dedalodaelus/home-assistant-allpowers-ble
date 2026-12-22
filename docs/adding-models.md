@@ -88,7 +88,8 @@ while HIL tiers and qualification continue under the existing requirements.
 
 ## 6. Extend model policy
 
-Update `custom_components/allpowers_ble/device_client/model_support.py` only
+Put profile data in `custom_components/allpowers_ble/device_client/model_profiles.py`; keep identity matching and model selection policy in `custom_components/allpowers_ble/device_client/model_support.py`. Add a profile data record when evidence is ready, and change policy logic only when the evidence requires a new classification or selection rule. Preserve explicit rejection branches ahead of broad family matches.
+
 after protocol evidence exists and the individual
 control's production evidence has been reviewed. Keep explicit rejections ahead
 of broad family matches. Add tests for capitalization, missing names, exact
