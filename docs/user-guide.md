@@ -312,13 +312,18 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Option | Default | Valid range / behavior |
 |---|---:|---|
 | Status request interval | 20 s | 10–120 s |
-| Telemetry stale timeout | 30 s | Must exceed the status interval |
-| Telemetry and transport watchdog timeout | 45 s | Must exceed the stale timeout |
+| Telemetry stale timeout | 30 s | 15–300 s |
+| Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
 | Settings keepalive | Off | Experimental; disabled unless explicitly enabled |
-| Settings keepalive interval | 540 s | 60–540 s; settings timeout must be longer |
+| Settings keepalive interval | 540 s | 60–540 s |
 | Car charger control | Off | Experimental; exposes no writable control until enabled |
+
+The strict ordering is `status_interval < stale_timeout < watchdog_timeout`.
+When settings keepalive is enabled, `settings_keepalive_interval` must be less
+than `settings_stale_timeout`. Each timing range applies even when keepalive is
+disabled.
 
 Options are applied live, including changes saved during initialization, without
 restarting the Bluetooth client. A full integration reload is not required.
