@@ -122,11 +122,14 @@ flowchart TB
 
     subgraph INTEGRATION[custom_components/allpowers_ble]
         FLOW[config_flow.py]
+        DISCOVERY[_config_flow/discovery.py]
+        RECONFIGURE[_config_flow/reconfigure.py]
         SETUP[__init__.py]
         COORD[coordinator.py]
         CLIENT[client.py]
         DEVICE[device_client package]
         POLICY[device_client/model_support.py]
+        PROFILES[device_client/model_profiles.py]
         OPTIONS[device_client/options.py]
         DIAG[diagnostics.py]
         REPAIRS[repairs.py]
@@ -168,12 +171,15 @@ flowchart TB
 | Path | Responsibility |
 |---|---|
 | `custom_components/allpowers_ble/__init__.py` | Config-entry migration, setup, platform forwarding, live option listener, and shutdown. |
-| `config_flow.py` | Discovery, candidate filtering, duplicate prevention, active probe, manual selection, and options UI. |
+| `config_flow.py` | Bluetooth setup flow, active probe, manual selection, and options UI. |
+| `_config_flow/discovery.py` | Service matching and display-name helpers shared by setup and reconfiguration. |
+| `_config_flow/reconfigure.py` | Reconfiguration flow and registry transition decisions. |
 | `client.py` | Home Assistant Bluetooth adapter. Resolves fresh routes, injects route and lifecycle callbacks, and preserves the established client-facing API. |
 | `device_client/core.py` and `device_client/` | Sole owner of the live GATT session, lock, generation, transactions, runtime tasks, and serialized operations. The package contains HA-independent models, options, capabilities, GATT helpers, observer/setup support, runtime operations, and pure decisions. |
 | `coordinator.py` | Push bridge from client snapshots to Home Assistant entities; initial readiness gate. |
 | `entity.py` and platform modules | Entity metadata, freshness/capability availability, values, and service-error translation. |
-| `device_client/model_support.py` | Device classification and immutable per-profile capability flags. |
+| `device_client/model_support.py` | Device identity, classification, feature lookup, and runtime compatibility policy. |
+| `device_client/model_profiles.py` | Standard-library-only model types, evidence/profile data, and support result constants. |
 | `device_client/options.py` | Home Assistant-independent defaults, types, range checks, and cross-field validation. |
 | `device_client/models.py` | Immutable snapshots, connection statistics, route/policy values, and client errors. |
 | `hil/core.py`, `hil/client.py` | HA-independent bounded capture state, TX classification, and value-only observer formatting; movable with `protocol/` and `device_client/`. |

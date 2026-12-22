@@ -68,7 +68,7 @@ custom_components/allpowers_ble/
 │   ├── api.py, commands.py
 │   ├── connection.py, gatt.py, notifications.py, probe.py
 │   ├── identity.py, maintenance.py, session.py, supervision.py, transactions.py
-│   ├── constants.py, model_support.py, models.py, observer.py, options.py
+│   ├── constants.py, model_profiles.py, model_support.py, models.py, observer.py, options.py
 │   ├── setup.py, utils.py
 │   └── decisions/
 │       ├── __init__.py              # intentionally minimal
@@ -102,13 +102,14 @@ subpackage.
 | `device_client/api.py`, `device_client/commands.py` | Public runtime operations and serialized output, settings, and keepalive commands operating on the single core owner. |
 | `device_client/connection.py`, `device_client/notifications.py`, `device_client/maintenance.py`, `device_client/supervision.py`, `device_client/reconnect.py`, `device_client/transactions.py`, `device_client/session.py`, `device_client/identity.py` | Runtime connection, notification, maintenance, supervision, route-triggered retry, transaction, session, and identity operations. Each receives the core owner explicitly; none creates a second transport or lock. |
 | `device_client/probe.py`, `device_client/gatt.py` | Read-only device probe and GATT topology validation using injected device, route, connector, and observer functions. |
-| `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model capabilities, and runtime constants. |
+| `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/model_profiles.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model policy and profile data, and runtime constants. |
 | `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
 | `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
 | `hil/core.py`, `hil/client.py` | Home Assistant-independent bounded capture state, TX classification, and value-only observer formatting. These modules depend only on the standard library and the protocol/device-client value APIs. |
 | `hil/capabilities.py`, `hil/probe.py`, `hil/trace.py`, `hil/write.py` | Home Assistant HIL capability endpoint, config-flow probe capture, WebSocket trace lifecycle, and experimental-write grants. The single BLE session owner remains in `device_client/core.py`. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
-| `config_flow.py` | Discovery, candidate filtering, active protocol probe, duplicate prevention, reconfigure flow for mutable entry data, and options flow. |
+| `config_flow.py` | Bluetooth setup, active protocol probe, duplicate prevention, and options flow. |
+| `_config_flow/discovery.py`, `_config_flow/reconfigure.py` | Discovery matching/display helpers and the reconfiguration flow. |
 | `entity.py` | Device metadata and freshness-based availability classes. |
 | Platform modules | Home Assistant entities and service error translation. |
 | `diagnostics.py` | Redacted entry/device diagnostics. |
@@ -164,7 +165,8 @@ selects whether to retain state, persist the current identity, or adopt the
 pending candidate. The
 client applies adoption, clears conflict state, and invokes persistence
 callbacks; the helper owns none of those effects. The helper uses only
-`device_client/model_support.py` and the Python standard library, so both
+`device_client/model_support.py` and the Python standard library. The policy
+module re-exports profile values from `device_client/model_profiles.py`; both
 modules remain importable without the Home Assistant package.
 
 ```mermaid
@@ -216,10 +218,11 @@ The enforced contracts are:
   sibling pure decisions and `device_client/model_support.py`. It does not
   import the live client, runtime orchestration, GATT, HIL, or Home Assistant.
   The type-only `SettingsData` protocol reference is permitted.
-- The shared device-client value modules `constants.py`, `model_support.py`,
-  `models.py`, and `observer.py` have their own small dependency contracts.
-  In particular, `model_support.py` remains standard-library-only, and model
-  and observer APIs cannot acquire live client or GATT dependencies transitively.
+- The shared device-client value modules `constants.py`, `model_profiles.py`,
+  `model_support.py`, `models.py`, and `observer.py` have small dependency
+  contracts. `model_profiles.py` is dependency-free; `model_support.py` imports
+  it and remains standard-library-only. Model and observer APIs cannot acquire
+  live client or GATT dependencies transitively.
 - `hil/core.py` and `hil/client.py` use standard-library code,
   `protocol/`, and the device-client `constants`, `models`, `observer`,
   and pure `model_support` APIs. They do not import the live client, GATT,

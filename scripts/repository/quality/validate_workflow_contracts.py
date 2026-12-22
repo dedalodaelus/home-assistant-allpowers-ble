@@ -222,6 +222,7 @@ def _validate_ci_config_flow_step(errors: list[str], step: dict[str, Any]) -> No
             "--cov=custom_components.allpowers_ble.config_flow",
             "--cov=custom_components.allpowers_ble._config_flow.options",
             "--cov=custom_components.allpowers_ble._config_flow.reconfigure",
+            "--cov=custom_components.allpowers_ble._config_flow.discovery",
         )
     ):
         errors.append(
