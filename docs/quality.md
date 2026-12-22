@@ -85,7 +85,7 @@ only to satisfy the metric.
 
 Config-flow readiness has an additional strict gate: CI runs
 `tests/_config_flow/` with branch coverage scoped to
-`custom_components.allpowers_ble.config_flow` and fails unless coverage is 100%.
+`custom_components.allpowers_ble.config_flow`, `custom_components.allpowers_ble._config_flow.options`, `custom_components.allpowers_ble._config_flow.reconfigure`, and `custom_components.allpowers_ble._config_flow.discovery`, and fails unless coverage is 100%.
 
 ## Static and repository checks
 

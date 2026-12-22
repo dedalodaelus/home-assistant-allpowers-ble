@@ -132,6 +132,17 @@ def test_ci_contract_rejects_missing_aggregate_dependency(
             "CI config-flow step must retain 100% line and branch coverage",
         ),
         (
+            lambda step: step.__setitem__(
+                "run",
+                step["run"].replace(
+                    "--cov=custom_components.allpowers_ble._config_flow.discovery",
+                    "",
+                    1,
+                ),
+            ),
+            "CI config-flow step must run the complete config-flow test suite",
+        ),
+        (
             lambda step: step.__setitem__("if", "github.event_name == 'pull_request'"),
             "CI config-flow step must run for pushes and pull requests",
         ),

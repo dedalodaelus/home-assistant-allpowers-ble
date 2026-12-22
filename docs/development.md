@@ -72,7 +72,7 @@ Only read-only HA entity adapters use the narrow HA profile. Shared entity
 authorization and all config-flow source files use FULL because they include
 write-safety, freshness, or identity decisions. Explicit `test_*.py` modules
 run their containing suites, and changes under `tests/_config_flow` retain the
-100% config-flow coverage gate. Shared test helpers, global fixtures, global
+100% config-flow coverage gate across config_flow, _config_flow.options, _config_flow.reconfigure, and _config_flow.discovery. Shared test helpers, global fixtures, global
 `conftest.py`, package initializers, dependencies, validators, and ambiguous
 inputs use FULL. Reviewed local fixtures use only their demonstrated consumer
 suites. Reviewed non-script document or asset deletions may remain narrow only
@@ -388,6 +388,9 @@ USE_REAL_HOMEASSISTANT=0 pytest \
 # Dedicated config-flow gate (must stay at 100% line+branch coverage)
 USE_REAL_HOMEASSISTANT=0 pytest tests/_config_flow \
   --cov=custom_components.allpowers_ble.config_flow \
+  --cov=custom_components.allpowers_ble._config_flow.options \
+  --cov=custom_components.allpowers_ble._config_flow.reconfigure \
+  --cov=custom_components.allpowers_ble._config_flow.discovery \
   --cov-branch \
   --cov-report=term-missing \
   --cov-fail-under=100
