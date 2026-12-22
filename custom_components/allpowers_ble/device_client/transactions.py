@@ -370,23 +370,7 @@ def _require_feature_write_capability_unlocked(
     """Reject a write unless its exact feature is authorized by the profile."""
     support = owner._runtime_model_support()
     capability = owner._model_feature_capability(support, feature)
-    if (
-        capability.production_authorized
-        and capability.physical_presence is not PhysicalPresence.ABSENT
-    ):
-        group: Literal["output", "settings"] = (
-            "output"
-            if feature
-            in {
-                ModelFeature.AC_OUTPUT,
-                ModelFeature.DC_OUTPUT,
-                ModelFeature.LIGHT_OUTPUT,
-            }
-            else "settings"
-        )
-        _require_semantic_contract(owner, group=group, profile=support.profile)
-        return
-    group = (
+    group: Literal["output", "settings"] = (
         "output"
         if feature
         in {
@@ -396,6 +380,12 @@ def _require_feature_write_capability_unlocked(
         }
         else "settings"
     )
+    if (
+        capability.production_authorized
+        and capability.physical_presence is not PhysicalPresence.ABSENT
+    ):
+        _require_semantic_contract(owner, group=group, profile=support.profile)
+        return
     owner._observe_rejection(group, "unsupported_capability")
     if group == "output":
         raise StateUnavailableError(
