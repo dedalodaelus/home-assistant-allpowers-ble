@@ -21,6 +21,7 @@ from .models import (
 )
 from .reconnect import observe_retry_route
 from .utils import _utcnow
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -208,10 +209,11 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
 
             stage = "initial_status_request"
             owner._runtime_setup_deadline = setup_deadline
-            await setup_deadline.wait(
-                owner._write_frame_unlocked(encode_status_request())
-            )
-            owner._last_status_request_monotonic = owner._loop_time()
+            if not acquisition.uses_passive_status(owner):
+                await setup_deadline.wait(
+                    owner._write_frame_unlocked(encode_status_request())
+                )
+                owner._last_status_request_monotonic = owner._loop_time()
             owner._wake_maintenance_loop()
         # The deadline can revoke the session while leaving the setup context.
         if setup_deadline.expired:

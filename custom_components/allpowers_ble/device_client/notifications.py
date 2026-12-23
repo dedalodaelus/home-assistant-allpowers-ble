@@ -12,10 +12,12 @@ from ..protocol import (
     DeviceNameData,
     SettingsData,
     StatusData,
+    StateUnavailableError,
 )
 from .gatt import _write_with_response
 from .models import NotConnectedError
 from .utils import _utcnow
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -29,6 +31,8 @@ def _handle_status_packet(
     owner._status_monotonic = now
     owner._status_version += 1
     owner._session_status_notification_count += 1
+    if acquisition.uses_passive_status(owner):
+        owner._persist_model_identity_if_validated()
     poll_id = owner._runtime_status_poll_id
     if (
         poll_id is not None
@@ -291,6 +295,8 @@ async def _write_frame_unlocked(
 
 
 def _schedule_status_refresh(owner: AllpowersDeviceClient) -> None:
+    if acquisition.uses_passive_status(owner):
+        return
     if owner._refresh_task is not None:
         owner._refresh_task.cancel()
     owner._refresh_task = asyncio.create_task(
@@ -305,7 +311,12 @@ async def _delayed_status_refresh(owner: AllpowersDeviceClient) -> None:
         await owner.async_request_status()
     except asyncio.CancelledError:
         raise
-    except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS):
+    except (
+        NotConnectedError,
+        TimeoutError,
+        StateUnavailableError,
+        *BLEAK_RETRY_EXCEPTIONS,
+    ):
         return
     finally:
         if owner._refresh_task is asyncio.current_task():

@@ -48,6 +48,7 @@ from . import supervision as _supervision
 from . import connection as _connection
 from . import notifications as _notifications
 from . import maintenance as _maintenance
+from . import acquisition as _acquisition
 from . import session as _session
 
 
@@ -197,6 +198,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._settings_monotonic: float | None = None
         self._status_version = 0
         self._session_status_notification_count = 0
+        self._passive_health_marker: tuple[int, int] | None = None
         self._settings_version = 0
         self._last_packet_monotonic: float | None = None
         self._last_status_request_monotonic: float | None = None
@@ -524,17 +526,17 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         )
 
     def _arm_runtime_status_poll(self, poll_id: int, generation: int | None) -> None:
-        return _maintenance._arm_runtime_status_poll(self, poll_id, generation)
+        return _acquisition.arm_runtime_status_poll(self, poll_id, generation)
 
     def _clear_runtime_status_poll(self, poll_id: int | None = None) -> None:
-        return _maintenance._clear_runtime_status_poll(self, poll_id)
+        return _acquisition.clear_runtime_status_poll(self, poll_id)
 
     def _mark_functionally_healthy(
         self,
         generation: int | None,
         poll_id: int | None,
     ) -> None:
-        return _maintenance._mark_functionally_healthy(self, generation, poll_id)
+        return _acquisition.mark_functionally_healthy(self, generation, poll_id)
 
     def _wake_maintenance_loop(self) -> None:
         return _maintenance._wake_maintenance_loop(self)

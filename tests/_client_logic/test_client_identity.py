@@ -49,6 +49,17 @@ def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
             id="stale-settings-do-not-authorize-persistence",
         ),
         pytest.param(
+            {
+                "current_identity": "S700 V2.0",
+                "pending_identity": "S700 V2.0",
+                "settings_fresh": False,
+                "passive_evidence": True,
+            },
+            "ADOPT_PENDING",
+            "S700 V2.0",
+            id="compatible-passive-status-can-confirm-identity",
+        ),
+        pytest.param(
             {"pending_generation": 2},
             "NONE",
             None,

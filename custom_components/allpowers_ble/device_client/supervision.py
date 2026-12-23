@@ -17,6 +17,7 @@ from .models import (
     UnsupportedDeviceError,
 )
 from .api import has_current_session_readiness
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -140,7 +141,10 @@ async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None
     except TimeoutError:
         if (
             owner._connected
-            and owner._last_status_request_monotonic is not None
+            and (
+                owner._last_status_request_monotonic is not None
+                or acquisition.uses_passive_status(owner)
+            )
             and owner._session_status_notification_count == 0
         ):
             owner._record_connection_failure(

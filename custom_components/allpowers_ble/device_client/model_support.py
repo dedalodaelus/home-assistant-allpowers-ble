@@ -221,6 +221,8 @@ def identify_model(
     """Identify known protocol families without guessing across incompatible units."""
     normalized = (name or "").strip().upper()
     identity = canonical_model_identity(name)
+    if normalized == "S700 V2.0":
+        return S700_V2_SUPPORT
     normalized_hw = (hardware_version or "").strip()
     revision_profile: str | None = None
     if normalized_hw and raw_hardware_version is not None:

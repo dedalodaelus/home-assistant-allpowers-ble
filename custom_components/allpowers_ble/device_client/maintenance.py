@@ -27,6 +27,7 @@ from .constants import (
     _STATUS_POLL_RETRY_MAX_DELAY,
 )
 from .models import NotConnectedError
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -96,6 +97,7 @@ async def _handle_due_settings_keepalive(
                 except (
                     NotConnectedError,
                     TimeoutError,
+                    StateUnavailableError,
                     *BLEAK_RETRY_EXCEPTIONS,
                 ) as refresh_ex:
                     _LOGGER.debug(
@@ -189,49 +191,9 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
                 owner, now
             )
 
-        poll_deadline = (
-            now
-            if owner._last_status_request_monotonic is None
-            else owner._last_status_request_monotonic + owner._options.status_interval
+        action_taken, maintenance_poll_id = await _handle_due_status_poll(
+            owner, now, action_taken, maintenance_poll_id
         )
-        if owner._status_poll_retry_not_before_monotonic is not None:
-            poll_deadline = max(
-                poll_deadline, owner._status_poll_retry_not_before_monotonic
-            )
-        if not action_taken and now >= poll_deadline:
-            generation = owner._active_session_generation
-            try:
-                maintenance_poll_id = await owner._request_maintenance_status()
-            except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS) as ex:
-                if (
-                    generation is not None
-                    and owner._connected
-                    and owner._active_session_generation == generation
-                ):
-                    transport = owner._client
-                    if (
-                        isinstance(ex, NotConnectedError)
-                        and transport is not None
-                        and not transport.is_connected
-                    ):
-                        await owner.async_reconnect(
-                            "Status poll found disconnected BLE transport",
-                            expected_session_generation=generation,
-                        )
-                    else:
-                        retry_delay = min(
-                            owner._options.status_interval,
-                            _STATUS_POLL_RETRY_MAX_DELAY,
-                        )
-                        owner._status_poll_retry_not_before_monotonic = (
-                            owner._loop_time() + retry_delay
-                        )
-                _LOGGER.debug(
-                    "Maintenance status request failed (%s)", type(ex).__name__
-                )
-            else:
-                owner._status_poll_retry_not_before_monotonic = None
-            action_taken = True
 
         generation = owner._active_session_generation
         if (
@@ -246,6 +208,8 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
                 generation,
                 maintenance_poll_id,
             )
+        if acquisition.uses_passive_status(owner):
+            acquisition.record_passive_maintenance_cycle(owner)
 
         wait_reference = owner._loop_time()
         next_deadline = (
@@ -257,6 +221,63 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
         if next_deadline is not None:
             timeout = max(0.001, next_deadline - wait_reference)
         await owner._wait_for_maintenance_wakeup(timeout)
+
+
+async def _handle_due_status_poll(
+    owner: AllpowersDeviceClient,
+    now: float,
+    action_taken: bool,
+    maintenance_poll_id: int | None,
+) -> tuple[bool, int | None]:
+    """Poll only active profiles when the configured request deadline arrives."""
+    poll_deadline = (
+        now
+        if owner._last_status_request_monotonic is None
+        else owner._last_status_request_monotonic + owner._options.status_interval
+    )
+    if owner._status_poll_retry_not_before_monotonic is not None:
+        poll_deadline = max(
+            poll_deadline, owner._status_poll_retry_not_before_monotonic
+        )
+    if action_taken or acquisition.uses_passive_status(owner) or now < poll_deadline:
+        return action_taken, maintenance_poll_id
+
+    generation = owner._active_session_generation
+    try:
+        maintenance_poll_id = await owner._request_maintenance_status()
+    except (
+        NotConnectedError,
+        TimeoutError,
+        StateUnavailableError,
+        *BLEAK_RETRY_EXCEPTIONS,
+    ) as ex:
+        if (
+            generation is not None
+            and owner._connected
+            and owner._active_session_generation == generation
+        ):
+            transport = owner._client
+            if (
+                isinstance(ex, NotConnectedError)
+                and transport is not None
+                and not transport.is_connected
+            ):
+                await owner.async_reconnect(
+                    "Status poll found disconnected BLE transport",
+                    expected_session_generation=generation,
+                )
+            else:
+                retry_delay = min(
+                    owner._options.status_interval,
+                    _STATUS_POLL_RETRY_MAX_DELAY,
+                )
+                owner._status_poll_retry_not_before_monotonic = (
+                    owner._loop_time() + retry_delay
+                )
+        _LOGGER.debug("Maintenance status request failed (%s)", type(ex).__name__)
+    else:
+        owner._status_poll_retry_not_before_monotonic = None
+    return True, maintenance_poll_id
 
 
 async def _request_maintenance_status(
@@ -283,67 +304,6 @@ async def _request_maintenance_status(
         owner._clear_runtime_status_poll(poll_id)
         raise
     return poll_id
-
-
-def _arm_runtime_status_poll(
-    owner: AllpowersDeviceClient, poll_id: int, generation: int | None
-) -> None:
-    """Bind functional-health evidence to a poll at the locked write boundary."""
-    owner._runtime_status_poll_id = poll_id
-    owner._runtime_status_poll_generation = generation
-    owner._runtime_status_poll_write_completed_id = None
-    owner._runtime_status_poll_response_id = None
-    owner._runtime_status_poll_cycle_completed_id = None
-
-
-def _clear_runtime_status_poll(
-    owner: AllpowersDeviceClient, poll_id: int | None = None
-) -> None:
-    """Discard poll evidence, optionally only when it belongs to one attempt."""
-    if poll_id is not None and owner._runtime_status_poll_id != poll_id:
-        return
-    owner._runtime_status_poll_id = None
-    owner._runtime_status_poll_generation = None
-    owner._runtime_status_poll_write_completed_id = None
-    owner._runtime_status_poll_response_id = None
-    owner._runtime_status_poll_cycle_completed_id = None
-
-
-def _mark_functionally_healthy(
-    owner: AllpowersDeviceClient,
-    generation: int | None,
-    poll_id: int | None,
-) -> None:
-    """Record a full maintenance poll/response on a healthy live runtime."""
-    if (
-        generation is None
-        or poll_id is None
-        or generation != owner._active_session_generation
-        or owner._runtime_failure_reason is not None
-        or poll_id != owner._runtime_status_poll_id
-        or generation != owner._runtime_status_poll_generation
-        or poll_id != owner._runtime_status_poll_write_completed_id
-        or poll_id != owner._runtime_status_poll_response_id
-        or poll_id != owner._runtime_status_poll_cycle_completed_id
-        or owner._functional_health_generation == generation
-        or not owner.is_connected
-        or not owner._ready_event.is_set()
-        or owner._status is None
-        or owner._status_monotonic is None
-        or owner._connection_task is None
-        or owner._connection_task.done()
-        or owner._maintenance_task is None
-        or owner._maintenance_task.done()
-    ):
-        return
-
-    owner._functional_health_generation = generation
-    owner._functional_recovery_count += 1
-    owner._runtime_failure_count = 0
-    owner._clear_runtime_status_poll(poll_id)
-    owner._functional_health_event.set()
-    _LOGGER.info("ALLPOWERS BLE runtime passed functional maintenance check")
-    owner._emit_update()
 
 
 def _wake_maintenance_loop(owner: AllpowersDeviceClient) -> None:
@@ -396,6 +356,7 @@ def _next_maintenance_deadline(
         stale_timeout=owner._options.stale_timeout,
         settings_monotonic=owner._settings_monotonic,
         settings_stale_timeout=owner._options.settings_stale_timeout,
+        status_polling=not acquisition.uses_passive_status(owner),
     )
 
 
@@ -430,6 +391,8 @@ def _settings_keepalive_authorization_pending(
 ) -> bool:
     """Return whether a supported candidate still lacks live identity evidence."""
     current_support = support or owner._runtime_model_support()
+    if current_support.passive_telemetry:
+        return False
     return settings_keepalive_authorization_pending(
         supported=current_support.supported,
         identity=canonical_model_identity(owner._device_identity),

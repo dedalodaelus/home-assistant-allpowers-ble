@@ -313,6 +313,7 @@ async def _read_probe_result(
     advertised_name: str,
     deadline: float,
     support_profile: str,
+    passive_telemetry: bool,
     progress: _ProbeProgress,
     get_characteristics: Callable[
         [BleakClient], tuple[BleakGATTCharacteristic, BleakGATTCharacteristic]
@@ -341,6 +342,66 @@ async def _read_probe_result(
         get_characteristics=get_characteristics,
     )
 
+    if not passive_telemetry:
+        await _send_probe_status_request(
+            client,
+            write_characteristic,
+            slot=slot,
+            generation=generation,
+            normalized_address=normalized_address,
+            deadline=deadline,
+            select_write_mode=select_write_mode,
+            status_request_encoder=status_request_encoder,
+        )
+
+    try:
+        async with asyncio.timeout(_remaining(deadline)):
+            await packet_state.status_event.wait()
+        _remaining(deadline)
+    except TimeoutError as ex:
+        _emit_probe_event(slot, "probe_record", "probe_status_timeout", generation)
+        raise ProbeStatusTimeoutError(
+            f"Probe status timed out for {normalized_address}"
+        ) from ex
+    if packet_state.status is None:  # pragma: no cover - event invariant
+        raise TimeoutError("Status event was set without a status frame")
+    resolved_support = identify_model(
+        advertised_name,
+        hardware_version=(
+            packet_state.settings.hardware_version if packet_state.settings else None
+        ),
+        raw_hardware_version=(
+            packet_state.settings.raw_hardware_version
+            if packet_state.settings
+            else None
+        ),
+    )
+    try:
+        _remaining(deadline)
+    except TimeoutError as ex:
+        raise ProbeStatusTimeoutError(
+            f"Probe status timed out for {normalized_address}"
+        ) from ex
+    return ProbeResult(
+        status=packet_state.status,
+        settings=packet_state.settings,
+        model_support=resolved_support,
+    )
+
+
+async def _send_probe_status_request(
+    client: BleakClient,
+    write_characteristic: BleakGATTCharacteristic,
+    *,
+    slot: ObserverSlot | None,
+    generation: int,
+    normalized_address: str,
+    deadline: float,
+    select_write_mode: Callable[[BleakGATTCharacteristic], bool],
+    status_request_encoder: Callable[[], bytes],
+) -> None:
+    """Request initial status for profiles that use active polling."""
+    probe_transaction_id: str | None = None
     try:
         frame = status_request_encoder()
         with_response = select_write_mode(write_characteristic)
@@ -393,40 +454,6 @@ async def _read_probe_result(
         "write_ok",
         generation,
         transaction_id=probe_transaction_id,
-    )
-
-    try:
-        async with asyncio.timeout(_remaining(deadline)):
-            await packet_state.status_event.wait()
-        _remaining(deadline)
-    except TimeoutError as ex:
-        _emit_probe_event(slot, "probe_record", "probe_status_timeout", generation)
-        raise ProbeStatusTimeoutError(
-            f"Probe status timed out for {normalized_address}"
-        ) from ex
-    if packet_state.status is None:  # pragma: no cover - event invariant
-        raise TimeoutError("Status event was set without a status frame")
-    resolved_support = identify_model(
-        advertised_name,
-        hardware_version=(
-            packet_state.settings.hardware_version if packet_state.settings else None
-        ),
-        raw_hardware_version=(
-            packet_state.settings.raw_hardware_version
-            if packet_state.settings
-            else None
-        ),
-    )
-    try:
-        _remaining(deadline)
-    except TimeoutError as ex:
-        raise ProbeStatusTimeoutError(
-            f"Probe status timed out for {normalized_address}"
-        ) from ex
-    return ProbeResult(
-        status=packet_state.status,
-        settings=packet_state.settings,
-        model_support=resolved_support,
     )
 
 
@@ -504,6 +531,7 @@ async def probe_device(
             advertised_name=advertised_name,
             deadline=deadline,
             support_profile=support.profile,
+            passive_telemetry=support.passive_telemetry,
             progress=progress,
             get_characteristics=get_characteristics,
             select_write_mode=select_write_mode,
