@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.models import NotConnectedError
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._support.r1500_station import R1500Station
 from tests.ha_stubs import FakeCharacteristic
@@ -124,10 +126,19 @@ async def test_output_frames_are_literal_and_preserve_sibling_and_light(
         "ac-consent-only-for-dc",
         "wrong-hardware",
         "wrong-raw-hardware",
+        "missing-hardware",
         "wrong-firmware",
         "wrong-raw-firmware",
+        "missing-firmware",
         "old-scope",
         "stale-settings",
+        "missing-settings",
+        "missing-status",
+        "identity-conflict",
+        "wrong-model",
+        "unknown-status-bits",
+        "unapproved-light",
+        "missing-write-characteristic",
         "disconnected",
     ],
 )
@@ -145,23 +156,80 @@ async def test_ineligible_or_unconsented_state_sends_no_output_frame(case: str) 
         options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
     elif case == "wrong-raw-firmware":
         options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    elif case in {"missing-hardware", "missing-firmware"}:
+        options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    elif case == "wrong-model":
+        options = ConnectionOptions(
+            experimental_ac_output_scope=SCOPE,
+            experimental_dc_output_scope=SCOPE,
+        )
 
     client, station = _connected_client(
         options,
-        hardware_version="0.2" if case == "wrong-hardware" else "0.1",
-        raw_hardware_version=0x02 if case == "wrong-raw-hardware" else 0x01,
-        firmware_version="0.5" if case == "wrong-firmware" else "0.6",
-        raw_firmware_version=0x05 if case == "wrong-raw-firmware" else 0x06,
+        hardware_version=(
+            "0.2"
+            if case == "wrong-hardware"
+            else "0.0"
+            if case == "missing-hardware"
+            else "0.1"
+        ),
+        raw_hardware_version=(
+            0x02
+            if case == "wrong-raw-hardware"
+            else 0
+            if case == "missing-hardware"
+            else 0x01
+        ),
+        firmware_version=(
+            "0.5"
+            if case == "wrong-firmware"
+            else "0.0"
+            if case == "missing-firmware"
+            else "0.6"
+        ),
+        raw_firmware_version=(
+            0x05
+            if case == "wrong-raw-firmware"
+            else 0
+            if case == "missing-firmware"
+            else 0x06
+        ),
     )
     if case == "stale-settings":
         client._settings_monotonic = (
             client._loop_time() - client._options.settings_stale_timeout - 1
         )
+    elif case == "missing-settings":
+        client._settings = None
+        client._settings_monotonic = None
+    elif case == "missing-status":
+        client._status = None
+        client._status_monotonic = None
+    elif case == "identity-conflict":
+        client._identity_conflicted = True
+    elif case == "wrong-model":
+        client._device_identity = "VOLIX P300"
+    elif case == "unknown-status-bits":
+        assert client._status is not None
+        client._status = replace(
+            client._status, raw_flags=client._status.raw_flags | 0x04
+        )
+    elif case == "missing-write-characteristic":
+        client._write_characteristic = None
     elif case == "disconnected":
         client._connected = False
 
-    with pytest.raises(StateUnavailableError):
-        if case == "ac-consent-only-for-dc":
+    expected_error = (
+        (NotConnectedError, StateUnavailableError)
+        if case == "disconnected"
+        else NotConnectedError
+        if case == "missing-write-characteristic"
+        else StateUnavailableError
+    )
+    with pytest.raises(expected_error):
+        if case == "unapproved-light":
+            await client.async_set_light(True)
+        elif case in {"ac-consent-only-for-dc", "wrong-model"}:
             await client.async_set_dc(True)
         else:
             await client.async_set_ac(True)
