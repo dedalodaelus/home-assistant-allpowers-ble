@@ -63,7 +63,7 @@ coche. Otros firmwares y rutas no quedan cualificados automáticamente.
 ³ Solo es elegible AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` de la
 sesión Bluetooth actual. CA y CC requieren opt-ins independientes, desactivados
 por defecto; este alcance experimental no tiene cualificación física con la
-versión actual.
+versión actual. Consulta [cómo activarlos y sus límites](docs/user-guide.es.md#controles-experimentales-de-ca-y-cc).
 
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles
@@ -90,8 +90,8 @@ reintentes a ciegas. Puedes informar de forma sanitizada el modelo/revisión,
 la ruta, las versiones de la integración/HA y las observaciones en
 [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
 para R1500 LITE o [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
-para S700 V2.0. Los comentarios son voluntarios y no cualifican el hardware ni
-habilitan controles adicionales.
+para S700 V2.0, que esta versión aún no admite. Los comentarios son voluntarios
+y no cualifican el hardware ni habilitan controles adicionales.
 
 ## Requisitos e instalación
 

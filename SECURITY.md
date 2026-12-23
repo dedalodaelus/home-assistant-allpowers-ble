@@ -36,42 +36,59 @@ serial numbers, location data, or Home Assistant diagnostics to the repository.
 
 ## BLE trust model and authentication boundaries
 
-### What is authenticated
+The station protocol has no cryptographic authentication. The checks below reduce
+mistakes and unsafe writes. They do not prove that a station is genuine.
 
-- **Device identification**: The integration uses active protocol probe to verify that a device exposes the expected GATT service, characteristics, and valid protocol frames. This confirms the presence of the ALLPOWERS protocol implementation, not the physical identity.
-- **Protocol compliance**: Incoming notifications are validated for correct headers, lengths, checksums, and payload structure. Unknown or malformed frames are rejected.
+### What the integration checks
+
+- **Protocol compatibility**: The setup probe checks for the expected GATT service and characteristics and a valid status frame. This shows a compatible protocol, not which physical device answered.
+- **Frame integrity**: Incoming frames are checked for headers, lengths, checksums, and payload structure. The one-byte XOR checksum detects some accidental corruption. It does not authenticate a message, because any sender can calculate it.
+- **Reported revision**: Hardware and firmware versions are values that the device reports in the current GATT session. The integration uses them to select a reviewed profile. A device could report false values.
 - **Capability-based write authorization**: Verified profiles use production permissions. A reviewed experimental profile can expose only individually opted-in controls for its exact live revision and firmware scope; every output write still requires current-session identity, fresh telemetry, and semantic validation. Other experimental profiles remain read-only.
 
-### What is NOT authenticated
+### What is not authenticated
 
-- **Cryptographic device authentication**: Bluetooth LE does not employ cryptographic signatures for the protocol commands implemented by this integration. BLE pairing/bonding is not used.
-- **Command authenticity**: Any device on the local network that exposes the FFF0 service and a matching protocol can respond to commands. There is no mechanism to cryptographically prove that responses originate from the intended device.
-- **Physical identity**: Bluetooth advertisements can be spoofed by other devices on the same local network. The integration relies on proximity and service discovery, not cryptographic proof.
+- **Device identity**: Another BLE device in range could imitate the name, service UUID, frames, and reported revision.
+- **Messages**: The application protocol has no signature or sequence number, so the integration cannot verify who sent a frame.
+- **Bluetooth link**: The integration does not request pairing or bonding and does not check whether the link is encrypted. The project has not evaluated the link-layer security of the stations. Do not assume an encrypted or authenticated link.
+- **Replay**: Fresh telemetry from the same GATT session keeps a read-modify-write command from using old state. It does not protect against captured and replayed frames.
+
+### Separate controls
+
+| Control | What it does | What it does not do |
+|---|---|---|
+| Home Assistant users and entity permissions | Decide who can call an entity action, including remotely | Identify the station or require someone nearby |
+| Experimental opt-in | Allows one reviewed AC or DC control for one entry; off by default | Act as a user permission, enforce attended use, or validate hardware |
+| Attended HIL authorization | Lets a Home Assistant administrator request a temporary, single-use grant for a pre-reviewed test operation | Create normal entities or authorize production writes |
+| BLE adapter or proxy | Carries the messages | Authenticate the station or the messages |
+| Physical observation | Lets a person confirm the real effect on the station | Happen automatically; telemetry and successful actions do not replace it |
 
 ### Trust assumptions
 
-The security model depends on:
-
-1. **Physical proximity**: Only devices within Bluetooth range of Home Assistant or a proxy can be discovered or receive commands. This creates an implicit local-network boundary.
-2. **Trusted network**: Home Assistant's Bluetooth stack is assumed to route only to trusted adapters and proxies within the local network.
+1. **Radio proximity**: Only devices within Bluetooth range of Home Assistant or a proxy can be reached. This limits exposure but does not prove identity. Authorized users and automations can still act through Home Assistant from anywhere.
+2. **Trusted Home Assistant and transport**: Home Assistant, its adapters, and its proxies are managed by trusted administrators. A proxy can see and relay the messages it carries.
 3. **Profile verification**: Production writes require a matching verified hardware profile. Experimental AC/DC writes additionally require exact current-session HW/FW evidence, independent stored consent, fresh state, and a matching semantic contract.
-4. **Home Assistant access control**: Only users with Home Assistant configuration.yaml access or entity control permissions can issue commands.
+
+### Credentials
+
+- The integration needs no vendor cloud account, stores no cloud credentials, and uses no station key.
+- The HIL command-line tool is a separate developer tool. It needs a Home Assistant access token, which it does not save. HIL write grants are temporary and kept in memory.
+- Treat access tokens as secrets. Remove them from logs, screenshots, and reports.
 
 ### Mitigations and limitations
 
 - **Fail-closed for unreviewed devices**: Devices without verified production permissions or an exact reviewed experimental control scope remain read-only, regardless of protocol validity or appearance. AP R1500 LITE AC/DC opt-ins are limited to HW 0.1/raw `0x01` and FW 0.6/raw `0x06`; this scope has no current-build physical qualification.
-- **Semantic write validation**: Verified profiles use state-based validation to reject writes when unknown flag bits or semantic inconsistencies are detected in device status.
+- **Semantic write validation**: Writable profiles reject writes when unknown flag bits or semantic inconsistencies are detected in device state.
 - **Address redaction**: Diagnostics do not expose Bluetooth addresses or advertised names, limiting information leakage in shared logs.
-- **No credentials**: The protocol and integration store no shared secrets, tokens, or keys that could be compromised and reused remotely.
 
 ### Attack scenarios within scope
 
-- **Local spoofing**: An attacker with physical proximity could advertise a BLE device with matching name and service UUID to perform reconnaissance or attempt protocol commands. Mitigation: Active probe validation and strict profile matching limit exposure. Writes are rejected for unverified profiles.
-- **Man-in-the-middle on Bluetooth link**: An attacker between Home Assistant and the device could observe telemetry or attempt to intercept commands. Mitigation: Use a secure Bluetooth adapter or ESPHome proxy in a trusted location.
-- **Replay within connection lifetime**: Captured packets could be replayed if intercepted during an active connection. Mitigation: Commands include freshness requirements (e.g., status snapshot read-modify-write pattern). Long-lived static connections are not assumed.
+- **Local spoofing**: A nearby device could imitate a station. Probe validation and profile matching reject incompatible or unreviewed devices, but they cannot detect a faithful imitation.
+- **Interception or modification of the Bluetooth link**: A nearby attacker could try to observe or change messages. Trusted adapter and proxy placement reduces exposure but does not add authentication.
+- **Replay**: The protocol has no known replay protection. Freshness checks only prevent the integration from building commands on stale state.
 
 ### Out of scope
 
-- **Remote attacks**: The integration does not expose cloud endpoints or accept commands from outside the local network.
+- **Remote access to Home Assistant**: The integration exposes no cloud or HTTP endpoint. Its HIL WebSocket commands require a Home Assistant administrator. Anyone authorized in Home Assistant can control permitted entities remotely if remote access is enabled; securing that access is part of the Home Assistant setup.
 - **Home Assistant compromise**: If Home Assistant itself is compromised, any protection boundary fails. Assume Home Assistant and its configuration are managed by trusted administrators.
 - **Bluetooth driver vulnerabilities**: Bugs in the underlying BLE implementation are outside the integration's control.

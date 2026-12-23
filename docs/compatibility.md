@@ -27,7 +27,9 @@ The repository distinguishes three runtime code-profile levels:
   qualification is complete.
 - **Experimental**: the device advertises a candidate name and passes the active
   GATT/protocol probe, but the exact hardware revision has not been fully
-  validated. These devices run in read-only mode.
+  validated. These devices run in read-only mode, except for individually
+  reviewed AC and DC controls that the user enables. See
+  [Experimental access is not qualification](#experimental-access-is-not-qualification).
 - **Rejected**: available evidence indicates another protocol revision; setup is
   stopped before a persistent entry is created.
 
@@ -144,12 +146,31 @@ change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, an
 | R600 discovery candidate with an unrecognized identity (for example, `R6000`) | Experimental | A discovery-prefix match is not canonical identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | Canonical VOLIX P1800 identity with verified revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Accepted after active probe using the R600 protocol profile and the same runtime write safety checks. PR #183 reports one physical unit with firmware `0xF1`, but no observed route or per-control results. |
 | AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current GATT session | Experimental AC/DC, each disabled by default and independently opted in | Scope-bound consent and serialized output contract apply. Contributor evidence #248 supports preliminary eligibility; no current-build physical qualification is claimed. Other revisions, firmware, light, settings, and keepalive remain unavailable. |
+| AP R1500 LITE with other or missing hardware/firmware facts | Experimental | Telemetry only. AC and DC opt-ins are not offered and stored consent does not authorize writes. |
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
 | AP S500 | Rejected | Aborted as a known different protocol family. |
-| AP S700 V2 | Rejected | Aborted as a known different protocol family. |
+| AP S700 V2 | Rejected in this version | Setup is aborted. Contributor evidence in [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608) supports a planned experimental profile that is not implemented yet. |
 | Generic `ALLPOWERS*` | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 | Service UUID FFF0 without a useful name | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
+
+### Experimental access is not qualification
+
+Experimental access lets a user try one reviewed control. Qualification records
+physical evidence for an exact model, revision, firmware, and route. One does not
+imply the other, and user feedback changes neither automatically.
+
+| Model | Access in this version | Evidence | HIL qualification |
+|---|---|---|---|
+| AP R1500 LITE HW 0.1, FW 0.6 | Separate AC and DC opt-ins, off by default | Contributor report [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248): one unit, active ESPHome proxy, locally modified earlier build. Unresolved telemetry silence and one lost command. | None |
+| AP S700 V2.0 | None; setup is rejected | Contributor report [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608): one unit, local adapter, independent client, firmware unknown. "AP-SS-007" is a label, not a revision observed over BLE. | None |
+| AP S300 | Telemetry only | No physical report; verification is tracked in [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). | None |
+
+The observed route is provenance, not a restriction. A compatible local adapter or
+active ESPHome proxy can be used, but a route without a report is physically
+untested. The [qualification matrix](../tests/hil/qualification_matrix.json) has no
+entries for these models. For steps, risks, and limits, see the
+[user guide](user-guide.md#experimental-ac-and-dc-controls).
 
 ## Why advertisement matching is broad
 
@@ -268,13 +289,14 @@ recovery check succeeds.
 
 ## Security and trust model
 
-Write authorization is a local trust decision and depends on multiple layers:
-
-- Home Assistant user permissions control who can issue entity writes.
-- BLE proximity constrains range but does not remove local radio risk.
-- ESPHome proxies and local adapters are part of the trusted transport boundary.
+- Home Assistant decides which users, automations, and scripts can call entity
+  actions, including through remote access.
+- An experimental opt-in allows one reviewed control for one entry. It is not a user
+  permission and does not require anyone to be present.
+- BLE range limits radio reach. It does not prove device identity.
+- ESPHome proxies and local adapters are trusted transport, not authentication.
+- Telemetry and successful actions do not replace physical observation.
 - Experimental profiles create only individually consented entities when their exact live scope is eligible; other experimental profiles remain read-only.
-
 For safety, avoid unattended automation of critical loads. Prefer notifications,
 manual acknowledgements, and explicit conditions for connectivity, telemetry
 freshness, and battery thresholds before issuing non-critical control actions.
@@ -361,10 +383,13 @@ control entities remain in the registry but become unavailable.
 
 Write authorization assumes:
 
-- **Local network isolation**: Only devices on the local network can be discovered
-  or issued commands.
-- **Physical proximity**: BLE range limits attack surface to nearby locations.
-- **Home Assistant access control**: Only users with configuration or entity
-  control permissions can issue commands.
-- **No credential compromise**: The protocol uses no shared secrets; there is no
-  token or key to leak remotely.
+- **Radio proximity**: BLE range limits who can reach the station by radio. An
+  authorized Home Assistant user or automation can still send commands remotely.
+- **Trusted transport**: Home Assistant and its adapters and proxies are managed by
+  trusted administrators.
+- **Home Assistant access control**: Home Assistant authenticates users and applies
+  entity permissions.
+- **Unauthenticated protocol**: The station protocol has no key or signature.
+  Matching names, UUIDs, and reported revisions show compatibility, not authenticity.
+
+See the [security policy](../SECURITY.md#ble-trust-model-and-authentication-boundaries).

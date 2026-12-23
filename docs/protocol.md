@@ -224,6 +224,9 @@ b[0] XOR b[1] XOR ... XOR b[n] == 0
 The encoder appends the XOR of all existing bytes. The decoder verifies the
 complete frame before parsing any payload.
 
+The checksum detects some accidental corruption. It is not a message authentication
+code: any sender can calculate a valid value.
+
 ## Unknown fields and compatibility policy
 
 Unknown packets and raw flag bits are data, not errors. They are retained where
@@ -281,6 +284,27 @@ blocked. This access is not a physical qualification; see
 ### Rejected profiles
 
 Devices that are known to use an incompatible protocol are rejected entirely. Setup is stopped before a persistent config entry is created.
+
+#### AP S700 V2.0 contributor traces
+
+Setup still rejects AP S700. Client logs in
+[#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608) from
+one unit show the same FFF0/FFF1/FFF2 layout, 16-byte status frames, and 9-byte
+output frames. Both use the XOR checksum described above, which corrects the
+arithmetic formula in the original report. Status frames arrived after subscription
+without a status request. The flags differ from the R600:
+
+| State | Status flag | Output flag |
+|---|---:|---:|
+| DC output | `0x01` | `0x01` |
+| AC output | `0x02` | `0x02` |
+| Light | `0x10` | `0x20` |
+| 60 Hz AC frequency | `0x04` | `0x08` |
+| Set in every observed frame | `0x08` | `0x10` |
+
+R600 output frames omit the frequency and constant bits, so they must not be sent to
+this model. The firmware version is unknown, and these observations are not a complete
+or implemented contract.
 
 ### Why profiles control write access
 
