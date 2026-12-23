@@ -367,6 +367,53 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
 
 
 @pytest.mark.asyncio
+async def test_r1500_opt_in_creates_only_selected_output_without_reload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+    entry, client, coordinator, _ = configured_entry()
+    exact_settings = settings(
+        hardware_version="0.1",
+        raw_hardware_version=0x01,
+        firmware_version="0.6",
+        raw_firmware_version=0x06,
+    )
+    client.set_snapshot(
+        replace(
+            snapshot(settings_data=exact_settings),
+            model_identity="AP R1500 LITE",
+            advertised_name="AP R1500 LITE",
+            session_hardware_version="0.1",
+            session_raw_hardware_version=0x01,
+        )
+    )
+    listeners: list[Callable[[], None]] = []
+
+    def add_listener(callback: Callable[[], None]) -> Callable[[], None]:
+        listeners.append(callback)
+        return lambda: None
+
+    monkeypatch.setattr(coordinator, "async_add_listener", add_listener, raising=False)
+    entities: list[Any] = []
+    await cast(Any, switch.async_setup_entry)(
+        None, entry, lambda values: entities.extend(values)
+    )
+    assert entities == []
+    await coordinator.async_apply_options(
+        ConnectionOptions(experimental_ac_output_scope=scope)
+    )
+    for callback in listeners:
+        callback()
+    assert [entity.entity_description.key for entity in entities] == ["ac_output"]
+    assert entities[0].available
+
+    await coordinator.async_apply_options(ConnectionOptions())
+    for callback in listeners:
+        callback()
+    assert not entities[0].available
+
+
+@pytest.mark.asyncio
 async def test_runtime_profile_downgrade_disables_all_switch_controls() -> None:
     entry, client, _, _ = configured_entry()
     entities: list[Any] = []

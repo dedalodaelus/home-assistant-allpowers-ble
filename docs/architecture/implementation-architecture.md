@@ -657,3 +657,6 @@ device identifiers. See the owning
 [`registry.py`](../../custom_components/allpowers_ble/registry.py),
 [`entity.py`](../../custom_components/allpowers_ble/entity.py), and setup
 ordering in [`__init__.py`](../../custom_components/allpowers_ble/__init__.py).
+
+
+Experimental output authority is separate from production profile permissions. The reviewed per-profile policy defines a versioned scope, options persist consent independently for AC and DC, and the serialized BLE write boundary rechecks current-session HW/FW evidence, consent, fresh state, and the output semantic contract immediately before submission.

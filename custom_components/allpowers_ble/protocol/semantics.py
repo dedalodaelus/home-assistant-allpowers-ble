@@ -9,6 +9,7 @@ from .codec import STATUS_AC_MASK, STATUS_DC_MASK, STATUS_LIGHT_MASK, VALID_ECO_
 from .models import SettingsData, StatusData
 
 _R600_HW_03_PROFILE = "r600-hw-0.3"
+_R1500_PROFILE = "ap-r1500-lite-hw-0.1-evidence"
 _KNOWN_R600_STATUS_MASK = STATUS_DC_MASK | STATUS_AC_MASK | STATUS_LIGHT_MASK
 
 
@@ -38,7 +39,9 @@ def _r600_settings_errors(settings: SettingsData) -> tuple[str, ...]:
 
 
 _OUTPUT_WRITE_CONTRACTS: Mapping[str, Callable[[StatusData], tuple[str, ...]]] = (
-    MappingProxyType({_R600_HW_03_PROFILE: _r600_output_errors})
+    MappingProxyType(
+        {_R600_HW_03_PROFILE: _r600_output_errors, _R1500_PROFILE: _r600_output_errors}
+    )
 )
 _SETTINGS_WRITE_CONTRACTS: Mapping[str, Callable[[SettingsData], tuple[str, ...]]] = (
     MappingProxyType({_R600_HW_03_PROFILE: _r600_settings_errors})

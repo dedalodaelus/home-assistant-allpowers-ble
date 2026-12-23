@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import json
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
 from custom_components.allpowers_ble._config_flow import options as flow_options
+from custom_components.allpowers_ble._config_flow.options import (
+    ACKNOWLEDGE_EXPERIMENTAL_RISK,
+    ENABLE_EXPERIMENTAL_AC_OUTPUT,
+    ENABLE_EXPERIMENTAL_DC_OUTPUT,
+    _apply_experimental_consents,
+    _experimental_fields,
+    _visible_errors,
+)
 from custom_components.allpowers_ble.const import (
+    CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
+    CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
     CONF_SETTINGS_KEEPALIVE_INTERVAL,
@@ -18,12 +31,257 @@ from custom_components.allpowers_ble.const import (
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests._config_flow.support import _config_entry
+from tests.helpers import configured_entry, settings, snapshot
 
 
 def _flow() -> flow_options.AllpowersOptionsFlow:
     flow = flow_options.AllpowersOptionsFlow()
     cast(Any, flow).config_entry = _config_entry(options=ConnectionOptions().as_dict())
     return flow
+
+
+def test_experimental_consent_requires_ack_and_preserves_independent_choices() -> None:
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+    options = ConnectionOptions()
+    live = {
+        ENABLE_EXPERIMENTAL_AC_OUTPUT: scope,
+        ENABLE_EXPERIMENTAL_DC_OUTPUT: scope,
+    }
+    selected, errors = _apply_experimental_consents(
+        options, {ENABLE_EXPERIMENTAL_AC_OUTPUT: True}, options, live
+    )
+    assert selected is None
+    assert errors == {
+        ENABLE_EXPERIMENTAL_AC_OUTPUT: "experimental_risk_not_acknowledged"
+    }
+
+    selected, errors = _apply_experimental_consents(
+        options,
+        {
+            ENABLE_EXPERIMENTAL_AC_OUTPUT: True,
+            ENABLE_EXPERIMENTAL_DC_OUTPUT: False,
+            ACKNOWLEDGE_EXPERIMENTAL_RISK: True,
+        },
+        options,
+        live,
+    )
+    assert errors == {}
+    assert selected is not None
+    assert selected.experimental_ac_output_scope == scope
+    assert selected.experimental_dc_output_scope is None
+
+    stored = ConnectionOptions(experimental_ac_output_scope=scope)
+    selected, errors = _apply_experimental_consents(
+        options,
+        {},
+        stored,
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert errors == {}
+    assert selected is not None
+    assert selected.as_dict()[CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE] == scope
+    assert selected.as_dict()[CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE] is None
+    selected, errors = _apply_experimental_consents(
+        options,
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True},
+        stored,
+        {
+            ENABLE_EXPERIMENTAL_AC_OUTPUT: None,
+            ENABLE_EXPERIMENTAL_DC_OUTPUT: None,
+        },
+    )
+    assert errors == {}
+    assert selected is not None
+    assert selected.experimental_ac_output_scope == scope
+
+
+def test_experimental_consent_cannot_be_enabled_without_live_scope() -> None:
+    options, errors = _apply_experimental_consents(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_DC_OUTPUT: True, ACKNOWLEDGE_EXPERIMENTAL_RISK: True},
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert options is None
+    assert errors == {
+        ENABLE_EXPERIMENTAL_DC_OUTPUT: "experimental_control_not_eligible"
+    }
+    options, errors = _apply_experimental_consents(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True, ACKNOWLEDGE_EXPERIMENTAL_RISK: "true"},
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert options is None
+    assert errors == {ACKNOWLEDGE_EXPERIMENTAL_RISK: "invalid_boolean"}
+    options, errors = _apply_experimental_consents(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "true", ACKNOWLEDGE_EXPERIMENTAL_RISK: True},
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert options is None
+    assert errors == {ENABLE_EXPERIMENTAL_AC_OUTPUT: "invalid_boolean"}
+
+
+def test_experimental_fields_appear_only_for_live_or_stored_scopes() -> None:
+    assert (
+        _experimental_fields(
+            ConnectionOptions(),
+            {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+            {},
+        )
+        == {}
+    )
+    live_fields = _experimental_fields(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {},
+    )
+    assert len(live_fields) == 2
+    stored_fields = _experimental_fields(
+        ConnectionOptions(experimental_dc_output_scope="old-scope"),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {},
+    )
+    assert len(stored_fields) == 2
+
+
+def test_experimental_fields_keep_submitted_choices_after_flow_error() -> None:
+    fields = _experimental_fields(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True},
+    )
+    ac_field = next(iter(fields))
+    assert ac_field.default is True
+
+    ineligible_fields = _experimental_fields(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True},
+    )
+    assert next(iter(ineligible_fields)).default is True
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "experimental_risk_not_acknowledged",
+        "experimental_control_not_eligible",
+    ],
+)
+def test_experimental_consent_errors_are_visible_at_form_level(reason: str) -> None:
+    assert _visible_errors({ENABLE_EXPERIMENTAL_AC_OUTPUT: reason}) == {"base": reason}
+
+
+def test_unrelated_options_errors_keep_their_field_attribution() -> None:
+    errors = {CONF_STATUS_INTERVAL: "invalid_number"}
+    assert _visible_errors(errors) == errors
+
+
+def test_experimental_controls_have_section_translations_in_english_and_spanish() -> (
+    None
+):
+    fields = {
+        "enable_car_charger",
+        "enable_experimental_ac_output",
+        "enable_experimental_dc_output",
+        "acknowledge_experimental_risk",
+    }
+    for language in ("en", "es"):
+        path = (
+            Path(__file__).parents[2]
+            / "custom_components"
+            / "allpowers_ble"
+            / "translations"
+            / f"{language}.json"
+        )
+        translation = json.loads(path.read_text(encoding="utf-8"))
+        section = translation["options"]["step"]["init"]["sections"][
+            "experimental_controls"
+        ]
+        assert section["name"]
+        assert section["description"]
+        assert fields <= set(section["data"])
+        assert fields <= set(section["data_description"])
+
+
+def test_community_car_charger_text_stays_in_the_experimental_section() -> None:
+    translations_dir = (
+        Path(__file__).parents[2]
+        / "custom_components"
+        / "allpowers_ble"
+        / "translations"
+    )
+    english = json.loads((translations_dir / "en.json").read_text(encoding="utf-8"))
+    english_section = english["options"]["step"]["init"]["sections"][
+        "experimental_controls"
+    ]
+    english_label = english_section["data"]["enable_car_charger"]
+    english_description = english_section["data_description"]["enable_car_charger"]
+
+    community_files = sorted(
+        path
+        for path in translations_dir.glob("*.json")
+        if path.stem not in {"en", "es"}
+    )
+    assert community_files
+    for path in community_files:
+        translation = json.loads(path.read_text(encoding="utf-8"))
+        section = translation["options"]["step"]["init"]["sections"][
+            "experimental_controls"
+        ]
+        assert section["data"]["enable_car_charger"]
+        description = section["data_description"]["enable_car_charger"]
+        assert section["data"]["enable_car_charger"] != english_label
+        assert description != english_description
+
+
+def test_experimental_section_description_applies_to_all_profiles() -> None:
+    translations_dir = (
+        Path(__file__).parents[2]
+        / "custom_components"
+        / "allpowers_ble"
+        / "translations"
+    )
+    for language in ("en", "es"):
+        translation = json.loads(
+            (translations_dir / f"{language}.json").read_text(encoding="utf-8")
+        )
+        description = translation["options"]["step"]["init"]["sections"][
+            "experimental_controls"
+        ]["description"]
+        assert "R1500" not in description
+        assert "LITE" not in description
+
+
+@pytest.mark.asyncio
+async def test_options_form_resolves_scope_from_fresh_current_session_settings() -> (
+    None
+):
+    fresh_settings = settings(
+        hardware_version="0.1",
+        raw_hardware_version=1,
+        firmware_version="0.6",
+        raw_firmware_version=6,
+    )
+    state = replace(
+        snapshot(settings_data=fresh_settings),
+        model_identity="AP R1500 LITE",
+        advertised_name="AP R1500 LITE",
+        session_hardware_version="0.1",
+        session_raw_hardware_version=1,
+    )
+    entry, _, _, _ = configured_entry(state=state)
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    assert (await flow.async_step_init())["type"] == "form"
+
+    stale_entry, _, _, _ = configured_entry(state=snapshot(settings_age=700))
+    stale_flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, stale_flow).config_entry = stale_entry
+    assert (await stale_flow.async_step_init())["type"] == "form"
 
 
 @pytest.mark.asyncio

@@ -205,15 +205,19 @@ def _make_entry(
     *,
     title: str,
     minor_version: int = 1,
+    device_identity: str | None = None,
 ) -> MockConfigEntry:
     device_name = re.sub(r"\s+[0-9A-Fa-f]{4}$", "", title)
+    data = {CONF_ADDRESS: address, "device_name": device_name}
+    if device_identity is not None:
+        data["device_identity"] = device_identity
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id=address,
         version=1,
         minor_version=minor_version,
         title=title,
-        data={CONF_ADDRESS: address, "device_name": device_name},
+        data=data,
         options=ConnectionOptions().as_dict(),
     )
 

@@ -8,6 +8,8 @@ from collections.abc import Mapping
 
 from .constants import (
     CONF_ENABLE_CAR_CHARGER,
+    CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
+    CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
     CONF_SETTINGS_KEEPALIVE_INTERVAL,
@@ -74,6 +76,8 @@ class ConnectionOptions:
     settings_keepalive: bool = DEFAULT_SETTINGS_KEEPALIVE
     settings_keepalive_interval: float = DEFAULT_SETTINGS_KEEPALIVE_INTERVAL
     enable_car_charger: bool = DEFAULT_ENABLE_CAR_CHARGER
+    experimental_ac_output_scope: str | None = None
+    experimental_dc_output_scope: str | None = None
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> ConnectionOptions:
@@ -105,6 +109,12 @@ class ConnectionOptions:
             enable_car_charger=_boolean(
                 CONF_ENABLE_CAR_CHARGER,
                 values.get(CONF_ENABLE_CAR_CHARGER, DEFAULT_ENABLE_CAR_CHARGER),
+            ),
+            experimental_ac_output_scope=_scope(
+                values.get(CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE)
+            ),
+            experimental_dc_output_scope=_scope(
+                values.get(CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE)
             ),
         )
         options.validate()
@@ -159,7 +169,7 @@ class ConnectionOptions:
             )
         return tuple(issues)
 
-    def as_dict(self) -> dict[str, bool | float]:
+    def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation for diagnostics."""
         return {
             CONF_STATUS_INTERVAL: self.status_interval,
@@ -170,6 +180,8 @@ class ConnectionOptions:
             CONF_SETTINGS_KEEPALIVE: self.settings_keepalive,
             CONF_SETTINGS_KEEPALIVE_INTERVAL: self.settings_keepalive_interval,
             CONF_ENABLE_CAR_CHARGER: self.enable_car_charger,
+            CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE: self.experimental_ac_output_scope,
+            CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE: self.experimental_dc_output_scope,
         }
 
 
@@ -179,3 +191,8 @@ def _boolean(name: str, value: Any) -> bool:
     if isinstance(value, int) and value in (0, 1):
         return bool(value)
     raise ValueError(f"{name} must be a boolean")
+
+
+def _scope(value: Any) -> str | None:
+    """Ignore malformed stored consent without blocking telemetry setup."""
+    return value if isinstance(value, str) and bool(value.strip()) else None

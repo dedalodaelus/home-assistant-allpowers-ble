@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import re
+from typing import Protocol
 
 from .model_profiles import (
     ModelCapabilities as ModelCapabilities,
@@ -11,6 +12,7 @@ from .model_profiles import (
     FULL_R600_CAPABILITIES as FULL_R600_CAPABILITIES,
     _VERIFIED_R600_REVISIONS as _VERIFIED_R600_REVISIONS,
     ModelFeature as ModelFeature,
+    EXPERIMENTAL_CONTROL_POLICIES as EXPERIMENTAL_CONTROL_POLICIES,
     PhysicalPresence as PhysicalPresence,
     FeatureQualification as FeatureQualification,
     ModelFeatureCapability as ModelFeatureCapability,
@@ -32,6 +34,23 @@ from .model_profiles import (
     GENERIC_ALLPOWERS_SUPPORT as GENERIC_ALLPOWERS_SUPPORT,
     SERVICE_UUID_SUPPORT as SERVICE_UUID_SUPPORT,
 )
+
+
+class _SessionSettingsRevision(Protocol):
+    """Structural view of current-session settings revision fields."""
+
+    @property
+    def hardware_version(self) -> str: ...
+
+    @property
+    def raw_hardware_version(self) -> int: ...
+
+    @property
+    def firmware_version(self) -> str: ...
+
+    @property
+    def raw_firmware_version(self) -> int: ...
+
 
 _DEVICE_SUFFIX = r"(?:\s+[A-F0-9]{4})?"
 _R600_IDENTITY_RE = re.compile(
@@ -244,3 +263,44 @@ def resolve_runtime_model_support(
         capabilities=READ_ONLY_CAPABILITIES,
         reason="Conflicting model identities require a fresh identifying observation",
     )
+
+
+def experimental_control_scope(
+    support: ModelSupport,
+    feature: ModelFeature | str,
+    session_settings: _SessionSettingsRevision | None,
+) -> str | None:
+    """Return a reviewed scope only when current-session revision evidence matches."""
+    if session_settings is None:
+        return None
+    try:
+        feature_id = ModelFeature(feature)
+    except ValueError:
+        return None
+    policy = EXPERIMENTAL_CONTROL_POLICIES.get(support.profile)
+    if policy is None or feature_id not in policy.features:
+        return None
+    if (
+        model_feature_capability(support, feature_id).physical_presence
+        is not PhysicalPresence.PRESENT
+    ):
+        return None
+    if (
+        policy.hardware is not None
+        and (
+            session_settings.hardware_version,
+            session_settings.raw_hardware_version,
+        )
+        != policy.hardware
+    ):
+        return None
+    if (
+        policy.firmware is not None
+        and (
+            session_settings.firmware_version,
+            session_settings.raw_firmware_version,
+        )
+        != policy.firmware
+    ):
+        return None
+    return policy.scope

@@ -17,6 +17,7 @@ from .entity import (
     AllpowersSettingsControlEntity,
     raise_command_error,
     feature_is_production_authorized,
+    output_control_is_authorized,
 )
 
 
@@ -122,7 +123,11 @@ async def async_setup_entry(
             description
             for description in SWITCH_DESCRIPTIONS
             if description.key not in added_keys
-            and feature_is_production_authorized(coordinator, description.key)
+            and (
+                output_control_is_authorized(coordinator, description.key)
+                if not description.settings_control
+                else feature_is_production_authorized(coordinator, description.key)
+            )
         )
         if not new_descriptions:
             return

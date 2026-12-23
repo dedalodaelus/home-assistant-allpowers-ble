@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 import voluptuous as vol
@@ -11,6 +13,8 @@ from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 
 from ..const import (
     CONF_ENABLE_CAR_CHARGER,
+    CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
+    CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
     CONF_SETTINGS_KEEPALIVE_INTERVAL,
@@ -20,12 +24,31 @@ from ..const import (
     CONF_WATCHDOG_TIMEOUT,
 )
 from ..device_client.options import TIMING_BOUNDS, ConnectionOptions
+from ..device_client.model_support import ModelFeature, experimental_control_scope
+from ..entity import runtime_model_support
 
 _LOGGER = logging.getLogger(__name__)
 
 SECTION_CONNECTION_HEALTH = "connection_health"
 SECTION_ADVANCED_TIMING = "advanced_timing"
 SECTION_EXPERIMENTAL_CONTROLS = "experimental_controls"
+ENABLE_EXPERIMENTAL_AC_OUTPUT = "enable_experimental_ac_output"
+ENABLE_EXPERIMENTAL_DC_OUTPUT = "enable_experimental_dc_output"
+ACKNOWLEDGE_EXPERIMENTAL_RISK = "acknowledge_experimental_risk"
+_EXPERIMENTAL_CONTROLS = (
+    (
+        ENABLE_EXPERIMENTAL_AC_OUTPUT,
+        CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
+        "experimental_ac_output_scope",
+        ModelFeature.AC_OUTPUT,
+    ),
+    (
+        ENABLE_EXPERIMENTAL_DC_OUTPUT,
+        CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
+        "experimental_dc_output_scope",
+        ModelFeature.DC_OUTPUT,
+    ),
+)
 
 
 class AllpowersOptionsFlow(OptionsFlow):
@@ -37,16 +60,38 @@ class AllpowersOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show and validate runtime options."""
         errors: dict[str, str] = {}
+        submitted_values: Mapping[str, Any] = {}
+        current = ConnectionOptions.from_mapping(self.config_entry.options)
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        coordinator = getattr(runtime, "coordinator", None)
+        live_scopes: dict[str, str | None] = {
+            ENABLE_EXPERIMENTAL_AC_OUTPUT: None,
+            ENABLE_EXPERIMENTAL_DC_OUTPUT: None,
+        }
+        if coordinator is not None:
+            session_settings = (
+                coordinator.data.settings if coordinator.settings_are_fresh else None
+            )
+            support = runtime_model_support(coordinator)
+            live_scopes = {
+                field: experimental_control_scope(support, feature, session_settings)
+                for field, _, _, feature in _EXPERIMENTAL_CONTROLS
+            }
         if user_input is not None:
             flat_input = _flatten_options_input(user_input)
+            submitted_values = flat_input
             options, errors = _validate_options_input(flat_input)
+            if options is not None:
+                options, errors = _apply_experimental_consents(
+                    options, flat_input, current, live_scopes
+                )
             if errors:
                 _LOGGER.debug("Invalid ALLPOWERS options input: %s", errors)
+                errors = _visible_errors(errors)
             else:
                 assert options is not None
                 return self.async_create_entry(title="", data=options.as_dict())
 
-        current = ConnectionOptions.from_mapping(self.config_entry.options)
         section = cast(Any, data_entry_flow.section)
         return cast(Any, self.async_show_form)(
             step_id="init",
@@ -101,6 +146,9 @@ class AllpowersOptionsFlow(OptionsFlow):
                                     default=current.enable_car_charger,
                                 ): bool,
                             }
+                            | _experimental_fields(
+                                current, live_scopes, submitted_values
+                            )
                         ),
                         {"collapsed": True},
                     ),
@@ -122,6 +170,17 @@ def _flatten_options_input(values: dict[str, Any]) -> dict[str, Any]:
         if isinstance(section_values, dict):
             flat.update(section_values)
     return flat
+
+
+def _visible_errors(errors: Mapping[str, str]) -> dict[str, str]:
+    """Place consent failures at the form level so section fields can render them."""
+    for reason in (
+        "experimental_risk_not_acknowledged",
+        "experimental_control_not_eligible",
+    ):
+        if reason in errors.values():
+            return {"base": reason}
+    return dict(errors)
 
 
 def _validate_options_input(
@@ -169,6 +228,64 @@ def _validate_options_input(
     if errors:
         return None, errors
     return options, errors
+
+
+def _experimental_fields(
+    current: ConnectionOptions,
+    live_scopes: Mapping[str, str | None],
+    submitted_values: Mapping[str, Any],
+) -> dict[Any, Any]:
+    fields: dict[Any, Any] = {}
+    for field, _, option_attribute, _ in _EXPERIMENTAL_CONTROLS:
+        stored = getattr(current, option_attribute)
+        if (
+            live_scopes[field] is not None
+            or stored is not None
+            or field in submitted_values
+        ):
+            default = submitted_values.get(field, stored is not None)
+            fields[vol.Optional(field, default=default)] = bool
+    if fields:
+        fields[vol.Optional(ACKNOWLEDGE_EXPERIMENTAL_RISK, default=False)] = bool
+    return fields
+
+
+def _apply_experimental_consents(
+    options: ConnectionOptions,
+    values: Mapping[str, Any],
+    current: ConnectionOptions,
+    live_scopes: Mapping[str, str | None],
+) -> tuple[ConnectionOptions | None, dict[str, str]]:
+    errors: dict[str, str] = {}
+    acknowledged = values.get(ACKNOWLEDGE_EXPERIMENTAL_RISK, False)
+    if not isinstance(acknowledged, bool):
+        return None, {ACKNOWLEDGE_EXPERIMENTAL_RISK: "invalid_boolean"}
+    selected: dict[str, str | None] = {}
+    for field, key, option_attribute, _ in _EXPERIMENTAL_CONTROLS:
+        current_scope = getattr(current, option_attribute)
+        if field not in values:
+            selected[key] = current_scope
+            continue
+        enabled = values[field]
+        if not isinstance(enabled, bool):
+            errors[field] = "invalid_boolean"
+            continue
+        scope = live_scopes[field]
+        if enabled and scope is None and current_scope is None:
+            errors[field] = "experimental_control_not_eligible"
+        elif enabled and scope is None:
+            selected[key] = current_scope
+        elif enabled and scope != current_scope and not acknowledged:
+            errors[field] = "experimental_risk_not_acknowledged"
+        else:
+            selected[key] = scope if enabled else None
+    if errors:
+        return None, errors
+    return replace(
+        options,
+        experimental_ac_output_scope=selected[CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE],
+        experimental_dc_output_scope=selected[CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE],
+    ), {}
 
 
 def _timing_validator(key: str) -> vol.All:

@@ -186,7 +186,6 @@
         "data": {
           "advanced_timing": "詳細なタイミング設定",
           "connection_health": "接続状態",
-          "enable_car_charger": "実験的なカーチャージャー制御を有効化",
           "reconnect_max_delay": "最大再接続遅延（秒）",
           "settings_keepalive": "設定のキープアライブを有効化",
           "settings_keepalive_interval": "設定キープアライブ間隔（秒）",
@@ -196,11 +195,20 @@
           "settings_stale_timeout": "設定データ失効タイムアウト（秒）"
         },
         "data_description": {
-          "enable_car_charger": "実験的な書き込み経路です。モデルとリビジョンの対応が確認されていない場合は無効のままにしてください。",
           "settings_keepalive": "BLE 環境で設定データが安定して更新されなくなった場合にのみ使用してください。",
           "settings_keepalive_interval": "値を小さくすると BLE 通信量が増えます。設定データ失効タイムアウトより十分短くしてください。"
         },
-        "title": "ALLPOWERS BLE オプション"
+        "title": "ALLPOWERS BLE オプション",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "実験的なカーチャージャー制御を有効化"
+            },
+            "data_description": {
+              "enable_car_charger": "実験的な書き込み経路です。モデルとリビジョンの対応が確認されていない場合は無効のままにしてください。"
+            }
+          }
+        }
       }
     }
   },

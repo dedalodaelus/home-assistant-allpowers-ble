@@ -248,7 +248,7 @@ A device can receive a verified code profile only when all of the following hold
 3. Settings telemetry from the current GATT session reports a hardware revision signature (for example, `hardware_version=0.3`, `raw_hardware_version=0x03`) that matches a supported profile.
 4. No unresolved identity conflict is active.
 
-Only verified profiles are permitted to accept **output and settings write commands**. Verified devices can issue output control and settings updates to change power-station behavior.
+Production **output and settings write commands** require a verified profile. The only exception is an individually reviewed experimental AC/DC scope, described under [Experimental profiles](#experimental-profiles).
 
 The latest advertisement does not have to repeat a persisted canonical identity:
 generic or missing names do not erase it. A conflicting specific model identity
@@ -268,7 +268,15 @@ Devices that pass steps 1–3 above but either:
 - Cannot be matched to a known verified hardware revision, or
 - Are matched to a protocol family candidate without full write capability validation
 
-are marked as *experimental* and operate in **read-only mode**. Telemetry entities (battery, power, remaining time, RSSI) are exposed. Writable control entities (output enable, settings) are not created.
+are marked as *experimental* and operate in **read-only mode** by default. Telemetry entities (battery, power, remaining time, RSSI) are exposed. Writable control entities (output enable, settings) are not created.
+
+A reviewed experimental scope can additionally allow AC or DC output after a
+separate, default-off opt-in for each control. The only current scope is AP R1500
+LITE with HW `0.1`/raw `0x01` and FW `0.6`/raw `0x06`, both reported in the current
+GATT session. The client rechecks the scope, consent, fresh state, and semantic
+contract inside the operation lock. Light, settings, and settings keepalive stay
+blocked. This access is not a physical qualification; see
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md).
 
 ### Rejected profiles
 
@@ -284,8 +292,10 @@ The protocol provides no cryptographic authentication. Write authorization depen
 
 Write access is not determined by advertised name or service discovery alone. A device that advertises `ALLPOWERS R600` but has an unverified hardware revision remains read-only.
 
-Firmware is not a runtime authorization input in the current implementation; there
-is no firmware-version allowlist. The reported VOLIX P1800 evidence is limited to
+Firmware is not a runtime authorization input for the verified R600 and VOLIX P1800
+profiles; they have no firmware-version allowlist. The experimental AP R1500 LITE
+scope does require its exact reviewed firmware, and a missing or different value
+blocks the write. The reported VOLIX P1800 evidence is limited to
 one physical unit running firmware `0xF1`. Other firmware versions lack that
 physical qualification evidence, but are not automatically read-only when the
 canonical identity and current-session hardware revision match.
@@ -296,6 +306,7 @@ canonical identity and current-session hardware revision match.
 |---|---|---|---|
 | Verified R600 code profile (hw 0.3) | ✓ | ✓ | ✓ |
 | Verified VOLIX P1800 code profile (hw 0.3, R600 protocol profile) | ✓ | ✓ | ✓ |
+| AP R1500 LITE exact experimental scope (hw 0.1, fw 0.6) | ✓ | AC/DC only, separate opt-ins | ✗ |
 | R600 unverified revision | ✓ | ✗ | ✗ |
 | AP S* experimental | ✓ | ✗ | ✗ |
 | Generic ALLPOWERS | ✓ | ✗ | ✗ |

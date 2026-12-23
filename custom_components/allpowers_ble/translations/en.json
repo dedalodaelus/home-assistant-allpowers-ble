@@ -179,14 +179,15 @@
       "out_of_range": "Value is outside the allowed range.",
       "settings_stale_timeout_must_exceed_keepalive_interval": "Settings stale timeout must be greater than the settings keepalive interval when keepalive is enabled.",
       "stale_timeout_must_exceed_status_interval": "Telemetry stale timeout must be greater than the status request interval.",
-      "watchdog_timeout_must_exceed_stale_timeout": "Protocol watchdog timeout must be greater than telemetry stale timeout."
+      "watchdog_timeout_must_exceed_stale_timeout": "Protocol watchdog timeout must be greater than telemetry stale timeout.",
+      "experimental_control_not_eligible": "This control is not eligible on the current connected device and revision.",
+      "experimental_risk_not_acknowledged": "Acknowledge the experimental control risks before enabling this control."
     },
     "step": {
       "init": {
         "data": {
           "advanced_timing": "Advanced timing",
           "connection_health": "Connection health",
-          "enable_car_charger": "Enable experimental car charger control",
           "experimental_controls": "Experimental controls",
           "reconnect_max_delay": "Maximum reconnect delay (seconds)",
           "settings_keepalive": "Enable settings keepalive",
@@ -197,11 +198,28 @@
           "settings_stale_timeout": "Settings stale timeout (seconds)"
         },
         "data_description": {
-          "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
           "settings_keepalive": "Use only when settings data stops updating consistently in your BLE environment.",
           "settings_keepalive_interval": "Lower values increase BLE traffic. Keep this comfortably below settings stale timeout."
         },
-        "description": "Defaults match the observed R600 behavior. Keepalive and car charger control are disabled unless explicitly enabled. Experimental profiles remain telemetry-only until write capabilities are verified.",
+        "sections": {
+          "experimental_controls": {
+            "name": "Experimental controls",
+            "description": "These experimental controls are available only for individually reviewed device models and revisions described below. A device may accept a command without applying it; automations can call enabled controls; and opting out cannot undo a command already sent.",
+            "data": {
+              "enable_car_charger": "Enable experimental car charger control",
+              "enable_experimental_ac_output": "Enable experimental AC output control",
+              "enable_experimental_dc_output": "Enable experimental DC output control",
+              "acknowledge_experimental_risk": "I understand and accept the experimental control risks"
+            },
+            "data_description": {
+              "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
+              "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "acknowledge_experimental_risk": "No current-build physical qualification is claimed. Enable each output separately only after reviewing these risks."
+            }
+          }
+        },
+        "description": "Defaults match observed R600 behavior. Keepalive and experimental controls are disabled unless explicitly enabled. Experimental controls are limited to individually reviewed profile and revision scopes.",
         "title": "ALLPOWERS BLE options"
       }
     }

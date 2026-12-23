@@ -20,6 +20,7 @@ from .device_client.model_support import (
     ModelSupport,
     PhysicalPresence,
     model_feature_capability,
+    experimental_control_scope,
     resolve_runtime_model_support,
 )
 from .protocol import StateUnavailableError
@@ -117,6 +118,27 @@ def feature_is_production_authorized(
     )
 
 
+def output_control_is_authorized(coordinator: AllpowersCoordinator, key: str) -> bool:
+    """Return production authority or matching live per-control consent."""
+    if feature_is_production_authorized(coordinator, key):
+        return True
+    try:
+        feature = ModelFeature(key)
+    except ValueError:
+        return False
+    data = coordinator.data
+    settings = data.settings if coordinator.settings_are_fresh else None
+    scope = experimental_control_scope(
+        runtime_model_support(coordinator), feature, settings
+    )
+    consent = (
+        coordinator.client.options.experimental_ac_output_scope
+        if feature is ModelFeature.AC_OUTPUT
+        else coordinator.client.options.experimental_dc_output_scope
+    )
+    return scope is not None and scope == consent
+
+
 class _ObservedVersions(TypedDict, total=False):
     """Device-registry versions included only when observed and usable."""
 
@@ -200,7 +222,7 @@ class AllpowersOutputControlEntity(AllpowersEntity):
     def available(self) -> bool:
         """Return whether a safe combined output command can be built."""
         return (
-            feature_is_production_authorized(self.coordinator, self._key)
+            output_control_is_authorized(self.coordinator, self._key)
             and self.coordinator.controls_available
         )
 

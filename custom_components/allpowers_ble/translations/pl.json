@@ -186,7 +186,6 @@
         "data": {
           "advanced_timing": "Zaawansowane ustawienia czasu",
           "connection_health": "Stan połączenia",
-          "enable_car_charger": "Włącz eksperymentalne sterowanie ładowarką samochodową",
           "reconnect_max_delay": "Maksymalne opóźnienie ponownego połączenia (sekundy)",
           "settings_keepalive": "Włącz podtrzymanie ustawień",
           "settings_keepalive_interval": "Interwał podtrzymania ustawień (sekundy)",
@@ -196,11 +195,20 @@
           "settings_stale_timeout": "Limit nieaktualności ustawień (sekundy)"
         },
         "data_description": {
-          "enable_car_charger": "Eksperymentalna ścieżka zapisu. Pozostaw ją wyłączoną, chyba że obsługa Twojego modelu i wersji została zweryfikowana.",
           "settings_keepalive": "Używaj tylko wtedy, gdy dane ustawień przestają być regularnie aktualizowane w Twoim środowisku BLE.",
           "settings_keepalive_interval": "Niższe wartości zwiększają ruch BLE. Ustaw tę wartość wyraźnie poniżej limitu nieaktualności ustawień."
         },
-        "title": "Opcje ALLPOWERS BLE"
+        "title": "Opcje ALLPOWERS BLE",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "Włącz eksperymentalne sterowanie ładowarką samochodową"
+            },
+            "data_description": {
+              "enable_car_charger": "Eksperymentalna ścieżka zapisu. Pozostaw ją wyłączoną, chyba że obsługa Twojego modelu i wersji została zweryfikowana."
+            }
+          }
+        }
       }
     }
   },

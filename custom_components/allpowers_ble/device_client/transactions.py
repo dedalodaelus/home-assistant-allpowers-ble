@@ -386,6 +386,9 @@ def _require_feature_write_capability_unlocked(
     ):
         _require_semantic_contract(owner, group=group, profile=support.profile)
         return
+    if _experimental_control_authorized(owner, support, feature):
+        _require_semantic_contract(owner, group=group, profile=support.profile)
+        return
     owner._observe_rejection(group, "unsupported_capability")
     if group == "output":
         raise StateUnavailableError(
@@ -396,6 +399,38 @@ def _require_feature_write_capability_unlocked(
         f"Unsupported settings command for active model profile: "
         f"{support.profile} ({feature.value})"
     )
+
+
+def _experimental_control_scope(
+    owner: AllpowersDeviceClient, feature: ModelFeature
+) -> str | None:
+    """Resolve a reviewed scope from fresh settings in this GATT session."""
+    if not _settings_are_fresh(owner):
+        return None
+    from .model_support import experimental_control_scope
+
+    return experimental_control_scope(
+        owner._runtime_model_support(), feature, owner._settings
+    )
+
+
+def _experimental_control_authorized(
+    owner: AllpowersDeviceClient, support: ModelSupport, feature: ModelFeature
+) -> bool:
+    scope = _experimental_control_scope(owner, feature)
+    if scope is None:
+        return False
+    consent = (
+        owner._options.experimental_ac_output_scope
+        if feature is ModelFeature.AC_OUTPUT
+        else owner._options.experimental_dc_output_scope
+    )
+    if consent != scope:
+        owner._observe_rejection("output", "unsupported_capability")
+        raise StateUnavailableError(
+            "Experimental output control is disabled in integration options"
+        )
+    return True
 
 
 def _require_settings_keepalive_capability_unlocked(

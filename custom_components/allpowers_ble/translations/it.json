@@ -186,7 +186,6 @@
         "data": {
           "advanced_timing": "Temporizzazione avanzata",
           "connection_health": "Stato della connessione",
-          "enable_car_charger": "Attiva il controllo sperimentale del caricabatterie auto",
           "reconnect_max_delay": "Ritardo massimo di riconnessione (secondi)",
           "settings_keepalive": "Attiva keepalive delle impostazioni",
           "settings_keepalive_interval": "Intervallo keepalive delle impostazioni (secondi)",
@@ -196,11 +195,20 @@
           "settings_stale_timeout": "Timeout dati impostazioni non aggiornati (secondi)"
         },
         "data_description": {
-          "enable_car_charger": "Percorso di scrittura sperimentale. Mantienilo disattivato, a meno che il supporto per il tuo modello e la tua revisione non sia stato verificato.",
           "settings_keepalive": "Usalo solo se i dati delle impostazioni smettono di aggiornarsi regolarmente nel tuo ambiente BLE.",
           "settings_keepalive_interval": "Valori più bassi aumentano il traffico BLE. Mantieni questo intervallo ben al di sotto del timeout dei dati delle impostazioni non aggiornati."
         },
-        "title": "Opzioni ALLPOWERS BLE"
+        "title": "Opzioni ALLPOWERS BLE",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "Attiva il controllo sperimentale del caricabatterie auto"
+            },
+            "data_description": {
+              "enable_car_charger": "Percorso di scrittura sperimentale. Mantienilo disattivato, a meno che il supporto per il tuo modello e la tua revisione non sia stato verificato."
+            }
+          }
+        }
       }
     }
   },

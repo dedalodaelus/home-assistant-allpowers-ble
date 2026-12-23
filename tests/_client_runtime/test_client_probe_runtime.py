@@ -495,7 +495,7 @@ async def test_probe_reports_notification_setup_timeout(
     class NotifyTimeoutClient(ProbeClient):
         async def start_notify(self, characteristic: object, callback: Any) -> None:
             del characteristic, callback
-            await asyncio.sleep(0.02)
+            await asyncio.Future()
 
     timing_out = NotifyTimeoutClient([])
 
@@ -515,7 +515,7 @@ async def test_probe_reports_notification_setup_timeout(
             FakeHass(),  # type: ignore[arg-type]
             address="AA:BB:CC:DD:EE:FF",
             advertised_name="ALLPOWERS R600",
-            timeout=0.001,
+            timeout=0.1,
         )
     assert timing_out.disconnect_calls == 1
 
