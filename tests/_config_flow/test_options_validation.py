@@ -350,9 +350,11 @@ async def test_s300_existing_settings_keepalive_is_offered_only_for_withdrawal()
     flow = flow_options.AllpowersOptionsFlow()
     cast(Any, flow).config_entry = entry
     result = await flow.async_step_init()
+    schema = result["data_schema"]
+    assert schema is not None
     advanced_timing = next(
         value
-        for key, value in result["data_schema"].schema.items()
+        for key, value in schema.schema.items()
         if getattr(key, "key", None) == flow_options.SECTION_ADVANCED_TIMING
     )
     assert {key.key for key in advanced_timing.schema.schema} == {
