@@ -138,6 +138,8 @@ async def test_passive_health_requires_a_later_fresh_notification(
 
     acquisition.record_passive_maintenance_cycle(client)
     assert client._functional_recovery_count == 0
+    acquisition.record_passive_maintenance_cycle(client)
+    assert client._functional_recovery_count == 0
     client._session_status_notification_count += 1
     acquisition.record_passive_maintenance_cycle(client)
 
