@@ -145,12 +145,25 @@ change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, an
 | Canonical VOLIX P1800 identity with verified revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Accepted after active probe using the R600 protocol profile and the same runtime write safety checks. PR #183 reports one physical unit with firmware `0xF1`, but no observed route or per-control results. |
 | AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current GATT session | Experimental AC/DC, each disabled by default and independently opted in | Scope-bound consent and serialized output contract apply. Contributor evidence #248 supports preliminary eligibility; no current-build physical qualification is claimed. Other revisions, firmware, light, settings, and keepalive remain unavailable. |
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
-| AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
+| AP S300 | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; no opt-ins, keepalive, or writable entities. Physical compatibility is unverified. |
+| Other AP S* candidates | Experimental | Accepted only after the active protocol probe. Telemetry only; writable entities are not created. |
 | AP S500 | Rejected | Aborted as a known different protocol family. |
 | AP S700 V2.0 | Experimental passive telemetry; AC and DC each require a separate opt-in | Exact identity and fresh status with S700 baseline and no unknown bits. One contributor/unit, firmware unavailable; only local adapter observed. No current-build or physical qualification. No status request, light, frequency, settings, or keepalive. |
 | Other AP S700 revisions | Rejected | No compatible profile is established. |
 | Generic `ALLPOWERS*` | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 | Service UUID FFF0 without a useful name | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
+
+### AP S300 evidence scope
+
+Catalog names listed in #207 identify advertisements; they do not prove protocol
+compatibility. Synthetic status frames exercise software parsing and lifecycle
+behavior, but they are not captures from an AP S300. This project has no physical
+AP S300 evidence and has not assigned an HIL tier to the model.
+
+The accepted setup path sends the known status request, which requests state and
+does not change device state. AC, DC, and light values are interpretations of
+the shared status protocol and have not been confirmed on an AP S300. The model
+has no output/settings controls, experimental opt-ins, or settings keepalive.
 
 ## Why advertisement matching is broad
 

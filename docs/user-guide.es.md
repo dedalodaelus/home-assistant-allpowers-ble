@@ -28,7 +28,7 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 | Candidato R600 detectado con identidad no reconocida (por ejemplo, `R6000` o `AP R1500`) | Experimental de solo lectura | La coincidencia amplia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
 | Identidad canónica VOLIX P1800 con firma de revisión (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Perfil de código verificado; HIL física sin calificar | Utiliza el perfil de protocolo R600. El PR #183 reporta una unidad con firmware `0xF1`, sin ruta observada ni resultados por control; el firmware no es una lista de autorización en tiempo de ejecución. |
 | Candidato VOLIX P1800 detectado con identidad o revisión no reconocida | Experimental de solo lectura | La coincidencia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
-| AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. |
+| AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. El proyecto no ha verificado ningún AP S300 físico; las pruebas usan tramas simuladas y V2.0/V3.0 son nombres de catálogo, no unidades probadas. Consulta [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). |
 | AP S700 V2.0 | Telemetría experimental; opt-ins CA/CC | El estado se envía espontáneamente tras la suscripción a notificaciones. El nombre selecciona el perfil candidato, pero el consentimiento de salida también requiere una trama fresca con el baseline S700 y sin bits desconocidos. Evidencia de un contributor sobre una unidad, firmware desconocido y ruta de adaptador local; el proxy no está verificado. |
 | AP S500 / otras revisiones AP S700 | Rechazado | Utilizan otra revisión del protocolo o una revisión S700 no compatible. |
 | Anuncio genérico `ALLPOWERS*` o servicio FFF0 | Experimental de solo lectura | La configuración continúa únicamente si la validación de protocolo termina correctamente. Se expone telemetría, pero no controles de escritura. |
@@ -323,7 +323,7 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Caducidad de ajustes | 600 s | 60–3600 s |
 | Keepalive de ajustes | Desactivado | Experimental |
 | Intervalo de keepalive | 540 s | 60–540 s |
-| Cargador de coche | Desactivado | Experimental y requiere activación expresa |
+| Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
 
 El orden estricto es `status_interval < stale_timeout < watchdog_timeout`.
 Cuando el keepalive de ajustes está activado,

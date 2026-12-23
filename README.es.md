@@ -50,7 +50,7 @@ abre una pull request (consulta [Contribuir](CONTRIBUTING.md#translations)).
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Evidencia de campo limitada; sin cualificación HIL |
 | AP R1500 LITE | ✅² | CA/CC con opt-in³ | Experimental |
-| AP S300 | ✅² | ❌ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental⁶ |
 | AP S700 V2.0 | ✅⁴ | Opt-in CA/CC⁵ | Experimental |
 | Otros modelos / revisiones candidatos | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | No compatible |
@@ -73,6 +73,10 @@ AP-SS-007 / S700 V2.0), firmware desconocido y ruta de adaptador local. El proxy
 no está verificado. CA y CC son opt-ins independientes y desactivados por
 defecto; no se exponen controles de luz, frecuencia ni ajustes. Enviar un
 comando no demuestra su efecto físico.
+⁶ Este proyecto no ha verificado ningún AP S300 físico. El alta sigue dependiendo
+de la comprobación del protocolo y las pruebas usan tramas simuladas. V2.0 y
+V3.0 son nombres de catálogo, no unidades probadas. Comentarios opcionales:
+[#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
 
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles

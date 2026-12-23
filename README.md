@@ -48,7 +48,7 @@ pull request (see [Contributing](CONTRIBUTING.md#translations)).
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
 | AP R1500 LITE | ✅² | AC/DC opt-in³ | Experimental |
-| AP S300 | ✅² | ❌ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental⁶ |
 | AP S700 V2.0 | ✅⁴ | AC/DC opt-in⁵ | Experimental |
 | Other candidate models / revisions | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | Unsupported |
@@ -69,6 +69,9 @@ for telemetry and control eligibility.
 firmware and local-adapter observations. Proxy behavior is unverified. AC and DC
 are independently opt-in and off by default; no light, frequency or settings
 controls are exposed. A submitted command does not prove its physical effect.
+⁶ No physical AP S300 has been verified by this project. Setup still depends on
+the protocol check, and tests use simulated frames. V2.0 and V3.0 are catalog
+names, not tested units. Optional feedback: [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
 
 Controls depend on the recognized hardware profile and runtime safety checks,
 not the qualification tier. These are project hardware validation levels, not

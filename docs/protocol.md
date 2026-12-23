@@ -116,6 +116,8 @@ A5 65 B1 00 01 06 01 00 00 00 00 00
 Active-poll profiles send it after subscribing and periodically while connected.
 The experimental S700 V2.0 profile is passive: it never sends this request and
 waits for spontaneous status notifications on the subscribed characteristic.
+Accepted AP S300 candidates use active polling. No physical response from an
+AP S300 has been recorded by this project.
 
 ## Status payload (`0x01`)
 
