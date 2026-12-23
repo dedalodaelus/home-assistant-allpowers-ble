@@ -315,6 +315,9 @@ def test_s300_revision_signatures_remain_telemetry_only(
         "AP S300", hardware_version=hardware, raw_hardware_version=raw
     )
     assert support.profile == "ap-s-experimental"
+    assert support.capabilities.write_output_controls is False
+    assert support.capabilities.write_settings_controls is False
+    assert support.capabilities.write_settings_keepalive is False
     for feature in ModelFeature:
         capability = model_feature_capability(support, feature)
         assert capability.production_authorized is False
