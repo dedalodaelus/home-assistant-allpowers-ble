@@ -186,7 +186,6 @@
         "data": {
           "advanced_timing": "Geavanceerde timing",
           "connection_health": "Verbindingsstatus",
-          "enable_car_charger": "Experimentele bediening van de autolader inschakelen",
           "reconnect_max_delay": "Maximale vertraging voor opnieuw verbinden (seconden)",
           "settings_keepalive": "Keepalive voor instellingen inschakelen",
           "settings_keepalive_interval": "Keepalive-interval voor instellingen (seconden)",
@@ -196,7 +195,6 @@
           "settings_stale_timeout": "Time-out voor verouderde instellingen (seconden)"
         },
         "data_description": {
-          "enable_car_charger": "Experimenteel schrijfpad. Laat dit uitgeschakeld tenzij ondersteuning voor jouw model en revisie is geverifieerd.",
           "settings_keepalive": "Gebruik dit alleen als instellingsgegevens in jouw BLE-omgeving niet meer regelmatig worden bijgewerkt.",
           "settings_keepalive_interval": "Lagere waarden verhogen het BLE-verkeer. Houd deze waarde ruim onder de time-out voor verouderde instellingen."
         },

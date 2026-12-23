@@ -43,13 +43,19 @@ async def _async_set_output(
     light: bool | None = None,
 ) -> None:
     if feature in {ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}:
-        from .transactions import _experimental_control_authorized
+        from .model_support import EXPERIMENTAL_CONTROL_POLICIES
+        from .transactions import _experimental_control_authorized, _settings_are_fresh
 
         support = owner._runtime_model_support()
         if not owner._model_feature_capability(support, feature).production_authorized:
-            if not _experimental_control_authorized(owner, support, feature):
+            if (
+                not _experimental_control_authorized(owner, support, feature)
+                and support.profile in EXPERIMENTAL_CONTROL_POLICIES
+                and not _settings_are_fresh(owner)
+            ):
+                owner._observe_rejection("output", "stale_telemetry")
                 raise StateUnavailableError(
-                    "Experimental output control is not currently eligible"
+                    "Fresh settings are required for experimental output control"
                 )
     async with owner._operation_lock:
         owner._require_feature_write_capability_unlocked(feature)

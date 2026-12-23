@@ -186,7 +186,6 @@
         "data": {
           "advanced_timing": "高级计时",
           "connection_health": "连接状态",
-          "enable_car_charger": "启用实验性车载充电器控制",
           "reconnect_max_delay": "最大重新连接延迟（秒）",
           "settings_keepalive": "启用设置保活",
           "settings_keepalive_interval": "设置保活间隔（秒）",
@@ -196,7 +195,6 @@
           "settings_stale_timeout": "设置过期超时（秒）"
         },
         "data_description": {
-          "enable_car_charger": "实验性写入路径。除非已验证您的型号和硬件版本支持此功能，否则请保持禁用。",
           "settings_keepalive": "仅当设置数据在您的 BLE 环境中停止稳定更新时使用。",
           "settings_keepalive_interval": "数值越低，BLE 流量越大。此值应明显低于设置过期超时。"
         },

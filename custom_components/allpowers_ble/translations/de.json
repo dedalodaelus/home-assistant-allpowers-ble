@@ -186,7 +186,6 @@
         "data": {
           "advanced_timing": "Erweitertes Timing",
           "connection_health": "Verbindungsstatus",
-          "enable_car_charger": "Experimentelle Steuerung des Autoladegeräts aktivieren",
           "reconnect_max_delay": "Maximale Verzögerung für erneute Verbindung (Sekunden)",
           "settings_keepalive": "Keepalive für Einstellungen aktivieren",
           "settings_keepalive_interval": "Keepalive-Intervall für Einstellungen (Sekunden)",
@@ -196,7 +195,6 @@
           "settings_stale_timeout": "Zeitlimit für veraltete Einstellungsdaten (Sekunden)"
         },
         "data_description": {
-          "enable_car_charger": "Experimenteller Schreibpfad. Lass ihn deaktiviert, sofern die Unterstützung für dein Modell und deine Revision nicht verifiziert wurde.",
           "settings_keepalive": "Nur verwenden, wenn Einstellungsdaten in deiner BLE-Umgebung nicht mehr zuverlässig aktualisiert werden.",
           "settings_keepalive_interval": "Niedrigere Werte erhöhen den BLE-Datenverkehr. Wähle einen Wert deutlich unter dem Zeitlimit für veraltete Einstellungsdaten."
         },
