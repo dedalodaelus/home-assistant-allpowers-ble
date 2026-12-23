@@ -305,7 +305,14 @@ async def test_controlled_profile_uses_shared_experimental_write_path(
     )
     client._connected_route = (
         1,
-        ConnectedRoute(observed_route=route, evidence="controlled route test"),
+        ConnectedRoute(
+            observed_route=route,
+            evidence=(
+                "bluez_device_path"
+                if route == "local_adapter"
+                else "esphome_scanner_binding"
+            ),
+        ),
     )
 
     if consented:
