@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any, Literal
 
 import pytest
 
@@ -27,7 +28,7 @@ async def _connected_s700(
     ac_scope: str | None = SCOPE,
     dc_scope: str | None = SCOPE,
     apply_outputs: bool = True,
-):
+) -> tuple[Any, S700Station, FakeCharacteristic]:
     client = make_client(
         name="AP S700 V2.0",
         options=ConnectionOptions(
@@ -135,7 +136,8 @@ async def test_s700_unsafe_output_preconditions_send_no_frame(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["local_adapter", "active_proxy"])
 async def test_s700_controls_do_not_depend_on_transport_route(
-    monkeypatch: pytest.MonkeyPatch, route: str
+    monkeypatch: pytest.MonkeyPatch,
+    route: Literal["local_adapter", "active_proxy"],
 ) -> None:
     client, station, _ = await _connected_s700(monkeypatch, flags=0x0C)
     client._connected_route = (

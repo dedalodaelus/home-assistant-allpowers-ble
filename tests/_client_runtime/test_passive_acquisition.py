@@ -117,7 +117,9 @@ async def test_s700_maintenance_has_bounded_wait_and_ignores_keepalive_option(
     assert client._settings_keepalive_deadline(clock[0]) is None
     assert len(waits) == 1
     assert waits[0] is not None and waits[0] > 0
-    assert client._next_maintenance_deadline(clock[0]) > clock[0]
+    next_deadline = client._next_maintenance_deadline(clock[0])
+    assert next_deadline is not None
+    assert next_deadline > clock[0]
 
 
 @pytest.mark.asyncio
@@ -169,4 +171,4 @@ async def test_passive_identity_conflict_recovers_after_valid_status(
     )
 
     assert not client._identity_conflicted
-    assert client._pending_model_identity is None
+    assert client._device_identity == "S700 V2.0"
