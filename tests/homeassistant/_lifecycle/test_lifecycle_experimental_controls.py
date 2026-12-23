@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, cast
 
 from bleak import BleakClient
@@ -13,6 +14,15 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.allpowers_ble.const import DOMAIN
 from custom_components.allpowers_ble.client import AllpowersBLEClient
+from custom_components.allpowers_ble.device_client.model_profiles import (
+    ExperimentalControlPolicy,
+    ModelFeature,
+    ModelFeatureCapability,
+    PhysicalPresence,
+    R1500_EVIDENCE_SUPPORT,
+)
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble._config_flow.options import (
     SECTION_ADVANCED_TIMING,
@@ -31,6 +41,8 @@ from tests._support.r1500_station import R1500Station
 pytestmark = pytest.mark.homeassistant
 
 SCOPE = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+AC_SWITCH = "switch.ap_r1500_lite_eeff_ac_output"
+DC_SWITCH = "switch.ap_r1500_lite_eeff_dc_output"
 
 
 def _payload(*, ac: bool, dc: bool, acknowledge: bool) -> dict[str, dict[str, Any]]:
@@ -295,6 +307,276 @@ async def test_live_opt_out_blocks_real_client_service_and_reconnect(
     with pytest.raises(StateUnavailableError):
         await client.async_set_ac(False)
     assert station.writes == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _r1500_state(*, settings_age: float = 0.0) -> AllpowersSnapshot:
+    """Return the reviewed revision with independently aged settings."""
+    return replace(
+        snapshot(
+            settings_data=settings(
+                hardware_version="0.1",
+                raw_hardware_version=0x01,
+                firmware_version="0.6",
+                raw_firmware_version=0x06,
+            ),
+            settings_age=settings_age,
+        ),
+        model_identity="AP R1500 LITE",
+        advertised_name="AP R1500 LITE",
+        session_hardware_version="0.1",
+        session_raw_hardware_version=0x01,
+    )
+
+
+async def _setup_r1500(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    options: ConnectionOptions,
+) -> Any:
+    """Set up one R1500 entry whose consent was persisted before startup."""
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(StatefulFakeClient, "default_state", _r1500_state())
+    monkeypatch.setattr(StatefulFakeClient, "instances", [])
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    entry = _make_entry(
+        "AA:BB:CC:DD:EE:FF",
+        title="AP R1500 LITE EEFF",
+        device_identity="AP R1500 LITE",
+    )
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options=options.as_dict())
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _reload(hass: HomeAssistant, entry: Any) -> None:
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _is_usable(hass: HomeAssistant, entity_id: str) -> bool:
+    state = hass.states.get(entity_id)
+    return state is not None and state.state != "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_old_scope_consent_stays_blocked_until_risk_is_acknowledged_again(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Consent for a superseded scope neither exposes nor silently renews access."""
+    del enable_custom_integrations, bluetooth_callbacks
+    old_scope = "ap-r1500-lite/hw-0.1/fw-0.6/v0"
+    entry = await _setup_r1500(
+        hass, monkeypatch, ConnectionOptions(experimental_ac_output_scope=old_scope)
+    )
+    assert hass.states.get(AC_SWITCH) is None
+    assert hass.states.get(DC_SWITCH) is None
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _payload(ac=True, dc=False, acknowledge=False)
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "experimental_risk_not_acknowledged"}
+    assert entry.options["experimental_ac_output_scope"] == old_scope
+    assert hass.states.get(AC_SWITCH) is None
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _payload(ac=True, dc=False, acknowledge=True)
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options["experimental_ac_output_scope"] == SCOPE
+    assert _is_usable(hass, AC_SWITCH)
+    assert hass.states.get(DC_SWITCH) is None
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_withdrawn_policy_revokes_stored_consent_live_and_after_reload(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Persisted consent cannot outlive the reviewed policy that allowed it."""
+    del enable_custom_integrations, bluetooth_callbacks
+    from custom_components.allpowers_ble.device_client import model_support
+
+    entry = await _setup_r1500(
+        hass, monkeypatch, ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    )
+    assert _is_usable(hass, AC_SWITCH)
+
+    monkeypatch.setattr(
+        model_support, "EXPERIMENTAL_CONTROL_POLICIES", MappingProxyType({})
+    )
+    StatefulFakeClient.instances[-1].set_snapshot(_r1500_state())
+    await hass.async_block_till_done()
+    assert not _is_usable(hass, AC_SWITCH)
+
+    await _reload(hass, entry)
+    assert entry.options["experimental_ac_output_scope"] == SCOPE
+    assert not _is_usable(hass, AC_SWITCH)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": AC_SWITCH}, blocking=True
+    )
+    assert not any(
+        name == "set_ac"
+        for client in StatefulFakeClient.instances
+        for name, _ in client.calls
+    )
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_dc_only_opt_in_persists_and_exposes_only_dc_after_reload(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """DC consent is independent of AC through submission, service and reload."""
+    del enable_custom_integrations, bluetooth_callbacks
+    entry = await _setup_r1500(hass, monkeypatch, ConnectionOptions())
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _payload(ac=False, dc=True, acknowledge=True)
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+
+    for reload_first in (False, True):
+        if reload_first:
+            await _reload(hass, entry)
+        assert entry.options["experimental_ac_output_scope"] is None
+        assert entry.options["experimental_dc_output_scope"] == SCOPE
+        assert hass.states.get(AC_SWITCH) is None
+        assert _is_usable(hass, DC_SWITCH)
+        client = StatefulFakeClient.instances[-1]
+        await hass.services.async_call(
+            "switch", "turn_off", {"entity_id": DC_SWITCH}, blocking=True
+        )
+        assert [call for call in client.calls if call[0].startswith("set_")] == [
+            ("set_dc", False)
+        ]
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_stale_settings_disable_the_switch_and_refuse_new_consent(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """Cached revision facts establish neither availability nor eligibility."""
+    del enable_custom_integrations, bluetooth_callbacks
+    entry = await _setup_r1500(
+        hass, monkeypatch, ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    )
+    client = StatefulFakeClient.instances[-1]
+    assert _is_usable(hass, AC_SWITCH)
+
+    # The dialog opens while DC is eligible, then its settings evidence expires.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    client.set_snapshot(_r1500_state(settings_age=700))
+    await hass.async_block_till_done()
+    assert entry.runtime_data.coordinator.status_is_fresh
+    assert not _is_usable(hass, AC_SWITCH)
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _payload(ac=True, dc=True, acknowledge=True)
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "experimental_control_not_eligible"}
+    assert entry.options["experimental_dc_output_scope"] is None
+    assert hass.states.get(DC_SWITCH) is None
+
+    client.set_snapshot(_r1500_state())
+    await hass.async_block_till_done()
+    assert _is_usable(hass, AC_SWITCH)
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_controlled_profile_shares_options_persistence_and_entity_gating(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    """A test-only DC profile uses the R1500 options and entity mechanism."""
+    del enable_custom_integrations, bluetooth_callbacks
+    from custom_components.allpowers_ble import entity as entity_module
+    from custom_components.allpowers_ble._config_flow import options as flow_options
+    from custom_components.allpowers_ble.device_client import model_support
+
+    profile = "controlled-test-profile"
+    scope = "controlled-test-profile/v1"
+    support = replace(
+        R1500_EVIDENCE_SUPPORT, model="Controlled test station", profile=profile
+    )
+
+    def capability(_support: object, feature: ModelFeature) -> ModelFeatureCapability:
+        return ModelFeatureCapability(
+            feature=feature,
+            physical_presence=PhysicalPresence.PRESENT,
+            evidence="Controlled lifecycle test profile only",
+        )
+
+    policy = ExperimentalControlPolicy(
+        scope=scope,
+        hardware=("0.1", 0x01),
+        firmware=("0.6", 0x06),
+        features=frozenset({ModelFeature.DC_OUTPUT}),
+    )
+    monkeypatch.setattr(
+        model_support,
+        "EXPERIMENTAL_CONTROL_POLICIES",
+        MappingProxyType({profile: policy}),
+    )
+    for module in (model_support, entity_module):
+        monkeypatch.setattr(module, "model_feature_capability", capability)
+    for consumer in (entity_module, flow_options):
+        monkeypatch.setattr(consumer, "runtime_model_support", lambda _: support)
+
+    # R1500 consent does not carry over to another profile.
+    entry = await _setup_r1500(
+        hass, monkeypatch, ConnectionOptions(experimental_dc_output_scope=SCOPE)
+    )
+    assert hass.states.get(DC_SWITCH) is None
+
+    payload = _payload(ac=False, dc=True, acknowledge=True)
+    del payload[SECTION_EXPERIMENTAL_CONTROLS]["enable_experimental_ac_output"]
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options["experimental_ac_output_scope"] is None
+    assert entry.options["experimental_dc_output_scope"] == scope
+    assert hass.states.get(AC_SWITCH) is None
+    assert _is_usable(hass, DC_SWITCH)
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

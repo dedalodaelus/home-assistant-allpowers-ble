@@ -365,6 +365,36 @@ async def test_queued_dc_opt_out_blocks_write_and_ac_sibling_stays_authorized() 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("feature", ["ac", "dc"])
+async def test_queued_command_is_blocked_when_reviewed_policy_is_withdrawn(
+    monkeypatch: pytest.MonkeyPatch, feature: str
+) -> None:
+    """Stored consent cannot authorize a scope that is no longer approved."""
+    from custom_components.allpowers_ble.device_client import model_support
+
+    client, station = _connected_client(
+        ConnectionOptions(
+            experimental_ac_output_scope=SCOPE,
+            experimental_dc_output_scope=SCOPE,
+        )
+    )
+    command = client.async_set_ac if feature == "ac" else client.async_set_dc
+    await client._operation_lock.acquire()
+    queued = asyncio.create_task(command(True))
+    await asyncio.sleep(0)
+    monkeypatch.setattr(
+        model_support, "EXPERIMENTAL_CONTROL_POLICIES", MappingProxyType({})
+    )
+    client._operation_lock.release()
+
+    with pytest.raises(StateUnavailableError):
+        await queued
+    with pytest.raises(StateUnavailableError):
+        await command(True)
+    assert station.writes == []
+
+
+@pytest.mark.asyncio
 async def test_request_started_without_consent_cannot_be_rescued_before_lock() -> None:
     client, station = _connected_client(ConnectionOptions())
     await client._operation_lock.acquire()
