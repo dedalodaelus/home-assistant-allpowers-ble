@@ -1,9 +1,11 @@
 """Tests for conservative model-family detection."""
 
 from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
+import custom_components.allpowers_ble.device_client.model_support as support_module
 
 from custom_components.allpowers_ble.device_client.model_support import (
     MODEL_FEATURE_PROFILES,
@@ -18,6 +20,9 @@ from custom_components.allpowers_ble.device_client.model_support import (
     model_feature_capability,
     experimental_control_scope,
     resolve_runtime_model_support,
+)
+from custom_components.allpowers_ble.device_client.model_profiles import (
+    ExperimentalControlPolicy,
 )
 from custom_components.allpowers_ble.protocol import (
     has_output_write_contract,
@@ -144,6 +149,49 @@ def test_r1500_experimental_scope_requires_exact_session_revision() -> None:
             settings(firmware_version="0.5", raw_firmware_version=5),
         )
         is None
+    )
+
+
+def test_experimental_scope_handles_unknown_and_optional_revision_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = resolve_runtime_model_support(
+        "AP R1500 LITE", hardware_version="0.1", raw_hardware_version=1
+    )
+    assert experimental_control_scope(base, "not-a-feature", settings()) is None
+    assert (
+        experimental_control_scope(
+            replace(base, profile="missing"), ModelFeature.AC_OUTPUT, settings()
+        )
+        is None
+    )
+
+    policy = ExperimentalControlPolicy(
+        scope="test-profile/v1",
+        hardware=None,
+        firmware=None,
+        features=frozenset({ModelFeature.AC_OUTPUT}),
+    )
+    monkeypatch.setattr(
+        support_module,
+        "EXPERIMENTAL_CONTROL_POLICIES",
+        MappingProxyType({"test-profile": policy}),
+    )
+    monkeypatch.setattr(
+        support_module,
+        "model_feature_capability",
+        lambda support, feature: replace(
+            model_feature_capability(base, feature),
+            physical_presence=PhysicalPresence.PRESENT,
+        ),
+    )
+    assert (
+        experimental_control_scope(
+            replace(base, profile="test-profile"),
+            ModelFeature.AC_OUTPUT,
+            settings(hardware_version="9.9", raw_hardware_version=99),
+        )
+        == "test-profile/v1"
     )
 
 
