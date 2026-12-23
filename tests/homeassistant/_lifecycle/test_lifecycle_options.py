@@ -144,3 +144,67 @@ async def test_real_options_schema_rejects_out_of_range_before_storage(
     assert StatefulFakeClient.instances == [client]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_real_s300_options_hide_car_charger_and_keep_r600_control(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    entry = _make_entry(
+        "AA:BB:CC:DD:EE:FF",
+        title="AP S300 V2.0 EEFF",
+        device_identity="AP S300 V2.0",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    s300_schema = result["data_schema"]
+    assert s300_schema is not None
+    assert "experimental_controls" not in s300_schema.schema
+    with pytest.raises(Exception, match=".") as raised:
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                **_payload(),
+                "experimental_controls": {"enable_car_charger": True},
+            },
+        )
+    assert type(raised.value).__name__ == "InvalidData"
+    assert entry.options["enable_car_charger"] is False
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    s300_payload = _payload()
+    s300_payload.pop(SECTION_EXPERIMENTAL_CONTROLS)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], s300_payload
+    )
+    assert result["type"] == "create_entry"
+    assert entry.options["stale_timeout"] == 31
+    assert entry.options["enable_car_charger"] is False
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    r600_entry = _make_entry(
+        "11:22:33:44:55:66",
+        title="ALLPOWERS R600 5566",
+        device_identity="ALLPOWERS R600",
+    )
+    r600_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(r600_entry.entry_id)
+    await hass.async_block_till_done()
+    r600_result = await hass.config_entries.options.async_init(r600_entry.entry_id)
+    r600_schema = r600_result["data_schema"]
+    assert r600_schema is not None
+    assert "experimental_controls" in r600_schema.schema
+    assert await hass.config_entries.async_unload(r600_entry.entry_id)
+    await hass.async_block_till_done()
