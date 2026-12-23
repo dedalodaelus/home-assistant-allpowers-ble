@@ -12,6 +12,8 @@ from custom_components.allpowers_ble.protocol.semantics import (
     has_output_write_contract,
     has_settings_write_contract,
     settings_write_validation_errors,
+    preserved_output_flags,
+    status_satisfies_output_contract,
     status_write_validation_errors,
 )
 from tests.helpers import settings
@@ -144,6 +146,25 @@ def test_r1500_has_only_output_contract_and_rejects_unknown_status_bits() -> Non
     assert has_output_write_contract(profile)
     assert not has_settings_write_contract(profile)
     assert status_write_validation_errors(profile, _status(raw_flags=0x18))
+
+
+def test_s700_output_contract_requires_baseline_and_rejects_unknown_bits() -> None:
+    profile = "ap-s700-v2.0-evidence"
+    assert has_output_write_contract(profile)
+    assert not has_settings_write_contract(profile)
+    assert status_write_validation_errors(profile, _status(raw_flags=0x01))
+    assert status_write_validation_errors(profile, _status(raw_flags=0x29))
+    assert not status_write_validation_errors(profile, _status(raw_flags=0x0D))
+
+
+def test_s700_preserves_baseline_and_frequency_from_status() -> None:
+    profile = "ap-s700-v2.0-evidence"
+    assert preserved_output_flags(profile, _status(raw_flags=0x09)) == 0x10
+    assert preserved_output_flags(profile, _status(raw_flags=0x0D)) == 0x18
+    assert preserved_output_flags("r600-hw-0.3", _status(raw_flags=0x0D)) == 0
+    assert status_satisfies_output_contract(profile, _status(raw_flags=0x0D))
+    assert not status_satisfies_output_contract(profile, None)
+    assert not status_satisfies_output_contract(profile, _status(raw_flags=0xE9))
 
 
 def test_updated_settings_preserves_reserved_work_mode() -> None:

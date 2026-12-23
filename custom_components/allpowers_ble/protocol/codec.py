@@ -181,9 +181,11 @@ def encode_status_request() -> bytes:
     return STATUS_REQUEST
 
 
-def encode_output_control(*, dc: bool, ac: bool, light: bool) -> bytes:
+def encode_output_control(
+    *, dc: bool, ac: bool, light: bool, preserved_flags: int = 0
+) -> bytes:
     """Encode one combined AC/DC/light output-control command."""
-    flags = 0
+    flags = preserved_flags
     if dc:
         flags |= OUTPUT_DC_MASK
     if ac:

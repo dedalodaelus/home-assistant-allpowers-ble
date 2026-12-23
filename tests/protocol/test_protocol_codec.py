@@ -211,6 +211,12 @@ def test_encode_output_vectors(
     assert xor_checksum(frame) == 0
 
 
+def test_encode_output_control_keeps_explicit_profile_flags() -> None:
+    assert encode_output_control(
+        dc=True, ac=False, light=False, preserved_flags=0x18
+    ) == bytes.fromhex("a56500b10101001968")
+
+
 def test_settings_update_preserves_unknown_bits(settings_frame: bytes) -> None:
     current = decode_notification(settings_frame)
     assert isinstance(current, SettingsData)
