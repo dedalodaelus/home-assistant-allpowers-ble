@@ -9,11 +9,11 @@ from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 from custom_components.allpowers_ble.const import DOMAIN
 from custom_components.allpowers_ble.client import AllpowersBLEClient
+from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble._config_flow.options import (
     SECTION_ADVANCED_TIMING,
     SECTION_CONNECTION_HEALTH,
@@ -232,10 +232,13 @@ async def test_live_opt_out_blocks_real_client_service_and_reconnect(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert entry.options["experimental_ac_output_scope"] is None
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(
-            "switch", "turn_off", {"entity_id": entity_id}, blocking=True
-        )
+    revoked_state = hass.states.get(entity_id)
+    assert revoked_state is not None and revoked_state.state == "unavailable"
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": entity_id}, blocking=True
+    )
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(False)
     assert station.writes == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
     assert station.outputs == 0x22
 
@@ -269,10 +272,13 @@ async def test_live_opt_out_blocks_real_client_service_and_reconnect(
     client._ready_event.set()
     client._emit_update()
     await hass.async_block_till_done()
-    with pytest.raises(HomeAssistantError):
-        await hass.services.async_call(
-            "switch", "turn_off", {"entity_id": entity_id}, blocking=True
-        )
+    reconnect_state = hass.states.get(entity_id)
+    assert reconnect_state is not None and reconnect_state.state == "unavailable"
+    await hass.services.async_call(
+        "switch", "turn_off", {"entity_id": entity_id}, blocking=True
+    )
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(False)
     assert station.writes == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
 
     await hass.config_entries.async_unload(entry.entry_id)
