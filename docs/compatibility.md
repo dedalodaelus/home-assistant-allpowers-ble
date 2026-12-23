@@ -295,9 +295,10 @@ The BLE protocol used by ALLPOWERS devices does not provide cryptographic device
 authentication. Write authorization therefore depends on:
 
 1. **Hardware identity verification**: The canonical model identity and exact
-  hardware revision must match a supported code profile. Firmware version is
-  recorded as qualification evidence, but the current runtime authorization code
-  does not enforce a firmware allowlist.
+  hardware revision must match a supported code profile. For the verified R600
+  and VOLIX P1800 profiles, firmware version is recorded as qualification
+  evidence and is not enforced at runtime. The experimental AP R1500 LITE scope
+  also requires its exact reviewed firmware.
 2. **Protocol stability**: Flag bits, reserved fields, and payload structure must
    be fully understood to perform safe read-modify-write operations without
    corrupting device state.
@@ -306,8 +307,8 @@ authentication. Write authorization therefore depends on:
 
 For VOLIX P1800, the only reported physical evidence is one unit running firmware
 `0xF1` (PR #183). Other firmware versions are not physically qualified by that
-report, but the current code does not enforce a firmware allowlist: the shipped
-transitional profile may grant existing writes when canonical identity and the
+report, but the code does not enforce a firmware allowlist for this profile: the
+shipped transitional profile may grant existing writes when canonical identity and the
 current-session hardware revision match. This is an evidence-scope limitation,
 not evidence that other firmware is qualified or a newly approved firmware policy.
 
