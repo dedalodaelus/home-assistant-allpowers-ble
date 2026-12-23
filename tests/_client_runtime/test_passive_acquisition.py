@@ -159,7 +159,9 @@ async def test_stale_passive_status_clears_health_marker(
     station = S700Station()
     clock = [1.0]
     await connect_client_with_fake_transport(client, station, monkeypatch, clock)
-    client._passive_health_marker = (client._active_session_generation, 1)
+    generation = client._active_session_generation
+    assert generation is not None
+    client._passive_health_marker = (generation, 1)
     clock[0] += client._options.stale_timeout + 1
 
     acquisition.record_passive_maintenance_cycle(client)
