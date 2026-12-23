@@ -60,6 +60,7 @@ class AllpowersOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show and validate runtime options."""
         errors: dict[str, str] = {}
+        submitted_values: Mapping[str, Any] = {}
         current = ConnectionOptions.from_mapping(self.config_entry.options)
         runtime = getattr(self.config_entry, "runtime_data", None)
         coordinator = getattr(runtime, "coordinator", None)
@@ -78,6 +79,7 @@ class AllpowersOptionsFlow(OptionsFlow):
             }
         if user_input is not None:
             flat_input = _flatten_options_input(user_input)
+            submitted_values = flat_input
             options, errors = _validate_options_input(flat_input)
             if options is not None:
                 options, errors = _apply_experimental_consents(
@@ -85,6 +87,7 @@ class AllpowersOptionsFlow(OptionsFlow):
                 )
             if errors:
                 _LOGGER.debug("Invalid ALLPOWERS options input: %s", errors)
+                errors = _visible_errors(errors)
             else:
                 assert options is not None
                 return self.async_create_entry(title="", data=options.as_dict())
@@ -110,7 +113,6 @@ class AllpowersOptionsFlow(OptionsFlow):
                                     default=current.watchdog_timeout,
                                 ): _timing_validator(CONF_WATCHDOG_TIMEOUT),
                             }
-                            | _experimental_fields(current, live_scopes)
                         ),
                     ),
                     vol.Required(SECTION_ADVANCED_TIMING): section(
@@ -144,6 +146,9 @@ class AllpowersOptionsFlow(OptionsFlow):
                                     default=current.enable_car_charger,
                                 ): bool,
                             }
+                            | _experimental_fields(
+                                current, live_scopes, submitted_values
+                            )
                         ),
                         {"collapsed": True},
                     ),
@@ -165,6 +170,17 @@ def _flatten_options_input(values: dict[str, Any]) -> dict[str, Any]:
         if isinstance(section_values, dict):
             flat.update(section_values)
     return flat
+
+
+def _visible_errors(errors: Mapping[str, str]) -> dict[str, str]:
+    """Place consent failures at the form level so section fields can render them."""
+    for reason in (
+        "experimental_risk_not_acknowledged",
+        "experimental_control_not_eligible",
+    ):
+        if reason in errors.values():
+            return {"base": reason}
+    return dict(errors)
 
 
 def _validate_options_input(
@@ -215,13 +231,20 @@ def _validate_options_input(
 
 
 def _experimental_fields(
-    current: ConnectionOptions, live_scopes: Mapping[str, str | None]
+    current: ConnectionOptions,
+    live_scopes: Mapping[str, str | None],
+    submitted_values: Mapping[str, Any],
 ) -> dict[Any, Any]:
     fields: dict[Any, Any] = {}
     for field, _, option_attribute, _ in _EXPERIMENTAL_CONTROLS:
         stored = getattr(current, option_attribute)
-        if live_scopes[field] is not None or stored is not None:
-            fields[vol.Optional(field, default=stored is not None)] = bool
+        if (
+            live_scopes[field] is not None
+            or stored is not None
+            or field in submitted_values
+        ):
+            default = submitted_values.get(field, stored is not None)
+            fields[vol.Optional(field, default=default)] = bool
     if fields:
         fields[vol.Optional(ACKNOWLEDGE_EXPERIMENTAL_RISK, default=False)] = bool
     return fields

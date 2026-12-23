@@ -31,9 +31,6 @@ def _payload(*, ac: bool, dc: bool, acknowledge: bool) -> dict[str, dict[str, An
             "status_interval": 20,
             "stale_timeout": 31,
             "watchdog_timeout": 45,
-            "enable_experimental_ac_output": ac,
-            "enable_experimental_dc_output": dc,
-            "acknowledge_experimental_risk": acknowledge,
         },
         SECTION_ADVANCED_TIMING: {
             "reconnect_max_delay": 60,
@@ -43,6 +40,9 @@ def _payload(*, ac: bool, dc: bool, acknowledge: bool) -> dict[str, dict[str, An
         },
         SECTION_EXPERIMENTAL_CONTROLS: {
             "enable_car_charger": False,
+            "enable_experimental_ac_output": ac,
+            "enable_experimental_dc_output": dc,
+            "acknowledge_experimental_risk": acknowledge,
         },
     }
 
@@ -93,11 +93,30 @@ async def test_real_options_flow_persists_independent_scope_and_adds_switch_live
         result["flow_id"], _payload(ac=True, dc=False, acknowledge=False)
     )
     assert result["type"] == "form"
-    assert result["errors"] == {
-        "enable_experimental_ac_output": "experimental_risk_not_acknowledged"
-    }
+    assert result["errors"] == {"base": "experimental_risk_not_acknowledged"}
     assert entry.options["experimental_ac_output_scope"] is None
 
+    wrong_firmware_state = replace(
+        state,
+        settings=settings(
+            hardware_version="0.1",
+            raw_hardware_version=0x01,
+            firmware_version="0.5",
+            raw_firmware_version=0x05,
+        ),
+        session_hardware_version="0.1",
+        session_raw_hardware_version=0x01,
+    )
+    client.set_snapshot(wrong_firmware_state)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _payload(ac=True, dc=False, acknowledge=True)
+    )
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "experimental_control_not_eligible"}
+
+    client.set_snapshot(state)
+    await hass.async_block_till_done()
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], _payload(ac=True, dc=False, acknowledge=True)
     )
@@ -110,6 +129,21 @@ async def test_real_options_flow_persists_independent_scope_and_adds_switch_live
     assert StatefulFakeClient.instances == [client]
     assert not client.stopped
     assert sum(name == "apply_options" for name, _ in client.calls) == 1
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded_client = StatefulFakeClient.instances[-1]
+    assert reloaded_client is not client
+    assert not any(name in {"set_ac", "set_dc"} for name, _ in reloaded_client.calls)
+    assert str(entry.options.get("experimental_ac_output_scope")) == SCOPE
+    assert "switch.ap_r1500_lite_eeff_ac_output" in hass.states.async_entity_ids(
+        "switch"
+    )
+    assert "switch.ap_r1500_lite_eeff_dc_output" not in hass.states.async_entity_ids(
+        "switch"
+    )
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()

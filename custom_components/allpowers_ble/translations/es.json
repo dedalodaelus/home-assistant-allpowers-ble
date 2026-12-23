@@ -188,7 +188,6 @@
         "data": {
           "advanced_timing": "Temporizacion avanzada",
           "connection_health": "Salud de conexion",
-          "enable_car_charger": "Activar control experimental del cargador de coche",
           "experimental_controls": "Controles experimentales",
           "reconnect_max_delay": "Retardo máximo de reconexión (segundos)",
           "settings_keepalive": "Activar keepalive de ajustes",
@@ -196,18 +195,29 @@
           "settings_stale_timeout": "Tiempo de validez de los ajustes (segundos)",
           "stale_timeout": "Tiempo de telemetría obsoleta (segundos)",
           "status_interval": "Intervalo de solicitud de estado (segundos)",
-          "watchdog_timeout": "Tiempo del watchdog de protocolo (segundos)",
-          "enable_experimental_ac_output": "Activar el control experimental de salida CA",
-          "enable_experimental_dc_output": "Activar el control experimental de salida CC",
-          "acknowledge_experimental_risk": "Entiendo y acepto los riesgos del control experimental"
+          "watchdog_timeout": "Tiempo del watchdog de protocolo (segundos)"
         },
         "data_description": {
-          "enable_car_charger": "Ruta de escritura experimental. Mantenla desactivada salvo que el modelo/revision tengan soporte verificado.",
           "settings_keepalive": "Usala solo cuando los ajustes dejen de actualizarse de forma consistente en tu entorno BLE.",
-          "settings_keepalive_interval": "Valores bajos incrementan el trafico BLE. Mantenlo claramente por debajo del tiempo de validez de ajustes.",
-          "enable_experimental_ac_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
-          "enable_experimental_dc_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
-          "acknowledge_experimental_risk": "Una llamada correcta puede indicar solo que se envio el comando. No se afirma una cualificacion fisica con la version actual."
+          "settings_keepalive_interval": "Valores bajos incrementan el trafico BLE. Mantenlo claramente por debajo del tiempo de validez de ajustes."
+        },
+        "sections": {
+          "experimental_controls": {
+            "name": "Controles experimentales",
+            "description": "El control de salida CA/CC es experimental y solo se ofrece para AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. El comportamiento físico no está cualificado para la versión actual. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a estos interruptores; y desactivar el consentimiento no revierte un comando ya enviado.",
+            "data": {
+              "enable_car_charger": "Activar control experimental del cargador de coche",
+              "enable_experimental_ac_output": "Activar el control experimental de salida CA",
+              "enable_experimental_dc_output": "Activar el control experimental de salida CC",
+              "acknowledge_experimental_risk": "Entiendo y acepto los riesgos del control experimental"
+            },
+            "data_description": {
+              "enable_car_charger": "Ruta de escritura experimental. Mantenla desactivada salvo que el modelo/revisión tengan soporte verificado.",
+              "enable_experimental_ac_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. Una llamada correcta puede indicar solo que se envió el comando. Las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
+              "enable_experimental_dc_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. Una llamada correcta puede indicar solo que se envió el comando. Las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
+              "acknowledge_experimental_risk": "No se afirma una cualificación física de la versión actual. Habilita cada salida por separado solo después de revisar estos riesgos."
+            }
+          }
         },
         "description": "Los valores por defecto coinciden con lo observado en R600. El keepalive y los controles experimentales estan desactivados salvo que se habiliten expresamente. Los controles experimentales se limitan a perfiles y revisiones revisados individualmente.",
         "title": "Opciones de ALLPOWERS BLE"

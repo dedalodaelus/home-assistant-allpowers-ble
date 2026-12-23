@@ -47,7 +47,10 @@ async def _async_set_output(
 
         support = owner._runtime_model_support()
         if not owner._model_feature_capability(support, feature).production_authorized:
-            _experimental_control_authorized(owner, support, feature)
+            if not _experimental_control_authorized(owner, support, feature):
+                raise StateUnavailableError(
+                    "Experimental output control is not currently eligible"
+                )
     async with owner._operation_lock:
         owner._require_feature_write_capability_unlocked(feature)
         current_dc, current_ac, current_light = owner._safe_output_snapshot()

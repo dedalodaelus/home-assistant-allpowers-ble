@@ -14,6 +14,16 @@ from tests.ha_stubs import FakeCharacteristic
 from tests.helpers import FakeHass, settings, status
 
 SCOPE = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+_LITERAL_OUTPUT_FRAMES = {
+    0x00: bytes.fromhex("a5 65 00 b1 01 01 00 00 71"),
+    0x01: bytes.fromhex("a5 65 00 b1 01 01 00 01 70"),
+    0x02: bytes.fromhex("a5 65 00 b1 01 01 00 02 73"),
+    0x03: bytes.fromhex("a5 65 00 b1 01 01 00 03 72"),
+    0x20: bytes.fromhex("a5 65 00 b1 01 01 00 20 51"),
+    0x21: bytes.fromhex("a5 65 00 b1 01 01 00 21 50"),
+    0x22: bytes.fromhex("a5 65 00 b1 01 01 00 22 53"),
+    0x23: bytes.fromhex("a5 65 00 b1 01 01 00 23 52"),
+}
 
 
 class ExperimentalClient(AllpowersBLEClient):
@@ -25,6 +35,14 @@ class ExperimentalClient(AllpowersBLEClient):
 
 def _connected_client(
     options: ConnectionOptions,
+    *,
+    ac_enabled: bool = False,
+    dc_enabled: bool = False,
+    light_enabled: bool = True,
+    hardware_version: str = "0.1",
+    raw_hardware_version: int = 0x01,
+    firmware_version: str = "0.6",
+    raw_firmware_version: int = 0x06,
 ) -> tuple[AllpowersBLEClient, R1500Station]:
     station = R1500Station()
     client = ExperimentalClient(
@@ -40,35 +58,114 @@ def _connected_client(
     client._active_session_generation = 1
     client._disconnect_event.clear()
     now = client._loop_time()
+    raw_flags = (
+        (0x01 if dc_enabled else 0)
+        | (0x02 if ac_enabled else 0)
+        | (0x10 if light_enabled else 0)
+    )
     client._status = status(
-        dc_enabled=False, ac_enabled=False, light_enabled=True, raw_flags=0x10
+        dc_enabled=dc_enabled,
+        ac_enabled=ac_enabled,
+        light_enabled=light_enabled,
+        raw_flags=raw_flags,
     )
     client._status_monotonic = now
     client._settings = settings(
-        hardware_version="0.1",
-        raw_hardware_version=0x01,
-        firmware_version="0.6",
-        raw_firmware_version=0x06,
+        hardware_version=hardware_version,
+        raw_hardware_version=raw_hardware_version,
+        firmware_version=firmware_version,
+        raw_firmware_version=raw_firmware_version,
     )
     client._settings_monotonic = now
+    client._session_hardware_revision = (hardware_version, raw_hardware_version)
     return client, station
 
 
 @pytest.mark.asyncio
-async def test_r1500_ac_requires_scope_consent_and_preserves_light() -> None:
-    client, station = _connected_client(ConnectionOptions())
+@pytest.mark.parametrize("feature", ["ac", "dc"])
+@pytest.mark.parametrize("target", [False, True])
+@pytest.mark.parametrize("sibling", [False, True])
+@pytest.mark.parametrize("light", [False, True])
+async def test_output_frames_are_literal_and_preserve_sibling_and_light(
+    feature: str, target: bool, sibling: bool, light: bool
+) -> None:
+    ac_enabled = not target if feature == "ac" else sibling
+    dc_enabled = not target if feature == "dc" else sibling
+    client, station = _connected_client(
+        ConnectionOptions(
+            experimental_ac_output_scope=SCOPE if feature == "ac" else None,
+            experimental_dc_output_scope=SCOPE if feature == "dc" else None,
+        ),
+        ac_enabled=ac_enabled,
+        dc_enabled=dc_enabled,
+        light_enabled=light,
+    )
+
+    if feature == "ac":
+        await client.async_set_ac(target)
+    else:
+        await client.async_set_dc(target)
+
+    expected_dc = target if feature == "dc" else sibling
+    expected_ac = target if feature == "ac" else sibling
+    output_bits = (
+        (0x01 if expected_dc else 0)
+        | (0x02 if expected_ac else 0)
+        | (0x20 if light else 0)
+    )
+    assert station.writes == [_LITERAL_OUTPUT_FRAMES[output_bits]]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no-consent",
+        "sibling-only-consent",
+        "ac-consent-only-for-dc",
+        "wrong-hardware",
+        "wrong-raw-hardware",
+        "wrong-firmware",
+        "wrong-raw-firmware",
+        "old-scope",
+        "stale-settings",
+        "disconnected",
+    ],
+)
+async def test_ineligible_or_unconsented_state_sends_no_output_frame(case: str) -> None:
+    options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    if case == "no-consent":
+        options = ConnectionOptions()
+    elif case == "sibling-only-consent":
+        options = ConnectionOptions(experimental_dc_output_scope=SCOPE)
+    elif case == "ac-consent-only-for-dc":
+        options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    elif case == "old-scope":
+        options = ConnectionOptions(experimental_ac_output_scope="old-scope")
+    elif case == "wrong-firmware":
+        options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    elif case == "wrong-raw-firmware":
+        options = ConnectionOptions(experimental_ac_output_scope=SCOPE)
+
+    client, station = _connected_client(
+        options,
+        hardware_version="0.2" if case == "wrong-hardware" else "0.1",
+        raw_hardware_version=0x02 if case == "wrong-raw-hardware" else 0x01,
+        firmware_version="0.5" if case == "wrong-firmware" else "0.6",
+        raw_firmware_version=0x05 if case == "wrong-raw-firmware" else 0x06,
+    )
+    if case == "stale-settings":
+        client._settings_monotonic = (
+            client._loop_time() - client._options.settings_stale_timeout - 1
+        )
+    elif case == "disconnected":
+        client._connected = False
 
     with pytest.raises(StateUnavailableError):
-        await client.async_set_ac(True)
+        if case == "ac-consent-only-for-dc":
+            await client.async_set_dc(True)
+        else:
+            await client.async_set_ac(True)
     assert station.writes == []
-
-    await client.async_apply_options(
-        ConnectionOptions(experimental_ac_output_scope=SCOPE)
-    )
-    await client.async_set_ac(True)
-
-    assert station.writes == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
-    assert station.outputs == 0x22
 
 
 @pytest.mark.asyncio
@@ -86,3 +183,95 @@ async def test_queued_ac_opt_out_blocks_write_at_serialized_boundary() -> None:
         await queued
     assert station.writes == []
     assert station.outputs == 0x20
+
+
+@pytest.mark.asyncio
+async def test_queued_dc_opt_out_blocks_write_and_ac_sibling_stays_authorized() -> None:
+    client, station = _connected_client(
+        ConnectionOptions(
+            experimental_ac_output_scope=SCOPE,
+            experimental_dc_output_scope=SCOPE,
+        )
+    )
+    await client._operation_lock.acquire()
+    queued = asyncio.create_task(client.async_set_dc(True))
+    await asyncio.sleep(0)
+    await client.async_apply_options(
+        ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    )
+    client._operation_lock.release()
+
+    with pytest.raises(StateUnavailableError):
+        await queued
+    assert station.writes == []
+    await client.async_set_ac(True)
+    assert station.writes == [_LITERAL_OUTPUT_FRAMES[0x22]]
+
+
+@pytest.mark.asyncio
+async def test_request_started_without_consent_cannot_be_rescued_before_lock() -> None:
+    client, station = _connected_client(ConnectionOptions())
+    await client._operation_lock.acquire()
+    client._settings_monotonic = (
+        client._loop_time() - client._options.settings_stale_timeout - 1
+    )
+    queued = asyncio.create_task(client.async_set_ac(True))
+    await asyncio.sleep(0)
+    await client.async_apply_options(
+        ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    )
+    now = client._loop_time()
+    client._settings = settings(
+        hardware_version="0.1",
+        raw_hardware_version=0x01,
+        firmware_version="0.6",
+        raw_firmware_version=0x06,
+    )
+    client._settings_monotonic = now
+    client._session_hardware_revision = ("0.1", 0x01)
+    client._operation_lock.release()
+
+    with pytest.raises(StateUnavailableError):
+        await queued
+    assert station.writes == []
+
+
+@pytest.mark.asyncio
+async def test_submitted_silent_output_is_not_replayed_after_reconnect() -> None:
+    from custom_components.allpowers_ble.device_client.session import (
+        _invalidate_runtime_session,
+    )
+
+    client, station = _connected_client(
+        ConnectionOptions(experimental_ac_output_scope=SCOPE)
+    )
+    station.apply_outputs = False
+    await client.async_set_ac(True)
+    first_frame = _LITERAL_OUTPUT_FRAMES[0x22]
+    assert station.writes == [first_frame]
+    assert station.outputs == 0x20
+
+    _invalidate_runtime_session(client)
+    client._active_session_generation = 2
+    client._connected = True
+    client._disconnect_event.clear()
+    client._session_hardware_revision = None
+    client._write_characteristic = FakeCharacteristic()  # type: ignore[assignment]
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(True)
+    assert station.writes == [first_frame]
+
+    now = client._loop_time()
+    client._session_hardware_revision = ("0.1", 0x01)
+    client._settings_monotonic = now
+    client._status_monotonic = None
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(True)
+    assert station.writes == [first_frame]
+
+    client._status = status(
+        dc_enabled=False, ac_enabled=False, light_enabled=True, raw_flags=0x10
+    )
+    client._status_monotonic = client._loop_time()
+    await client.async_set_ac(True)
+    assert station.writes == [first_frame, first_frame]

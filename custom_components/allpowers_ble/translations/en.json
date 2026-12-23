@@ -188,7 +188,6 @@
         "data": {
           "advanced_timing": "Advanced timing",
           "connection_health": "Connection health",
-          "enable_car_charger": "Enable experimental car charger control",
           "experimental_controls": "Experimental controls",
           "reconnect_max_delay": "Maximum reconnect delay (seconds)",
           "settings_keepalive": "Enable settings keepalive",
@@ -196,18 +195,29 @@
           "stale_timeout": "Telemetry stale timeout (seconds)",
           "status_interval": "Status request interval (seconds)",
           "watchdog_timeout": "Protocol watchdog timeout (seconds)",
-          "settings_stale_timeout": "Settings stale timeout (seconds)",
-          "enable_experimental_ac_output": "Enable experimental AC output control",
-          "enable_experimental_dc_output": "Enable experimental DC output control",
-          "acknowledge_experimental_risk": "I understand and accept the experimental control risks"
+          "settings_stale_timeout": "Settings stale timeout (seconds)"
         },
         "data_description": {
-          "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
           "settings_keepalive": "Use only when settings data stops updating consistently in your BLE environment.",
-          "settings_keepalive_interval": "Lower values increase BLE traffic. Keep this comfortably below settings stale timeout.",
-          "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. Commands can be accepted but not take effect; automations can call this switch. Opting out cannot undo a command already sent.",
-          "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. Commands can be accepted but not take effect; automations can call this switch. Opting out cannot undo a command already sent.",
-          "acknowledge_experimental_risk": "A successful service call may mean only that the command was submitted. No current-build physical qualification is claimed."
+          "settings_keepalive_interval": "Lower values increase BLE traffic. Keep this comfortably below settings stale timeout."
+        },
+        "sections": {
+          "experimental_controls": {
+            "name": "Experimental controls",
+            "description": "AC/DC output control is experimental and limited to AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. Physical behavior is not qualified for the current build. A device may accept a command without applying it; automations can call these switches; and opting out cannot undo a command already sent.",
+            "data": {
+              "enable_car_charger": "Enable experimental car charger control",
+              "enable_experimental_ac_output": "Enable experimental AC output control",
+              "enable_experimental_dc_output": "Enable experimental DC output control",
+              "acknowledge_experimental_risk": "I understand and accept the experimental control risks"
+            },
+            "data_description": {
+              "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
+              "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "acknowledge_experimental_risk": "No current-build physical qualification is claimed. Enable each output separately only after reviewing these risks."
+            }
+          }
         },
         "description": "Defaults match observed R600 behavior. Keepalive and experimental controls are disabled unless explicitly enabled. Experimental controls are limited to individually reviewed profile and revision scopes.",
         "title": "ALLPOWERS BLE options"

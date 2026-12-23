@@ -15,9 +15,10 @@ def _xor(frame: bytes) -> int:
 class R1500Station(FakeClient):
     """Accept only XOR-valid AC/DC output frames and own the output bitmap."""
 
-    def __init__(self, outputs: int = 0x20) -> None:
+    def __init__(self, outputs: int = 0x20, *, apply_outputs: bool = True) -> None:
         super().__init__()
         self.outputs = outputs
+        self.apply_outputs = apply_outputs
 
     async def write_gatt_char(
         self, characteristic: object, data: bytes, *, response: bool
@@ -31,4 +32,5 @@ class R1500Station(FakeClient):
         ):
             raise AssertionError(f"unexpected R1500 command: {frame.hex(' ')}")
         self.writes.append(frame)
-        self.outputs = frame[7]
+        if self.apply_outputs:
+            self.outputs = frame[7]

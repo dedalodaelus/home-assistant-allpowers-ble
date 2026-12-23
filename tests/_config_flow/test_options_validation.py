@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -14,6 +16,7 @@ from custom_components.allpowers_ble._config_flow.options import (
     ENABLE_EXPERIMENTAL_DC_OUTPUT,
     _apply_experimental_consents,
     _experimental_fields,
+    _visible_errors,
 )
 from custom_components.allpowers_ble.const import (
     CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
@@ -126,19 +129,81 @@ def test_experimental_fields_appear_only_for_live_or_stored_scopes() -> None:
         _experimental_fields(
             ConnectionOptions(),
             {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+            {},
         )
         == {}
     )
     live_fields = _experimental_fields(
         ConnectionOptions(),
         {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {},
     )
     assert len(live_fields) == 2
     stored_fields = _experimental_fields(
         ConnectionOptions(experimental_dc_output_scope="old-scope"),
         {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {},
     )
     assert len(stored_fields) == 2
+
+
+def test_experimental_fields_keep_submitted_choices_after_flow_error() -> None:
+    fields = _experimental_fields(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True},
+    )
+    ac_field = next(iter(fields))
+    assert ac_field.default is True
+
+    ineligible_fields = _experimental_fields(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True},
+    )
+    assert next(iter(ineligible_fields)).default is True
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "experimental_risk_not_acknowledged",
+        "experimental_control_not_eligible",
+    ],
+)
+def test_experimental_consent_errors_are_visible_at_form_level(reason: str) -> None:
+    assert _visible_errors({ENABLE_EXPERIMENTAL_AC_OUTPUT: reason}) == {"base": reason}
+
+
+def test_unrelated_options_errors_keep_their_field_attribution() -> None:
+    errors = {CONF_STATUS_INTERVAL: "invalid_number"}
+    assert _visible_errors(errors) == errors
+
+
+def test_experimental_controls_have_section_translations_in_english_and_spanish() -> (
+    None
+):
+    fields = {
+        "enable_experimental_ac_output",
+        "enable_experimental_dc_output",
+        "acknowledge_experimental_risk",
+    }
+    for language in ("en", "es"):
+        path = (
+            Path(__file__).parents[2]
+            / "custom_components"
+            / "allpowers_ble"
+            / "translations"
+            / f"{language}.json"
+        )
+        translation = json.loads(path.read_text(encoding="utf-8"))
+        section = translation["options"]["step"]["init"]["sections"][
+            "experimental_controls"
+        ]
+        assert section["name"]
+        assert section["description"]
+        assert fields <= set(section["data"])
+        assert fields <= set(section["data_description"])
 
 
 @pytest.mark.asyncio
