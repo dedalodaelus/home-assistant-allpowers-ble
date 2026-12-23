@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -12,6 +13,7 @@ from custom_components.allpowers_ble._config_flow.options import (
     ENABLE_EXPERIMENTAL_AC_OUTPUT,
     ENABLE_EXPERIMENTAL_DC_OUTPUT,
     _apply_experimental_consents,
+    _experimental_fields,
 )
 from custom_components.allpowers_ble.const import (
     CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
@@ -26,6 +28,7 @@ from custom_components.allpowers_ble.const import (
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests._config_flow.support import _config_entry
+from tests.helpers import configured_entry, settings, snapshot
 
 
 def _flow() -> flow_options.AllpowersOptionsFlow:
@@ -100,6 +103,70 @@ def test_experimental_consent_cannot_be_enabled_without_live_scope() -> None:
     assert errors == {
         ENABLE_EXPERIMENTAL_DC_OUTPUT: "experimental_control_not_eligible"
     }
+    options, errors = _apply_experimental_consents(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True, ACKNOWLEDGE_EXPERIMENTAL_RISK: "true"},
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert options is None
+    assert errors == {ACKNOWLEDGE_EXPERIMENTAL_RISK: "invalid_boolean"}
+    options, errors = _apply_experimental_consents(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "true", ACKNOWLEDGE_EXPERIMENTAL_RISK: True},
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert options is None
+    assert errors == {ENABLE_EXPERIMENTAL_AC_OUTPUT: "invalid_boolean"}
+
+
+def test_experimental_fields_appear_only_for_live_or_stored_scopes() -> None:
+    assert (
+        _experimental_fields(
+            ConnectionOptions(),
+            {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+        )
+        == {}
+    )
+    live_fields = _experimental_fields(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: "scope", ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert len(live_fields) == 2
+    stored_fields = _experimental_fields(
+        ConnectionOptions(experimental_dc_output_scope="old-scope"),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert len(stored_fields) == 2
+
+
+@pytest.mark.asyncio
+async def test_options_form_resolves_scope_from_fresh_current_session_settings() -> (
+    None
+):
+    fresh_settings = settings(
+        hardware_version="0.1",
+        raw_hardware_version=1,
+        firmware_version="0.6",
+        raw_firmware_version=6,
+    )
+    state = replace(
+        snapshot(settings_data=fresh_settings),
+        model_identity="AP R1500 LITE",
+        advertised_name="AP R1500 LITE",
+        session_hardware_version="0.1",
+        session_raw_hardware_version=1,
+    )
+    entry, _, _, _ = configured_entry(state=state)
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    assert (await flow.async_step_init())["type"] == "form"
+
+    stale_entry, _, _, _ = configured_entry(state=snapshot(settings_age=700))
+    stale_flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, stale_flow).config_entry = stale_entry
+    assert (await stale_flow.async_step_init())["type"] == "form"
 
 
 @pytest.mark.asyncio
