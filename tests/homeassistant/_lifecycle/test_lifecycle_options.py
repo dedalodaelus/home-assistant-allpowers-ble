@@ -81,6 +81,40 @@ async def test_real_options_flow_rejects_then_applies_without_reload(
 
 
 @pytest.mark.asyncio
+async def test_real_options_flow_resubmitting_identical_options_is_a_noop(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations
+    del bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", StatefulFakeClient)
+    entry = _make_entry("AA:BB:CC:DD:EE:FF", title="ALLPOWERS R600 EEFF")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    client = StatefulFakeClient.instances[0]
+    original = dict(entry.options)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _payload(stale_timeout=30)
+    )
+
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options == original
+    assert not any(name == "apply_options" for name, _ in client.calls)
+    assert StatefulFakeClient.instances == [client]
+    assert not client.stopped
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
 async def test_real_options_schema_rejects_out_of_range_before_storage(
     hass: HomeAssistant,
     enable_custom_integrations: None,
