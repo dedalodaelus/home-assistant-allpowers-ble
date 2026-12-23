@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from types import MappingProxyType
+from typing import Literal
 
 import pytest
 
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.device_client.models import NotConnectedError
+from custom_components.allpowers_ble.device_client.model_profiles import (
+    ExperimentalControlPolicy,
+    ModelFeature,
+    ModelFeatureCapability,
+    PhysicalPresence,
+    R1500_EVIDENCE_SUPPORT,
+)
+from custom_components.allpowers_ble.device_client.models import ConnectedRoute
 from custom_components.allpowers_ble.protocol import StateUnavailableError
+from custom_components.allpowers_ble.protocol.semantics import (
+    status_write_validation_errors,
+)
 from tests._support.r1500_station import R1500Station
 from tests.ha_stubs import FakeCharacteristic
 from tests.helpers import FakeHass, settings, status
@@ -234,6 +247,74 @@ async def test_ineligible_or_unconsented_state_sends_no_output_frame(case: str) 
         else:
             await client.async_set_ac(True)
     assert station.writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["local_adapter", "active_proxy"])
+@pytest.mark.parametrize("consented", [False, True])
+async def test_controlled_profile_uses_shared_experimental_write_path(
+    monkeypatch: pytest.MonkeyPatch,
+    route: Literal["local_adapter", "active_proxy"],
+    consented: bool,
+) -> None:
+    """A test-only profile exercises common consent and route-neutral guards."""
+    from custom_components.allpowers_ble.device_client import model_support
+    from custom_components.allpowers_ble.device_client import transactions
+
+    profile = "controlled-test-profile"
+    scope = "controlled-test-profile/hw-0.1/fw-0.6/v1"
+    support = replace(
+        R1500_EVIDENCE_SUPPORT,
+        model="Controlled test station",
+        profile=profile,
+    )
+    capability = ModelFeatureCapability(
+        feature=ModelFeature.AC_OUTPUT,
+        physical_presence=PhysicalPresence.PRESENT,
+        evidence="Controlled unit test profile only",
+    )
+    policy = ExperimentalControlPolicy(
+        scope=scope,
+        hardware=("0.1", 0x01),
+        firmware=("0.6", 0x06),
+        features=frozenset({ModelFeature.AC_OUTPUT}),
+    )
+    monkeypatch.setattr(
+        model_support,
+        "EXPERIMENTAL_CONTROL_POLICIES",
+        MappingProxyType({profile: policy}),
+    )
+    monkeypatch.setattr(
+        model_support,
+        "model_feature_capability",
+        lambda _support, _feature: capability,
+    )
+    monkeypatch.setattr(
+        transactions,
+        "has_output_write_contract",
+        lambda candidate: candidate == profile,
+    )
+
+    client, station = _connected_client(
+        ConnectionOptions(experimental_ac_output_scope=scope if consented else None)
+    )
+    client._runtime_model_support = lambda: support  # type: ignore[method-assign]
+    client._model_feature_capability = lambda _support, _feature: capability
+    client._status_validator = lambda _profile, current: status_write_validation_errors(
+        "ap-r1500-lite-hw-0.1-evidence", current
+    )
+    client._connected_route = (
+        1,
+        ConnectedRoute(observed_route=route, evidence="controlled route test"),
+    )
+
+    if consented:
+        await client.async_set_ac(True)
+        assert station.writes == [_LITERAL_OUTPUT_FRAMES[0x22]]
+    else:
+        with pytest.raises(StateUnavailableError):
+            await client.async_set_ac(True)
+        assert station.writes == []
 
 
 @pytest.mark.asyncio
