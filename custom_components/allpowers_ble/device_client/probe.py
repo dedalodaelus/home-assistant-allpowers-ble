@@ -343,6 +343,7 @@ async def _read_probe_result(
     )
 
     if not passive_telemetry:
+        probe_transaction_id = _probe_transaction_id(slot)
         await _send_probe_status_request(
             client,
             write_characteristic,
@@ -352,6 +353,7 @@ async def _read_probe_result(
             deadline=deadline,
             select_write_mode=select_write_mode,
             status_request_encoder=status_request_encoder,
+            transaction_id=probe_transaction_id,
         )
 
     try:
@@ -399,21 +401,20 @@ async def _send_probe_status_request(
     deadline: float,
     select_write_mode: Callable[[BleakGATTCharacteristic], bool],
     status_request_encoder: Callable[[], bytes],
+    transaction_id: str | None,
 ) -> None:
     """Request initial status for profiles that use active polling."""
-    probe_transaction_id: str | None = None
     try:
         frame = status_request_encoder()
         with_response = select_write_mode(write_characteristic)
         _remaining(deadline)
         task_cancellations = _cancellation_count()
-        probe_transaction_id = _probe_transaction_id(slot)
         _emit_probe_event(
             slot,
             "write",
             "write_attempt",
             generation,
-            transaction_id=probe_transaction_id,
+            transaction_id=transaction_id,
             frame=frame,
             write_with_response=with_response,
         )
@@ -433,7 +434,7 @@ async def _send_probe_status_request(
             "write",
             "write_error",
             generation,
-            transaction_id=probe_transaction_id,
+            transaction_id=transaction_id,
             error_type=type(ex).__name__,
             reason_category=(
                 "timeout" if isinstance(ex, TimeoutError) else "write_failure"
@@ -449,11 +450,7 @@ async def _send_probe_status_request(
             ) from ex
         raise
     _emit_probe_event(
-        slot,
-        "write",
-        "write_ok",
-        generation,
-        transaction_id=probe_transaction_id,
+        slot, "write", "write_ok", generation, transaction_id=transaction_id
     )
 
 
