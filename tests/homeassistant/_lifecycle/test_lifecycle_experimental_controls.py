@@ -140,6 +140,21 @@ async def test_real_options_flow_persists_independent_scope_and_adds_switch_live
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    reloaded_client = StatefulFakeClient.instances[-1]
+    assert reloaded_client is not client
+    assert not any(name in {"set_ac", "set_dc"} for name, _ in reloaded_client.calls)
+    assert str(entry.options.get("experimental_ac_output_scope")) == SCOPE
+    assert "switch.ap_r1500_lite_eeff_ac_output" in hass.states.async_entity_ids(
+        "switch"
+    )
+    assert "switch.ap_r1500_lite_eeff_dc_output" not in hass.states.async_entity_ids(
+        "switch"
+    )
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 @pytest.mark.asyncio
@@ -280,21 +295,6 @@ async def test_live_opt_out_blocks_real_client_service_and_reconnect(
     with pytest.raises(StateUnavailableError):
         await client.async_set_ac(False)
     assert station.writes == [bytes.fromhex("a5 65 00 b1 01 01 00 22 53")]
-
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    reloaded_client = StatefulFakeClient.instances[-1]
-    assert reloaded_client is not client
-    assert not any(name in {"set_ac", "set_dc"} for name, _ in reloaded_client.calls)
-    assert str(entry.options.get("experimental_ac_output_scope")) == SCOPE
-    assert "switch.ap_r1500_lite_eeff_ac_output" in hass.states.async_entity_ids(
-        "switch"
-    )
-    assert "switch.ap_r1500_lite_eeff_dc_output" not in hass.states.async_entity_ids(
-        "switch"
-    )
 
     await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
