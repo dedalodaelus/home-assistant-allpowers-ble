@@ -717,6 +717,9 @@ Conventional commits feed Release Please. Merging its release pull request updat
 the changelog and manifest version, creates a GitHub release, builds
 `allpowers_ble.zip`, and uploads the HACS asset with checksum.
 
+Before merging that pull request, add the user-facing summary described in
+[Curated release notes](release-checklist.md#curated-release-notes).
+
 A release is valid only when:
 
 - the tag, manifest version, and Release Please manifest agree;

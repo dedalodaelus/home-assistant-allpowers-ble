@@ -204,6 +204,43 @@ does not enable or weaken the stable HIL gate.
   write capabilities may use evidence-backed `not_applicable` with a rationale.
   Legacy results do not qualify.
 
+## Curated release notes
+
+Release Please generates only the technical commit list. Before merging its
+release PR into `main`, add a short summary for users to the PR body. When the
+PR is merged, Release Please publishes the version block of that body as the
+GitHub release body, which users also see through HACS. The summary is not
+written to `CHANGELOG.md`, which contains only the generated entries.
+
+1. Edit the PR body last, when no other change to `main` is pending. While the
+   release PR is open, a later Release Please run on `main` regenerates the body
+   and discards manual edits. Keep a copy of the text, and confirm that it is
+   still in the PR body immediately before merging.
+2. Add a `### Release notes` section directly below the `## [X.Y.Z]` version
+   heading and above the generated sections, such as `### Features` and
+   `### Bug Fixes`. Leave the PR title, the version heading, the `---`
+   separators, and the generated entries unchanged.
+3. Write in English for users of the integration. Include whichever of these
+   apply:
+   - what users gain, such as new models or controls and notable fixes;
+   - breaking changes and required actions, such as reinstalling, reconfiguring,
+     or a new minimum Home Assistant version;
+   - experimental status and safety caveats;
+   - links to the relevant documentation, as absolute URLs because the text is
+     also shown outside GitHub.
+4. Keep it short, and leave out internal tooling unless it affects users. The
+   generated list below remains the technical detail.
+5. The maintainer writes or approves this section before merging the release PR.
+   An agent may draft it. Do not edit `CHANGELOG.md` by hand; Release Please
+   owns it.
+
+Use 1.3.2 as the reference example. The maintainer added the section to the body
+of [release PR #436](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/436)
+before merging it. The
+[published 1.3.2 release](https://github.com/dedalodaelus/home-assistant-allpowers-ble/releases/tag/1.3.2)
+shows it above the generated `### Bug Fixes` entry, and `CHANGELOG.md` contains
+only that generated entry.
+
 ## Publishing
 
 Release Please creates the public release and tag from `main`. The Release
