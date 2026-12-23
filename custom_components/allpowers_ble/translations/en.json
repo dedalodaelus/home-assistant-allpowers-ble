@@ -179,7 +179,9 @@
       "out_of_range": "Value is outside the allowed range.",
       "settings_stale_timeout_must_exceed_keepalive_interval": "Settings stale timeout must be greater than the settings keepalive interval when keepalive is enabled.",
       "stale_timeout_must_exceed_status_interval": "Telemetry stale timeout must be greater than the status request interval.",
-      "watchdog_timeout_must_exceed_stale_timeout": "Protocol watchdog timeout must be greater than telemetry stale timeout."
+      "watchdog_timeout_must_exceed_stale_timeout": "Protocol watchdog timeout must be greater than telemetry stale timeout.",
+      "experimental_control_not_eligible": "This control is not eligible on the current connected device and revision.",
+      "experimental_risk_not_acknowledged": "Acknowledge the experimental control risks before enabling this control."
     },
     "step": {
       "init": {
@@ -194,14 +196,20 @@
           "stale_timeout": "Telemetry stale timeout (seconds)",
           "status_interval": "Status request interval (seconds)",
           "watchdog_timeout": "Protocol watchdog timeout (seconds)",
-          "settings_stale_timeout": "Settings stale timeout (seconds)"
+          "settings_stale_timeout": "Settings stale timeout (seconds)",
+          "enable_experimental_ac_output": "Enable experimental AC output control",
+          "enable_experimental_dc_output": "Enable experimental DC output control",
+          "acknowledge_experimental_risk": "I understand and accept the experimental control risks"
         },
         "data_description": {
           "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
           "settings_keepalive": "Use only when settings data stops updating consistently in your BLE environment.",
-          "settings_keepalive_interval": "Lower values increase BLE traffic. Keep this comfortably below settings stale timeout."
+          "settings_keepalive_interval": "Lower values increase BLE traffic. Keep this comfortably below settings stale timeout.",
+          "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. Commands can be accepted but not take effect; automations can call this switch. Opting out cannot undo a command already sent.",
+          "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. Commands can be accepted but not take effect; automations can call this switch. Opting out cannot undo a command already sent.",
+          "acknowledge_experimental_risk": "A successful service call may mean only that the command was submitted. No current-build physical qualification is claimed."
         },
-        "description": "Defaults match the observed R600 behavior. Keepalive and car charger control are disabled unless explicitly enabled. Experimental profiles remain telemetry-only until write capabilities are verified.",
+        "description": "Defaults match observed R600 behavior. Keepalive and experimental controls are disabled unless explicitly enabled. Experimental controls are limited to individually reviewed profile and revision scopes.",
         "title": "ALLPOWERS BLE options"
       }
     }

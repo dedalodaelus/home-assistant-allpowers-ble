@@ -139,6 +139,13 @@ def test_verified_profile_has_output_and_settings_contracts() -> None:
     assert has_settings_write_contract("r600-hw-0.3")
 
 
+def test_r1500_has_only_output_contract_and_rejects_unknown_status_bits() -> None:
+    profile = "ap-r1500-lite-hw-0.1-evidence"
+    assert has_output_write_contract(profile)
+    assert not has_settings_write_contract(profile)
+    assert status_write_validation_errors(profile, _status(raw_flags=0x18))
+
+
 def test_updated_settings_preserves_reserved_work_mode() -> None:
     current = settings(raw_flags=0xA6, work_mode=None)
     updated = updated_settings(current, eco_enabled=True)

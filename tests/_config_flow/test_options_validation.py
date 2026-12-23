@@ -7,7 +7,15 @@ from typing import Any, cast
 import pytest
 
 from custom_components.allpowers_ble._config_flow import options as flow_options
+from custom_components.allpowers_ble._config_flow.options import (
+    ACKNOWLEDGE_EXPERIMENTAL_RISK,
+    ENABLE_EXPERIMENTAL_AC_OUTPUT,
+    ENABLE_EXPERIMENTAL_DC_OUTPUT,
+    _apply_experimental_consents,
+)
 from custom_components.allpowers_ble.const import (
+    CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
+    CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
     CONF_SETTINGS_KEEPALIVE_INTERVAL,
@@ -24,6 +32,74 @@ def _flow() -> flow_options.AllpowersOptionsFlow:
     flow = flow_options.AllpowersOptionsFlow()
     cast(Any, flow).config_entry = _config_entry(options=ConnectionOptions().as_dict())
     return flow
+
+
+def test_experimental_consent_requires_ack_and_preserves_independent_choices() -> None:
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+    options = ConnectionOptions()
+    live = {
+        ENABLE_EXPERIMENTAL_AC_OUTPUT: scope,
+        ENABLE_EXPERIMENTAL_DC_OUTPUT: scope,
+    }
+    selected, errors = _apply_experimental_consents(
+        options, {ENABLE_EXPERIMENTAL_AC_OUTPUT: True}, options, live
+    )
+    assert selected is None
+    assert errors == {
+        ENABLE_EXPERIMENTAL_AC_OUTPUT: "experimental_risk_not_acknowledged"
+    }
+
+    selected, errors = _apply_experimental_consents(
+        options,
+        {
+            ENABLE_EXPERIMENTAL_AC_OUTPUT: True,
+            ENABLE_EXPERIMENTAL_DC_OUTPUT: False,
+            ACKNOWLEDGE_EXPERIMENTAL_RISK: True,
+        },
+        options,
+        live,
+    )
+    assert errors == {}
+    assert selected is not None
+    assert selected.experimental_ac_output_scope == scope
+    assert selected.experimental_dc_output_scope is None
+
+    stored = ConnectionOptions(experimental_ac_output_scope=scope)
+    selected, errors = _apply_experimental_consents(
+        options,
+        {},
+        stored,
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert errors == {}
+    assert selected is not None
+    assert selected.as_dict()[CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE] == scope
+    assert selected.as_dict()[CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE] is None
+    selected, errors = _apply_experimental_consents(
+        options,
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: True},
+        stored,
+        {
+            ENABLE_EXPERIMENTAL_AC_OUTPUT: None,
+            ENABLE_EXPERIMENTAL_DC_OUTPUT: None,
+        },
+    )
+    assert errors == {}
+    assert selected is not None
+    assert selected.experimental_ac_output_scope == scope
+
+
+def test_experimental_consent_cannot_be_enabled_without_live_scope() -> None:
+    options, errors = _apply_experimental_consents(
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_DC_OUTPUT: True, ACKNOWLEDGE_EXPERIMENTAL_RISK: True},
+        ConnectionOptions(),
+        {ENABLE_EXPERIMENTAL_AC_OUTPUT: None, ENABLE_EXPERIMENTAL_DC_OUTPUT: None},
+    )
+    assert options is None
+    assert errors == {
+        ENABLE_EXPERIMENTAL_DC_OUTPUT: "experimental_control_not_eligible"
+    }
 
 
 @pytest.mark.asyncio

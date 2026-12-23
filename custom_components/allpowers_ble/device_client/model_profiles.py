@@ -50,6 +50,30 @@ class ModelFeature(StrEnum):
     TELEMETRY = "telemetry"
 
 
+@dataclass(frozen=True, slots=True)
+class ExperimentalControlPolicy:
+    """Reviewed opt-in scope for experimental controls."""
+
+    scope: str
+    hardware: tuple[str, int] | None
+    firmware: tuple[str, int] | None
+    features: frozenset[ModelFeature]
+
+
+EXPERIMENTAL_CONTROL_POLICIES: Mapping[str, ExperimentalControlPolicy] = (
+    MappingProxyType(
+        {
+            "ap-r1500-lite-hw-0.1-evidence": ExperimentalControlPolicy(
+                scope="ap-r1500-lite/hw-0.1/fw-0.6/v1",
+                hardware=("0.1", 0x01),
+                firmware=("0.6", 0x06),
+                features=frozenset({ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}),
+            )
+        }
+    )
+)
+
+
 class PhysicalPresence(StrEnum):
     """Evidence-backed physical presence; protocol bits do not establish it."""
 
@@ -198,7 +222,7 @@ MODEL_FEATURE_PROFILES: Mapping[str, ModelFeatureProfile] = MappingProxyType(
             "ap-r1500-lite-hw-0.1-evidence",
             "AP R1500 LITE",
             "0.1",
-            firmware_evidence="0.6 reported in issue #248; provenance only",
+            firmware_evidence="Experimental AC/DC scope requires current-session FW 0.6/raw 0x06",
             physical={
                 ModelFeature.AC_OUTPUT: PhysicalPresence.PRESENT,
                 ModelFeature.DC_OUTPUT: PhysicalPresence.PRESENT,
@@ -211,12 +235,14 @@ MODEL_FEATURE_PROFILES: Mapping[str, ModelFeatureProfile] = MappingProxyType(
                     "about 20 seconds of telemetry silence/reconnects and an AC-off "
                     "service call that returned success without changing the output. "
                     "The earlier E2 was attributed to a pre-existing fault after "
-                    "restart; no write authorization."
+                    "restart; no production write authorization. Experimental AC "
+                    "access is separately scope- and consent-gated."
                 ),
                 ModelFeature.DC_OUTPUT: (
                     "DC on/off were reported in issue #248. A DC write was once "
                     "followed by about 20 seconds of telemetry silence/reconnect; "
-                    "no write authorization."
+                    "no production write authorization. Experimental DC access is "
+                    "separately scope- and consent-gated."
                 ),
                 ModelFeature.LIGHT_OUTPUT: (
                     "No physical light reported; echoed protocol bit 0x20 is not proof."
@@ -271,8 +297,8 @@ R1500_EVIDENCE_SUPPORT = ModelSupport(
     classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
     profile="ap-r1500-lite-hw-0.1-evidence",
     capabilities=READ_ONLY_CAPABILITIES,
-    evidence="Exact AP R1500 LITE hardware 0.1 evidence profile; firmware 0.6 is provenance only and grants no write authorization",
-    reason="Physical controls remain read-only pending maintainer review",
+    evidence="Exact AP R1500 LITE HW 0.1/raw 0x01 and FW 0.6/raw 0x06 have reviewed experimental AC/DC scopes; no physical qualification",
+    reason="AC and DC remain disabled until individually opted in for the exact live scope",
 )
 
 R1500_UNVERIFIED_SUPPORT = ModelSupport(

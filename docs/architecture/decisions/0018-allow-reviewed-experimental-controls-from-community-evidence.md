@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Recorded: 2026-12-20
-- Decision state in code: Planned
+- Decision state in code: Partially implemented
 - Supersedes: None
 - Superseded by: None
 - Qualifies: [ADR 0012](0012-keep-unverified-controls-read-only-or-opt-in.md)'s production read-only rule and [ADR 0017](0017-reconcile-hil-qualification-with-write-capability-policy.md) decision item 2 for experimental production controls only.
@@ -148,11 +148,7 @@ physical effect of each reported transition.
 | AC | [#248][248], @healixx, 2026-11-08/09 | HW 0.1 / FW 0.6 from the HA device registry | Active ESPHome proxy, locally patched build | **[P]** Proxy lost its AC supply when the station output went off. **[I]** This indirectly supports physical AC-off. **[L]** Repeated off/on status confirmations with DC unaffected. The reporter observed agreement between AC flags and the station's display in general. | Manually restored AC after the proxy lost power. Later cycled off/on with independent proxy power. | Old `E2` fault cleared on restart, with no established link to AC. About 20 seconds of telemetry silence after a power cycle. One HA-accepted AC-off action left AC on until a new request after reconnect. | Direct physical confirmation in both directions, current-build results and other route evidence. Raw revision was unreported. | Eligible for experimental access under the checklist, subject to #499 and #554. | Indirect physical evidence for AC-off and repeated state confirmations support eligibility. Fail-closed pending and ambiguous handling, no blind replay and the submission-versus-effect warning address the lost-command observation. A submitted write can still fail to take effect. |
 | DC | [#248][248], @healixx, 2026-11-08/09 | HW 0.1 / FW 0.6 from the HA device registry | Active ESPHome proxy, locally patched build | **[L]** Off/on confirmed by reported status frames with AC unaffected. The reporter observed agreement between DC flags and the station's display in general. No explicit physical output observation of those transitions. | Reported off/on cycle returned DC to on. Physical restoration was unconfirmed. | One DC write had about 20 seconds of post-power-cycle telemetry silence and was confirmed only after reconnect. | Independent physical DC response and restoration, current-build results, raw revision and other route evidence. | Eligible for experimental access under the checklist, subject to #499 and #554. | A frame echo can diverge from physical behavior, as the absent-light observation shows. The reported DC readback and display agreement support preliminary eligibility while physical effect and restoration remain unconfirmed. Fail closed on stale or ambiguous state, and never blindly replay after reconnect. |
 
-[#499][499] must decide whether raw hardware revision is required for R1500
-experimental writes. The current read-only branch accepts
-`raw_hardware_version is None` with normalized HW 0.1. That match provides no
-write authority. If raw hardware revision is required, a missing value must
-block the write.
+[#499][499] requires both normalized and raw hardware revision plus normalized and raw firmware from the current session. Missing or mismatched revision facts block writes.
 
 ### AP S700 V2.0
 

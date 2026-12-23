@@ -42,6 +42,12 @@ async def _async_set_output(
     ac: bool | None = None,
     light: bool | None = None,
 ) -> None:
+    if feature in {ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}:
+        from .transactions import _experimental_control_authorized
+
+        support = owner._runtime_model_support()
+        if not owner._model_feature_capability(support, feature).production_authorized:
+            _experimental_control_authorized(owner, support, feature)
     async with owner._operation_lock:
         owner._require_feature_write_capability_unlocked(feature)
         current_dc, current_ac, current_light = owner._safe_output_snapshot()

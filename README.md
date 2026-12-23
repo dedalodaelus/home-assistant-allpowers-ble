@@ -47,7 +47,7 @@ pull request (see [Contributing](CONTRIBUTING.md#translations)).
 |---|:---:|:---:|---|
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
-| AP R1500 LITE | ✅² | ❌ | Experimental |
+| AP R1500 LITE | ✅² | AC/DC opt-in³ | Experimental |
 | AP S300 | ✅² | ❌ | Experimental |
 | Other candidate models / revisions | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | Unsupported |
@@ -58,6 +58,9 @@ routes; operator-attested, excluding car-charger control. Other firmware and
 routes are not automatically qualified.
 
 ² Requires Bluetooth discovery and successful active protocol validation.
+³ Only AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current
+Bluetooth session is eligible. AC and DC are independent, default-off opt-ins;
+this experimental scope has no current-build physical qualification.
 
 Controls depend on the recognized hardware profile and runtime safety checks,
 not the qualification tier. These are project hardware validation levels, not
@@ -67,8 +70,9 @@ for exact scope, available features and limitations.
 **Your model is not listed?**
 
 Try adding your station through Home Assistant. Compatible experimental devices
-can provide monitoring without modifying the integration; output and settings
-controls remain disabled.
+can provide monitoring without modifying the integration. The exact R1500 scope
+above can expose AC and DC after separate opt-in and risk acknowledgment; other
+experimental controls remain disabled.
 
 **Help us expand compatibility**
 
@@ -127,8 +131,11 @@ See the [user guide](docs/user-guide.md) for configuration options.
 > unattended critical loads. A successful service call means the command was
 > submitted over BLE, not physically confirmed.
 
-- Controls require verified capabilities and fresh data from the current
-  Bluetooth session.
+- Controls require verified capabilities, or an exact reviewed experimental
+  scope with fresh identity and revision data from the current Bluetooth session.
+- An experimental AC/DC switch can be called by automations. A successful call
+  may mean only that the command was submitted; opting out cannot undo a command
+  already sent.
 - Entity states come from device telemetry, which may become stale or unavailable.
 - Wait for matching device state before sending dependent commands. Matching
   telemetry does not establish command causality.

@@ -49,7 +49,7 @@ abre una pull request (consulta [Contribuir](CONTRIBUTING.md#translations)).
 |---|:---:|:---:|---|
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Evidencia de campo limitada; sin cualificación HIL |
-| AP R1500 LITE | ✅² | ❌ | Experimental |
+| AP R1500 LITE | ✅² | CA/CC con opt-in³ | Experimental |
 | AP S300 | ✅² | ❌ | Experimental |
 | Otros modelos / revisiones candidatos | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | No compatible |
@@ -60,6 +60,10 @@ activo; atestiguado por el operador, con exclusión del control del cargador de
 coche. Otros firmwares y rutas no quedan cualificados automáticamente.
 
 ² Requiere descubrimiento Bluetooth y superar la validación activa del protocolo.
+³ Solo es elegible AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` de la
+sesión Bluetooth actual. CA y CC requieren opt-ins independientes, desactivados
+por defecto; este alcance experimental no tiene cualificación física con la
+versión actual.
 
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles
@@ -70,8 +74,9 @@ para conocer el alcance exacto, las funciones disponibles y las limitaciones.
 **¿No aparece tu modelo?**
 
 Prueba a añadir tu estación desde Home Assistant. Los dispositivos experimentales
-compatibles permiten monitorizar sin modificar la integración; los controles
-de salidas y ajustes permanecen desactivados.
+compatibles permiten monitorizar sin modificar la integración. El alcance exacto
+de R1500 indicado arriba puede exponer CA y CC tras opt-in y aceptación de riesgos;
+los demás controles experimentales permanecen desactivados.
 
 **Ayúdanos a ampliar la compatibilidad**
 
@@ -132,8 +137,11 @@ de configuración.
 > cargas críticas desatendidas. Una llamada de servicio completada significa
 > que el comando se envió por BLE, no que se haya confirmado físicamente.
 
-- Los controles requieren capacidades verificadas y datos recientes de la
-  sesión Bluetooth actual.
+- Los controles requieren capacidades verificadas o un alcance experimental
+  exacto y revisado, con identidad y revisiones recientes de la sesión Bluetooth actual.
+- Una automatización puede llamar a los interruptores experimentales de CA/CC.
+  Una llamada correcta puede indicar solo que se envió el comando; desactivarlo
+  no puede revertir un comando ya enviado.
 - Los estados de las entidades proceden de la telemetría del dispositivo, que
   puede quedar obsoleta o no estar disponible.
 - Espera a que el estado del dispositivo coincida con el solicitado antes de

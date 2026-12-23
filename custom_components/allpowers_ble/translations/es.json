@@ -179,7 +179,9 @@
       "out_of_range": "El valor esta fuera del rango permitido.",
       "settings_stale_timeout_must_exceed_keepalive_interval": "El tiempo de validez de los ajustes debe ser mayor que el intervalo de keepalive cuando esta habilitado.",
       "stale_timeout_must_exceed_status_interval": "El tiempo de telemetria obsoleta debe ser mayor que el intervalo de solicitud de estado.",
-      "watchdog_timeout_must_exceed_stale_timeout": "El timeout del watchdog de protocolo debe ser mayor que el tiempo de telemetria obsoleta."
+      "watchdog_timeout_must_exceed_stale_timeout": "El timeout del watchdog de protocolo debe ser mayor que el tiempo de telemetria obsoleta.",
+      "experimental_control_not_eligible": "Este control no es elegible para el dispositivo y revision conectados.",
+      "experimental_risk_not_acknowledged": "Acepta los riesgos del control experimental antes de activarlo."
     },
     "step": {
       "init": {
@@ -194,14 +196,20 @@
           "settings_stale_timeout": "Tiempo de validez de los ajustes (segundos)",
           "stale_timeout": "Tiempo de telemetría obsoleta (segundos)",
           "status_interval": "Intervalo de solicitud de estado (segundos)",
-          "watchdog_timeout": "Tiempo del watchdog de protocolo (segundos)"
+          "watchdog_timeout": "Tiempo del watchdog de protocolo (segundos)",
+          "enable_experimental_ac_output": "Activar el control experimental de salida CA",
+          "enable_experimental_dc_output": "Activar el control experimental de salida CC",
+          "acknowledge_experimental_risk": "Entiendo y acepto los riesgos del control experimental"
         },
         "data_description": {
           "enable_car_charger": "Ruta de escritura experimental. Mantenla desactivada salvo que el modelo/revision tengan soporte verificado.",
           "settings_keepalive": "Usala solo cuando los ajustes dejen de actualizarse de forma consistente en tu entorno BLE.",
-          "settings_keepalive_interval": "Valores bajos incrementan el trafico BLE. Mantenlo claramente por debajo del tiempo de validez de ajustes."
+          "settings_keepalive_interval": "Valores bajos incrementan el trafico BLE. Mantenlo claramente por debajo del tiempo de validez de ajustes.",
+          "enable_experimental_ac_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
+          "enable_experimental_dc_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
+          "acknowledge_experimental_risk": "Una llamada correcta puede indicar solo que se envio el comando. No se afirma una cualificacion fisica con la version actual."
         },
-        "description": "Los valores por defecto reproducen el comportamiento observado en la R600. El keepalive y el cargador de coche permanecen desactivados hasta habilitarlos expresamente. Los perfiles experimentales se mantienen en solo lectura hasta verificar sus capacidades de escritura.",
+        "description": "Los valores por defecto coinciden con lo observado en R600. El keepalive y los controles experimentales estan desactivados salvo que se habiliten expresamente. Los controles experimentales se limitan a perfiles y revisiones revisados individualmente.",
         "title": "Opciones de ALLPOWERS BLE"
       }
     }

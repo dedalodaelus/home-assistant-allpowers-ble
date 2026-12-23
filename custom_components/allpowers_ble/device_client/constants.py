@@ -17,6 +17,8 @@ CONF_SETTINGS_STALE_TIMEOUT: Final = "settings_stale_timeout"
 CONF_SETTINGS_KEEPALIVE: Final = "settings_keepalive"
 CONF_SETTINGS_KEEPALIVE_INTERVAL: Final = "settings_keepalive_interval"
 CONF_ENABLE_CAR_CHARGER: Final = "enable_car_charger"
+CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE: Final = "experimental_ac_output_scope"
+CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE: Final = "experimental_dc_output_scope"
 
 DEFAULT_STATUS_INTERVAL: Final = 20.0
 DEFAULT_STALE_TIMEOUT: Final = 30.0

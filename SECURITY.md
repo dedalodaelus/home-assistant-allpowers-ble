@@ -40,7 +40,7 @@ serial numbers, location data, or Home Assistant diagnostics to the repository.
 
 - **Device identification**: The integration uses active protocol probe to verify that a device exposes the expected GATT service, characteristics, and valid protocol frames. This confirms the presence of the ALLPOWERS protocol implementation, not the physical identity.
 - **Protocol compliance**: Incoming notifications are validated for correct headers, lengths, checksums, and payload structure. Unknown or malformed frames are rejected.
-- **Capability-based write authorization**: Only verified hardware profiles are permitted to accept output and settings writes. Experimental profiles operate in read-only mode regardless of name or discovery advertisement.
+- **Capability-based write authorization**: Verified profiles use production permissions. A reviewed experimental profile can expose only individually opted-in controls for its exact live revision and firmware scope; every output write still requires current-session identity, fresh telemetry, and semantic validation. Other experimental profiles remain read-only.
 
 ### What is NOT authenticated
 
@@ -54,12 +54,12 @@ The security model depends on:
 
 1. **Physical proximity**: Only devices within Bluetooth range of Home Assistant or a proxy can be discovered or receive commands. This creates an implicit local-network boundary.
 2. **Trusted network**: Home Assistant's Bluetooth stack is assumed to route only to trusted adapters and proxies within the local network.
-3. **Profile verification**: Write capabilities are enabled only after an active probe confirms matching the exact hardware revision and protocol implementation.
+3. **Profile verification**: Production writes require a matching verified hardware profile. Experimental AC/DC writes additionally require exact current-session HW/FW evidence, independent stored consent, fresh state, and a matching semantic contract.
 4. **Home Assistant access control**: Only users with Home Assistant configuration.yaml access or entity control permissions can issue commands.
 
 ### Mitigations and limitations
 
-- **Read-only for unverified devices**: Any device that cannot be matched to a verified profile operates in read-only mode, regardless of protocol validity or appearance.
+- **Fail-closed for unreviewed devices**: Devices without verified production permissions or an exact reviewed experimental control scope remain read-only, regardless of protocol validity or appearance. AP R1500 LITE AC/DC opt-ins are limited to HW 0.1/raw `0x01` and FW 0.6/raw `0x06`; this scope has no current-build physical qualification.
 - **Semantic write validation**: Verified profiles use state-based validation to reject writes when unknown flag bits or semantic inconsistencies are detected in device status.
 - **Address redaction**: Diagnostics do not expose Bluetooth addresses or advertised names, limiting information leakage in shared logs.
 - **No credentials**: The protocol and integration store no shared secrets, tokens, or keys that could be compromised and reused remotely.

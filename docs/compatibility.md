@@ -141,8 +141,9 @@ change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, an
 | Model or advertised family | Level | Setup behavior |
 |---|---|---|
 | Canonical R600 identity recognized by the integration with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; HIL Gold for firmware `0.2` on `local_adapter` and `active_proxy` (`operator_attested`) | Accepted after active probe with writable controls enabled. Output writes are rejected if status includes unknown output-related bits; settings writes are rejected when semantic safety checks fail. The scoped tiers do not qualify another firmware/route or authorize writes. |
-| R600 discovery candidate with an unrecognized identity (for example, `R6000` or `AP R1500`) | Experimental | A discovery-prefix match is not canonical identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
+| R600 discovery candidate with an unrecognized identity (for example, `R6000`) | Experimental | A discovery-prefix match is not canonical identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | Canonical VOLIX P1800 identity with verified revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Accepted after active probe using the R600 protocol profile and the same runtime write safety checks. PR #183 reports one physical unit with firmware `0xF1`, but no observed route or per-control results. |
+| AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current GATT session | Experimental AC/DC, each disabled by default and independently opted in | Scope-bound consent and serialized output contract apply. Contributor evidence #248 supports preliminary eligibility; no current-build physical qualification is claimed. Other revisions, firmware, light, settings, and keepalive remain unavailable. |
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
 | AP S500 | Rejected | Aborted as a known different protocol family. |
@@ -162,7 +163,8 @@ Model identity is resolved separately with stricter canonical-name matching.
 Writable R600 and VOLIX P1800 profiles require a recognized canonical identity and
 the exact verified hardware signature. Unrecognized identities and other or
 missing revisions stay experimental/read-only, even if they match a discovery
-prefix or pass the probe. A persisted canonical identity can survive generic or
+prefix or pass the probe. AP R1500 LITE has the separate exact experimental scope
+listed above; missing or changed HW/FW facts stay blocked. A persisted canonical identity can survive generic or
 missing advertisements; a conflicting specific identity blocks writes until the
 conflict is resolved using a later identity observation and current-session
 settings telemetry.
@@ -271,7 +273,7 @@ Write authorization is a local trust decision and depends on multiple layers:
 - Home Assistant user permissions control who can issue entity writes.
 - BLE proximity constrains range but does not remove local radio risk.
 - ESPHome proxies and local adapters are part of the trusted transport boundary.
-- Experimental/read-only profiles are intentionally prevented from creating write entities.
+- Experimental profiles create only individually consented entities when their exact live scope is eligible; other experimental profiles remain read-only.
 
 For safety, avoid unattended automation of critical loads. Prefer notifications,
 manual acknowledgements, and explicit conditions for connectivity, telemetry
@@ -312,7 +314,7 @@ not evidence that other firmware is qualified or a newly approved firmware polic
 ### Read-only mode for experimental devices
 
 Devices that pass bounded protocol validation but lack a reviewed production
-control operate in read-only mode. This includes:
+or exact experimental control scope operate in read-only mode. This includes:
 
 - R600 devices with an unverified hardware revision signature.
 - AP S* protocol family candidates.

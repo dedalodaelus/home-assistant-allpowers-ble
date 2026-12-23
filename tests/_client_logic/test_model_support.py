@@ -16,12 +16,14 @@ from custom_components.allpowers_ble.device_client.model_support import (
     has_specific_model_identity,
     identify_model,
     model_feature_capability,
+    experimental_control_scope,
     resolve_runtime_model_support,
 )
 from custom_components.allpowers_ble.protocol import (
     has_output_write_contract,
     has_settings_write_contract,
 )
+from tests.helpers import settings
 
 
 @pytest.mark.parametrize(
@@ -111,6 +113,38 @@ def test_every_verified_r600_revision_has_contracts_for_authorized_groups() -> N
             assert support.capabilities.write_settings_keepalive
             assert has_output_write_contract(support.profile)
             assert has_settings_write_contract(support.profile)
+
+
+def test_r1500_experimental_scope_requires_exact_session_revision() -> None:
+    support = resolve_runtime_model_support(
+        "AP R1500 LITE", hardware_version="0.1", raw_hardware_version=0x01
+    )
+    exact = settings(
+        hardware_version="0.1",
+        raw_hardware_version=0x01,
+        firmware_version="0.6",
+        raw_firmware_version=0x06,
+    )
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+
+    assert experimental_control_scope(support, ModelFeature.AC_OUTPUT, exact) == scope
+    assert experimental_control_scope(support, ModelFeature.DC_OUTPUT, exact) == scope
+    assert experimental_control_scope(support, ModelFeature.LIGHT_OUTPUT, exact) is None
+    assert experimental_control_scope(support, ModelFeature.AC_OUTPUT, None) is None
+    assert (
+        experimental_control_scope(
+            support, ModelFeature.AC_OUTPUT, settings(raw_hardware_version=2)
+        )
+        is None
+    )
+    assert (
+        experimental_control_scope(
+            support,
+            ModelFeature.AC_OUTPUT,
+            settings(firmware_version="0.5", raw_firmware_version=5),
+        )
+        is None
+    )
 
 
 def test_writable_feature_profiles_are_explicitly_allowlisted() -> None:
