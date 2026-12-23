@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 import re
+from typing import Protocol
 
 from .model_profiles import (
     ModelCapabilities as ModelCapabilities,
@@ -33,7 +34,16 @@ from .model_profiles import (
     GENERIC_ALLPOWERS_SUPPORT as GENERIC_ALLPOWERS_SUPPORT,
     SERVICE_UUID_SUPPORT as SERVICE_UUID_SUPPORT,
 )
-from ..protocol import SettingsData
+
+
+class _SessionSettingsRevision(Protocol):
+    """Structural view of current-session settings revision fields."""
+
+    hardware_version: str
+    raw_hardware_version: int
+    firmware_version: str
+    raw_firmware_version: int
+
 
 _DEVICE_SUFFIX = r"(?:\s+[A-F0-9]{4})?"
 _R600_IDENTITY_RE = re.compile(
@@ -251,7 +261,7 @@ def resolve_runtime_model_support(
 def experimental_control_scope(
     support: ModelSupport,
     feature: ModelFeature | str,
-    session_settings: SettingsData | None,
+    session_settings: _SessionSettingsRevision | None,
 ) -> str | None:
     """Return a reviewed scope only when current-session revision evidence matches."""
     if session_settings is None:
