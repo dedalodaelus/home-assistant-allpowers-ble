@@ -321,8 +321,8 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
-| Settings keepalive | Off | Experimental; disabled unless explicitly enabled |
-| Settings keepalive interval | 540 s | 60–540 s |
+| Settings keepalive | Off | Experimental; disabled unless explicitly enabled and not offered for telemetry-only `AP S*` models |
+| Settings keepalive interval | 540 s | 60–540 s; not offered for telemetry-only `AP S*` models |
 | Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |
 
 The strict ordering is `status_interval < stale_timeout < watchdog_timeout`.

@@ -6,7 +6,10 @@ import pytest
 
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
-from custom_components.allpowers_ble.device_client.model_profiles import ModelFeature
+from custom_components.allpowers_ble.device_client.model_profiles import (
+    FallbackProfile,
+    ModelFeature,
+)
 from custom_components.allpowers_ble.protocol.models import WorkMode
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._support.ap_s300_frames import INVALID_EVIDENCE, STATUS_ACTIVE, STATUS_IDLE
@@ -104,6 +107,10 @@ async def test_s300_direct_commands_cannot_write(
     )
     client._settings_monotonic = client._loop_time()
     client._session_hardware_revision = (hardware, raw)
+    assert (
+        client._runtime_model_support().profile
+        == FallbackProfile.AP_S_EXPERIMENTAL.value
+    )
 
     commands = (
         lambda: client.async_set_ac(True),

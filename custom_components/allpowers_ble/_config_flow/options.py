@@ -96,6 +96,17 @@ class AllpowersOptionsFlow(OptionsFlow):
             flat_input = _flatten_options_input(user_input)
             if not _car_charger_is_offered(support, current):
                 flat_input[CONF_ENABLE_CAR_CHARGER] = False
+            if not _settings_keepalive_is_offered(support, current):
+                flat_input[CONF_SETTINGS_KEEPALIVE] = False
+            if support.profile == FallbackProfile.AP_S_EXPERIMENTAL.value:
+                flat_input[CONF_SETTINGS_KEEPALIVE_INTERVAL] = (
+                    current.settings_keepalive_interval
+                )
+            else:
+                flat_input.setdefault(
+                    CONF_SETTINGS_KEEPALIVE_INTERVAL,
+                    current.settings_keepalive_interval,
+                )
             submitted_values = flat_input
             options, errors = _validate_options_input(flat_input)
             if options is not None:
@@ -134,24 +145,10 @@ class AllpowersOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(SECTION_ADVANCED_TIMING): section(
                         vol.Schema(
-                            {
-                                vol.Required(
-                                    CONF_RECONNECT_MAX_DELAY,
-                                    default=current.reconnect_max_delay,
-                                ): _timing_validator(CONF_RECONNECT_MAX_DELAY),
-                                vol.Required(
-                                    CONF_SETTINGS_STALE_TIMEOUT,
-                                    default=current.settings_stale_timeout,
-                                ): _timing_validator(CONF_SETTINGS_STALE_TIMEOUT),
-                                vol.Required(
-                                    CONF_SETTINGS_KEEPALIVE,
-                                    default=current.settings_keepalive,
-                                ): bool,
-                                vol.Required(
-                                    CONF_SETTINGS_KEEPALIVE_INTERVAL,
-                                    default=current.settings_keepalive_interval,
-                                ): _timing_validator(CONF_SETTINGS_KEEPALIVE_INTERVAL),
-                            }
+                            _advanced_timing_fields(
+                                support,
+                                current,
+                            )
                         ),
                         {"collapsed": True},
                     ),
@@ -265,6 +262,43 @@ def _car_charger_is_offered(support: ModelSupport, current: ConnectionOptions) -
         current.enable_car_charger
         or support.profile != FallbackProfile.AP_S_EXPERIMENTAL.value
     )
+
+
+def _settings_keepalive_is_offered(
+    support: ModelSupport, current: ConnectionOptions
+) -> bool:
+    """Hide settings keepalive for telemetry-only AP S devices unless withdrawing it."""
+    return (
+        current.settings_keepalive
+        or support.profile != FallbackProfile.AP_S_EXPERIMENTAL.value
+    )
+
+
+def _advanced_timing_fields(
+    support: ModelSupport, current: ConnectionOptions
+) -> dict[Any, Any]:
+    fields: dict[Any, Any] = {
+        vol.Required(
+            CONF_RECONNECT_MAX_DELAY,
+            default=current.reconnect_max_delay,
+        ): _timing_validator(CONF_RECONNECT_MAX_DELAY),
+        vol.Required(
+            CONF_SETTINGS_STALE_TIMEOUT,
+            default=current.settings_stale_timeout,
+        ): _timing_validator(CONF_SETTINGS_STALE_TIMEOUT),
+    }
+    if _settings_keepalive_is_offered(support, current):
+        fields[
+            vol.Required(CONF_SETTINGS_KEEPALIVE, default=current.settings_keepalive)
+        ] = bool
+    if support.profile != FallbackProfile.AP_S_EXPERIMENTAL.value:
+        fields[
+            vol.Required(
+                CONF_SETTINGS_KEEPALIVE_INTERVAL,
+                default=current.settings_keepalive_interval,
+            )
+        ] = _timing_validator(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    return fields
 
 
 def _experimental_section(

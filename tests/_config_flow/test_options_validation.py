@@ -305,11 +305,21 @@ async def test_s300_options_hide_and_force_disable_car_charger(
     schema = result["data_schema"]
     assert schema is not None
     assert len(schema.schema) == 2
+    advanced_timing = next(
+        value
+        for key, value in schema.schema.items()
+        if getattr(key, "key", None) == flow_options.SECTION_ADVANCED_TIMING
+    )
+    assert {key.key for key in advanced_timing.schema.schema} == {
+        CONF_RECONNECT_MAX_DELAY,
+        CONF_SETTINGS_STALE_TIMEOUT,
+    }
     updated = await flow.async_step_init(
         {**ConnectionOptions().as_dict(), CONF_ENABLE_CAR_CHARGER: True}
     )
     assert updated["type"] == "create_entry"
     assert updated["data"][CONF_ENABLE_CAR_CHARGER] is False
+    assert updated["data"][CONF_SETTINGS_KEEPALIVE] is False
 
 
 @pytest.mark.asyncio
@@ -323,6 +333,43 @@ async def test_s300_existing_car_charger_is_offered_only_for_withdrawal() -> Non
     result = await flow.async_step_init()
     assert result["data_schema"] is not None
     assert len(result["data_schema"].schema) == 3
+
+
+@pytest.mark.asyncio
+async def test_s300_existing_settings_keepalive_is_offered_only_for_withdrawal() -> (
+    None
+):
+    entry = _config_entry(
+        data={CONF_DEVICE_IDENTITY: "AP S300"},
+        options=replace(
+            ConnectionOptions(),
+            settings_keepalive=True,
+            settings_keepalive_interval=420,
+        ).as_dict(),
+    )
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    result = await flow.async_step_init()
+    advanced_timing = next(
+        value
+        for key, value in result["data_schema"].schema.items()
+        if getattr(key, "key", None) == flow_options.SECTION_ADVANCED_TIMING
+    )
+    assert {key.key for key in advanced_timing.schema.schema} == {
+        CONF_RECONNECT_MAX_DELAY,
+        CONF_SETTINGS_STALE_TIMEOUT,
+        CONF_SETTINGS_KEEPALIVE,
+    }
+
+    submitted = ConnectionOptions(
+        settings_keepalive=False,
+        settings_keepalive_interval=420,
+    ).as_dict()
+    submitted.pop(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    updated = await flow.async_step_init(submitted)
+    assert updated["type"] == "create_entry"
+    assert updated["data"][CONF_SETTINGS_KEEPALIVE] is False
+    assert updated["data"][CONF_SETTINGS_KEEPALIVE_INTERVAL] == 420
 
 
 @pytest.mark.asyncio

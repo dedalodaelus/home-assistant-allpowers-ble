@@ -16,11 +16,19 @@ from homeassistant.helpers import entity_registry as er
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import config_flow
+from custom_components.allpowers_ble._config_flow.options import (
+    SECTION_ADVANCED_TIMING,
+    SECTION_CONNECTION_HEALTH,
+    SECTION_EXPERIMENTAL_CONTROLS,
+)
 from custom_components.allpowers_ble.const import DOMAIN, SERVICE_UUID
+from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._client_runtime.client_runtime_probe_support import ProbeClientWithStopNotify
 from tests._client_runtime.support import AutoStatusClient
 from tests._support.ap_s300_frames import (
     INVALID_EVIDENCE,
+    NAME_R600,
+    SETTINGS_R600_SIGNATURE,
     STATUS_ACTIVE,
     STATUS_IDLE,
     STATUS_REQUEST,
@@ -197,7 +205,7 @@ async def test_real_s300_setup_telemetry_staleness_and_refresh(
 
 
 @pytest.mark.asyncio
-async def test_real_s300_manual_setup_uses_the_same_probe(
+async def test_real_s300_manual_setup_and_identity_conflict_use_runtime_model_support(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -248,6 +256,57 @@ async def test_real_s300_manual_setup_uses_the_same_probe(
     await client.async_wait_ready(timeout=1.0)
     await hass.async_block_till_done()
     assert _state_for_unique_id(hass, f"{ADDRESS}_battery").state == "82"
+    assert runtime.writes == [STATUS_REQUEST]
+
+    assert runtime.notification_callback is not None
+    runtime.notification_callback(
+        FakeCharacteristic(), bytearray(SETTINGS_R600_SIGNATURE)
+    )
+    runtime.notification_callback(FakeCharacteristic(), bytearray(NAME_R600))
+    await hass.async_block_till_done()
+    assert client.snapshot().identity_conflicted is True
+
+    options_flow = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = options_flow["data_schema"]
+    assert schema is not None
+    assert SECTION_EXPERIMENTAL_CONTROLS in {
+        getattr(key, "schema", key) for key in schema.schema
+    }
+    experimental_controls = next(
+        value
+        for key, value in schema.schema.items()
+        if getattr(key, "schema", key) == SECTION_EXPERIMENTAL_CONTROLS
+    )
+    assert {key.schema for key in experimental_controls.schema.schema} == {
+        "enable_car_charger"
+    }
+    result = await hass.config_entries.options.async_configure(
+        options_flow["flow_id"],
+        {
+            SECTION_CONNECTION_HEALTH: {
+                "status_interval": 20,
+                "stale_timeout": 30,
+                "watchdog_timeout": 45,
+            },
+            SECTION_ADVANCED_TIMING: {
+                "reconnect_max_delay": 60,
+                "settings_stale_timeout": 600,
+                "settings_keepalive": True,
+                "settings_keepalive_interval": 540,
+            },
+            SECTION_EXPERIMENTAL_CONTROLS: {"enable_car_charger": True},
+        },
+    )
+    assert result["type"] == "create_entry"
+    assert entry.options["enable_car_charger"] is True
+    assert client.snapshot().identity_conflicted is True
+
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(True)
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_car_charger(True)
+    with pytest.raises(StateUnavailableError):
+        await client.async_send_settings_keepalive()
     assert runtime.writes == [STATUS_REQUEST]
 
     assert await hass.config_entries.async_unload(entry.entry_id)

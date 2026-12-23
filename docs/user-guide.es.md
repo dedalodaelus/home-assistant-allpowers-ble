@@ -321,8 +321,8 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
-| Keepalive de ajustes | Desactivado | Experimental |
-| Intervalo de keepalive | 540 s | 60–540 s |
+| Keepalive de ajustes | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
+| Intervalo de keepalive | 540 s | 60–540 s; no se ofrece para modelos `AP S*` de solo telemetría |
 | Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
 
 El orden estricto es `status_interval < stale_timeout < watchdog_timeout`.

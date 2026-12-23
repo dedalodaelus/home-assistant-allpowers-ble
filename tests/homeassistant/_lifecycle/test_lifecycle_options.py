@@ -12,6 +12,10 @@ from custom_components.allpowers_ble._config_flow.options import (
     SECTION_CONNECTION_HEALTH,
     SECTION_EXPERIMENTAL_CONTROLS,
 )
+from custom_components.allpowers_ble.const import (
+    CONF_SETTINGS_KEEPALIVE,
+    CONF_SETTINGS_KEEPALIVE_INTERVAL,
+)
 from tests.homeassistant._lifecycle.support import (
     StatefulFakeClient,
     _make_entry,
@@ -171,6 +175,15 @@ async def test_real_s300_options_hide_car_charger_and_keep_r600_control(
     s300_schema = result["data_schema"]
     assert s300_schema is not None
     assert "experimental_controls" not in s300_schema.schema
+    advanced_timing = next(
+        value
+        for key, value in s300_schema.schema.items()
+        if getattr(key, "schema", None) == SECTION_ADVANCED_TIMING
+    )
+    assert {key.schema for key in advanced_timing.schema.schema} == {
+        "reconnect_max_delay",
+        "settings_stale_timeout",
+    }
     with pytest.raises(Exception, match=".") as raised:
         await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -185,13 +198,58 @@ async def test_real_s300_options_hide_car_charger_and_keep_r600_control(
     result = await hass.config_entries.options.async_init(entry.entry_id)
     s300_payload = _payload()
     s300_payload.pop(SECTION_EXPERIMENTAL_CONTROLS)
+    s300_payload[SECTION_ADVANCED_TIMING].pop(CONF_SETTINGS_KEEPALIVE)
+    s300_payload[SECTION_ADVANCED_TIMING].pop(CONF_SETTINGS_KEEPALIVE_INTERVAL)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], s300_payload
     )
     assert result["type"] == "create_entry"
     assert entry.options["stale_timeout"] == 31
     assert entry.options["enable_car_charger"] is False
+    assert entry.options[CONF_SETTINGS_KEEPALIVE] is False
+    assert entry.options[CONF_SETTINGS_KEEPALIVE_INTERVAL] == 540
     assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    stored_entry = _make_entry(
+        "22:33:44:55:66:77",
+        title="AP S300 V2.0 6677",
+        device_identity="AP S300 V2.0",
+    )
+    stored_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        stored_entry,
+        options={
+            **dict(stored_entry.options),
+            CONF_SETTINGS_KEEPALIVE: True,
+            CONF_SETTINGS_KEEPALIVE_INTERVAL: 420,
+        },
+    )
+    assert await hass.config_entries.async_setup(stored_entry.entry_id)
+    await hass.async_block_till_done()
+    result = await hass.config_entries.options.async_init(stored_entry.entry_id)
+    stored_schema = result["data_schema"]
+    assert stored_schema is not None
+    stored_advanced_timing = next(
+        value
+        for key, value in stored_schema.schema.items()
+        if getattr(key, "schema", None) == SECTION_ADVANCED_TIMING
+    )
+    assert {key.schema for key in stored_advanced_timing.schema.schema} == {
+        "reconnect_max_delay",
+        "settings_stale_timeout",
+        CONF_SETTINGS_KEEPALIVE,
+    }
+    withdrawal = _payload()
+    withdrawal.pop(SECTION_EXPERIMENTAL_CONTROLS)
+    withdrawal[SECTION_ADVANCED_TIMING].pop(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], withdrawal
+    )
+    assert result["type"] == "create_entry"
+    assert stored_entry.options[CONF_SETTINGS_KEEPALIVE] is False
+    assert stored_entry.options[CONF_SETTINGS_KEEPALIVE_INTERVAL] == 420
+    assert await hass.config_entries.async_unload(stored_entry.entry_id)
     await hass.async_block_till_done()
 
     r600_entry = _make_entry(
