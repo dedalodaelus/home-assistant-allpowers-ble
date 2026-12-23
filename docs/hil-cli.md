@@ -378,7 +378,7 @@ Operator-run tests recorded in PR #236 used Home Assistant Core **2026.10.4 in a
 
 The installed full integration build SHA remains **unverified**. A reported matching `hil_probe.py` file hash identifies only that file, not the complete installed build. The manual scanner-inventory preflight has not been demonstrated on a live instance, including its non-admin behavior. Do not mark #228 physically qualified from these tests: they provide no independent RF or physical-output evidence.
 
-### Live read-only pilot checklist (on a volunteer's HA 2026.10.4 machine)
+### Live read-only pilot checklist
 
 1. Install the *exact PR head* in a checkout with the isolated HIL requirements. Verify `doctor` can enumerate the ALLPOWERS R600 model/revisions without showing MACs, entity IDs or tokens. Use a dedicated HA test account; a normal (non-admin) account must still work for the core discovery APIs when permitted.
 2. Run `doctor --device 1`. Observe the separate integration/BLE/telemetry verdicts. If the `telemetry_available` diagnostic is disabled, record `inconclusive` and optionally enable **only that diagnostic entity** through HA's UI; do not change BLE routes or power outputs.
