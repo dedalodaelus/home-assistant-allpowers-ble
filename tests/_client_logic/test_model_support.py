@@ -146,7 +146,12 @@ def test_r1500_experimental_scope_requires_exact_session_revision() -> None:
         experimental_control_scope(
             support,
             ModelFeature.AC_OUTPUT,
-            settings(firmware_version="0.5", raw_firmware_version=5),
+            settings(
+                hardware_version="0.1",
+                raw_hardware_version=0x01,
+                firmware_version="0.5",
+                raw_firmware_version=5,
+            ),
         )
         is None
     )
@@ -170,7 +175,7 @@ def test_experimental_scope_handles_unknown_and_optional_revision_policy(
         scope="test-profile/v1",
         hardware=None,
         firmware=None,
-        features=frozenset({ModelFeature.AC_OUTPUT}),
+        features=frozenset({ModelFeature.AC_OUTPUT, ModelFeature.LIGHT_OUTPUT}),
     )
     monkeypatch.setattr(
         support_module,
@@ -182,7 +187,11 @@ def test_experimental_scope_handles_unknown_and_optional_revision_policy(
         "model_feature_capability",
         lambda support, feature: replace(
             model_feature_capability(base, feature),
-            physical_presence=PhysicalPresence.PRESENT,
+            physical_presence=(
+                PhysicalPresence.PRESENT
+                if feature is ModelFeature.AC_OUTPUT
+                else PhysicalPresence.ABSENT
+            ),
         ),
     )
     assert (
@@ -192,6 +201,14 @@ def test_experimental_scope_handles_unknown_and_optional_revision_policy(
             settings(hardware_version="9.9", raw_hardware_version=99),
         )
         == "test-profile/v1"
+    )
+    assert (
+        experimental_control_scope(
+            replace(base, profile="test-profile"),
+            ModelFeature.LIGHT_OUTPUT,
+            settings(),
+        )
+        is None
     )
 
 
