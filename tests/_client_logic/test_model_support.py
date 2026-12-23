@@ -46,6 +46,8 @@ from tests.helpers import settings
         ("AP S", None),
         ("AP S300", "AP S300"),
         ("AP S500 V2.0 CE3A", "AP S500"),
+        ("AP S700 V2.0", "S700 V2.0"),
+        ("AP S700 V2.0 CE3A", "S700 V2.0"),
         ("VOLIX P1800 CE3A", "VOLIX P1800"),
         ("AP R1500 LITE", "AP R1500 LITE"),
         ("AP R1500 LITE 1A2B", "AP R1500 LITE"),
@@ -221,14 +223,15 @@ def test_writable_feature_profiles_are_explicitly_allowlisted() -> None:
     assert writable == {"r600-hw-0.3", "volix-p1800-hw-0.3"}
 
 
-def test_s500_and_s700_are_rejected() -> None:
+def test_s500_and_other_s700_revisions_are_rejected() -> None:
     for name, expected in (
         ("AP S500", "S500"),
         ("AP S500 V2 CE3A", "S500"),
         ("AP S500 V2.0 CE3A", "S500"),
         ("AP S700 V2", "S700"),
         ("AP S700 V2 CE3A", "S700"),
-        ("AP S700 V2.0 CE3A", "S700"),
+        ("AP S700 V2.1", "S700"),
+        ("AP S700 V3.0", "S700"),
     ):
         support = identify_model(name)
         assert support.model == expected
@@ -240,6 +243,48 @@ def test_s500_and_s700_are_rejected() -> None:
             model_feature_capability(support, ModelFeature.TELEMETRY).read_authorized
             is False
         )
+
+
+@pytest.mark.parametrize("name", ["XAP S700 V2.0", "AP S700 V2.0 ZZ99"])
+def test_malformed_s700_identity_cannot_select_s700_profile(name: str) -> None:
+    support = identify_model(name)
+    assert support.model != "S700 V2.0"
+    assert support.profile != "ap-s700-v2.0-evidence"
+
+
+def test_s700_v2_is_passive_and_requires_compatible_status_for_opt_in() -> None:
+    support = identify_model("AP S700 V2.0")
+    scope = "ap-s700-v2.0/hw-unreported/fw-unreported/v1"
+
+    assert support.model == "S700 V2.0"
+    assert support.supported and not support.verified
+    assert support.classification == "experimental_read_only"
+    assert support.passive_telemetry
+    assert support.capabilities.read_telemetry
+    assert not support.capabilities.write_output_controls
+    assert model_feature_capability(support, ModelFeature.TELEMETRY).read_authorized
+    assert experimental_control_scope(support, ModelFeature.AC_OUTPUT, None) is None
+    assert (
+        experimental_control_scope(
+            support, ModelFeature.AC_OUTPUT, None, status_compatible=True
+        )
+        == scope
+    )
+    assert (
+        experimental_control_scope(
+            support, ModelFeature.LIGHT_OUTPUT, None, status_compatible=True
+        )
+        is None
+    )
+    assert (
+        experimental_control_scope(
+            resolve_runtime_model_support("AP S700 V2.0", identity_conflicted=True),
+            ModelFeature.AC_OUTPUT,
+            None,
+            status_compatible=True,
+        )
+        is None
+    )
 
 
 def test_ap_s_family_is_unverified() -> None:

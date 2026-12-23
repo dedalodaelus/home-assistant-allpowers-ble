@@ -27,6 +27,7 @@ from .model_profiles import (
     VERIFIED_VOLIX_SUPPORT as VERIFIED_VOLIX_SUPPORT,
     VERIFIED_R600_SUPPORT as VERIFIED_R600_SUPPORT,
     R1500_EVIDENCE_SUPPORT as R1500_EVIDENCE_SUPPORT,
+    S700_V2_SUPPORT as S700_V2_SUPPORT,
     R1500_UNVERIFIED_SUPPORT as R1500_UNVERIFIED_SUPPORT,
     R600_UNVERIFIED_SUPPORT as R600_UNVERIFIED_SUPPORT,
     KNOWN_DIFFERENT_PROTOCOL_SUPPORT as KNOWN_DIFFERENT_PROTOCOL_SUPPORT,
@@ -65,6 +66,7 @@ _AP_S_IDENTITY_RE = re.compile(
 _AP_R1500_LITE_IDENTITY_RE = re.compile(
     rf"^AP\s+R1500\s+LITE(?:\s+V\d+(?:\.\d+)*)?{_DEVICE_SUFFIX}$"
 )
+_AP_S700_V2_IDENTITY_RE = re.compile(rf"^AP\s+S700\s+V2\.0{_DEVICE_SUFFIX}$")
 
 
 def model_feature_capability(
@@ -136,6 +138,14 @@ def model_feature_capability(
         and support.classification == "experimental_read_only"
     ):
         profile_model = "AP R1500 LITE"
+    elif (
+        support.model == "S700 V2.0"
+        and profile_id == "ap-s700-v2.0-evidence"
+        and support.supported
+        and not support.verified
+        and support.classification == "experimental_read_only"
+    ):
+        profile_model = "S700 V2.0"
 
     record = MODEL_FEATURE_PROFILES.get(profile_id)
     if record is not None and record.model == profile_model:
@@ -177,6 +187,8 @@ def canonical_model_identity(name: str | None) -> str | None:
         return "VOLIX P1800"
     if _AP_R1500_LITE_IDENTITY_RE.fullmatch(normalized):
         return "AP R1500 LITE"
+    if _AP_S700_V2_IDENTITY_RE.fullmatch(normalized):
+        return "S700 V2.0"
     match = _AP_S_IDENTITY_RE.fullmatch(normalized)
     if match:
         return f"AP {match.group(1)}"
@@ -226,6 +238,8 @@ def identify_model(
         if normalized_hw == "0.1" and raw_hardware_version in (None, 0x01):
             return R1500_EVIDENCE_SUPPORT
         return R1500_UNVERIFIED_SUPPORT
+    if identity == "S700 V2.0":
+        return S700_V2_SUPPORT
 
     if identity == "R600":
         return R600_UNVERIFIED_SUPPORT
@@ -269,16 +283,22 @@ def experimental_control_scope(
     support: ModelSupport,
     feature: ModelFeature | str,
     session_settings: _SessionSettingsRevision | None,
+    *,
+    status_compatible: bool = False,
 ) -> str | None:
     """Return a reviewed scope only when current-session revision evidence matches."""
-    if session_settings is None:
-        return None
     try:
         feature_id = ModelFeature(feature)
     except ValueError:
         return None
     policy = EXPERIMENTAL_CONTROL_POLICIES.get(support.profile)
     if policy is None or feature_id not in policy.features:
+        return None
+    if policy.requires_status_contract:
+        if not status_compatible:
+            return None
+        return policy.scope
+    if session_settings is None:
         return None
     if (
         model_feature_capability(support, feature_id).physical_presence
