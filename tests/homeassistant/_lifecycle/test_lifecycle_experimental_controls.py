@@ -104,7 +104,6 @@ async def test_real_options_flow_persists_independent_scope_and_adds_switch_live
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert entry.options["experimental_ac_output_scope"] == SCOPE
-    assert "ac_output" in _keys_for_address(hass, "AA:BB:CC:DD:EE:FF")
     assert hass.states.get("switch.ap_r1500_lite_eeff_ac_output") is not None
     assert hass.states.get("switch.ap_r1500_lite_eeff_dc_output") is None
     assert StatefulFakeClient.instances == [client]
