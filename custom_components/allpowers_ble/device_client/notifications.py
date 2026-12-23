@@ -13,6 +13,7 @@ from ..protocol import (
     SettingsData,
     StatusData,
     StateUnavailableError,
+    preserved_output_flags,
 )
 from .gatt import _write_with_response
 from .models import NotConnectedError
@@ -63,6 +64,10 @@ def _handle_status_packet(
                 packet.dc_enabled == pending_output.target_dc
                 and packet.ac_enabled == pending_output.target_ac
                 and packet.light_enabled == pending_output.target_light
+                and preserved_output_flags(
+                    owner._runtime_model_support().profile, packet
+                )
+                == pending_output.target_preserved_flags
             ),
         )
         if output_decision.event is not None:

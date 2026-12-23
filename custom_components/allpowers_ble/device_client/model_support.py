@@ -296,16 +296,16 @@ def experimental_control_scope(
     policy = EXPERIMENTAL_CONTROL_POLICIES.get(support.profile)
     if policy is None or feature_id not in policy.features:
         return None
+    if (
+        model_feature_capability(support, feature_id).physical_presence
+        is not PhysicalPresence.PRESENT
+    ):
+        return None
     if policy.requires_status_contract:
         if not status_compatible:
             return None
         return policy.scope
     if session_settings is None:
-        return None
-    if (
-        model_feature_capability(support, feature_id).physical_presence
-        is not PhysicalPresence.PRESENT
-    ):
         return None
     if (
         policy.hardware is not None

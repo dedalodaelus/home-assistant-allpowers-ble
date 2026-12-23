@@ -213,8 +213,8 @@
             },
             "data_description": {
               "enable_car_charger": "Ruta de escritura experimental. Mantenla desactivada salvo que el modelo/revisión tengan soporte verificado.",
-              "enable_experimental_ac_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. Una llamada correcta puede indicar solo que se envió el comando. Las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
-              "enable_experimental_dc_output": "Solo AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. Una llamada correcta puede indicar solo que se envió el comando. Las automatizaciones pueden llamar a este interruptor. Desactivarlo no puede revertir un comando ya enviado.",
+              "enable_experimental_ac_output": "AP R1500 LITE HW 0.1/FW 0.6 o AP S700 V2.0 con estado compatible reciente. El firmware S700 no está disponible y no hay validación física de la versión actual. Una llamada correcta puede indicar solo que se envió el comando. Las automatizaciones pueden llamar a este interruptor. Desactivarlo no revierte un comando enviado.",
+              "enable_experimental_dc_output": "AP R1500 LITE HW 0.1/FW 0.6 o AP S700 V2.0 con estado compatible reciente. El firmware S700 no está disponible y no hay validación física de la versión actual. Una llamada correcta puede indicar solo que se envió el comando. Las automatizaciones pueden llamar a este interruptor. Desactivarlo no revierte un comando enviado.",
               "acknowledge_experimental_risk": "No se afirma una cualificación física de la versión actual. Habilita cada salida por separado solo después de revisar estos riesgos."
             }
           }

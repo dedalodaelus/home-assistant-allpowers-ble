@@ -1,0 +1,205 @@
+"""AP S700 V2.0 AC/DC writes preserve passive status and output flags."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.models import ConnectedRoute
+from custom_components.allpowers_ble.protocol import StateUnavailableError
+from tests._client_runtime.support import (
+    connect_client_with_fake_transport,
+    make_client,
+)
+from tests._support.s700_station import S700Station, status_frame
+from tests.ha_stubs import FakeCharacteristic
+from tests.helpers import status
+
+SCOPE = "ap-s700-v2.0/hw-unreported/fw-unreported/v1"
+
+
+async def _connected_s700(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    flags: int = 0x08,
+    ac_scope: str | None = SCOPE,
+    dc_scope: str | None = SCOPE,
+    apply_outputs: bool = True,
+):
+    client = make_client(
+        name="AP S700 V2.0",
+        options=ConnectionOptions(
+            experimental_ac_output_scope=ac_scope,
+            experimental_dc_output_scope=dc_scope,
+        ),
+    )
+    station = S700Station(flags=flags, apply_outputs=apply_outputs)
+    clock = [1.0]
+    await connect_client_with_fake_transport(client, station, monkeypatch, clock)
+    return client, station, clock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_flags", "feature", "target", "frame"),
+    [
+        (0x08, "ac", True, "a56500b10101001263"),
+        (0x0C, "ac", True, "a56500b10101001a6b"),
+        (0x09, "ac", True, "a56500b10101001362"),
+        (0x18, "ac", True, "a56500b10101003243"),
+        (0x0A, "dc", True, "a56500b10101001362"),
+        (0x09, "dc", False, "a56500b10101001061"),
+        (0x0B, "ac", False, "a56500b10101001160"),
+    ],
+)
+async def test_s700_output_commands_match_independent_literal_frames(
+    monkeypatch: pytest.MonkeyPatch,
+    status_flags: int,
+    feature: str,
+    target: bool,
+    frame: str,
+) -> None:
+    client, station, _ = await _connected_s700(monkeypatch, flags=status_flags)
+
+    if feature == "ac":
+        await client.async_set_ac(target)
+    else:
+        await client.async_set_dc(target)
+
+    assert station.writes == [bytes.fromhex(frame)]
+    assert client._pending_output_transaction is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no-consent",
+        "wrong-scope",
+        "stale-status",
+        "missing-status",
+        "identity-conflict",
+        "other-s700",
+        "unknown-bits",
+        "missing-baseline",
+        "pending-transaction",
+        "disconnected",
+    ],
+)
+async def test_s700_unsafe_output_preconditions_send_no_frame(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    ac_scope = (
+        None
+        if case == "no-consent"
+        else "old-scope"
+        if case == "wrong-scope"
+        else SCOPE
+    )
+    client, station, clock = await _connected_s700(
+        monkeypatch,
+        ac_scope=ac_scope,
+        apply_outputs=case != "pending-transaction",
+    )
+    if case == "stale-status":
+        client._status_monotonic = clock[0] - client._options.stale_timeout - 1
+    elif case == "missing-status":
+        client._status = None
+        client._status_monotonic = None
+    elif case == "identity-conflict":
+        client._identity_conflicted = True
+    elif case == "other-s700":
+        client._device_identity = "AP S700 V2.1"
+    elif case == "unknown-bits":
+        assert client._status is not None
+        client._status = replace(client._status, raw_flags=0x28)
+    elif case == "missing-baseline":
+        assert client._status is not None
+        client._status = replace(client._status, raw_flags=0x00)
+    elif case == "pending-transaction":
+        await client.async_set_ac(True)
+        with pytest.raises(StateUnavailableError):
+            await client.async_set_dc(True)
+        assert len(station.writes) == 1
+        return
+    elif case == "disconnected":
+        client._connected = False
+
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(True)
+    assert station.writes == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["local_adapter", "active_proxy"])
+async def test_s700_controls_do_not_depend_on_transport_route(
+    monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    client, station, _ = await _connected_s700(monkeypatch, flags=0x0C)
+    client._connected_route = (
+        1,
+        ConnectedRoute(observed_route=route, evidence="no_ha_wrapper"),
+    )
+
+    await client.async_set_ac(True)
+
+    assert station.writes == [bytes.fromhex("a56500b10101001a6b")]
+
+
+@pytest.mark.asyncio
+async def test_s700_confirmation_requires_the_same_frequency_and_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, station, _ = await _connected_s700(
+        monkeypatch, flags=0x0C, apply_outputs=False
+    )
+    client._status = status(
+        ac_enabled=False, dc_enabled=False, light_enabled=False, raw_flags=0x0C
+    )
+    client._status_monotonic = client._loop_time()
+
+    await client.async_set_ac(True)
+    assert station.writes == [bytes.fromhex("a56500b10101001a6b")]
+    assert client._pending_output_transaction is not None
+    assert client._pending_output_transaction.target_preserved_flags == 0x18
+    assert station.notification_callback is not None
+    station.notification_callback(
+        FakeCharacteristic(), bytearray(status_frame(flags=0x0A))
+    )
+    assert client._pending_output_transaction is not None
+    station.notification_callback(
+        FakeCharacteristic(), bytearray(status_frame(flags=0x0E))
+    )
+    assert client._pending_output_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_s700_control_does_not_require_settings_notifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, station, _ = await _connected_s700(monkeypatch, flags=0x08)
+    client._settings = None
+    client._settings_monotonic = None
+
+    await client.async_set_ac(True)
+
+    assert station.writes == [bytes.fromhex("a56500b10101001263")]
+
+
+@pytest.mark.asyncio
+async def test_s700_never_replays_a_submitted_output_after_session_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, station, _ = await _connected_s700(
+        monkeypatch, flags=0x08, apply_outputs=False
+    )
+    await client.async_set_ac(True)
+    assert station.writes == [bytes.fromhex("a56500b10101001263")]
+    assert client._pending_output_transaction is not None
+
+    client._active_session_generation = 2
+    client._pending_output_transaction = None
+    client._connected = False
+    assert station.writes == [bytes.fromhex("a56500b10101001263")]

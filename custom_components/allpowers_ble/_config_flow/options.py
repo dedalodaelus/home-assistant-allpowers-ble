@@ -25,7 +25,7 @@ from ..const import (
 )
 from ..device_client.options import TIMING_BOUNDS, ConnectionOptions
 from ..device_client.model_support import ModelFeature, experimental_control_scope
-from ..entity import runtime_model_support
+from ..entity import runtime_model_support, status_supports_experimental_control
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,7 +74,14 @@ class AllpowersOptionsFlow(OptionsFlow):
             )
             support = runtime_model_support(coordinator)
             live_scopes = {
-                field: experimental_control_scope(support, feature, session_settings)
+                field: experimental_control_scope(
+                    support,
+                    feature,
+                    session_settings,
+                    status_compatible=status_supports_experimental_control(
+                        coordinator, support.profile
+                    ),
+                )
                 for field, _, _, feature in _EXPERIMENTAL_CONTROLS
             }
         if user_input is not None:

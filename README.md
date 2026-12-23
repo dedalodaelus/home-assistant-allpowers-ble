@@ -49,9 +49,10 @@ pull request (see [Contributing](CONTRIBUTING.md#translations)).
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
 | AP R1500 LITE | ✅² | AC/DC opt-in³ | Experimental |
 | AP S300 | ✅² | ❌ | Experimental |
+| AP S700 V2.0 | ✅⁴ | AC/DC opt-in⁵ | Experimental |
 | Other candidate models / revisions | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | Unsupported |
-| AP S700 V2 | ❌ | ❌ | Unsupported |
+| Other AP S700 revisions | ❌ | ❌ | Unsupported |
 
 ¹ Gold covers firmware 0.2 on the observed local-adapter and active-proxy
 routes; operator-attested, excluding car-charger control. Other firmware and
@@ -61,6 +62,13 @@ routes are not automatically qualified.
 ³ Only AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current
 Bluetooth session is eligible. AC and DC are independent, default-off opt-ins;
 this experimental scope has no current-build physical qualification.
+⁴ Uses spontaneous status notifications after FFF1 subscription; the integration
+does not send status requests for this model. A compatible status frame is needed
+for telemetry and control eligibility.
+⁵ Based on one contributor-reported unit (label AP-SS-007 / S700 V2.0), unknown
+firmware and local-adapter observations. Proxy behavior is unverified. AC and DC
+are independently opt-in and off by default; no light, frequency or settings
+controls are exposed. A submitted command does not prove its physical effect.
 
 Controls depend on the recognized hardware profile and runtime safety checks,
 not the qualification tier. These are project hardware validation levels, not
@@ -70,9 +78,9 @@ for exact scope, available features and limitations.
 **Your model is not listed?**
 
 Try adding your station through Home Assistant. Compatible experimental devices
-can provide monitoring without modifying the integration. The exact R1500 scope
-above can expose AC and DC after separate opt-in and risk acknowledgment; other
-experimental controls remain disabled.
+can provide monitoring without modifying the integration. The exact R1500 and
+S700 V2.0 scopes above can expose AC and DC after separate opt-in and risk
+acknowledgment; other experimental controls remain disabled.
 
 **Help us expand compatibility**
 

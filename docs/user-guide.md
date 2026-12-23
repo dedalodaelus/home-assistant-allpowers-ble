@@ -29,7 +29,8 @@ This guide contains the full setup, operation, safety, and recovery details for 
 | Canonical VOLIX P1800 identity with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Uses the R600 protocol profile. PR #183 reports one unit on firmware `0xF1` without an observed route or per-control results; firmware is not a runtime allowlist. |
 | VOLIX P1800 discovery candidate with unrecognized identity or revision | Experimental read-only | Discovery matching alone does not grant verified identity or writable capabilities. |
 | AP S300 and similar `AP S*` units | Experimental read-only | Accepted only after an active GATT and protocol probe. Telemetry entities are exposed, but writable controls remain disabled. |
-| AP S500 / AP S700 V2 family | Rejected | Known to use a different protocol revision. |
+| AP S700 V2.0 | Experimental telemetry; AC/DC opt-ins | Status is pushed spontaneously after notification subscription. The name selects the candidate profile, but output consent also requires a fresh status frame with the S700 baseline and no unknown status bits. One contributor-reported unit, unknown firmware, local-adapter route; proxy behavior is unverified. |
+| AP S500 / other AP S700 revisions | Rejected | Known to use a different protocol revision or an unsupported S700 revision. |
 | Generic `ALLPOWERS*` or FFF0 advertisement | Experimental read-only | Setup proceeds only after protocol validation. Telemetry is exposed, but writable controls remain disabled. |
 
 See [Compatibility](compatibility.md) before reporting another model as
@@ -161,7 +162,9 @@ old state to construct a write.
 Diagnostic and advanced tuning entities are disabled by default where appropriate.
 The car-charger control is unavailable until it is explicitly enabled in the
 integration options. Experimental profiles are telemetry-only and do not create
-write entities.
+write entities until a reviewed scope is eligible and separately enabled. For
+S700 V2.0, Refresh status is unavailable because its profile uses spontaneous
+notifications and the integration does not send status requests to it.
 Diagnostic counter entities accumulate over the client lifetime, including
 reconnects, and intentionally do not expose a long-term statistics state class.
 
@@ -278,11 +281,13 @@ route and model-detection history can be compared after recovery.
 
 ## Communication contract and IoT class
 
-The manifest declares `iot_class: local_polling` because normal operation depends
-on periodic local status requests while still consuming push notifications.
+The manifest declares `iot_class: local_polling` because normal operation for
+active-poll profiles depends on periodic local status requests while still
+consuming push notifications. AP S700 V2.0 is a passive exception: it relies on
+spontaneous FFF1 status notifications and receives no status-request writes.
 
-- Polling path: the client sends a status-request frame every configured
-   `status_interval`.
+- Polling path: active-poll profiles send a status-request frame every configured
+  `status_interval`; S700 V2.0 does not.
 - Push path: status and settings notifications can arrive at any time and update
    entity state without waiting for the next request.
 - Recovery path: watchdog and reconnect traffic exists only to recover transport

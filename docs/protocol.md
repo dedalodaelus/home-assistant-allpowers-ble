@@ -309,9 +309,10 @@ canonical identity and current-session hardware revision match.
 | AP R1500 LITE exact experimental scope (hw 0.1, fw 0.6) | ✓ | AC/DC only, separate opt-ins | ✗ |
 | R600 unverified revision | ✓ | ✗ | ✗ |
 | AP S* experimental | ✓ | ✗ | ✗ |
+| AP S700 V2.0 exact passive scope | ✓ | AC/DC only, separate opt-ins | ✗ |
 | Generic ALLPOWERS | ✓ | ✗ | ✗ |
 | Service UUID candidate | ✓ | ✗ | ✗ |
-| Rejected (S500, S700 V2) | ✗ | ✗ | ✗ |
+| Rejected (S500, other S700 revisions) | ✗ | ✗ | ✗ |
 
 This matrix describes runtime code capabilities, not completed physical HIL
 qualification. VOLIX discovery uses a broad name prefix, but writable capabilities

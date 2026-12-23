@@ -147,7 +147,8 @@ change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, an
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
 | AP S500 | Rejected | Aborted as a known different protocol family. |
-| AP S700 V2 | Rejected | Aborted as a known different protocol family. |
+| AP S700 V2.0 | Experimental passive telemetry; AC and DC each require a separate opt-in | Exact identity and fresh status with S700 baseline and no unknown bits. One contributor/unit, firmware unavailable; only local adapter observed. No current-build or physical qualification. No status request, light, frequency, settings, or keepalive. |
+| Other AP S700 revisions | Rejected | No compatible profile is established. |
 | Generic `ALLPOWERS*` | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 | Service UUID FFF0 without a useful name | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 

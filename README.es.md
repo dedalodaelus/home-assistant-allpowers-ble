@@ -51,9 +51,10 @@ abre una pull request (consulta [Contribuir](CONTRIBUTING.md#translations)).
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Evidencia de campo limitada; sin cualificación HIL |
 | AP R1500 LITE | ✅² | CA/CC con opt-in³ | Experimental |
 | AP S300 | ✅² | ❌ | Experimental |
+| AP S700 V2.0 | ✅⁴ | Opt-in CA/CC⁵ | Experimental |
 | Otros modelos / revisiones candidatos | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | No compatible |
-| AP S700 V2 | ❌ | ❌ | No compatible |
+| Otras revisiones AP S700 | ❌ | ❌ | No compatible |
 
 ¹ Gold cubre el firmware 0.2 en las rutas observadas de adaptador local y proxy
 activo; atestiguado por el operador, con exclusión del control del cargador de
@@ -64,6 +65,14 @@ coche. Otros firmwares y rutas no quedan cualificados automáticamente.
 sesión Bluetooth actual. CA y CC requieren opt-ins independientes, desactivados
 por defecto; este alcance experimental no tiene cualificación física con la
 versión actual.
+⁴ Usa notificaciones espontáneas de estado tras suscribirse a FFF1; la
+integración no envía solicitudes de estado para este modelo. Se necesita una
+trama de estado compatible para la telemetría y la elegibilidad de controles.
+⁵ Basado en observaciones de un contributor sobre una unidad (etiqueta
+AP-SS-007 / S700 V2.0), firmware desconocido y ruta de adaptador local. El proxy
+no está verificado. CA y CC son opt-ins independientes y desactivados por
+defecto; no se exponen controles de luz, frecuencia ni ajustes. Enviar un
+comando no demuestra su efecto físico.
 
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles
@@ -75,8 +84,8 @@ para conocer el alcance exacto, las funciones disponibles y las limitaciones.
 
 Prueba a añadir tu estación desde Home Assistant. Los dispositivos experimentales
 compatibles permiten monitorizar sin modificar la integración. El alcance exacto
-de R1500 indicado arriba puede exponer CA y CC tras opt-in y aceptación de riesgos;
-los demás controles experimentales permanecen desactivados.
+de R1500 y S700 V2.0 indicados arriba pueden exponer CA y CC tras opt-in y
+aceptación de riesgos; los demás controles experimentales permanecen desactivados.
 
 **Ayúdanos a ampliar la compatibilidad**
 
