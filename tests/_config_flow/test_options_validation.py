@@ -315,7 +315,11 @@ async def test_s300_options_hide_and_force_disable_car_charger(
         CONF_SETTINGS_STALE_TIMEOUT,
     }
     updated = await flow.async_step_init(
-        {**ConnectionOptions().as_dict(), CONF_ENABLE_CAR_CHARGER: True}
+        {
+            **ConnectionOptions().as_dict(),
+            CONF_ENABLE_CAR_CHARGER: True,
+            CONF_SETTINGS_KEEPALIVE: True,
+        }
     )
     assert updated["type"] == "create_entry"
     assert updated["data"][CONF_ENABLE_CAR_CHARGER] is False

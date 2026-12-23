@@ -102,11 +102,6 @@ class AllpowersOptionsFlow(OptionsFlow):
                 flat_input[CONF_SETTINGS_KEEPALIVE_INTERVAL] = (
                     current.settings_keepalive_interval
                 )
-            else:
-                flat_input.setdefault(
-                    CONF_SETTINGS_KEEPALIVE_INTERVAL,
-                    current.settings_keepalive_interval,
-                )
             submitted_values = flat_input
             options, errors = _validate_options_input(flat_input)
             if options is not None:

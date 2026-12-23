@@ -322,7 +322,7 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
 | Keepalive de ajustes | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
-| Intervalo de keepalive | 540 s | 60–540 s; no se ofrece para modelos `AP S*` de solo telemetría |
+| Intervalo de keepalive | 540 s | 60–540 s; no aparece en el formulario de opciones para modelos `AP S*` de solo telemetría. Su entidad numérica, desactivada por defecto, no tiene efecto. |
 | Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
 
 El orden estricto es `status_interval < stale_timeout < watchdog_timeout`.

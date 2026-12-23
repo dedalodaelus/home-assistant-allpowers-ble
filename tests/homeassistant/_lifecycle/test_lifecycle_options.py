@@ -184,13 +184,26 @@ async def test_real_s300_options_hide_car_charger_and_keep_r600_control(
         "reconnect_max_delay",
         "settings_stale_timeout",
     }
+
+    keepalive_attempt = _payload()
+    keepalive_attempt.pop(SECTION_EXPERIMENTAL_CONTROLS)
+    keepalive_attempt[SECTION_ADVANCED_TIMING].pop(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    keepalive_attempt[SECTION_ADVANCED_TIMING][CONF_SETTINGS_KEEPALIVE] = True
     with pytest.raises(Exception, match=".") as raised:
         await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            {
-                **_payload(),
-                "experimental_controls": {"enable_car_charger": True},
-            },
+            result["flow_id"], keepalive_attempt
+        )
+    assert type(raised.value).__name__ == "InvalidData"
+    assert entry.options[CONF_SETTINGS_KEEPALIVE] is False
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    car_charger_attempt = _payload()
+    car_charger_attempt[SECTION_ADVANCED_TIMING].pop(CONF_SETTINGS_KEEPALIVE)
+    car_charger_attempt[SECTION_ADVANCED_TIMING].pop(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    car_charger_attempt[SECTION_EXPERIMENTAL_CONTROLS] = {"enable_car_charger": True}
+    with pytest.raises(Exception, match=".") as raised:
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], car_charger_attempt
         )
     assert type(raised.value).__name__ == "InvalidData"
     assert entry.options["enable_car_charger"] is False
