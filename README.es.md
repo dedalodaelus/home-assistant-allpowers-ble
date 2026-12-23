@@ -82,6 +82,16 @@ los demás controles experimentales permanecen desactivados.
 
 Si tu estación tiene soporte limitado o experimental, ayúdanos a habilitar más
 funciones [aportando resultados de pruebas de hardware](docs/hil-contributor-quickstart.md).
+Si ya usas un control experimental de CA/CC habilitado, puedes compartir
+observaciones de uso normal; no se requiere una campaña HIL formal. Si la
+telemetría deja de llegar, un comando parece no surtir efecto o el estado
+observado contradice la solicitud, deja de enviar comandos de salida y no lo
+reintentes a ciegas. Puedes informar de forma sanitizada el modelo/revisión,
+la ruta, las versiones de la integración/HA y las observaciones en
+[#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+para R1500 LITE o [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+para S700 V2.0. Los comentarios son voluntarios y no cualifican el hardware ni
+habilitan controles adicionales.
 
 ## Requisitos e instalación
 

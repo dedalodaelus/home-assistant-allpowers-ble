@@ -78,6 +78,15 @@ experimental controls remain disabled.
 
 If your station has limited or experimental support, help us enable more
 features by [contributing hardware test results](docs/hil-contributor-quickstart.md).
+If you already use an enabled experimental AC/DC control, optional feedback
+about normal use is welcome; no formal HIL campaign is required. If telemetry
+goes silent, a command appears not to take effect, or the observed state
+conflicts with the request, stop sending output commands and do not blindly
+retry. You can report sanitized model/revision, route, integration/HA versions,
+and observations in [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+for R1500 LITE or [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+for S700 V2.0. Feedback is voluntary and does not qualify hardware or enable
+additional controls.
 
 ## Requirements & installation
 
