@@ -22,6 +22,7 @@ from custom_components.allpowers_ble._config_flow.options import (
     SECTION_EXPERIMENTAL_CONTROLS,
 )
 from custom_components.allpowers_ble.const import DOMAIN, SERVICE_UUID
+from custom_components.allpowers_ble.device_client.model_profiles import FallbackProfile
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._client_runtime.client_runtime_probe_support import ProbeClientWithStopNotify
 from tests._client_runtime.support import AutoStatusClient
@@ -265,6 +266,10 @@ async def test_real_s300_manual_setup_and_identity_conflict_use_runtime_model_su
     runtime.notification_callback(FakeCharacteristic(), bytearray(NAME_R600))
     await hass.async_block_till_done()
     assert client.snapshot().identity_conflicted is True
+    assert (
+        client._runtime_model_support().profile
+        == FallbackProfile.IDENTITY_CONFLICT.value
+    )
 
     options_flow = await hass.config_entries.options.async_init(entry.entry_id)
     schema = options_flow["data_schema"]
