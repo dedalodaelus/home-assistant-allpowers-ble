@@ -152,6 +152,22 @@ async def test_passive_health_requires_a_later_fresh_notification(
 
 
 @pytest.mark.asyncio
+async def test_stale_passive_status_clears_health_marker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(name="AP S700 V2.0")
+    station = S700Station()
+    clock = [1.0]
+    await connect_client_with_fake_transport(client, station, monkeypatch, clock)
+    client._passive_health_marker = (client._active_session_generation, 1)
+    clock[0] += client._options.stale_timeout + 1
+
+    acquisition.record_passive_maintenance_cycle(client)
+
+    assert client._passive_health_marker is None
+
+
+@pytest.mark.asyncio
 async def test_passive_identity_conflict_recovers_after_valid_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

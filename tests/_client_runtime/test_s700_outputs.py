@@ -8,6 +8,9 @@ from typing import Any, Literal
 import pytest
 
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.commands import (
+    _preserved_flags_for_status,
+)
 from custom_components.allpowers_ble.device_client.models import ConnectedRoute
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._client_runtime.support import (
@@ -71,6 +74,27 @@ async def test_s700_output_commands_match_independent_literal_frames(
 
     assert station.writes == [bytes.fromhex(frame)]
     assert client._pending_output_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_s700_status_loss_inside_write_lock_sends_no_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, station, _ = await _connected_s700(monkeypatch, flags=0x08)
+
+    def lose_status() -> tuple[bool, bool, bool]:
+        client._status = None
+        return False, False, False
+
+    monkeypatch.setattr(client, "_safe_output_snapshot", lose_status)
+    with pytest.raises(StateUnavailableError, match="Fresh status"):
+        await client.async_set_ac(True)
+    assert station.writes == []
+
+
+def test_preserved_flags_helper_rejects_missing_status() -> None:
+    with pytest.raises(StateUnavailableError, match="Fresh status"):
+        _preserved_flags_for_status(None, None)
 
 
 @pytest.mark.asyncio
