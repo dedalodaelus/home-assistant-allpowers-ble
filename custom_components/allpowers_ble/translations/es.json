@@ -204,7 +204,7 @@
         "sections": {
           "experimental_controls": {
             "name": "Controles experimentales",
-            "description": "El control de salida CA/CC es experimental y solo se ofrece para AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. El comportamiento físico no está cualificado para la versión actual. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a estos interruptores; y desactivar el consentimiento no revierte un comando ya enviado.",
+            "description": "Estos controles experimentales solo están disponibles para los modelos y revisiones revisados individualmente que se indican abajo. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a los controles habilitados; y retirar el consentimiento no revierte un comando ya enviado.",
             "data": {
               "enable_car_charger": "Activar control experimental del cargador de coche",
               "enable_experimental_ac_output": "Activar el control experimental de salida CA",

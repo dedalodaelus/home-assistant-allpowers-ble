@@ -198,7 +198,17 @@
           "settings_keepalive": "Usalo solo se i dati delle impostazioni smettono di aggiornarsi regolarmente nel tuo ambiente BLE.",
           "settings_keepalive_interval": "Valori più bassi aumentano il traffico BLE. Mantieni questo intervallo ben al di sotto del timeout dei dati delle impostazioni non aggiornati."
         },
-        "title": "Opzioni ALLPOWERS BLE"
+        "title": "Opzioni ALLPOWERS BLE",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "Attiva il controllo sperimentale del caricabatterie auto"
+            },
+            "data_description": {
+              "enable_car_charger": "Percorso di scrittura sperimentale. Mantienilo disattivato, a meno che il supporto per il tuo modello e la tua revisione non sia stato verificato."
+            }
+          }
+        }
       }
     }
   },

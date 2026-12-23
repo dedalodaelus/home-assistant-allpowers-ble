@@ -198,7 +198,17 @@
           "settings_keepalive": "仅当设置数据在您的 BLE 环境中停止稳定更新时使用。",
           "settings_keepalive_interval": "数值越低，BLE 流量越大。此值应明显低于设置过期超时。"
         },
-        "title": "ALLPOWERS BLE 选项"
+        "title": "ALLPOWERS BLE 选项",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "启用实验性车载充电器控制"
+            },
+            "data_description": {
+              "enable_car_charger": "实验性写入路径。除非已验证您的型号和硬件版本支持此功能，否则请保持禁用。"
+            }
+          }
+        }
       }
     }
   },

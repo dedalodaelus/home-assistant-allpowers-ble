@@ -204,7 +204,7 @@
         "sections": {
           "experimental_controls": {
             "name": "Experimental controls",
-            "description": "AC/DC output control is experimental and limited to AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6. Physical behavior is not qualified for the current build. A device may accept a command without applying it; automations can call these switches; and opting out cannot undo a command already sent.",
+            "description": "These experimental controls are available only for individually reviewed device models and revisions described below. A device may accept a command without applying it; automations can call enabled controls; and opting out cannot undo a command already sent.",
             "data": {
               "enable_car_charger": "Enable experimental car charger control",
               "enable_experimental_ac_output": "Enable experimental AC output control",

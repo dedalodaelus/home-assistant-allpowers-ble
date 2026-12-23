@@ -184,6 +184,7 @@ def test_experimental_controls_have_section_translations_in_english_and_spanish(
     None
 ):
     fields = {
+        "enable_car_charger",
         "enable_experimental_ac_output",
         "enable_experimental_dc_output",
         "acknowledge_experimental_risk",
@@ -204,6 +205,55 @@ def test_experimental_controls_have_section_translations_in_english_and_spanish(
         assert section["description"]
         assert fields <= set(section["data"])
         assert fields <= set(section["data_description"])
+
+
+def test_community_car_charger_text_stays_in_the_experimental_section() -> None:
+    translations_dir = (
+        Path(__file__).parents[2]
+        / "custom_components"
+        / "allpowers_ble"
+        / "translations"
+    )
+    english = json.loads((translations_dir / "en.json").read_text(encoding="utf-8"))
+    english_section = english["options"]["step"]["init"]["sections"][
+        "experimental_controls"
+    ]
+    english_label = english_section["data"]["enable_car_charger"]
+    english_description = english_section["data_description"]["enable_car_charger"]
+
+    community_files = sorted(
+        path
+        for path in translations_dir.glob("*.json")
+        if path.stem not in {"en", "es"}
+    )
+    assert community_files
+    for path in community_files:
+        translation = json.loads(path.read_text(encoding="utf-8"))
+        section = translation["options"]["step"]["init"]["sections"][
+            "experimental_controls"
+        ]
+        assert section["data"]["enable_car_charger"]
+        description = section["data_description"]["enable_car_charger"]
+        assert section["data"]["enable_car_charger"] != english_label
+        assert description != english_description
+
+
+def test_experimental_section_description_applies_to_all_profiles() -> None:
+    translations_dir = (
+        Path(__file__).parents[2]
+        / "custom_components"
+        / "allpowers_ble"
+        / "translations"
+    )
+    for language in ("en", "es"):
+        translation = json.loads(
+            (translations_dir / f"{language}.json").read_text(encoding="utf-8")
+        )
+        description = translation["options"]["step"]["init"]["sections"][
+            "experimental_controls"
+        ]["description"]
+        assert "R1500" not in description
+        assert "LITE" not in description
 
 
 @pytest.mark.asyncio

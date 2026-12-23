@@ -198,7 +198,17 @@
           "settings_keepalive": "Nur verwenden, wenn Einstellungsdaten in deiner BLE-Umgebung nicht mehr zuverlässig aktualisiert werden.",
           "settings_keepalive_interval": "Niedrigere Werte erhöhen den BLE-Datenverkehr. Wähle einen Wert deutlich unter dem Zeitlimit für veraltete Einstellungsdaten."
         },
-        "title": "ALLPOWERS-BLE-Optionen"
+        "title": "ALLPOWERS-BLE-Optionen",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "Experimentelle Steuerung des Autoladegeräts aktivieren"
+            },
+            "data_description": {
+              "enable_car_charger": "Experimenteller Schreibpfad. Lass ihn deaktiviert, sofern die Unterstützung für dein Modell und deine Revision nicht verifiziert wurde."
+            }
+          }
+        }
       }
     }
   },

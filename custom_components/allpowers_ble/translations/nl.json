@@ -198,7 +198,17 @@
           "settings_keepalive": "Gebruik dit alleen als instellingsgegevens in jouw BLE-omgeving niet meer regelmatig worden bijgewerkt.",
           "settings_keepalive_interval": "Lagere waarden verhogen het BLE-verkeer. Houd deze waarde ruim onder de time-out voor verouderde instellingen."
         },
-        "title": "ALLPOWERS BLE-opties"
+        "title": "ALLPOWERS BLE-opties",
+        "sections": {
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "Experimentele bediening van de autolader inschakelen"
+            },
+            "data_description": {
+              "enable_car_charger": "Experimenteel schrijfpad. Laat dit uitgeschakeld tenzij ondersteuning voor jouw model en revisie is geverifieerd."
+            }
+          }
+        }
       }
     }
   },
