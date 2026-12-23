@@ -439,17 +439,6 @@ def build_environment(
     }
 
 
-def check_ha_version(value: Any) -> None:
-    """Reject older/unknown HA versions instead of assuming API compatibility."""
-    if not isinstance(value, str):
-        raise HAAPIError("Unable to verify Home Assistant version")
-    match = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d+)(?:[a-z0-9.-]+)?", value)
-    if match is None or (int(match[1]), int(match[2])) < (2026, 8):
-        raise HAAPIError(
-            "Unsupported or unrecognized Home Assistant version (need 2026.8+)"
-        )
-
-
 def safe_state_value(key: str, value: Any) -> str | int | float | None:
     """Never export arbitrary state or attributes from a possibly untrusted device."""
     if not isinstance(value, str) or value in {"unknown", "unavailable"}:

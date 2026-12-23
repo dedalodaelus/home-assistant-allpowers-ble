@@ -30,12 +30,12 @@ from ..discovery import Device, find_devices
 from ..environment import (
     build_environment,
     build_session,
-    check_ha_version,
     evaluate_preflight,
     new_run_id,
     read_only_sample,
     unknown,
 )
+from ..ha_version import check_ha_version
 from ..evidence import export_archive, write_report
 from ..experimental_output import (
     _candidate_output_state,

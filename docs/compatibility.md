@@ -12,9 +12,10 @@ minimum is an installation floor, not a compatibility guarantee for every
 later release.
 <!-- END HA VERSION POLICY -->
 
-The read-only HIL preflight CLI has a separate **2026.8+** requirement for its
-remote registry contract; see the [HIL CLI guide](hil-cli.md). That tool-specific
-minimum does not lower the integration requirement.
+Every live HIL command enforces the Home Assistant minimum declared in its
+checkout's [`hacs.json`](../hacs.json) before discovery; see the
+[HIL CLI guide](hil-cli.md). Offline evidence import and review are unaffected
+by this live preflight.
 
 ## Support levels
 

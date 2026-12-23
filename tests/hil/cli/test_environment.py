@@ -15,16 +15,6 @@ from scripts.hil.evidence import export_archive, verify_public_archive
 from tests.hil.support.cli_fixtures import RegistryData
 
 
-def test_compatibility_version_is_explicit() -> None:
-    environment.check_ha_version("2026.11.3")
-    with pytest.raises(api.HAAPIError, match="Unsupported"):
-        environment.check_ha_version("2026.7.4")
-    with pytest.raises(api.HAAPIError, match="verify"):
-        environment.check_ha_version(None)
-    with pytest.raises(api.HAAPIError, match="Unsupported"):
-        environment.check_ha_version("untrusted")
-
-
 def test_public_environment_allowlists_ha_config_and_labels() -> None:
     payload = environment.build_environment(
         {
