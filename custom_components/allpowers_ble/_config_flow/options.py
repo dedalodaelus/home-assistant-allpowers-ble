@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, cast
 
@@ -214,7 +215,7 @@ def _validate_options_input(
 
 
 def _experimental_fields(
-    current: ConnectionOptions, live_scopes: dict[str, str | None]
+    current: ConnectionOptions, live_scopes: Mapping[str, str | None]
 ) -> dict[Any, Any]:
     fields: dict[Any, Any] = {}
     for field, _, option_attribute, _ in _EXPERIMENTAL_CONTROLS:
@@ -228,9 +229,9 @@ def _experimental_fields(
 
 def _apply_experimental_consents(
     options: ConnectionOptions,
-    values: dict[str, Any],
+    values: Mapping[str, Any],
     current: ConnectionOptions,
-    live_scopes: dict[str, str | None],
+    live_scopes: Mapping[str, str | None],
 ) -> tuple[ConnectionOptions | None, dict[str, str]]:
     errors: dict[str, str] = {}
     acknowledged = values.get(ACKNOWLEDGE_EXPERIMENTAL_RISK, False)

@@ -39,10 +39,17 @@ from .model_profiles import (
 class _SessionSettingsRevision(Protocol):
     """Structural view of current-session settings revision fields."""
 
-    hardware_version: str
-    raw_hardware_version: int
-    firmware_version: str
-    raw_firmware_version: int
+    @property
+    def hardware_version(self) -> str: ...
+
+    @property
+    def raw_hardware_version(self) -> int: ...
+
+    @property
+    def firmware_version(self) -> str: ...
+
+    @property
+    def raw_firmware_version(self) -> int: ...
 
 
 _DEVICE_SUFFIX = r"(?:\s+[A-F0-9]{4})?"

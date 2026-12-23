@@ -169,7 +169,7 @@ class ConnectionOptions:
             )
         return tuple(issues)
 
-    def as_dict(self) -> dict[str, bool | float | str | None]:
+    def as_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation for diagnostics."""
         return {
             CONF_STATUS_INTERVAL: self.status_interval,
