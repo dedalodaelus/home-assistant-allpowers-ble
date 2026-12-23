@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 
-from tests.ha_stubs import FakeClient
+from tests.ha_stubs import FakeCharacteristic, FakeClient
 
 
 def _xor(frame: bytes) -> int:
@@ -37,6 +38,7 @@ class S700Station(FakeClient):
         self.status_flags = flags
         self.emit_initial_status = emit_initial_status
         self.apply_outputs = apply_outputs
+        self.notify_started = asyncio.Event()
 
     async def start_notify(
         self,
@@ -44,8 +46,19 @@ class S700Station(FakeClient):
         callback: Callable[..., None],
     ) -> None:
         await super().start_notify(characteristic, callback)
+        self.notify_started.set()
         if self.emit_initial_status:
             callback(characteristic, bytearray(status_frame(flags=self.status_flags)))
+
+    def emit_status(self, flags: int | None = None) -> None:
+        """Push a spontaneous status notification through the active callback."""
+        if self.notification_callback is None:
+            raise AssertionError("status emitted before subscription")
+        if flags is not None:
+            self.status_flags = flags
+        self.notification_callback(
+            FakeCharacteristic(), bytearray(status_frame(flags=self.status_flags))
+        )
 
     async def write_gatt_char(
         self, characteristic: object, data: bytes, *, response: bool

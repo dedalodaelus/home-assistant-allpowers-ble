@@ -16,6 +16,7 @@ from custom_components.allpowers_ble.device_client.model_support import (
     PhysicalPresence,
     canonical_model_identity,
     has_specific_model_identity,
+    is_public_model_display,
     identify_model,
     model_feature_capability,
     experimental_control_scope,
@@ -48,6 +49,7 @@ from tests.helpers import settings
         ("AP S500 V2.0 CE3A", "AP S500"),
         ("AP S700 V2.0", "S700 V2.0"),
         ("AP S700 V2.0 CE3A", "S700 V2.0"),
+        ("S700 V2.0", "S700 V2.0"),
         ("VOLIX P1800 CE3A", "VOLIX P1800"),
         ("AP R1500 LITE", "AP R1500 LITE"),
         ("AP R1500 LITE 1A2B", "AP R1500 LITE"),
@@ -59,6 +61,8 @@ def test_model_identity_is_specific_and_canonical(
 ) -> None:
     assert canonical_model_identity(name) == expected
     assert has_specific_model_identity(name) is (expected is not None)
+    if expected == "S700 V2.0":
+        assert is_public_model_display(expected)
 
 
 @pytest.mark.parametrize(

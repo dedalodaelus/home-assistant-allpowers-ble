@@ -66,7 +66,7 @@ _AP_S_IDENTITY_RE = re.compile(
 _AP_R1500_LITE_IDENTITY_RE = re.compile(
     rf"^AP\s+R1500\s+LITE(?:\s+V\d+(?:\.\d+)*)?{_DEVICE_SUFFIX}$"
 )
-_AP_S700_V2_IDENTITY_RE = re.compile(rf"^AP\s+S700\s+V2\.0{_DEVICE_SUFFIX}$")
+_AP_S700_V2_IDENTITY_RE = re.compile(rf"^(?:AP\s+)?S700\s+V2\.0{_DEVICE_SUFFIX}$")
 
 
 def model_feature_capability(
@@ -221,8 +221,6 @@ def identify_model(
     """Identify known protocol families without guessing across incompatible units."""
     normalized = (name or "").strip().upper()
     identity = canonical_model_identity(name)
-    if normalized == "S700 V2.0":
-        return S700_V2_SUPPORT
     normalized_hw = (hardware_version or "").strip()
     revision_profile: str | None = None
     if normalized_hw and raw_hardware_version is not None:

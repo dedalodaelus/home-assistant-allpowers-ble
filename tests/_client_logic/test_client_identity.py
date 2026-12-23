@@ -130,6 +130,17 @@ def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         ),
         pytest.param(
             {
+                "current_identity": "S700 V2.0",
+                "pending_identity": None,
+                "pending_generation": None,
+                "passive_evidence": True,
+            },
+            "PERSIST_CURRENT",
+            "S700 V2.0",
+            id="canonical-s700-identity-is-persisted-after-reload",
+        ),
+        pytest.param(
+            {
                 "current_identity": "ALLPOWERS power station",
                 "pending_identity": None,
                 "pending_generation": None,

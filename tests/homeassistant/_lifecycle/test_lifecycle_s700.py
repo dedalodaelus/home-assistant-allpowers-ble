@@ -154,3 +154,44 @@ async def test_s700_real_options_and_entity_lifecycle_are_independent(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert stations[1].writes == []
+
+
+@pytest.mark.asyncio
+async def test_s700_canonical_identity_survives_reload_without_advertisement_name(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+
+    stations: list[S700Station] = []
+
+    async def establish(*args: Any, **kwargs: Any) -> BleakClient:
+        del args, kwargs
+        station = S700Station(flags=0x08)
+        station.services = Services()
+        stations.append(station)
+        return station  # type: ignore[return-value]
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry(
+        "AA:BB:CC:DD:EE:FF",
+        title="Cabin Power",
+        minor_version=2,
+        device_identity="S700 V2.0",
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.coordinator.data.model_identity == "S700 V2.0"
+    assert stations[0].writes == []
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.coordinator.data.model_identity == "S700 V2.0"
+    assert stations[1].writes == []

@@ -13,13 +13,14 @@ from bleak.backends.characteristic import BleakGATTCharacteristic
 from custom_components.allpowers_ble.device_client import acquisition, probe
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
+from custom_components.allpowers_ble import client as client_module
 from tests._client_runtime.support import (
     Services,
     connect_client_with_fake_transport,
     make_client,
 )
 from tests._support.s700_station import S700Station
-from tests.ha_stubs import FakeCharacteristic
+from tests.ha_stubs import FakeCharacteristic, FakeDevice
 
 
 @pytest.mark.asyncio
@@ -38,6 +39,87 @@ async def test_s700_connection_and_manual_refresh_send_no_status_request(
         await client.async_request_status()
     client._schedule_status_refresh()
     assert station.writes == []
+
+
+@pytest.mark.asyncio
+async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(
+        name="AP S700 V2.0",
+        options=ConnectionOptions(
+            status_interval=0.02,
+            stale_timeout=0.04,
+            watchdog_timeout=0.08,
+            reconnect_max_delay=0.01,
+            experimental_ac_output_scope="ap-s700-v2.0/hw-unreported/fw-unreported/v1",
+        ),
+    )
+    stations = [
+        S700Station(flags=0x08, apply_outputs=False),
+        S700Station(flags=0x08, emit_initial_status=False, apply_outputs=False),
+    ]
+    for station in stations:
+        station.services = Services()
+    connections: list[S700Station] = []
+
+    async def establish(*args: object, **kwargs: object) -> S700Station:
+        del args, kwargs
+        station = stations[min(len(connections), 1)]
+        connections.append(station)
+        return station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    try:
+        await client.async_start()
+        await asyncio.wait_for(stations[0].notify_started.wait(), timeout=1)
+        await client.async_wait_ready(timeout=1)
+        assert stations[0].writes == []
+
+        # Leave an acknowledged control pending as silence forces a reconnect.
+        output_task = asyncio.create_task(client.async_set_ac(True))
+        async with asyncio.timeout(1):
+            while not stations[0].writes:
+                await asyncio.sleep(0)
+        assert len(stations[0].writes) == 1
+
+        first_generation = client._active_session_generation
+        assert first_generation is not None
+        assert stations[0].notification_callback is not None
+        malformed_before = client.snapshot().statistics.parser_discards
+        stations[0].notification_callback(
+            cast(BleakGATTCharacteristic, FakeCharacteristic()), bytearray(b"bad")
+        )
+        assert client.snapshot().statistics.parser_discards > malformed_before
+
+        # With no further notifications, the production watchdog reconnects.
+        await asyncio.wait_for(stations[1].notify_started.wait(), timeout=1)
+        assert len(connections) == 2
+        assert client._active_session_generation != first_generation
+        assert len(stations[0].writes) == 1
+        assert stations[1].writes == []
+        assert client._pending_output_transaction is None
+        await asyncio.gather(output_task, return_exceptions=True)
+
+        with pytest.raises(TimeoutError):
+            await client.async_wait_ready(timeout=0.01)
+        assert client._last_error == "TimeoutError: first_telemetry"
+
+        client._runtime_failure_count = 1
+        stations[1].emit_status(flags=0x0B)
+        await client.async_wait_ready(timeout=1)
+        status = client.snapshot().status
+        assert status is not None
+        assert status.ac_enabled
+        await asyncio.sleep(0.03)
+        stations[1].emit_status(flags=0x0B)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+        assert client._functional_recovery_count == 1
+        assert len(stations[0].writes) == 1
+        assert stations[1].writes == []
+    finally:
+        await client.async_stop()
 
 
 @pytest.mark.asyncio

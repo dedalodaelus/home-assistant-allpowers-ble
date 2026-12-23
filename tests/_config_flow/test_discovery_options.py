@@ -65,6 +65,27 @@ async def test_bluetooth_discovery_opens_confirm_form() -> None:
 
 
 @pytest.mark.asyncio
+async def test_s700_discovery_and_probe_create_entry_with_canonical_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    flow = new_flow()
+    result = await flow.async_step_bluetooth(service_info(name="AP S700 V2.0"))
+    assert result["step_id"] == "confirm"
+    probed: list[str] = []
+
+    async def probe(*args: Any, **kwargs: Any) -> None:
+        del args
+        probed.append(kwargs["advertised_name"])
+
+    monkeypatch.setattr(config_flow, "async_probe_device", probe)
+    result = await flow.async_step_confirm({})
+
+    assert result["type"] == "create_entry"
+    assert result["data"]["device_identity"] == "AP S700 V2.0"
+    assert probed == ["AP S700 V2.0"]
+
+
+@pytest.mark.asyncio
 async def test_confirm_success_creates_entry(monkeypatch: pytest.MonkeyPatch) -> None:
     flow = new_flow()
     flow._discovery_info = service_info()
