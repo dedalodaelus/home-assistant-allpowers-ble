@@ -208,9 +208,7 @@ async def test_live_opt_out_blocks_real_client_service_and_reconnect(
     station = stations[0]
     registry = er.async_get(hass)
     entity_id = registry.async_get_entity_id("switch", DOMAIN, f"{address}_ac_output")
-    assert entity_id is not None
-    initial_state = hass.states.get(entity_id)
-    assert initial_state is not None and initial_state.state == "unavailable"
+    assert entity_id is None
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(
@@ -219,6 +217,8 @@ async def test_live_opt_out_blocks_real_client_service_and_reconnect(
     assert result["type"] == "create_entry"
     await hass.async_block_till_done()
     assert entry.options["experimental_ac_output_scope"] == SCOPE
+    entity_id = registry.async_get_entity_id("switch", DOMAIN, f"{address}_ac_output")
+    assert entity_id is not None
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": entity_id}, blocking=True
     )
