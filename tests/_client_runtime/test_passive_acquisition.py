@@ -171,4 +171,4 @@ async def test_passive_identity_conflict_recovers_after_valid_status(
     )
 
     assert not client._identity_conflicted
-    assert client._device_identity == "S700 V2.0"
+    assert client._runtime_model_support().model == "S700 V2.0"

@@ -28,7 +28,7 @@ async def _connected_s700(
     ac_scope: str | None = SCOPE,
     dc_scope: str | None = SCOPE,
     apply_outputs: bool = True,
-) -> tuple[Any, S700Station, FakeCharacteristic]:
+) -> tuple[Any, S700Station, list[float]]:
     client = make_client(
         name="AP S700 V2.0",
         options=ConnectionOptions(
