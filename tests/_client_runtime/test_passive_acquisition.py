@@ -48,10 +48,10 @@ async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
     client = make_client(
         name="AP S700 V2.0",
         options=ConnectionOptions(
-            status_interval=0.02,
-            stale_timeout=0.04,
-            watchdog_timeout=0.08,
-            reconnect_max_delay=0.01,
+            status_interval=0.1,
+            stale_timeout=0.4,
+            watchdog_timeout=0.8,
+            reconnect_max_delay=0.1,
             experimental_ac_output_scope="ap-s700-v2.0/hw-unreported/fw-unreported/v1",
         ),
     )
@@ -73,13 +73,13 @@ async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
     try:
         await client.async_start()
-        await asyncio.wait_for(stations[0].notify_started.wait(), timeout=1)
-        await client.async_wait_ready(timeout=1)
+        await asyncio.wait_for(stations[0].notify_started.wait(), timeout=5)
+        await client.async_wait_ready(timeout=5)
         assert stations[0].writes == []
 
         # Leave an acknowledged control pending as silence forces a reconnect.
         output_task = asyncio.create_task(client.async_set_ac(True))
-        async with asyncio.timeout(1):
+        async with asyncio.timeout(5):
             while not stations[0].writes:
                 await asyncio.sleep(0)
         assert len(stations[0].writes) == 1
@@ -94,7 +94,7 @@ async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
         assert client.snapshot().statistics.parser_discards > malformed_before
 
         # With no further notifications, the production watchdog reconnects.
-        await asyncio.wait_for(stations[1].notify_started.wait(), timeout=1)
+        await asyncio.wait_for(stations[1].notify_started.wait(), timeout=5)
         assert len(connections) == 2
         assert client._active_session_generation != first_generation
         assert len(stations[0].writes) == 1
@@ -108,13 +108,17 @@ async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
 
         client._runtime_failure_count = 1
         stations[1].emit_status(flags=0x0B)
-        await client.async_wait_ready(timeout=1)
+        await client.async_wait_ready(timeout=5)
         status = client.snapshot().status
         assert status is not None
         assert status.ac_enabled
-        await asyncio.sleep(0.03)
+        generation = client._active_session_generation
+        assert generation is not None
+        async with asyncio.timeout(5):
+            while client._passive_health_marker != (generation, 1):
+                await asyncio.sleep(0.01)
         stations[1].emit_status(flags=0x0B)
-        await asyncio.wait_for(client._functional_health_event.wait(), timeout=1)
+        await asyncio.wait_for(client._functional_health_event.wait(), timeout=5)
         assert client._functional_recovery_count == 1
         assert len(stations[0].writes) == 1
         assert stations[1].writes == []

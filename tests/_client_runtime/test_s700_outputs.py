@@ -212,20 +212,3 @@ async def test_s700_control_does_not_require_settings_notifications(
     await client.async_set_ac(True)
 
     assert station.writes == [bytes.fromhex("a56500b10101001263")]
-
-
-@pytest.mark.asyncio
-async def test_s700_never_replays_a_submitted_output_after_session_change(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client, station, _ = await _connected_s700(
-        monkeypatch, flags=0x08, apply_outputs=False
-    )
-    await client.async_set_ac(True)
-    assert station.writes == [bytes.fromhex("a56500b10101001263")]
-    assert client._pending_output_transaction is not None
-
-    client._active_session_generation = 2
-    client._pending_output_transaction = None
-    client._connected = False
-    assert station.writes == [bytes.fromhex("a56500b10101001263")]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from bleak import BleakClient
@@ -157,13 +158,13 @@ async def test_s700_real_options_and_entity_lifecycle_are_independent(
 
 
 @pytest.mark.asyncio
-async def test_s700_canonical_identity_survives_reload_without_advertisement_name(
+async def test_s700_canonical_identity_survives_reload_and_late_advertisement(
     hass: HomeAssistant,
     enable_custom_integrations: None,
     monkeypatch: pytest.MonkeyPatch,
     bluetooth_callbacks: list[tuple[Any, Any]],
 ) -> None:
-    del enable_custom_integrations, bluetooth_callbacks
+    del enable_custom_integrations
     import custom_components.allpowers_ble.client as client_module
 
     stations: list[S700Station] = []
@@ -194,4 +195,11 @@ async def test_s700_canonical_identity_survives_reload_without_advertisement_nam
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.coordinator.data.model_identity == "S700 V2.0"
+    assert stations[1].writes == []
+
+    callback, _matcher = bluetooth_callbacks[0]
+    callback(SimpleNamespace(name="AP S700 V2.0", rssi=-50), object())
+    await hass.async_block_till_done()
+    assert entry.runtime_data.coordinator.data.model_identity == "S700 V2.0"
+    assert entry.data["device_identity"] == "S700 V2.0"
     assert stations[1].writes == []

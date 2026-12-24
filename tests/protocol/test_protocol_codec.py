@@ -50,6 +50,7 @@ def test_decode_status(status_frame: bytes) -> None:
         ("a565b1000108010b470000000028726f", 0x0B),
         ("a565b10001080119470000000028717e", 0x19),
         ("a565b1000108010947000000002d819b", 0x09),
+        ("a565b1000108010d47000000002d809e", 0x0D),
     ],
 )
 def test_decode_reported_s700_status_vectors(frame: str, flags: int) -> None:
