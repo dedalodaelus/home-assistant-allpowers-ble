@@ -191,7 +191,8 @@ missing advertisements; a conflicting specific identity blocks writes until the
 conflict is resolved using a later identity observation and current-session
 settings telemetry.
 
-The final protocol filter is the active probe, which requires:
+For active-poll profiles, the final protocol filter is the active probe, which
+requires:
 
 1. a connectable route selected by Home Assistant;
 2. service FFF0;
@@ -199,6 +200,9 @@ The final protocol filter is the active probe, which requires:
 4. write characteristic FFF2;
 5. a valid status response after the known request;
 6. a frame that passes header, length, checksum, and payload validation.
+
+S700 V2.0 is passive: it waits for spontaneous status notifications after
+subscribing and does not send status requests.
 
 ## Hardware revisions
 

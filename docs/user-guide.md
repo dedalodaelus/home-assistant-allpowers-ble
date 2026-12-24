@@ -344,10 +344,10 @@ One station, a local Bluetooth adapter, and a different client.
   checksum as the R600, which corrects the first description in the report, but the
   flags have different positions. R600 commands cannot be reused.
 - The current S700 V2.0 profile provides passive telemetry and separate AC/DC
-opt-ins. It sends no status requests. An output requires exact identity and fresh
-status with baseline bit `0x08` set and no unknown bits. Firmware is unavailable,
-and proxy behavior has not been verified. This implementation uses the observed
-output contract; this version has no physical qualification.
+  opt-ins. It sends no status requests. An output requires exact identity and fresh
+  status with baseline bit `0x08` set and no unknown bits. Firmware is unavailable,
+  and proxy behavior has not been verified. This implementation uses the observed
+  output contract; this version has no physical qualification.
 
 Feedback in either issue is welcome and voluntary. It does not enable controls or
 qualify hardware.
