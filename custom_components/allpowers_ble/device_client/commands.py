@@ -11,7 +11,13 @@ from .decisions.transactions import (
     TransactionPhase,
 )
 from .model_support import ModelFeature, PhysicalPresence
-from ..protocol import StateUnavailableError, StatusData, WorkMode, updated_settings
+from ..protocol import (
+    StateUnavailableError,
+    StatusData,
+    WorkMode,
+    preserved_output_flags,
+    updated_settings,
+)
 from .models import CandidatePolicy, NotConnectedError
 from typing import TYPE_CHECKING
 
@@ -44,12 +50,24 @@ async def _async_set_output(
 ) -> None:
     if feature in {ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}:
         from .model_support import EXPERIMENTAL_CONTROL_POLICIES
-        from .transactions import _experimental_control_authorized, _settings_are_fresh
+        from .transactions import (
+            _experimental_control_authorized,
+            _settings_are_fresh,
+            _status_is_fresh,
+        )
 
         support = owner._runtime_model_support()
+        policy = EXPERIMENTAL_CONTROL_POLICIES.get(support.profile)
+        if policy is not None and policy.requires_status_contract:
+            if not _status_is_fresh(owner):
+                owner._observe_rejection("output", "stale_telemetry")
+                raise StateUnavailableError(
+                    "Fresh status is required for experimental output control"
+                )
         if not owner._model_feature_capability(support, feature).production_authorized:
             if (
-                not _experimental_control_authorized(owner, support, feature)
+                (policy is None or not policy.requires_status_contract)
+                and not _experimental_control_authorized(owner, support, feature)
                 and support.profile in EXPERIMENTAL_CONTROL_POLICIES
                 and not _settings_are_fresh(owner)
             ):
@@ -60,6 +78,11 @@ async def _async_set_output(
     async with owner._operation_lock:
         owner._require_feature_write_capability_unlocked(feature)
         current_dc, current_ac, current_light = owner._safe_output_snapshot()
+        support = owner._runtime_model_support()
+        status = owner._status
+        if status is None:
+            raise StateUnavailableError("Fresh status is required for output control")
+        preserved = preserved_output_flags(support.profile, status)
         target_dc = current_dc if dc is None else dc
         target_ac = current_ac if ac is None else ac
         target_light = current_light if light is None else light
@@ -74,7 +97,10 @@ async def _async_set_output(
         ):
             return
         frame = owner._encode_output_control(
-            dc=target_dc, ac=target_ac, light=target_light
+            dc=target_dc,
+            ac=target_ac,
+            light=target_light,
+            preserved_flags=preserved,
         )
         now = owner._loop_time()
         transaction = PendingOutputTransaction(
@@ -83,12 +109,20 @@ async def _async_set_output(
             target_dc=target_dc,
             target_ac=target_ac,
             target_light=target_light,
+            target_preserved_flags=preserved,
             sent_monotonic=now,
             confirm_deadline_monotonic=now + owner._options.stale_timeout,
             phase=TransactionPhase.SENDING,
         )
         await owner._write_transaction_unlocked(frame, transaction)
     owner._schedule_status_refresh()
+
+
+def _preserved_flags_for_status(support: Any, status: StatusData | None) -> int:
+    """Return profile-specific flags that must survive output writes."""
+    if status is None:
+        raise StateUnavailableError("Fresh status is required for output control")
+    return preserved_output_flags(support.profile, status)
 
 
 async def async_hil_set_output(
@@ -157,6 +191,7 @@ async def async_hil_set_output(
             raise StateUnavailableError("Experimental candidate preflight failed")
 
         current_dc, current_ac, current_light = owner._safe_output_snapshot()
+        preserved = _preserved_flags_for_status(support, owner._status)
         current = {
             ModelFeature.DC_OUTPUT: current_dc,
             ModelFeature.AC_OUTPUT: current_ac,
@@ -186,7 +221,12 @@ async def async_hil_set_output(
         status_version = owner._status_version
         if status is None or semantic_validator(support.profile, status) is not True:
             raise StateUnavailableError("Candidate semantic validation failed")
-        frame = owner._encode_output_control(dc=next_dc, ac=next_ac, light=next_light)
+        frame = owner._encode_output_control(
+            dc=next_dc,
+            ac=next_ac,
+            light=next_light,
+            preserved_flags=preserved,
+        )
         now = owner._loop_time()
         transaction = PendingOutputTransaction(
             session_generation=generation,
@@ -194,6 +234,7 @@ async def async_hil_set_output(
             target_dc=next_dc,
             target_ac=next_ac,
             target_light=next_light,
+            target_preserved_flags=preserved,
             sent_monotonic=now,
             confirm_deadline_monotonic=now + owner._options.stale_timeout,
             phase=TransactionPhase.SENDING,

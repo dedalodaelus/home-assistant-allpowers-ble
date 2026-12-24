@@ -59,7 +59,7 @@ The security model depends on:
 
 ### Mitigations and limitations
 
-- **Fail-closed for unreviewed devices**: Devices without verified production permissions or an exact reviewed experimental control scope remain read-only, regardless of protocol validity or appearance. AP R1500 LITE AC/DC opt-ins are limited to HW 0.1/raw `0x01` and FW 0.6/raw `0x06`; this scope has no current-build physical qualification.
+- **Fail-closed for unreviewed devices**: Devices without verified production permissions or an exact reviewed experimental control scope remain read-only, regardless of protocol validity or appearance. AP R1500 LITE AC/DC opt-ins require HW 0.1/raw `0x01` and FW 0.6/raw `0x06`. AP S700 V2.0 requires fresh compatible status; its firmware is unavailable and it has no current-build physical qualification.
 - **Semantic write validation**: Verified profiles use state-based validation to reject writes when unknown flag bits or semantic inconsistencies are detected in device status.
 - **Address redaction**: Diagnostics do not expose Bluetooth addresses or advertised names, limiting information leakage in shared logs.
 - **No credentials**: The protocol and integration store no shared secrets, tokens, or keys that could be compromised and reused remotely.

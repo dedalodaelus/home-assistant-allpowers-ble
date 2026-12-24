@@ -167,8 +167,10 @@ actionable conditions and dismisses them automatically after recovery:
   failure; a visible Repair cannot be guaranteed while the registry is unavailable.
   Functional recovery evidence requires a successful status write, validated
   current-session status observed after the poll is armed, and a completed
-  maintenance cycle. The protocol has no transaction ID, so the status cannot
-  be proven to be causally associated with that poll.
+  maintenance cycle. Passive S700 telemetry instead requires fresh valid status
+  across successive maintenance cycles; it does not imply a request/response.
+  The protocol has no transaction ID, so an active-profile status cannot be
+  proven to be causally associated with its poll.
 - `persistent_no_route`: created after three consecutive completed connection
   attempts fail because there is no connectable Bluetooth route. Successful
   connection setup or a completed failure for another reason clears this warning.

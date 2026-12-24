@@ -113,7 +113,9 @@ The exact observed request is:
 A5 65 B1 00 01 06 01 00 00 00 00 00
 ```
 
-It is sent immediately after subscribing and periodically while connected.
+Active-poll profiles send it after subscribing and periodically while connected.
+The experimental S700 V2.0 profile is passive: it never sends this request and
+waits for spontaneous status notifications on the subscribed characteristic.
 
 ## Status payload (`0x01`)
 
@@ -137,6 +139,11 @@ Known status masks:
 
 The raw flags byte is retained in the immutable model for diagnostics and future
 protocol work.
+
+For the experimental S700 V2.0 profile, observed status flags also use
+`0x04` for 60 Hz and `0x08` as a set baseline bit. The S700 output command uses
+`0x08` for the frequency selection and `0x10` as its baseline bit. These
+profile-specific bits are kept separate from the generic output masks below.
 
 For the verified `r600-hw-0.3` profile, output writes are additionally gated by
 semantic validation: if status contains unknown flag bits outside `0x01`,
@@ -309,9 +316,10 @@ canonical identity and current-session hardware revision match.
 | AP R1500 LITE exact experimental scope (hw 0.1, fw 0.6) | ✓ | AC/DC only, separate opt-ins | ✗ |
 | R600 unverified revision | ✓ | ✗ | ✗ |
 | AP S* experimental | ✓ | ✗ | ✗ |
+| AP S700 V2.0 exact passive scope | ✓ | AC/DC only, separate opt-ins | ✗ |
 | Generic ALLPOWERS | ✓ | ✗ | ✗ |
 | Service UUID candidate | ✓ | ✗ | ✗ |
-| Rejected (S500, S700 V2) | ✗ | ✗ | ✗ |
+| Rejected (S500, other S700 revisions) | ✗ | ✗ | ✗ |
 
 This matrix describes runtime code capabilities, not completed physical HIL
 qualification. VOLIX discovery uses a broad name prefix, but writable capabilities

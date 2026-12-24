@@ -58,6 +58,7 @@ class ExperimentalControlPolicy:
     hardware: tuple[str, int] | None
     firmware: tuple[str, int] | None
     features: frozenset[ModelFeature]
+    requires_status_contract: bool = False
 
 
 EXPERIMENTAL_CONTROL_POLICIES: Mapping[str, ExperimentalControlPolicy] = (
@@ -68,7 +69,14 @@ EXPERIMENTAL_CONTROL_POLICIES: Mapping[str, ExperimentalControlPolicy] = (
                 hardware=("0.1", 0x01),
                 firmware=("0.6", 0x06),
                 features=frozenset({ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}),
-            )
+            ),
+            "ap-s700-v2.0-evidence": ExperimentalControlPolicy(
+                scope="ap-s700-v2.0/hw-unreported/fw-unreported/v1",
+                hardware=None,
+                firmware=None,
+                features=frozenset({ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}),
+                requires_status_contract=True,
+            ),
         }
     )
 )
@@ -195,6 +203,7 @@ class ModelSupport:
     capabilities: ModelCapabilities
     evidence: str
     reason: str | None = None
+    passive_telemetry: bool = False
 
 
 MODEL_FEATURE_PROFILES: Mapping[str, ModelFeatureProfile] = MappingProxyType(
@@ -268,6 +277,35 @@ MODEL_FEATURE_PROFILES: Mapping[str, ModelFeatureProfile] = MappingProxyType(
             },
         )
     }
+    | {
+        "ap-s700-v2.0-evidence": _feature_profile(
+            "ap-s700-v2.0-evidence",
+            "S700 V2.0",
+            "unreported",
+            firmware_evidence="Firmware revision is not available in runtime evidence",
+            physical={
+                ModelFeature.AC_OUTPUT: PhysicalPresence.PRESENT,
+                ModelFeature.DC_OUTPUT: PhysicalPresence.PRESENT,
+                ModelFeature.LIGHT_OUTPUT: PhysicalPresence.PRESENT,
+            },
+            readable=frozenset({ModelFeature.TELEMETRY}),
+            evidence={
+                ModelFeature.AC_OUTPUT: (
+                    "One contributor-reported physical unit and local-adapter route; "
+                    "AC off/on effects observed in issue #608. Firmware is unavailable; "
+                    "experimental control requires a fresh compatible status contract."
+                ),
+                ModelFeature.DC_OUTPUT: (
+                    "One contributor-reported physical unit and local-adapter route; "
+                    "DC off/on effects observed in issue #608. Firmware is unavailable; "
+                    "experimental control requires a fresh compatible status contract."
+                ),
+                ModelFeature.LIGHT_OUTPUT: (
+                    "Light transitions were observed in issue #608; light control is not exposed."
+                ),
+            },
+        )
+    }
 )
 
 VERIFIED_VOLIX_SUPPORT = ModelSupport(
@@ -299,6 +337,21 @@ R1500_EVIDENCE_SUPPORT = ModelSupport(
     capabilities=READ_ONLY_CAPABILITIES,
     evidence="Exact AP R1500 LITE HW 0.1/raw 0x01 and FW 0.6/raw 0x06 have reviewed experimental AC/DC scopes; no physical qualification",
     reason="AC and DC remain disabled until individually opted in for the exact live scope",
+)
+
+S700_V2_SUPPORT = ModelSupport(
+    model="S700 V2.0",
+    supported=True,
+    verified=False,
+    classification=ModelClassification.EXPERIMENTAL_READ_ONLY.value,
+    profile="ap-s700-v2.0-evidence",
+    capabilities=READ_ONLY_CAPABILITIES,
+    evidence=(
+        "One contributor-reported AP S700 V2.0 unit, firmware unavailable; "
+        "passive telemetry and experimental AC/DC scopes require compatible live status"
+    ),
+    reason="AC and DC remain disabled until individually opted in for a compatible live status scope",
+    passive_telemetry=True,
 )
 
 R1500_UNVERIFIED_SUPPORT = ModelSupport(

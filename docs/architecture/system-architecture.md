@@ -365,7 +365,7 @@ flowchart TD
     PROBE --> PROFILE
     PROFILE -->|recognized R600 or VOLIX P1800 identity, hw 0.3, raw 0x03| VERIFIED
     PROFILE -->|unrecognized R600/VOLIX identity or revision, AP S, generic| EXP
-    PROFILE -->|known incompatible S500 or S700 family| REJECT
+    PROFILE -->|known incompatible S500 or unsupported S700 revision| REJECT
 ```
 
 Capability flags are data, not scattered name checks. Only recognized R600 and

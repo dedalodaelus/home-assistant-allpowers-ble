@@ -43,6 +43,26 @@ def test_decode_status(status_frame: bytes) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("frame", "flags"),
+    [
+        ("a565b1000108010947000000002d746e", 0x09),
+        ("a565b1000108010b470000000028726f", 0x0B),
+        ("a565b10001080119470000000028717e", 0x19),
+        ("a565b1000108010947000000002d819b", 0x09),
+        ("a565b1000108010d47000000002d809e", 0x0D),
+    ],
+)
+def test_decode_reported_s700_status_vectors(frame: str, flags: int) -> None:
+    packet = decode_notification(bytes.fromhex(frame))
+
+    assert isinstance(packet, StatusData)
+    assert packet.raw_flags == flags
+    assert packet.dc_enabled is bool(flags & 0x01)
+    assert packet.ac_enabled is bool(flags & 0x02)
+    assert packet.light_enabled is bool(flags & 0x10)
+
+
 def test_decode_settings(settings_frame: bytes) -> None:
     packet = decode_notification(settings_frame)
 
@@ -209,6 +229,12 @@ def test_encode_output_vectors(
         (0xA5, 0x65, 0x00, 0xB1, 0x01, 0x01, 0x00, expected_flags, expected_checksum)
     )
     assert xor_checksum(frame) == 0
+
+
+def test_encode_output_control_keeps_explicit_profile_flags() -> None:
+    assert encode_output_control(
+        dc=True, ac=False, light=False, preserved_flags=0x18
+    ) == bytes.fromhex("a56500b10101001968")
 
 
 def test_settings_update_preserves_unknown_bits(settings_frame: bytes) -> None:

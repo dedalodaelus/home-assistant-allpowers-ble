@@ -10,6 +10,7 @@ PUBLIC_MODELS = frozenset(
         "R600",
         "VOLIX P1800",
         "AP R1500 LITE",
+        "S700 V2.0",
         "BLE power station",
         "S500",
         "S700",

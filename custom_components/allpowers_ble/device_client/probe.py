@@ -313,6 +313,7 @@ async def _read_probe_result(
     advertised_name: str,
     deadline: float,
     support_profile: str,
+    passive_telemetry: bool,
     progress: _ProbeProgress,
     get_characteristics: Callable[
         [BleakClient], tuple[BleakGATTCharacteristic, BleakGATTCharacteristic]
@@ -341,59 +342,19 @@ async def _read_probe_result(
         get_characteristics=get_characteristics,
     )
 
-    try:
-        frame = status_request_encoder()
-        with_response = select_write_mode(write_characteristic)
-        _remaining(deadline)
-        task_cancellations = _cancellation_count()
+    if not passive_telemetry:
         probe_transaction_id = _probe_transaction_id(slot)
-        _emit_probe_event(
-            slot,
-            "write",
-            "write_attempt",
-            generation,
+        await _send_probe_status_request(
+            client,
+            write_characteristic,
+            slot=slot,
+            generation=generation,
+            normalized_address=normalized_address,
+            deadline=deadline,
+            select_write_mode=select_write_mode,
+            status_request_encoder=status_request_encoder,
             transaction_id=probe_transaction_id,
-            frame=frame,
-            write_with_response=with_response,
         )
-        async with asyncio.timeout(_remaining(deadline)) as stage_timeout:
-            await client.write_gatt_char(
-                write_characteristic,
-                frame,
-                response=with_response,
-            )
-        if stage_timeout.expired():
-            raise TimeoutError("Probe status request exceeded its deadline")
-        _raise_if_cancelled_since(task_cancellations)
-        _remaining(deadline)
-    except BaseException as ex:
-        _emit_probe_event(
-            slot,
-            "write",
-            "write_error",
-            generation,
-            transaction_id=probe_transaction_id,
-            error_type=type(ex).__name__,
-            reason_category=(
-                "timeout" if isinstance(ex, TimeoutError) else "write_failure"
-            ),
-        )
-        if isinstance(ex, TimeoutError):
-            raise ProbeNotificationSetupError(
-                f"Probe status request timed out for {normalized_address}"
-            ) from ex
-        if isinstance(ex, BLEAK_RETRY_EXCEPTIONS):
-            raise ProbeNotificationSetupError(
-                f"Probe status request failed for {normalized_address}: {ex}"
-            ) from ex
-        raise
-    _emit_probe_event(
-        slot,
-        "write",
-        "write_ok",
-        generation,
-        transaction_id=probe_transaction_id,
-    )
 
     try:
         async with asyncio.timeout(_remaining(deadline)):
@@ -427,6 +388,69 @@ async def _read_probe_result(
         status=packet_state.status,
         settings=packet_state.settings,
         model_support=resolved_support,
+    )
+
+
+async def _send_probe_status_request(
+    client: BleakClient,
+    write_characteristic: BleakGATTCharacteristic,
+    *,
+    slot: ObserverSlot | None,
+    generation: int,
+    normalized_address: str,
+    deadline: float,
+    select_write_mode: Callable[[BleakGATTCharacteristic], bool],
+    status_request_encoder: Callable[[], bytes],
+    transaction_id: str | None,
+) -> None:
+    """Request initial status for profiles that use active polling."""
+    try:
+        frame = status_request_encoder()
+        with_response = select_write_mode(write_characteristic)
+        _remaining(deadline)
+        task_cancellations = _cancellation_count()
+        _emit_probe_event(
+            slot,
+            "write",
+            "write_attempt",
+            generation,
+            transaction_id=transaction_id,
+            frame=frame,
+            write_with_response=with_response,
+        )
+        async with asyncio.timeout(_remaining(deadline)) as stage_timeout:
+            await client.write_gatt_char(
+                write_characteristic,
+                frame,
+                response=with_response,
+            )
+        if stage_timeout.expired():
+            raise TimeoutError("Probe status request exceeded its deadline")
+        _raise_if_cancelled_since(task_cancellations)
+        _remaining(deadline)
+    except BaseException as ex:
+        _emit_probe_event(
+            slot,
+            "write",
+            "write_error",
+            generation,
+            transaction_id=transaction_id,
+            error_type=type(ex).__name__,
+            reason_category=(
+                "timeout" if isinstance(ex, TimeoutError) else "write_failure"
+            ),
+        )
+        if isinstance(ex, TimeoutError):
+            raise ProbeNotificationSetupError(
+                f"Probe status request timed out for {normalized_address}"
+            ) from ex
+        if isinstance(ex, BLEAK_RETRY_EXCEPTIONS):
+            raise ProbeNotificationSetupError(
+                f"Probe status request failed for {normalized_address}: {ex}"
+            ) from ex
+        raise
+    _emit_probe_event(
+        slot, "write", "write_ok", generation, transaction_id=transaction_id
     )
 
 
@@ -504,6 +528,7 @@ async def probe_device(
             advertised_name=advertised_name,
             deadline=deadline,
             support_profile=support.profile,
+            passive_telemetry=support.passive_telemetry,
             progress=progress,
             get_characteristics=get_characteristics,
             select_write_mode=select_write_mode,

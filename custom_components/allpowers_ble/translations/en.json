@@ -213,8 +213,8 @@
             },
             "data_description": {
               "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
-              "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
-              "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1 (raw 0x01), FW 0.6 only. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1/FW 0.6 or AP S700 V2.0 with fresh compatible status only. S700 firmware is unavailable and has no current-build physical validation. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1/FW 0.6 or AP S700 V2.0 with fresh compatible status only. S700 firmware is unavailable and has no current-build physical validation. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
               "acknowledge_experimental_risk": "No current-build physical qualification is claimed. Enable each output separately only after reviewing these risks."
             }
           }

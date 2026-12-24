@@ -29,7 +29,8 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 | Identidad canónica VOLIX P1800 con firma de revisión (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Perfil de código verificado; HIL física sin calificar | Utiliza el perfil de protocolo R600. El PR #183 reporta una unidad con firmware `0xF1`, sin ruta observada ni resultados por control; el firmware no es una lista de autorización en tiempo de ejecución. |
 | Candidato VOLIX P1800 detectado con identidad o revisión no reconocida | Experimental de solo lectura | La coincidencia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
 | AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. |
-| AP S500 / AP S700 V2 | Rechazado | Utilizan una revisión de protocolo diferente. |
+| AP S700 V2.0 | Telemetría experimental; opt-ins CA/CC | El estado se envía espontáneamente tras la suscripción a notificaciones. El nombre selecciona el perfil candidato, pero el consentimiento de salida también requiere una trama fresca con el baseline S700 y sin bits desconocidos. Evidencia de un contributor sobre una unidad, firmware desconocido y ruta de adaptador local; el proxy no está verificado. |
+| AP S500 / otras revisiones AP S700 | Rechazado | Utilizan otra revisión del protocolo o una revisión S700 no compatible. |
 | Anuncio genérico `ALLPOWERS*` o servicio FFF0 | Experimental de solo lectura | La configuración continúa únicamente si la validación de protocolo termina correctamente. Se expone telemetría, pero no controles de escritura. |
 
 Consulta [Compatibilidad](compatibility.md) antes de declarar compatible otro
@@ -160,8 +161,10 @@ está obsoleta. Así se evita mostrar como actual un estado antiguo o construir 
 escritura a partir de datos de una sesión anterior.
 
 Los perfiles experimentales funcionan en modo de solo lectura: no crean entidades
-de control de escritura hasta validar explícitamente las capacidades por modelo y
-revisión de hardware.
+de control de escritura hasta que un alcance revisado sea elegible y se active por
+separado. Para S700 V2.0, el botón Actualizar estado no está disponible porque el
+perfil usa notificaciones espontáneas y la integración no envía solicitudes de
+estado.
 Los contadores de diagnóstico son valores de sesión y no exponen una clase de
 estado para estadísticas de largo plazo.
 
@@ -279,12 +282,14 @@ de ruta y detección de modelo tras la recuperación.
 
 ## Contrato de comunicación y clase IoT
 
-El manifiesto declara `iot_class: local_polling` porque la operación normal
-depende de solicitudes periódicas locales de estado y, al mismo tiempo,
-consume notificaciones push.
+El manifiesto declara `iot_class: local_polling` porque la operación normal de
+los perfiles de polling activo depende de solicitudes periódicas locales de
+estado y, al mismo tiempo, consume notificaciones push. AP S700 V2.0 es una
+excepción pasiva: usa notificaciones espontáneas FFF1 y no recibe escrituras de
+solicitud de estado.
 
-- Ruta de polling: el cliente envía una solicitud de estado cada
-   `status_interval` configurado.
+- Ruta de polling: los perfiles activos envían una solicitud de estado cada
+  `status_interval` configurado; S700 V2.0 no la envía.
 - Ruta push: las notificaciones de estado y ajustes pueden llegar en cualquier
    momento y actualizan entidades sin esperar a la siguiente solicitud.
 - Ruta de recuperación: el tráfico de watchdog y reconexión solo recupera la
