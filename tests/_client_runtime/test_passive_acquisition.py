@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from time import monotonic
 from typing import cast
 
@@ -10,7 +11,11 @@ import pytest
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
 
-from custom_components.allpowers_ble.device_client import acquisition, probe
+from custom_components.allpowers_ble.device_client import (
+    acquisition,
+    maintenance,
+    probe,
+)
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble import client as client_module
@@ -20,7 +25,7 @@ from tests._client_runtime.support import (
     make_client,
 )
 from tests._support.s700_station import S700Station
-from tests.ha_stubs import FakeCharacteristic, FakeDevice
+from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
 
 
 @pytest.mark.asyncio
@@ -44,7 +49,9 @@ async def test_s700_connection_and_manual_refresh_send_no_status_request(
 @pytest.mark.asyncio
 async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level(logging.INFO, logger="custom_components.allpowers_ble.client")
     client = make_client(
         name="AP S700 V2.0",
         options=ConnectionOptions(
@@ -120,6 +127,9 @@ async def test_s700_runtime_reconnects_silence_and_recovers_from_push(
         stations[1].emit_status(flags=0x0B)
         await asyncio.wait_for(client._functional_health_event.wait(), timeout=5)
         assert client._functional_recovery_count == 1
+        assert (
+            "ALLPOWERS BLE runtime passed functional maintenance check" in caplog.text
+        )
         assert len(stations[0].writes) == 1
         assert stations[1].writes == []
     finally:
@@ -277,3 +287,38 @@ async def test_passive_identity_conflict_recovers_after_valid_status(
     )
 
     assert not client._identity_conflicted
+
+
+@pytest.mark.asyncio
+async def test_s700_identity_conflict_switches_to_passive_status_acquisition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(
+        name="ALLPOWERS R600",
+        options=ConnectionOptions(
+            status_interval=0.1,
+            stale_timeout=0.4,
+            watchdog_timeout=0.8,
+            reconnect_max_delay=0.1,
+        ),
+    )
+    station = FakeClient()
+    clock = [1.0]
+    await connect_client_with_fake_transport(client, station, monkeypatch, clock)
+    assert station.writes == [bytes.fromhex("a565b1000106010000000000")]
+
+    client._observe_model_identity("AP S700 V2.0")
+    assert client._identity_conflicted
+    assert client._pending_model_identity == "S700 V2.0"
+    assert acquisition.uses_passive_status(client)
+
+    action_taken, poll_id = await maintenance._handle_due_status_poll(
+        client,
+        now=clock[0] + client._options.status_interval + 1,
+        action_taken=False,
+        maintenance_poll_id=None,
+    )
+
+    assert action_taken is False
+    assert poll_id is None
+    assert station.writes == [bytes.fromhex("a565b1000106010000000000")]

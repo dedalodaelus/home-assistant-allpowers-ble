@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import replace
+from time import monotonic
 from types import SimpleNamespace
 from typing import Any
 
@@ -19,6 +22,7 @@ from custom_components.allpowers_ble._config_flow.options import (
 from tests._client_runtime.support import Services
 from tests._support.s700_station import S700Station
 from tests.homeassistant._lifecycle.support import _make_entry
+from tests.ha_stubs import FakeCharacteristic
 
 pytestmark = pytest.mark.homeassistant
 
@@ -203,3 +207,100 @@ async def test_s700_canonical_identity_survives_reload_and_late_advertisement(
     assert entry.runtime_data.coordinator.data.model_identity == "S700 V2.0"
     assert entry.data["device_identity"] == "S700 V2.0"
     assert stations[1].writes == []
+
+
+@pytest.mark.asyncio
+async def test_s700_real_home_assistant_handles_stale_disconnect_and_recovery(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations
+    import custom_components.allpowers_ble.client as client_module
+
+    stations: list[S700Station] = []
+    disconnected_callbacks: list[Any] = []
+
+    async def establish(*args: Any, **kwargs: Any) -> BleakClient:
+        del args
+        station = S700Station(
+            flags=0x08,
+            emit_initial_status=not stations,
+            apply_outputs=False,
+        )
+        station.services = Services()
+        stations.append(station)
+        disconnected_callbacks.append(kwargs["disconnected_callback"])
+        return station  # type: ignore[return-value]
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry(
+        "AA:BB:CC:DD:EE:FF",
+        title="S700 V2.0 EEFF",
+        minor_version=2,
+        device_identity="S700 V2.0",
+    )
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data.coordinator
+    client = entry.runtime_data.client
+    assert coordinator.status_is_fresh
+    assert stations[0].notification_callback is not None
+
+    parser_discards = client.snapshot().statistics.parser_discards
+    stations[0].notification_callback(FakeCharacteristic(), bytearray(b"bad"))
+    assert client.snapshot().statistics.parser_discards > parser_discards
+
+    client._options = replace(
+        client.options,
+        status_interval=0.1,
+        stale_timeout=0.4,
+        watchdog_timeout=0.8,
+        reconnect_max_delay=0.1,
+    )
+    client._status_monotonic = monotonic() - 1
+    client._emit_update()
+    await hass.async_block_till_done()
+    assert not coordinator.status_is_fresh
+
+    client._wake_maintenance_loop()
+    async with asyncio.timeout(5):
+        while len(stations) < 2 or not stations[1].notify_started.is_set():
+            await asyncio.sleep(0.01)
+    assert stations[0].writes == []
+    assert stations[1].writes == []
+    assert not coordinator.status_is_fresh
+
+    await stations[1].disconnect()
+    disconnected_callbacks[1](stations[1])
+    async with asyncio.timeout(5):
+        while len(stations) < 3 or not stations[2].notify_started.is_set():
+            await asyncio.sleep(0.01)
+    assert stations[2].writes == []
+    assert not coordinator.status_is_fresh
+
+    stations[2].emit_status(flags=0x0B)
+    await hass.async_block_till_done()
+    assert coordinator.status_is_fresh
+    generation = client._active_session_generation
+    assert generation is not None
+    async with asyncio.timeout(5):
+        while client._passive_health_marker != (
+            generation,
+            client._session_status_notification_count,
+        ):
+            await asyncio.sleep(0.01)
+    stations[2].emit_status(flags=0x0B)
+    async with asyncio.timeout(5):
+        while client.functional_recovery_count == 0:
+            await asyncio.sleep(0.01)
+    assert coordinator.status_is_fresh
+    assert all(not station.writes for station in stations)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert bluetooth_callbacks == []
+    assert not stations[2].is_connected

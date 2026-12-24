@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .constants import _LOGGER
 from .model_support import identify_model
 from .decisions.session import telemetry_is_fresh
 from ..protocol import status_satisfies_output_contract
@@ -15,7 +16,9 @@ if TYPE_CHECKING:
 def uses_passive_status(owner: AllpowersDeviceClient) -> bool:
     """Return whether the strongest available model identity uses pushed status."""
     identity = (
-        owner._device_identity
+        owner._pending_model_identity
+        if owner._identity_conflicted and owner._pending_model_identity
+        else owner._device_identity
         or owner._pending_model_identity
         or owner._advertised_name
     )
@@ -87,6 +90,7 @@ def record_functional_health(
     owner._functional_recovery_count += 1
     owner._runtime_failure_count = 0
     owner._functional_health_event.set()
+    _LOGGER.info("ALLPOWERS BLE runtime passed functional maintenance check")
     owner._emit_update()
 
 
