@@ -233,6 +233,9 @@ b[0] XOR b[1] XOR ... XOR b[n] == 0
 The encoder appends the XOR of all existing bytes. The decoder verifies the
 complete frame before parsing any payload.
 
+The checksum detects some accidental corruption. It is not a message authentication
+code: any sender can calculate a valid value.
+
 ## Unknown fields and compatibility policy
 
 Unknown packets and raw flag bits are data, not errors. They are retained where
@@ -279,17 +282,44 @@ Devices that pass steps 1–3 above but either:
 
 are marked as *experimental* and operate in **read-only mode** by default. Telemetry entities (battery, power, remaining time, RSSI) are exposed. Writable control entities (output enable, settings) are not created.
 
-A reviewed experimental scope can additionally allow AC or DC output after a
-separate, default-off opt-in for each control. The only current scope is AP R1500
-LITE with HW `0.1`/raw `0x01` and FW `0.6`/raw `0x06`, both reported in the current
-GATT session. The client rechecks the scope, consent, fresh state, and semantic
-contract inside the operation lock. Light, settings, and settings keepalive stay
-blocked. This access is not a physical qualification; see
+Reviewed experimental scopes can additionally allow AC or DC output after a
+separate, default-off opt-in for each control. AP R1500 LITE requires HW
+`0.1`/raw `0x01` and FW `0.6`/raw `0x06` reported in the current GATT session.
+S700 V2.0 requires its exact identity and a fresh status frame with baseline bit
+`0x08` set and no unknown status bits; it does not report or require HW/FW
+versions. The client rechecks scope, consent, fresh state, and semantic contract
+inside the operation lock. Light, settings, and settings keepalive stay blocked.
+Neither scope has current-build physical qualification; see
 [ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md).
 
 ### Rejected profiles
 
 Devices that are known to use an incompatible protocol are rejected entirely. Setup is stopped before a persistent config entry is created.
+
+#### AP S700 V2.0 contributor traces
+
+The current S700 V2.0 profile accepts passive telemetry and separate experimental
+AC/DC opt-ins. Client logs in
+[#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608) from
+one unit show the same FFF0/FFF1/FFF2 layout, 16-byte status frames, and 9-byte
+output frames. Both use the XOR checksum described above, which corrects the
+arithmetic formula in the original report. Status frames arrived after subscription
+without a status request. The flags differ from the R600:
+
+| State | Status flag | Output flag |
+|---|---:|---:|
+| DC output | `0x01` | `0x01` |
+| AC output | `0x02` | `0x02` |
+| Light | `0x10` | `0x20` |
+| 60 Hz AC frequency | `0x04` | `0x08` |
+| Set in every observed frame | `0x08` | `0x10` |
+
+R600 output frames omit the frequency and constant bits, so they must not be sent to
+this model. The firmware version is unknown. These observations informed an
+implemented output contract, but do not establish physical qualification for this
+build. The contract requires a fresh status frame with baseline flag `0x08` set
+and no unknown status bits; no hardware or firmware version is reported or
+required. Proxy behavior remains unverified.
 
 ### Why profiles control write access
 

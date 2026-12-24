@@ -11,6 +11,7 @@ This guide contains the full setup, operation, safety, and recovery details for 
 - [BLE trust boundary](#ble-trust-boundary)
 - [Entities](#entities)
 - [Safety model](#safety-model)
+- [Experimental AC and DC controls](#experimental-ac-and-dc-controls)
 - [Conservative automation examples](#conservative-automation-examples)
 - [Removal and recovery](#removal-and-recovery)
 - [Communication contract and IoT class](#communication-contract-and-iot-class)
@@ -29,8 +30,10 @@ This guide contains the full setup, operation, safety, and recovery details for 
 | Canonical VOLIX P1800 identity with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Uses the R600 protocol profile. PR #183 reports one unit on firmware `0xF1` without an observed route or per-control results; firmware is not a runtime allowlist. |
 | VOLIX P1800 discovery candidate with unrecognized identity or revision | Experimental read-only | Discovery matching alone does not grant verified identity or writable capabilities. |
 | AP S300 and similar `AP S*` units | Experimental read-only | Accepted only after an active GATT and protocol probe. Telemetry entities are exposed, but writable controls remain disabled. No physical AP S300 has been verified; tests use simulated frames, and V2.0/V3.0 are catalog names rather than tested units. See [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). |
-| AP S700 V2.0 | Experimental telemetry; AC/DC opt-ins | Status is pushed spontaneously after notification subscription. The name selects the candidate profile, but output consent also requires a fresh status frame with the S700 baseline and no unknown status bits. One contributor-reported unit, unknown firmware, local-adapter route; proxy behavior is unverified. |
-| AP S500 / other AP S700 revisions | Rejected | Known to use a different protocol revision or an unsupported S700 revision. |
+| AP R1500 LITE, hardware `0.1` (raw `0x01`) and firmware `0.6` (raw `0x06`) | Experimental | Telemetry, plus separate AC and DC controls that are off by default. Not physically validated. See [Experimental AC and DC controls](#experimental-ac-and-dc-controls). |
+| AP R1500 LITE with other or unknown hardware or firmware | Experimental read-only | Telemetry only. |
+| AP S700 V2.0 | Experimental passive telemetry; AC/DC opt-ins | Status is pushed spontaneously after notification subscription. Exact S700 V2.0 identity and a fresh status frame with baseline bit `0x08` set and no unknown status bits are required for output consent. Hardware/firmware versions are not required. One contributor-reported unit, firmware unknown, local-adapter route; proxy behavior is unverified. |
+| AP S500 / other AP S700 revisions | Rejected | Known different or unsupported protocol revision. |
 | Generic `ALLPOWERS*` or FFF0 advertisement | Experimental read-only | Setup proceeds only after protocol validation. Telemetry is exposed, but writable controls remain disabled. |
 
 See [Compatibility](compatibility.md) before reporting another model as
@@ -132,16 +135,19 @@ it permanently to one proxy.
 
 ## BLE trust boundary
 
-This integration assumes a trusted local Home Assistant environment:
-
-- write commands are accepted only from Home Assistant users who can control entities;
+- Home Assistant decides who can send commands: users who can control the entities, and automations or scripts. This includes remote use if you have set up remote access;
 - capability checks use an observed BLE model identity stored separately from the editable display name and entry title; placeholders and synthetic reconfigure entries cannot establish or replace it;
 - legacy entries migrate only recognizable model-family names, but their history cannot prove that a family-looking display name was never edited; writes still require matching hardware-revision settings received in the current GATT session;
 - a later contradictory model-family observation is persisted as a conservative downgrade rather than being forgotten across restarts;
-- BLE proximity limits command reach, but nearby radio access is still part of the risk model;
+- the model name, service UUID, and reported hardware and firmware versions identify a compatible protocol. They do not prove that the station is genuine, because another Bluetooth device could imitate them;
+- the XOR checksum detects some accidental corruption. It does not show who sent a message;
+- fresh telemetry from the same session keeps a command from being built on old state. It does not protect against captured and replayed Bluetooth messages;
+- the integration does not request Bluetooth pairing or bonding and does not check whether the link is encrypted;
+- BLE range limits who can reach the station by radio, but nearby radio access is still part of the risk, and being nearby does not prove identity;
 - ESPHome proxies are transport relays and must be managed like trusted local infrastructure;
-- there is no cloud credential boundary to rotate if local access is compromised.
+- the integration needs no ALLPOWERS cloud account or credentials. The separate HIL developer CLI does need a Home Assistant access token.
 
+See the [security policy](../SECURITY.md#ble-trust-model-and-authentication-boundaries) for details.
 Do not treat this integration as a hard safety interlock for unattended critical loads.
 
 ## Entities
@@ -161,10 +167,10 @@ old state to construct a write.
 
 Diagnostic and advanced tuning entities are disabled by default where appropriate.
 The car-charger control is unavailable until it is explicitly enabled in the
-integration options. Experimental profiles are telemetry-only and do not create
-write entities until a reviewed scope is eligible and separately enabled. For
-S700 V2.0, Refresh status is unavailable because its profile uses spontaneous
-notifications and the integration does not send status requests to it.
+integration options. Experimental profiles provide telemetry only, except for the
+independently opted-in AC/DC controls for eligible R1500 LITE and S700 V2.0 scopes.
+For S700 V2.0, Refresh status is unavailable because its profile uses spontaneous
+notifications and the integration sends no status requests.
 Diagnostic counter entities accumulate over the client lifetime, including
 reconnects, and intentionally do not expose a long-term statistics state class.
 
@@ -218,6 +224,138 @@ transaction is created. All guards still apply, including pending or ambiguous
 transactions. Explicit settings keepalive intentionally remains a write.
 
 See [Architecture](architecture/README.md) and [Protocol](protocol.md).
+
+## Experimental AC and DC controls
+
+Some stations can offer AC and DC switches before those controls are physically
+validated. Each switch stays off the list of entities until you enable it.
+Experimental access is not hardware validation or a Bronze, Silver, or Gold tier.
+See [Compatibility](compatibility.md#experimental-access-is-not-qualification).
+
+### Which stations are eligible
+
+| Station | AC and DC controls in this version |
+|---|---|
+| AP R1500 LITE, hardware `0.1` (raw `0x01`) and firmware `0.6` (raw `0x06`) | Available. One option for AC and another for DC, both off by default. |
+| AP R1500 LITE with other or unknown hardware or firmware | Not available. Telemetry only. |
+| AP S700 V2.0 | Available after exact identity and a fresh status frame with baseline bit `0x08` set and no unknown status bits. AC and DC opt-ins are independent and off by default. Hardware/firmware versions are not required. |
+| AP S300 | Not available. Telemetry only. |
+
+For AP R1500 LITE, the station must report hardware `0.1`/raw `0x01` and
+firmware `0.6`/raw `0x06` in the current Bluetooth session. For S700 V2.0, the
+exact identity and a fresh status frame with baseline bit `0x08` set and no
+unknown status bits are required; hardware and firmware versions are not reported
+or required. A product label or stale data from an earlier session is not enough.
+
+You can use a local Bluetooth adapter or an active ESPHome proxy. Changing the
+route does not cancel your choice. The R1500 LITE report used only an ESPHome
+proxy, so a local adapter is allowed but has not been physically tested. The S700
+report used a local adapter; proxy behavior is unverified. The integration does
+not send status requests to S700 V2.0 and waits for spontaneous notifications.
+
+Light, ECO mode, work mode, ECO shutdown time, car charger, and settings keepalive
+stay blocked on the R1500 LITE, even if you turn on their general options.
+
+### Before you enable a control
+
+> **Warning:** AC or DC power can turn on or off unexpectedly, and a command may
+> have no effect. Never use these controls for medical, safety, or other critical
+> loads.
+
+- Disconnect important loads. Test first with no load or a non-critical one.
+- Stay next to the station so you can use its buttons.
+- Power Home Assistant and the Bluetooth proxy from another source. If the station
+  powers them, turning off AC can also cut the Bluetooth connection.
+- Check that the telemetry is current and matches the station's display.
+- Close the ALLPOWERS app. The R1500 LITE report says that the station accepts only
+  one Bluetooth connection.
+- Pause automations that could use the new switches until you have tested by hand.
+
+### Enable a control
+
+1. Open **Settings → Devices & services → ALLPOWERS BLE** and select **Configure**
+   for your station.
+2. Expand **Experimental controls**.
+3. Select **Enable experimental AC output control**, **Enable experimental DC
+   output control**, or both. Enable only what you need.
+4. Select **I understand and accept the experimental control risks** and submit.
+
+The options appear without a restart when a scope is eligible. R1500 LITE requires
+matching hardware and firmware facts from the current Bluetooth session. S700 V2.0
+requires its exact identity and a fresh compatible status frame with baseline bit
+`0x08` set and no unknown status bits. If the station is disconnected or the
+required current-session data is not fresh, the options are unavailable. A stored
+consent remains visible so you can withdraw it even when the scope is not eligible.
+
+Your choice is saved for this station and survives restarts and reconnections. If
+a later release changes the reviewed scope, the control stays blocked until you
+accept the risks again.
+
+### Disable a control
+
+1. Set the output to the state you want.
+2. Open the same options, clear the AC or DC option, and submit.
+3. Remove the switch from your automations and dashboards.
+
+The change applies immediately, and the switch becomes unavailable. A command that
+is still waiting is not sent. The other output keeps its own setting. Disabling a
+control does not change the output or undo a command that was already sent.
+
+### What a successful action means
+
+- A successful action can mean only that the command was sent over Bluetooth. It
+  does not confirm that the station applied it.
+- The switch changes only when the station reports a new state. Wait for that state
+  before you send another command. The integration does not resend commands.
+- A reported state is not proof of power at the socket. The R1500 LITE has no light
+  but still reports a light state.
+- If the state does not change, contradicts your request, or telemetry stops, do not
+  repeat the command. Check the station itself and wait for current telemetry.
+- An enabled control is a normal Home Assistant switch. Automations, scripts, and
+  users who can control it can use it at any time, even when nobody is near the
+  station. The warning does not prevent this.
+
+The integration rejects output commands when status is stale, a previous output
+command is unresolved, or status flags are unknown. R1500 LITE also requires its
+current-session hardware and firmware values to match the reviewed scope. S700 V2.0
+does not report or require those versions; its output checks require exact identity
+and fresh compatible status with baseline bit `0x08` set and no unknown bits.
+
+### Evidence and known limits
+
+Both reports come from community contributors. They are not tests of the current
+version of this integration and do not qualify any hardware.
+
+**AP R1500 LITE ([#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)).**
+One station with hardware `0.1` and firmware `0.6`, an ESPHome proxy, and a locally
+modified earlier version of the integration.
+
+- The station reported AC and DC turning off and on.
+- The physical effect was seen only indirectly, for AC off: the proxy powered by the
+  station lost power.
+- After a power cycle, the station went silent for about 20 seconds after settings
+  changes and after one DC command, until the integration reconnected.
+- One AC-off action succeeded in Home Assistant, but AC stayed on. The same action
+  worked after reconnecting.
+- The cause of the silence and the lost command is unknown.
+
+**AP S700 V2.0 ([#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)).**
+One station, a local Bluetooth adapter, and a different client.
+
+- The contributor saw AC and DC turn on and off at 50 Hz with no load.
+- The firmware version is unknown. "AP-SS-007" is a model number on the product
+  label, not a version reported over Bluetooth.
+- The station sent telemetry without being asked. Its messages use the same XOR
+  checksum as the R600, which corrects the first description in the report, but the
+  flags have different positions. R600 commands cannot be reused.
+- The current S700 V2.0 profile provides passive telemetry and separate AC/DC
+  opt-ins. It sends no status requests. An output requires exact identity and fresh
+  status with baseline bit `0x08` set and no unknown bits. Firmware is unavailable,
+  and proxy behavior has not been verified. This implementation uses the observed
+  output contract; this version has no physical qualification.
+
+Feedback in either issue is welcome and voluntary. It does not enable controls or
+qualify hardware.
 
 ## Conservative automation examples
 
@@ -324,6 +462,8 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Settings keepalive | Off | Experimental; disabled unless explicitly enabled and not offered for telemetry-only `AP S*` models |
 | Settings keepalive interval | 540 s | 60–540 s; not in the options form for telemetry-only `AP S*` models. Their disabled-by-default number entity has no effect. |
 | Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |
+| Experimental AC output control | Off | Shown only for an [eligible station](#experimental-ac-and-dc-controls); requires accepting the risks |
+| Experimental DC output control | Off | Same conditions, independent of AC |
 
 The strict ordering is `status_interval < stale_timeout < watchdog_timeout`.
 When settings keepalive is enabled, `settings_keepalive_interval` must be less

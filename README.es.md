@@ -78,6 +78,8 @@ de la comprobación del protocolo y las pruebas usan tramas simuladas. V2.0 y
 V3.0 son nombres de catálogo, no unidades probadas. Comentarios opcionales:
 [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
 
+Consulta [cómo activar estos controles y sus límites](docs/user-guide.es.md#controles-experimentales-de-ca-y-cc).
+
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles
 de validación de hardware son propios del proyecto, no calificaciones de calidad

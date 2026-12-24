@@ -61,7 +61,8 @@ routes are not automatically qualified.
 ² Requires Bluetooth discovery and successful active protocol validation.
 ³ Only AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current
 Bluetooth session is eligible. AC and DC are independent, default-off opt-ins;
-this experimental scope has no current-build physical qualification.
+this experimental scope has no current-build physical qualification. See
+[how to enable them and their limits](docs/user-guide.md#experimental-ac-and-dc-controls).
 ⁴ Uses spontaneous status notifications after FFF1 subscription; the integration
 does not send status requests for this model. A compatible status frame is needed
 for telemetry and control eligibility.
