@@ -376,9 +376,9 @@ seguir usando el control sin enviarlo.
 
 Este proyecto no tiene resultados de pruebas físicas de la versión actual de estos
 controles en ninguno de los dos modelos. Ningún informe cubre un AP R1500 LITE con un
-adaptador Bluetooth local. Ningún informe cubre un AP S700 V2.0 con un proxy ESPHome,
-con una carga conectada o a 60 Hz. Consulta
-[Evidencia y límites conocidos](#evidencia-y-límites-conocidos).
+adaptador Bluetooth local. Ningún informe cubre un AP S700 V2.0 con un proxy ESPHome o
+con una carga conectada, ni el encendido y apagado de CA y CC a 60 Hz en ese modelo.
+Consulta [Evidencia y límites conocidos](#evidencia-y-límites-conocidos).
 
 #### Antes de empezar la comprobación
 

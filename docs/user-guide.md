@@ -366,7 +366,8 @@ controls, and you can keep using the control without sending one.
 
 This project has no physical test results for the current version of these controls
 on either model. No report covers an AP R1500 LITE with a local Bluetooth adapter.
-No report covers an AP S700 V2.0 with an ESPHome proxy, a connected load, or 60 Hz.
+No report covers an AP S700 V2.0 with an ESPHome proxy or a connected load, or AC and
+DC switching at 60 Hz on that model.
 See [Evidence and known limits](#evidence-and-known-limits).
 
 #### Before you start the check
