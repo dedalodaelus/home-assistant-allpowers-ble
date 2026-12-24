@@ -106,7 +106,8 @@ la ruta, las versiones de la integración/HA y las observaciones en
 [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
 para R1500 LITE o [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
 para S700 V2.0. Los comentarios son voluntarios y no cualifican el hardware ni
-habilitan controles adicionales.
+habilitan controles adicionales. La [lista opcional de observaciones](docs/user-guide.es.md#lista-opcional-de-observaciones)
+incluye los pasos, cuándo parar y una plantilla de informe.
 
 ## Requisitos e instalación
 

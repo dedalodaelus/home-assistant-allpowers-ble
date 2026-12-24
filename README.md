@@ -98,7 +98,8 @@ retry. You can report sanitized model/revision, route, integration/HA versions,
 and observations in [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
 for R1500 LITE or [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
 for S700 V2.0. Feedback is voluntary and does not qualify hardware or enable
-additional controls.
+additional controls. The [optional feedback checklist](docs/user-guide.md#optional-feedback-checklist)
+has the steps, stop conditions, and a report template.
 
 ## Requirements & installation
 
