@@ -46,6 +46,11 @@ from tests.helpers import settings
         ("AP R6000", None),
         ("AP S", None),
         ("AP S300", "AP S300"),
+        ("AP S300 V2.0", "AP S300"),
+        ("AP S300 V3.0", "AP S300"),
+        ("AP S300 V2.0 1A2B", "AP S300"),
+        ("AP S3000", "AP S3000"),
+        ("AP S300 PRO", None),
         ("AP S500 V2.0 CE3A", "AP S500"),
         ("AP S700 V2.0", "S700 V2.0"),
         ("AP S700 V2.0 CE3A", "S700 V2.0"),
@@ -300,6 +305,26 @@ def test_ap_s_family_is_unverified() -> None:
     assert support.classification == "experimental_read_only"
     assert support.capabilities.write_output_controls is False
     assert support.capabilities.write_settings_controls is False
+
+
+@pytest.mark.parametrize(("hardware", "raw"), (("0.3", 3), ("0.1", 1)))
+def test_s300_revision_signatures_remain_telemetry_only(
+    hardware: str, raw: int
+) -> None:
+    support = identify_model(
+        "AP S300", hardware_version=hardware, raw_hardware_version=raw
+    )
+    assert support.profile == "ap-s-experimental"
+    assert support.capabilities.write_output_controls is False
+    assert support.capabilities.write_settings_controls is False
+    assert support.capabilities.write_settings_keepalive is False
+    for feature in ModelFeature:
+        capability = model_feature_capability(support, feature)
+        assert capability.production_authorized is False
+        assert capability.hil_candidate_eligible is False
+        assert experimental_control_scope(support, feature, settings()) is None
+    assert not has_output_write_contract(support.profile)
+    assert not has_settings_write_contract(support.profile)
 
 
 def test_generic_allpowers_requires_probe() -> None:

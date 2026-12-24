@@ -28,7 +28,7 @@ This guide contains the full setup, operation, safety, and recovery details for 
 | R600 discovery candidate with an unrecognized identity (for example, `R6000` or `AP R1500`) | Experimental read-only | Broad discovery matching alone does not grant verified identity or writable capabilities. |
 | Canonical VOLIX P1800 identity with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Uses the R600 protocol profile. PR #183 reports one unit on firmware `0xF1` without an observed route or per-control results; firmware is not a runtime allowlist. |
 | VOLIX P1800 discovery candidate with unrecognized identity or revision | Experimental read-only | Discovery matching alone does not grant verified identity or writable capabilities. |
-| AP S300 and similar `AP S*` units | Experimental read-only | Accepted only after an active GATT and protocol probe. Telemetry entities are exposed, but writable controls remain disabled. |
+| AP S300 and similar `AP S*` units | Experimental read-only | Accepted only after an active GATT and protocol probe. Telemetry entities are exposed, but writable controls remain disabled. No physical AP S300 has been verified; tests use simulated frames, and V2.0/V3.0 are catalog names rather than tested units. See [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). |
 | AP S700 V2.0 | Experimental telemetry; AC/DC opt-ins | Status is pushed spontaneously after notification subscription. The name selects the candidate profile, but output consent also requires a fresh status frame with the S700 baseline and no unknown status bits. One contributor-reported unit, unknown firmware, local-adapter route; proxy behavior is unverified. |
 | AP S500 / other AP S700 revisions | Rejected | Known to use a different protocol revision or an unsupported S700 revision. |
 | Generic `ALLPOWERS*` or FFF0 advertisement | Experimental read-only | Setup proceeds only after protocol validation. Telemetry is exposed, but writable controls remain disabled. |
@@ -321,9 +321,9 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
-| Settings keepalive | Off | Experimental; disabled unless explicitly enabled |
-| Settings keepalive interval | 540 s | 60–540 s |
-| Car charger control | Off | Experimental; exposes no writable control until enabled |
+| Settings keepalive | Off | Experimental; disabled unless explicitly enabled and not offered for telemetry-only `AP S*` models |
+| Settings keepalive interval | 540 s | 60–540 s; not in the options form for telemetry-only `AP S*` models. Their disabled-by-default number entity has no effect. |
+| Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |
 
 The strict ordering is `status_interval < stale_timeout < watchdog_timeout`.
 When settings keepalive is enabled, `settings_keepalive_interval` must be less
