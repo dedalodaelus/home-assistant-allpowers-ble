@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from time import monotonic
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -24,7 +25,7 @@ from tests._client_runtime.support import (
     connect_client_with_fake_transport,
     make_client,
 )
-from tests._support.s700_station import S700Station
+from tests._support.s700_station import S700Station, status_frame
 from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
 
 
@@ -287,6 +288,114 @@ async def test_passive_identity_conflict_recovers_after_valid_status(
     )
 
     assert not client._identity_conflicted
+
+
+async def _wait_for_station_notifications(station: FakeClient) -> None:
+    async with asyncio.timeout(5):
+        while station.notification_callback is None:
+            await asyncio.sleep(0.01)
+
+
+def _push_status(station: FakeClient, *, flags: int = 0x09) -> None:
+    if station.notification_callback is None:
+        raise AssertionError("status emitted before subscription")
+    station.notification_callback(
+        FakeCharacteristic(), bytearray(status_frame(flags=flags))
+    )
+
+
+@pytest.mark.asyncio
+async def test_stored_s700_stays_passive_during_active_model_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(
+        name="AP S700 V2.0",
+        options=ConnectionOptions(
+            status_interval=0.1,
+            stale_timeout=0.4,
+            watchdog_timeout=0.8,
+            reconnect_max_delay=0.1,
+        ),
+    )
+    station = FakeClient()
+    station.services = Services()
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+
+    async def establish(*args: object, **kwargs: object) -> FakeClient:
+        del args, kwargs
+        return station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    try:
+        await client.async_start()
+        await _wait_for_station_notifications(station)
+        _push_status(station)
+        await client.async_wait_ready(timeout=5)
+
+        client.update_advertisement(SimpleNamespace(name="ALLPOWERS R600", rssi=-55))
+        assert client._identity_conflicted
+        assert client._pending_model_identity == "R600"
+        assert acquisition.uses_passive_status(client)
+
+        for _ in range(4):
+            await asyncio.sleep(client.options.status_interval)
+            _push_status(station)
+        assert station.writes == []
+    finally:
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_s700_advertisement_keeps_reconnect_passive_without_new_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(
+        name="ALLPOWERS R600",
+        options=ConnectionOptions(
+            status_interval=0.1,
+            stale_timeout=0.4,
+            watchdog_timeout=0.8,
+            reconnect_max_delay=0.1,
+        ),
+    )
+    stations = [FakeClient(), FakeClient()]
+    for station in stations:
+        station.services = Services()
+    connections: list[FakeClient] = []
+
+    async def establish(*args: object, **kwargs: object) -> FakeClient:
+        del args, kwargs
+        station = stations[min(len(connections), 1)]
+        connections.append(station)
+        return station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    try:
+        await client.async_start()
+        await _wait_for_station_notifications(stations[0])
+        assert stations[0].writes == [bytes.fromhex("a565b1000106010000000000")]
+        _push_status(stations[0])
+        await client.async_wait_ready(timeout=5)
+
+        client.update_advertisement(SimpleNamespace(name="AP S700 V2.0", rssi=-55))
+        assert client._identity_conflicted
+        assert client._pending_model_identity == "S700 V2.0"
+        assert acquisition.uses_passive_status(client)
+        _push_status(stations[0])
+
+        await stations[0].disconnect()
+        client._disconnected_callback(cast(BleakClient, stations[0]))
+        await _wait_for_station_notifications(stations[1])
+        assert len(connections) == 2
+        assert acquisition.uses_passive_status(client)
+
+        _push_status(stations[1])
+        await client.async_wait_ready(timeout=5)
+        await asyncio.sleep(client.options.status_interval * 2)
+        assert stations[1].writes == []
+    finally:
+        await client.async_stop()
 
 
 @pytest.mark.asyncio

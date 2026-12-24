@@ -14,15 +14,16 @@ if TYPE_CHECKING:
 
 
 def uses_passive_status(owner: AllpowersDeviceClient) -> bool:
-    """Return whether the strongest available model identity uses pushed status."""
-    identity = (
-        owner._pending_model_identity
-        if owner._identity_conflicted and owner._pending_model_identity
-        else owner._device_identity
-        or owner._pending_model_identity
-        or owner._advertised_name
+    """Return whether any known model identity requires pushed status."""
+    return any(
+        identify_model(identity).passive_telemetry
+        for identity in (
+            owner._device_identity,
+            owner._pending_model_identity,
+            owner._advertised_name,
+        )
+        if identity
     )
-    return identify_model(identity).passive_telemetry
 
 
 def has_passive_identity_evidence(owner: AllpowersDeviceClient) -> bool:
