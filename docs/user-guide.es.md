@@ -29,11 +29,11 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 | Candidato R600 detectado con identidad no reconocida (por ejemplo, `R6000` o `AP R1500`) | Experimental de solo lectura | La coincidencia amplia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
 | Identidad canónica VOLIX P1800 con firma de revisión (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Perfil de código verificado; HIL física sin calificar | Utiliza el perfil de protocolo R600. El PR #183 reporta una unidad con firmware `0xF1`, sin ruta observada ni resultados por control; el firmware no es una lista de autorización en tiempo de ejecución. |
 | Candidato VOLIX P1800 detectado con identidad o revisión no reconocida | Experimental de solo lectura | La coincidencia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
-| AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. |
+| AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. No se ha verificado ningún AP S300 físico; las pruebas usan tramas simuladas y V2.0/V3.0 son nombres de catálogo, no unidades probadas. Consulta [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). |
 | AP R1500 LITE, hardware `0.1` (raw `0x01`) y firmware `0.6` (raw `0x06`) | Experimental | Telemetría y controles separados de CA y CC, desactivados por defecto. Sin validación física. Consulta [Controles experimentales de CA y CC](#controles-experimentales-de-ca-y-cc). |
 | AP R1500 LITE con otro hardware o firmware, o sin identificar | Experimental de solo lectura | Solo telemetría. |
-| AP S500 | Rechazado | Utiliza una revisión de protocolo diferente. |
-| AP S700 V2 | Rechazado en esta versión | La configuración se detiene. El soporte experimental está previsto en [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608), pero aún no está disponible. |
+| AP S700 V2.0 | Telemetría experimental pasiva; opt-ins CA/CC | El estado llega espontáneamente tras suscribirse a las notificaciones. Para autorizar salidas se requiere la identidad exacta S700 V2.0 y una trama reciente con el bit base `0x08` activo y sin bits de estado desconocidos. No se requieren versiones de hardware ni firmware. Una unidad comunicada por un colaborador, firmware desconocido y ruta de adaptador local; el proxy no está verificado. |
+| AP S500 / otras revisiones AP S700 | Rechazado | Revisión de protocolo distinta o S700 no compatible. |
 | Anuncio genérico `ALLPOWERS*` o servicio FFF0 | Experimental de solo lectura | La configuración continúa únicamente si la validación de protocolo termina correctamente. Se expone telemetría, pero no controles de escritura. |
 
 Consulta [Compatibilidad](compatibility.md) antes de declarar compatible otro
@@ -150,6 +150,8 @@ permanente a uno concreto.
 
 Consulta los detalles en la [política de seguridad](../SECURITY.md#ble-trust-model-and-authentication-boundaries) (en inglés).
 
+No uses esta integración como enclavamiento duro de seguridad para cargas críticas desatendidas.
+
 ## Entidades
 
 | Plataforma | Entidades |
@@ -165,9 +167,9 @@ Los valores y controles pasan a no disponibles cuando la información necesaria
 está obsoleta. Así se evita mostrar como actual un estado antiguo o construir una
 escritura a partir de datos de una sesión anterior.
 
-Los perfiles experimentales solo ofrecen telemetría. La única excepción son los
+Los perfiles experimentales solo ofrecen telemetría. Las excepciones son los
 [controles experimentales de CA y CC](#controles-experimentales-de-ca-y-cc), que
-debes activar tú.
+debes activar tú para R1500 LITE o S700 V2.0 cuando su alcance sea elegible.
 Los contadores de diagnóstico son valores de sesión y no exponen una clase de
 estado para estadísticas de largo plazo.
 
@@ -237,16 +239,21 @@ hardware ni un nivel Bronze, Silver o Gold. Consulta
 |---|---|
 | AP R1500 LITE, hardware `0.1` (raw `0x01`) y firmware `0.6` (raw `0x06`) | Disponibles. Una opción para CA y otra para CC, ambas desactivadas por defecto. |
 | AP R1500 LITE con otro hardware o firmware, o sin identificar | No disponibles. Solo telemetría. |
-| AP S700 V2.0 | No disponibles. La configuración se detiene en esta versión. Previsto en [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608). |
+| AP S700 V2.0 | Disponibles tras identidad exacta y una trama de estado reciente con el bit base `0x08` activo y sin bits desconocidos. Opt-ins CA y CC independientes y desactivados por defecto. No se requieren versiones de hardware/firmware. |
 | AP S300 | No disponibles. Solo telemetría. |
 
-La estación debe comunicar las versiones de hardware y firmware en la sesión
-Bluetooth actual. No basta con un nombre, una etiqueta del producto o una versión
-guardada de una sesión anterior.
+Para AP R1500 LITE, la estación debe comunicar hardware `0.1`/raw `0x01` y
+firmware `0.6`/raw `0x06` en la sesión Bluetooth actual. Para S700 V2.0 se
+requieren la identidad exacta y una trama de estado reciente con el bit base
+`0x08` activo y sin bits desconocidos; no se comunican ni requieren versiones
+de hardware o firmware. Una etiqueta del producto o datos obsoletos no bastan.
 
 Puedes usar un adaptador Bluetooth local o un proxy ESPHome activo. Cambiar de ruta
 no anula tu elección. El informe de R1500 LITE usó solo un proxy ESPHome, así que el
-adaptador local está permitido, pero no se ha probado físicamente.
+adaptador local está permitido, pero no se ha probado físicamente. El informe S700
+usó un adaptador local; el comportamiento con proxy no está verificado. La
+integración no envía solicitudes de estado al S700 V2.0 y espera notificaciones
+espontáneas.
 
 La luz, el modo ECO, el modo de trabajo, el tiempo de apagado ECO, el cargador de
 coche y el keepalive de ajustes siguen bloqueados en R1500 LITE, aunque actives sus
@@ -343,7 +350,11 @@ Una estación, un adaptador Bluetooth local y un cliente distinto.
   de comprobación XOR que R600, lo que corrige la primera descripción del informe,
   pero los indicadores ocupan otras posiciones. No se pueden reutilizar los comandos
   de R600.
-- Esta versión no implementa esa variante del protocolo.
+- En esta versión, S700 V2.0 ofrece telemetría pasiva y opt-ins de CA/CC separados.
+  No envía solicitudes de estado. Para autorizar una salida, exige identidad exacta
+  y estado reciente con el bit base `0x08` activo y sin bits desconocidos. El firmware
+  no está disponible y el proxy no se ha verificado. No se afirma cualificación
+  física de esta versión.
 
 Puedes aportar observaciones en cualquiera de las dos issues de forma voluntaria. No
 activan controles ni cualifican hardware.

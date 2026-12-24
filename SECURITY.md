@@ -43,8 +43,8 @@ mistakes and unsafe writes. They do not prove that a station is genuine.
 
 - **Protocol compatibility**: The setup probe checks for the expected GATT service and characteristics and a valid status frame. This shows a compatible protocol, not which physical device answered.
 - **Frame integrity**: Incoming frames are checked for headers, lengths, checksums, and payload structure. The one-byte XOR checksum detects some accidental corruption. It does not authenticate a message, because any sender can calculate it.
-- **Reported revision**: Hardware and firmware versions are values that the device reports in the current GATT session. The integration uses them to select a reviewed profile. A device could report false values.
-- **Capability-based write authorization**: Verified profiles use production permissions. A reviewed experimental profile can expose only individually opted-in controls for its exact live revision and firmware scope; every output write still requires current-session identity, fresh telemetry, and semantic validation. Other experimental profiles remain read-only.
+- **Reported revision**: Hardware and firmware versions, when available, are values that the device reports in the current GATT session. The R1500 LITE experimental scope requires exact HW/FW values; S700 V2.0 does not report or require them. A device could report false values.
+- **Capability-based write authorization**: Verified profiles use production permissions. Reviewed experimental profiles can expose only individually opted-in controls for their model-specific live scope: exact current-session HW/FW for R1500 LITE, and exact identity plus fresh compatible status for S700 V2.0. Every output write requires current-session identity, fresh telemetry, and semantic validation. Other experimental profiles remain read-only.
 
 ### What is not authenticated
 
@@ -67,7 +67,7 @@ mistakes and unsafe writes. They do not prove that a station is genuine.
 
 1. **Radio proximity**: Only devices within Bluetooth range of Home Assistant or a proxy can be reached. This limits exposure but does not prove identity. Authorized users and automations can still act through Home Assistant from anywhere.
 2. **Trusted Home Assistant and transport**: Home Assistant, its adapters, and its proxies are managed by trusted administrators. A proxy can see and relay the messages it carries.
-3. **Profile verification**: Production writes require a matching verified hardware profile. Experimental AC/DC writes additionally require exact current-session HW/FW evidence, independent stored consent, fresh state, and a matching semantic contract.
+3. **Profile verification**: Production writes require a matching verified hardware profile. Experimental AC/DC writes additionally require independent stored consent, fresh state, and a matching semantic contract. R1500 LITE also requires exact current-session HW/FW evidence; S700 V2.0 instead requires exact identity and compatible fresh status, with no reported HW/FW version.
 
 ### Credentials
 
@@ -77,7 +77,7 @@ mistakes and unsafe writes. They do not prove that a station is genuine.
 
 ### Mitigations and limitations
 
-- **Fail-closed for unreviewed devices**: Devices without verified production permissions or an exact reviewed experimental control scope remain read-only, regardless of protocol validity or appearance. AP R1500 LITE AC/DC opt-ins are limited to HW 0.1/raw `0x01` and FW 0.6/raw `0x06`; this scope has no current-build physical qualification.
+- **Fail-closed for unreviewed devices**: Devices without verified production permissions or an exact reviewed experimental control scope remain read-only, regardless of protocol validity or appearance. AP R1500 LITE AC/DC opt-ins require HW 0.1/raw `0x01` and FW 0.6/raw `0x06` in the current session. S700 V2.0 AC/DC opt-ins require its exact identity and fresh status with baseline bit `0x08` set and no unknown bits; hardware/firmware versions are not required. Neither scope has current-build physical qualification, and the S700 proxy route is unverified.
 - **Semantic write validation**: Writable profiles reject writes when unknown flag bits or semantic inconsistencies are detected in device state.
 - **Address redaction**: Diagnostics do not expose Bluetooth addresses or advertised names, limiting information leakage in shared logs.
 

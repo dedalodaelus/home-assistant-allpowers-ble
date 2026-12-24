@@ -23,7 +23,7 @@ from .device_client.model_support import (
     experimental_control_scope,
     resolve_runtime_model_support,
 )
-from .protocol import StateUnavailableError
+from .protocol import StateUnavailableError, status_satisfies_output_contract
 from .protocol.codec import observed_version
 
 
@@ -128,8 +128,14 @@ def output_control_is_authorized(coordinator: AllpowersCoordinator, key: str) ->
         return False
     data = coordinator.data
     settings = data.settings if coordinator.settings_are_fresh else None
+    support = runtime_model_support(coordinator)
     scope = experimental_control_scope(
-        runtime_model_support(coordinator), feature, settings
+        support,
+        feature,
+        settings,
+        status_compatible=status_supports_experimental_control(
+            coordinator, support.profile
+        ),
     )
     consent = (
         coordinator.client.options.experimental_ac_output_scope
@@ -137,6 +143,15 @@ def output_control_is_authorized(coordinator: AllpowersCoordinator, key: str) ->
         else coordinator.client.options.experimental_dc_output_scope
     )
     return scope is not None and scope == consent
+
+
+def status_supports_experimental_control(
+    coordinator: AllpowersCoordinator, profile: str
+) -> bool:
+    """Return whether fresh status satisfies this profile's output contract."""
+    return coordinator.status_is_fresh and status_satisfies_output_contract(
+        profile, coordinator.data.status
+    )
 
 
 class _ObservedVersions(TypedDict, total=False):

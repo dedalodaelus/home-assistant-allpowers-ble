@@ -12,6 +12,7 @@ from homeassistant import data_entry_flow
 from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 
 from ..const import (
+    CONF_DEVICE_IDENTITY,
     CONF_ENABLE_CAR_CHARGER,
     CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
     CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
@@ -24,8 +25,14 @@ from ..const import (
     CONF_WATCHDOG_TIMEOUT,
 )
 from ..device_client.options import TIMING_BOUNDS, ConnectionOptions
-from ..device_client.model_support import ModelFeature, experimental_control_scope
-from ..entity import runtime_model_support
+from ..device_client.model_support import (
+    FallbackProfile,
+    ModelFeature,
+    ModelSupport,
+    experimental_control_scope,
+    identify_model,
+)
+from ..entity import runtime_model_support, status_supports_experimental_control
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,6 +69,7 @@ class AllpowersOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         submitted_values: Mapping[str, Any] = {}
         current = ConnectionOptions.from_mapping(self.config_entry.options)
+        support = identify_model(self.config_entry.data.get(CONF_DEVICE_IDENTITY))
         runtime = getattr(self.config_entry, "runtime_data", None)
         coordinator = getattr(runtime, "coordinator", None)
         live_scopes: dict[str, str | None] = {
@@ -74,11 +82,26 @@ class AllpowersOptionsFlow(OptionsFlow):
             )
             support = runtime_model_support(coordinator)
             live_scopes = {
-                field: experimental_control_scope(support, feature, session_settings)
+                field: experimental_control_scope(
+                    support,
+                    feature,
+                    session_settings,
+                    status_compatible=status_supports_experimental_control(
+                        coordinator, support.profile
+                    ),
+                )
                 for field, _, _, feature in _EXPERIMENTAL_CONTROLS
             }
         if user_input is not None:
             flat_input = _flatten_options_input(user_input)
+            if not _car_charger_is_offered(support, current):
+                flat_input[CONF_ENABLE_CAR_CHARGER] = False
+            if not _settings_keepalive_is_offered(support, current):
+                flat_input[CONF_SETTINGS_KEEPALIVE] = False
+            if support.profile == FallbackProfile.AP_S_EXPERIMENTAL.value:
+                flat_input[CONF_SETTINGS_KEEPALIVE_INTERVAL] = (
+                    current.settings_keepalive_interval
+                )
             submitted_values = flat_input
             options, errors = _validate_options_input(flat_input)
             if options is not None:
@@ -117,42 +140,20 @@ class AllpowersOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(SECTION_ADVANCED_TIMING): section(
                         vol.Schema(
-                            {
-                                vol.Required(
-                                    CONF_RECONNECT_MAX_DELAY,
-                                    default=current.reconnect_max_delay,
-                                ): _timing_validator(CONF_RECONNECT_MAX_DELAY),
-                                vol.Required(
-                                    CONF_SETTINGS_STALE_TIMEOUT,
-                                    default=current.settings_stale_timeout,
-                                ): _timing_validator(CONF_SETTINGS_STALE_TIMEOUT),
-                                vol.Required(
-                                    CONF_SETTINGS_KEEPALIVE,
-                                    default=current.settings_keepalive,
-                                ): bool,
-                                vol.Required(
-                                    CONF_SETTINGS_KEEPALIVE_INTERVAL,
-                                    default=current.settings_keepalive_interval,
-                                ): _timing_validator(CONF_SETTINGS_KEEPALIVE_INTERVAL),
-                            }
-                        ),
-                        {"collapsed": True},
-                    ),
-                    vol.Required(SECTION_EXPERIMENTAL_CONTROLS): section(
-                        vol.Schema(
-                            {
-                                vol.Required(
-                                    CONF_ENABLE_CAR_CHARGER,
-                                    default=current.enable_car_charger,
-                                ): bool,
-                            }
-                            | _experimental_fields(
-                                current, live_scopes, submitted_values
+                            _advanced_timing_fields(
+                                support,
+                                current,
                             )
                         ),
                         {"collapsed": True},
                     ),
                 }
+                | _experimental_section(
+                    _car_charger_is_offered(support, current),
+                    current,
+                    live_scopes,
+                    submitted_values,
+                )
             ),
             errors=errors,
         )
@@ -248,6 +249,75 @@ def _experimental_fields(
     if fields:
         fields[vol.Optional(ACKNOWLEDGE_EXPERIMENTAL_RISK, default=False)] = bool
     return fields
+
+
+def _car_charger_is_offered(support: ModelSupport, current: ConnectionOptions) -> bool:
+    """Hide the opt-in for telemetry-only AP S devices unless it must be withdrawn."""
+    return (
+        current.enable_car_charger
+        or support.profile != FallbackProfile.AP_S_EXPERIMENTAL.value
+    )
+
+
+def _settings_keepalive_is_offered(
+    support: ModelSupport, current: ConnectionOptions
+) -> bool:
+    """Hide settings keepalive for telemetry-only AP S devices unless withdrawing it."""
+    return (
+        current.settings_keepalive
+        or support.profile != FallbackProfile.AP_S_EXPERIMENTAL.value
+    )
+
+
+def _advanced_timing_fields(
+    support: ModelSupport, current: ConnectionOptions
+) -> dict[Any, Any]:
+    fields: dict[Any, Any] = {
+        vol.Required(
+            CONF_RECONNECT_MAX_DELAY,
+            default=current.reconnect_max_delay,
+        ): _timing_validator(CONF_RECONNECT_MAX_DELAY),
+        vol.Required(
+            CONF_SETTINGS_STALE_TIMEOUT,
+            default=current.settings_stale_timeout,
+        ): _timing_validator(CONF_SETTINGS_STALE_TIMEOUT),
+    }
+    if _settings_keepalive_is_offered(support, current):
+        fields[
+            vol.Required(CONF_SETTINGS_KEEPALIVE, default=current.settings_keepalive)
+        ] = bool
+    if support.profile != FallbackProfile.AP_S_EXPERIMENTAL.value:
+        fields[
+            vol.Required(
+                CONF_SETTINGS_KEEPALIVE_INTERVAL,
+                default=current.settings_keepalive_interval,
+            )
+        ] = _timing_validator(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    return fields
+
+
+def _experimental_section(
+    offer_car_charger: bool,
+    current: ConnectionOptions,
+    live_scopes: Mapping[str, str | None],
+    submitted_values: Mapping[str, Any],
+) -> dict[Any, Any]:
+    """Omit the whole section when the device has nothing to opt into or withdraw."""
+    fields = _experimental_fields(current, live_scopes, submitted_values)
+    if offer_car_charger:
+        fields = {
+            vol.Required(
+                CONF_ENABLE_CAR_CHARGER, default=current.enable_car_charger
+            ): bool
+        } | fields
+    if not fields:
+        return {}
+    section = cast(Any, data_entry_flow.section)
+    return {
+        vol.Required(SECTION_EXPERIMENTAL_CONTROLS): section(
+            vol.Schema(fields), {"collapsed": True}
+        )
+    }
 
 
 def _apply_experimental_consents(

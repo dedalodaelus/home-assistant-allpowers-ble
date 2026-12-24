@@ -159,7 +159,9 @@ resolving the earlier checksum-divergence hypothesis. Output and notification
 flags have distinct layouts. [#608][608] must implement profile-specific
 identification, passive acquisition, XOR framing, preservation of frequency,
 light, baseline and sibling bits, and explicit semantic checks. Light, frequency,
-settings and automatic settings keepalive are excluded.
+settings and automatic settings keepalive are excluded. At runtime, S700 output
+consent additionally requires fresh status satisfying its profile contract; the
+client never sends `STATUS_REQUEST` for this passive profile.
 
 | Operation | Provenance | Identity/revision facts | Observed route | Evidence class and outcome | Restoration | Anomalies | Missing evidence | Maintainer decision (2026-12-20) | Residual-risk rationale |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

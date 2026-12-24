@@ -80,6 +80,13 @@ def test_manifest_rules_match_home_assistant_ble_matcher() -> None:
         assert not _matches(rule, negative)
         assert not _manual_matches(negative)
 
+    s_family_rule = next(rule for rule in name_rules if rule["local_name"] == "AP S*")
+    for name in ("AP S300", "AP S300 V2.0", "AP S300 V3.0"):
+        advertisement = _advertisement(name=name)
+        assert _matches(s_family_rule, advertisement)
+        assert _manual_matches(advertisement)
+        assert not _matches(s_family_rule, _advertisement(name=f"NOT {name}"))
+
     service_only = _advertisement(service_uuids=(FFF0,))
     assert _matches(service_rule, service_only)
     assert _manual_matches(service_only)

@@ -90,6 +90,7 @@ def test_unknown_models_and_firmware_never_reveal_device_supplied_strings() -> N
         "R600",
         "VOLIX P1800",
         "AP R1500 LITE",
+        "S700 V2.0",
         "BLE power station",
         "S500",
         "S700",

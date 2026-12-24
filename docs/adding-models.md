@@ -22,8 +22,10 @@ A UUID match alone is insufficient.
 
 ## 3. Capture read-only behavior first
 
-Start with advertisements, service discovery, the known status request, and
-notifications. Do not transmit control frames until the payload and checksum are
+Start with advertisements, service discovery, status notifications, and the
+known status request only when the device is known to support it. Some profiles
+such as AP S700 V2.0 require passive acquisition and must never receive a status
+request. Do not transmit control frames until the payload and checksum are
 understood.
 
 Sanitize captures before committing or attaching them. Remove Bluetooth addresses,

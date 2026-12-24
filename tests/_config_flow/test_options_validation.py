@@ -19,6 +19,8 @@ from custom_components.allpowers_ble._config_flow.options import (
     _visible_errors,
 )
 from custom_components.allpowers_ble.const import (
+    CONF_DEVICE_IDENTITY,
+    CONF_ENABLE_CAR_CHARGER,
     CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
     CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
     CONF_RECONNECT_MAX_DELAY,
@@ -282,6 +284,111 @@ async def test_options_form_resolves_scope_from_fresh_current_session_settings()
     stale_flow = flow_options.AllpowersOptionsFlow()
     cast(Any, stale_flow).config_entry = stale_entry
     assert (await stale_flow.async_step_init())["type"] == "form"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("runtime_data", [None, object()])
+async def test_s300_options_hide_and_force_disable_car_charger(
+    runtime_data: Any,
+) -> None:
+    entry = _config_entry(
+        data={CONF_DEVICE_IDENTITY: "AP S300 V2.0"},
+        options=ConnectionOptions().as_dict(),
+    )
+    if runtime_data is not None:
+        entry.runtime_data = runtime_data
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+
+    result = await flow.async_step_init()
+    assert result["type"] == "form"
+    schema = result["data_schema"]
+    assert schema is not None
+    assert len(schema.schema) == 2
+    advanced_timing = next(
+        value
+        for key, value in schema.schema.items()
+        if getattr(key, "key", None) == flow_options.SECTION_ADVANCED_TIMING
+    )
+    assert {key.key for key in advanced_timing.schema.schema} == {
+        CONF_RECONNECT_MAX_DELAY,
+        CONF_SETTINGS_STALE_TIMEOUT,
+    }
+    updated = await flow.async_step_init(
+        {
+            **ConnectionOptions().as_dict(),
+            CONF_ENABLE_CAR_CHARGER: True,
+            CONF_SETTINGS_KEEPALIVE: True,
+        }
+    )
+    assert updated["type"] == "create_entry"
+    assert updated["data"][CONF_ENABLE_CAR_CHARGER] is False
+    assert updated["data"][CONF_SETTINGS_KEEPALIVE] is False
+
+
+@pytest.mark.asyncio
+async def test_s300_existing_car_charger_is_offered_only_for_withdrawal() -> None:
+    entry = _config_entry(
+        data={CONF_DEVICE_IDENTITY: "AP S300"},
+        options=replace(ConnectionOptions(), enable_car_charger=True).as_dict(),
+    )
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    result = await flow.async_step_init()
+    assert result["data_schema"] is not None
+    assert len(result["data_schema"].schema) == 3
+
+
+@pytest.mark.asyncio
+async def test_s300_existing_settings_keepalive_is_offered_only_for_withdrawal() -> (
+    None
+):
+    entry = _config_entry(
+        data={CONF_DEVICE_IDENTITY: "AP S300"},
+        options=replace(
+            ConnectionOptions(),
+            settings_keepalive=True,
+            settings_keepalive_interval=420,
+        ).as_dict(),
+    )
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    result = await flow.async_step_init()
+    schema = result["data_schema"]
+    assert schema is not None
+    advanced_timing = next(
+        value
+        for key, value in schema.schema.items()
+        if getattr(key, "key", None) == flow_options.SECTION_ADVANCED_TIMING
+    )
+    assert {key.key for key in advanced_timing.schema.schema} == {
+        CONF_RECONNECT_MAX_DELAY,
+        CONF_SETTINGS_STALE_TIMEOUT,
+        CONF_SETTINGS_KEEPALIVE,
+    }
+
+    submitted = ConnectionOptions(
+        settings_keepalive=False,
+        settings_keepalive_interval=420,
+    ).as_dict()
+    submitted.pop(CONF_SETTINGS_KEEPALIVE_INTERVAL)
+    updated = await flow.async_step_init(submitted)
+    assert updated["type"] == "create_entry"
+    assert updated["data"][CONF_SETTINGS_KEEPALIVE] is False
+    assert updated["data"][CONF_SETTINGS_KEEPALIVE_INTERVAL] == 420
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("identity", ["ALLPOWERS R600", "AP R1500 LITE", None])
+async def test_non_s300_options_keep_car_charger(identity: str | None) -> None:
+    entry = _config_entry(
+        data={CONF_DEVICE_IDENTITY: identity}, options=ConnectionOptions().as_dict()
+    )
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    result = await flow.async_step_init()
+    assert result["data_schema"] is not None
+    assert len(result["data_schema"].schema) == 3
 
 
 @pytest.mark.asyncio

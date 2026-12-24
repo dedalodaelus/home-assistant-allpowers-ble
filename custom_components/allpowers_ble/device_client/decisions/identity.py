@@ -33,6 +33,7 @@ def decide_model_identity_persistence(
     settings_fresh: bool,
     hardware_version: str | None,
     raw_hardware_version: int | None,
+    passive_evidence: bool = False,
 ) -> ModelIdentityPersistenceDecision:
     """Choose whether current-session evidence may persist a model identity.
 
@@ -40,7 +41,7 @@ def decide_model_identity_persistence(
     generation and either confirms the stored identity or initializes an empty
     identity. The caller retains all mutable state and persistence callbacks.
     """
-    if not settings_fresh:
+    if not settings_fresh and not passive_evidence:
         return ModelIdentityPersistenceDecision(ModelIdentityPersistenceAction.NONE)
 
     if pending_identity is not None:

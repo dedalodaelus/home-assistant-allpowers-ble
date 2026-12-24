@@ -149,8 +149,8 @@ change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, an
 | AP R1500 LITE with other or missing hardware/firmware facts | Experimental | Telemetry only. AC and DC opt-ins are not offered and stored consent does not authorize writes. |
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
-| AP S500 | Rejected | Aborted as a known different protocol family. |
-| AP S700 V2 | Rejected in this version | Setup is aborted. Contributor evidence in [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608) supports a planned experimental profile that is not implemented yet. |
+| AP S500 / other AP S700 revisions | Rejected | Aborted as a known different or unsupported protocol revision. |
+| AP S700 V2.0 | Experimental passive telemetry; AC and DC each require a separate opt-in | Exact S700 V2.0 identity and a fresh status frame with baseline bit `0x08` set and no unknown status bits. No hardware/firmware version is required. One contributor/unit, firmware unavailable; only local adapter observed. Proxy behavior is unverified. No current-build or physical qualification. No status request, light, frequency, settings, or keepalive. |
 | Generic `ALLPOWERS*` | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 | Service UUID FFF0 without a useful name | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 
@@ -163,7 +163,7 @@ imply the other, and user feedback changes neither automatically.
 | Model | Access in this version | Evidence | HIL qualification |
 |---|---|---|---|
 | AP R1500 LITE HW 0.1, FW 0.6 | Separate AC and DC opt-ins, off by default | Contributor report [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248): one unit, active ESPHome proxy, locally modified earlier build. Unresolved telemetry silence and one lost command. | None |
-| AP S700 V2.0 | None; setup is rejected | Contributor report [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608): one unit, local adapter, independent client, firmware unknown. "AP-SS-007" is a label, not a revision observed over BLE. | None |
+| AP S700 V2.0 | Separate AC and DC opt-ins, off by default, after a fresh compatible status frame | Contributor report [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608): one unit, local adapter, independent client, firmware unknown. "AP-SS-007" is a label, not a revision observed over BLE. Proxy route unverified. | None |
 | AP S300 | Telemetry only | No physical report; verification is tracked in [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). | None |
 
 The observed route is provenance, not a restriction. A compatible local adapter or
@@ -184,8 +184,9 @@ Model identity is resolved separately with stricter canonical-name matching.
 Writable R600 and VOLIX P1800 profiles require a recognized canonical identity and
 the exact verified hardware signature. Unrecognized identities and other or
 missing revisions stay experimental/read-only, even if they match a discovery
-prefix or pass the probe. AP R1500 LITE has the separate exact experimental scope
-listed above; missing or changed HW/FW facts stay blocked. A persisted canonical identity can survive generic or
+prefix or pass the probe. AP R1500 LITE requires its exact current-session HW/FW
+scope. S700 V2.0 instead requires its exact identity and a fresh compatible status
+frame; hardware and firmware versions are not reported or required. A persisted canonical identity can survive generic or
 missing advertisements; a conflicting specific identity blocks writes until the
 conflict is resolved using a later identity observation and current-session
 settings telemetry.
@@ -297,6 +298,7 @@ recovery check succeeds.
 - ESPHome proxies and local adapters are trusted transport, not authentication.
 - Telemetry and successful actions do not replace physical observation.
 - Experimental profiles create only individually consented entities when their exact live scope is eligible; other experimental profiles remain read-only.
+
 For safety, avoid unattended automation of critical loads. Prefer notifications,
 manual acknowledgements, and explicit conditions for connectivity, telemetry
 freshness, and battery thresholds before issuing non-critical control actions.

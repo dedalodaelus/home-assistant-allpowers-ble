@@ -113,7 +113,11 @@ The exact observed request is:
 A5 65 B1 00 01 06 01 00 00 00 00 00
 ```
 
-It is sent immediately after subscribing and periodically while connected.
+Active-poll profiles send it after subscribing and periodically while connected.
+The experimental S700 V2.0 profile is passive: it never sends this request and
+waits for spontaneous status notifications on the subscribed characteristic.
+Accepted AP S300 candidates use active polling. No physical response from an
+AP S300 has been recorded by this project.
 
 ## Status payload (`0x01`)
 
@@ -137,6 +141,11 @@ Known status masks:
 
 The raw flags byte is retained in the immutable model for diagnostics and future
 protocol work.
+
+For the experimental S700 V2.0 profile, observed status flags also use
+`0x04` for 60 Hz and `0x08` as a set baseline bit. The S700 output command uses
+`0x08` for the frequency selection and `0x10` as its baseline bit. These
+profile-specific bits are kept separate from the generic output masks below.
 
 For the verified `r600-hw-0.3` profile, output writes are additionally gated by
 semantic validation: if status contains unknown flag bits outside `0x01`,
@@ -273,12 +282,14 @@ Devices that pass steps 1–3 above but either:
 
 are marked as *experimental* and operate in **read-only mode** by default. Telemetry entities (battery, power, remaining time, RSSI) are exposed. Writable control entities (output enable, settings) are not created.
 
-A reviewed experimental scope can additionally allow AC or DC output after a
-separate, default-off opt-in for each control. The only current scope is AP R1500
-LITE with HW `0.1`/raw `0x01` and FW `0.6`/raw `0x06`, both reported in the current
-GATT session. The client rechecks the scope, consent, fresh state, and semantic
-contract inside the operation lock. Light, settings, and settings keepalive stay
-blocked. This access is not a physical qualification; see
+Reviewed experimental scopes can additionally allow AC or DC output after a
+separate, default-off opt-in for each control. AP R1500 LITE requires HW
+`0.1`/raw `0x01` and FW `0.6`/raw `0x06` reported in the current GATT session.
+S700 V2.0 requires its exact identity and a fresh status frame with baseline bit
+`0x08` set and no unknown status bits; it does not report or require HW/FW
+versions. The client rechecks scope, consent, fresh state, and semantic contract
+inside the operation lock. Light, settings, and settings keepalive stay blocked.
+Neither scope has current-build physical qualification; see
 [ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md).
 
 ### Rejected profiles
@@ -287,7 +298,8 @@ Devices that are known to use an incompatible protocol are rejected entirely. Se
 
 #### AP S700 V2.0 contributor traces
 
-Setup still rejects AP S700. Client logs in
+The current S700 V2.0 profile accepts passive telemetry and separate experimental
+AC/DC opt-ins. Client logs in
 [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608) from
 one unit show the same FFF0/FFF1/FFF2 layout, 16-byte status frames, and 9-byte
 output frames. Both use the XOR checksum described above, which corrects the
@@ -303,8 +315,11 @@ without a status request. The flags differ from the R600:
 | Set in every observed frame | `0x08` | `0x10` |
 
 R600 output frames omit the frequency and constant bits, so they must not be sent to
-this model. The firmware version is unknown, and these observations are not a complete
-or implemented contract.
+this model. The firmware version is unknown. These observations informed an
+implemented output contract, but do not establish physical qualification for this
+build. The contract requires a fresh status frame with baseline flag `0x08` set
+and no unknown status bits; no hardware or firmware version is reported or
+required. Proxy behavior remains unverified.
 
 ### Why profiles control write access
 
@@ -333,9 +348,10 @@ canonical identity and current-session hardware revision match.
 | AP R1500 LITE exact experimental scope (hw 0.1, fw 0.6) | ✓ | AC/DC only, separate opt-ins | ✗ |
 | R600 unverified revision | ✓ | ✗ | ✗ |
 | AP S* experimental | ✓ | ✗ | ✗ |
+| AP S700 V2.0 exact passive scope | ✓ | AC/DC only, separate opt-ins | ✗ |
 | Generic ALLPOWERS | ✓ | ✗ | ✗ |
 | Service UUID candidate | ✓ | ✗ | ✗ |
-| Rejected (S500, S700 V2) | ✗ | ✗ | ✗ |
+| Rejected (S500, other S700 revisions) | ✗ | ✗ | ✗ |
 
 This matrix describes runtime code capabilities, not completed physical HIL
 qualification. VOLIX discovery uses a broad name prefix, but writable capabilities

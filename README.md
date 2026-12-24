@@ -48,10 +48,11 @@ pull request (see [Contributing](CONTRIBUTING.md#translations)).
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
 | AP R1500 LITE | ✅² | AC/DC opt-in³ | Experimental |
-| AP S300 | ✅² | ❌ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental⁶ |
+| AP S700 V2.0 | ✅⁴ | AC/DC opt-in⁵ | Experimental |
 | Other candidate models / revisions | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | Unsupported |
-| AP S700 V2 | ❌ | ❌ | Unsupported |
+| Other AP S700 revisions | ❌ | ❌ | Unsupported |
 
 ¹ Gold covers firmware 0.2 on the observed local-adapter and active-proxy
 routes; operator-attested, excluding car-charger control. Other firmware and
@@ -62,6 +63,16 @@ routes are not automatically qualified.
 Bluetooth session is eligible. AC and DC are independent, default-off opt-ins;
 this experimental scope has no current-build physical qualification. See
 [how to enable them and their limits](docs/user-guide.md#experimental-ac-and-dc-controls).
+⁴ Uses spontaneous status notifications after FFF1 subscription; the integration
+does not send status requests for this model. A compatible status frame is needed
+for telemetry and control eligibility.
+⁵ Based on one contributor-reported unit (label AP-SS-007 / S700 V2.0), unknown
+firmware and local-adapter observations. Proxy behavior is unverified. AC and DC
+are independently opt-in and off by default; no light, frequency or settings
+controls are exposed. A submitted command does not prove its physical effect.
+⁶ No physical AP S300 has been verified by this project. Setup still depends on
+the protocol check, and tests use simulated frames. V2.0 and V3.0 are catalog
+names, not tested units. Optional feedback: [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
 
 Controls depend on the recognized hardware profile and runtime safety checks,
 not the qualification tier. These are project hardware validation levels, not
@@ -71,9 +82,9 @@ for exact scope, available features and limitations.
 **Your model is not listed?**
 
 Try adding your station through Home Assistant. Compatible experimental devices
-can provide monitoring without modifying the integration. The exact R1500 scope
-above can expose AC and DC after separate opt-in and risk acknowledgment; other
-experimental controls remain disabled.
+can provide monitoring without modifying the integration. The exact R1500 and
+S700 V2.0 scopes above can expose AC and DC after separate opt-in and risk
+acknowledgment; other experimental controls remain disabled.
 
 **Help us expand compatibility**
 
@@ -86,8 +97,8 @@ conflicts with the request, stop sending output commands and do not blindly
 retry. You can report sanitized model/revision, route, integration/HA versions,
 and observations in [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
 for R1500 LITE or [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
-for S700 V2.0, which this version does not support yet. Feedback is voluntary
-and does not qualify hardware or enable additional controls.
+for S700 V2.0. Feedback is voluntary and does not qualify hardware or enable
+additional controls.
 
 ## Requirements & installation
 

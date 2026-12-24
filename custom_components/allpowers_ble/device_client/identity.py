@@ -6,6 +6,7 @@ from .decisions.identity import (
     decide_model_identity_persistence,
 )
 from .model_support import canonical_model_identity, identify_model
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -69,6 +70,7 @@ def _persist_model_identity_if_validated(owner: AllpowersDeviceClient) -> None:
         pending_generation=owner._pending_model_identity_generation,
         active_generation=owner._active_session_generation,
         settings_fresh=settings is not None,
+        passive_evidence=acquisition.has_passive_identity_evidence(owner),
         hardware_version=settings.hardware_version if settings is not None else None,
         raw_hardware_version=(
             settings.raw_hardware_version if settings is not None else None

@@ -15,9 +15,10 @@ from .models import (
     DiagnosticTelemetry,
 )
 from .options import ConnectionOptions
-from ..protocol import encode_status_request
+from ..protocol import StateUnavailableError, encode_status_request
 from .models import NotConnectedError
 from .reconnect import observe_retry_route
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -279,6 +280,10 @@ async def async_request_status(
 ) -> None:
     """Request a fresh status notification."""
     async with owner._operation_lock:
+        if acquisition.uses_passive_status(owner):
+            raise StateUnavailableError(
+                "Unsupported status request for passive telemetry profile"
+            )
         if expected_session_generation is not None and (
             not owner._connected
             or owner._active_session_generation != expected_session_generation

@@ -364,6 +364,20 @@ def _settings_are_fresh(owner: AllpowersDeviceClient) -> bool:
     )
 
 
+def _status_is_fresh(owner: AllpowersDeviceClient) -> bool:
+    """Return whether status belongs to the connected, current GATT session."""
+    return (
+        owner._connected
+        and not owner._disconnect_event.is_set()
+        and owner._status is not None
+        and telemetry_is_fresh(
+            owner._status_monotonic,
+            now=owner._loop_time(),
+            stale_timeout=owner._options.stale_timeout,
+        )
+    )
+
+
 def _require_feature_write_capability_unlocked(
     owner: AllpowersDeviceClient, feature: ModelFeature
 ) -> None:
@@ -405,12 +419,20 @@ def _experimental_control_scope(
     owner: AllpowersDeviceClient, feature: ModelFeature
 ) -> str | None:
     """Resolve a reviewed scope from fresh settings in this GATT session."""
-    if not _settings_are_fresh(owner):
-        return None
+    support = owner._runtime_model_support()
+    status_compatible = (
+        _status_is_fresh(owner)
+        and has_output_write_contract(support.profile)
+        and owner._status is not None
+        and not owner._status_validator(support.profile, owner._status)
+    )
     from .model_support import experimental_control_scope
 
     return experimental_control_scope(
-        owner._runtime_model_support(), feature, owner._settings
+        support,
+        feature,
+        owner._settings if _settings_are_fresh(owner) else None,
+        status_compatible=status_compatible,
     )
 
 

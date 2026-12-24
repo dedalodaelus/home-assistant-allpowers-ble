@@ -38,6 +38,7 @@ class PendingOutputTransaction:
     confirm_deadline_monotonic: float
     phase: TransactionPhase = TransactionPhase.AWAITING_CONFIRMATION
     observation_id: str | None = None
+    target_preserved_flags: int = 0
 
     def with_phase(self, phase: TransactionPhase) -> Self:
         """Return this transaction with a new pure decision phase."""

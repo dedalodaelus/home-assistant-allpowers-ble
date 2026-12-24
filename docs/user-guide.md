@@ -29,11 +29,11 @@ This guide contains the full setup, operation, safety, and recovery details for 
 | R600 discovery candidate with an unrecognized identity (for example, `R6000` or `AP R1500`) | Experimental read-only | Broad discovery matching alone does not grant verified identity or writable capabilities. |
 | Canonical VOLIX P1800 identity with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Uses the R600 protocol profile. PR #183 reports one unit on firmware `0xF1` without an observed route or per-control results; firmware is not a runtime allowlist. |
 | VOLIX P1800 discovery candidate with unrecognized identity or revision | Experimental read-only | Discovery matching alone does not grant verified identity or writable capabilities. |
-| AP S300 and similar `AP S*` units | Experimental read-only | Accepted only after an active GATT and protocol probe. Telemetry entities are exposed, but writable controls remain disabled. |
+| AP S300 and similar `AP S*` units | Experimental read-only | Accepted only after an active GATT and protocol probe. Telemetry entities are exposed, but writable controls remain disabled. No physical AP S300 has been verified; tests use simulated frames, and V2.0/V3.0 are catalog names rather than tested units. See [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). |
 | AP R1500 LITE, hardware `0.1` (raw `0x01`) and firmware `0.6` (raw `0x06`) | Experimental | Telemetry, plus separate AC and DC controls that are off by default. Not physically validated. See [Experimental AC and DC controls](#experimental-ac-and-dc-controls). |
 | AP R1500 LITE with other or unknown hardware or firmware | Experimental read-only | Telemetry only. |
-| AP S500 | Rejected | Known to use a different protocol revision. |
-| AP S700 V2 | Rejected in this version | Setup stops. Experimental support is planned in [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608) but is not available yet. |
+| AP S700 V2.0 | Experimental passive telemetry; AC/DC opt-ins | Status is pushed spontaneously after notification subscription. Exact S700 V2.0 identity and a fresh status frame with baseline bit `0x08` set and no unknown status bits are required for output consent. Hardware/firmware versions are not required. One contributor-reported unit, firmware unknown, local-adapter route; proxy behavior is unverified. |
+| AP S500 / other AP S700 revisions | Rejected | Known different or unsupported protocol revision. |
 | Generic `ALLPOWERS*` or FFF0 advertisement | Experimental read-only | Setup proceeds only after protocol validation. Telemetry is exposed, but writable controls remain disabled. |
 
 See [Compatibility](compatibility.md) before reporting another model as
@@ -167,9 +167,9 @@ old state to construct a write.
 
 Diagnostic and advanced tuning entities are disabled by default where appropriate.
 The car-charger control is unavailable until it is explicitly enabled in the
-integration options. Experimental profiles provide telemetry only. The one exception is the AC and DC
+integration options. Experimental profiles provide telemetry only. The exceptions are the AC and DC
 controls described in [Experimental AC and DC controls](#experimental-ac-and-dc-controls),
-which you must enable yourself.
+which you must enable yourself for an eligible R1500 LITE or S700 V2.0.
 Diagnostic counter entities accumulate over the client lifetime, including
 reconnects, and intentionally do not expose a long-term statistics state class.
 
@@ -237,16 +237,20 @@ See [Compatibility](compatibility.md#experimental-access-is-not-qualification).
 |---|---|
 | AP R1500 LITE, hardware `0.1` (raw `0x01`) and firmware `0.6` (raw `0x06`) | Available. One option for AC and another for DC, both off by default. |
 | AP R1500 LITE with other or unknown hardware or firmware | Not available. Telemetry only. |
-| AP S700 V2.0 | Not available. Setup stops in this version. Planned in [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608). |
+| AP S700 V2.0 | Available after exact identity and a fresh status frame with baseline bit `0x08` set and no unknown status bits. AC and DC opt-ins are independent and off by default. Hardware/firmware versions are not required. |
 | AP S300 | Not available. Telemetry only. |
 
-The station must report the hardware and firmware versions in the current
-Bluetooth session. A name, a product label, or a version saved from an earlier
-session is not enough.
+For AP R1500 LITE, the station must report hardware `0.1`/raw `0x01` and
+firmware `0.6`/raw `0x06` in the current Bluetooth session. For S700 V2.0, the
+exact identity and a fresh status frame with baseline bit `0x08` set and no
+unknown status bits are required; hardware and firmware versions are not reported
+or required. A product label or stale data from an earlier session is not enough.
 
 You can use a local Bluetooth adapter or an active ESPHome proxy. Changing the
 route does not cancel your choice. The R1500 LITE report used only an ESPHome
-proxy, so a local adapter is allowed but has not been physically tested.
+proxy, so a local adapter is allowed but has not been physically tested. The S700
+report used a local adapter; proxy behavior is unverified. The integration does
+not send status requests to S700 V2.0 and waits for spontaneous notifications.
 
 Light, ECO mode, work mode, ECO shutdown time, car charger, and settings keepalive
 stay blocked on the R1500 LITE, even if you turn on their general options.
@@ -339,7 +343,11 @@ One station, a local Bluetooth adapter, and a different client.
 - The station sent telemetry without being asked. Its messages use the same XOR
   checksum as the R600, which corrects the first description in the report, but the
   flags have different positions. R600 commands cannot be reused.
-- This version does not implement that protocol variant.
+- The current S700 V2.0 profile provides passive telemetry and separate AC/DC
+opt-ins. It sends no status requests. An output requires exact identity and fresh
+status with baseline bit `0x08` set and no unknown bits. Firmware is unavailable,
+and proxy behavior has not been verified. This implementation uses the observed
+output contract; this version has no physical qualification.
 
 Feedback in either issue is welcome and voluntary. It does not enable controls or
 qualify hardware.

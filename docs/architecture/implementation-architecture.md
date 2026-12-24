@@ -443,7 +443,9 @@ slot release.
 
 ## Runtime traffic contract and IoT class
 
-The integration is classified as `local_polling` because normal runtime behavior
+AP S700 V2.0 uses passive status notifications; its runtime suppresses status
+polls, refresh requests, and keepalive. It confirms identity from valid
+same-session status. The integration is classified as `local_polling` because normal runtime behavior
 combines periodic local status requests with asynchronous BLE notifications.
 
 - Polling traffic: status requests are scheduled by `status_interval`.

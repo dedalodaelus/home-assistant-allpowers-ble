@@ -156,6 +156,7 @@ def next_maintenance_deadline(
     stale_timeout: float,
     settings_monotonic: float | None,
     settings_stale_timeout: float,
+    status_polling: bool = True,
 ) -> float:
     """Select the next watchdog, poll, keepalive, or freshness deadline."""
     deadlines: list[float] = []
@@ -168,13 +169,14 @@ def next_maintenance_deadline(
     if packet_reference is not None:
         deadlines.append(packet_reference + watchdog_timeout)
 
-    if last_status_request_monotonic is None:
-        status_deadline = now
-    else:
-        status_deadline = last_status_request_monotonic + status_interval
-    if status_retry_not_before_monotonic is not None:
-        status_deadline = max(status_deadline, status_retry_not_before_monotonic)
-    deadlines.append(status_deadline)
+    if status_polling:
+        if last_status_request_monotonic is None:
+            status_deadline = now
+        else:
+            status_deadline = last_status_request_monotonic + status_interval
+        if status_retry_not_before_monotonic is not None:
+            status_deadline = max(status_deadline, status_retry_not_before_monotonic)
+        deadlines.append(status_deadline)
 
     if keepalive_deadline is not None:
         deadlines.append(keepalive_deadline)
@@ -189,4 +191,4 @@ def next_maintenance_deadline(
         if now <= settings_freshness_deadline:
             deadlines.append(settings_freshness_deadline)
 
-    return min(deadlines)
+    return min(deadlines, default=now + watchdog_timeout)
