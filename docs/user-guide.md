@@ -354,8 +354,128 @@ One station, a local Bluetooth adapter, and a different client.
   and proxy behavior has not been verified. This implementation uses the observed
   output contract; this version has no physical qualification.
 
-Feedback in either issue is welcome and voluntary. It does not enable controls or
-qualify hardware.
+To share your own observations, use the
+[optional feedback checklist](#optional-feedback-checklist).
+
+### Optional feedback checklist
+
+If you already use one of these controls, you can check it once and tell us what
+you saw. This is voluntary, and you can stop at any time. You do not need Git,
+Python, or a HIL campaign. Your report does not qualify hardware or enable more
+controls, and you can keep using the control without sending one.
+
+This project has no physical test results for the current version of these controls
+on either model. No report covers an AP R1500 LITE with a local Bluetooth adapter.
+No report covers an AP S700 V2.0 with an ESPHome proxy or a connected load, or AC and
+DC switching at 60 Hz on that model.
+See [Evidence and known limits](#evidence-and-known-limits).
+
+#### Before you start the check
+
+- Follow [Before you enable a control](#before-you-enable-a-control): no critical
+  loads, someone next to the station, automations paused, and Home Assistant and the
+  Bluetooth equipment powered from another source.
+- Choose one control, AC or DC. Leave the other output alone.
+- Check that **Telemetry available** is on and that Home Assistant and the station's
+  display show the same output states.
+- Write down the initial state of both outputs.
+- Make sure that you can switch the output with the station's own buttons.
+
+If you cannot meet one of these conditions, do not run the check.
+
+#### Check one control
+
+1. In Home Assistant, switch the output to the opposite of its initial state. Send
+   the action only once.
+2. Watch the station and Home Assistant for up to one minute. Write down separately:
+   - whether Home Assistant completed the action or showed an error;
+   - whether the switch reached the requested state, and after about how many seconds;
+   - what you saw on the station's display or on a connected non-critical load;
+   - whether the other output changed.
+3. If everything matched, switch the output back to its initial state, once, and write
+   down the same details. The two actions cover both on and off.
+4. Check on the station that both outputs are back in their initial state.
+
+To check the other control, start again from the beginning. One minute is a limit for
+this check, not a specification of the station. If you request a state that the
+station already reports, the integration sends no command, so that is not a test.
+
+#### When to stop
+
+Stop sending commands from Home Assistant if:
+
+- Home Assistant shows an error;
+- the switch does not reach the requested state within one minute, or changes back;
+- the station and Home Assistant show different states;
+- the other output changes;
+- telemetry stops, or the station disconnects or reconnects;
+- anything else unexpected happens, such as a fault code.
+
+Do not repeat the command, even if the error message suggests a retry. The first
+command may still have taken effect. Use the station's buttons to restore the initial
+state, and confirm it on the station's display. If you notice heat, smoke, or an
+unusual smell or noise, move to safety and follow the manufacturer's instructions.
+
+Do not restart the station, interrupt Bluetooth, or repeat the check to reproduce a
+problem. A single incomplete observation is still useful.
+
+#### What each observation shows
+
+| Observation | What it shows | What it does not show |
+|---|---|---|
+| The action completed in Home Assistant | The action was accepted; a command may have been sent over Bluetooth | That the station applied it |
+| The switch reached the requested state | New telemetry from the station reports that state | That your command caused it, or that the output has power |
+| You saw a connected load turn on or off | The physical effect on that station, in that check | That other stations, firmware, Bluetooth routes, or loads behave the same way |
+
+None of these is a HIL qualification. That is a separate, reviewed process for an exact
+model, revision, firmware, and route.
+
+#### Share what you saw
+
+Post your report in one of these places:
+
+- AP R1500 LITE: [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+- AP S700 V2.0: [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+- Another model or revision, or a separate report:
+  [compatibility report form](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new?template=compatibility_report.yml)
+
+Copy this template. Write `unknown` instead of guessing, and do not copy versions from
+this guide. An AP S700 V2.0 does not report its hardware or firmware version.
+
+```text
+Model on the label:
+Hardware / firmware shown in Home Assistant:
+Integration version (add the commit or local changes if it is not a release):
+Home Assistant version:
+Bluetooth route: local adapter / ESPHome proxy / unknown
+Control checked: AC / DC
+Initial state: AC on/off, DC on/off
+Connected load: none / type
+Station restarted shortly before the check: yes / no / unknown
+
+First action: ON / OFF
+- Home Assistant: completed / error message
+- Switch reached the requested state: yes, after about __ seconds / no
+- Seen on the display or load: what happened / not observed
+- Other output changed: yes / no
+
+Second action: ON / OFF / not sent
+- Home Assistant: completed / error message
+- Switch reached the requested state: yes, after about __ seconds / no
+- Seen on the display or load: what happened / not observed
+- Other output changed: yes / no
+
+Telemetry silence, disconnect, or reconnect: none / what happened
+Stopped early: no / reason
+Final state, and how you restored it: Home Assistant / station buttons / not restored
+```
+
+Issues are public. The integration does not upload anything, so you decide what to
+post, and the text template is enough. Remove Bluetooth addresses, serial numbers,
+credentials, network names, locations, personal data, and exact times. Downloaded
+diagnostics hide Bluetooth addresses and device names but include connection times.
+Logs can contain the Bluetooth address. Check every file, screenshot, and photo before
+you attach it.
 
 ## Conservative automation examples
 

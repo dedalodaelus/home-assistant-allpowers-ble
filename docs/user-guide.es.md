@@ -364,8 +364,131 @@ Una estación, un adaptador Bluetooth local y un cliente distinto.
   no está disponible y el proxy no se ha verificado. No se afirma cualificación
   física de esta versión.
 
-Puedes aportar observaciones en cualquiera de las dos issues de forma voluntaria. No
-activan controles ni cualifican hardware.
+Para compartir tus observaciones, usa la
+[lista opcional de observaciones](#lista-opcional-de-observaciones).
+
+### Lista opcional de observaciones
+
+Si ya usas uno de estos controles, puedes comprobarlo una vez y contarnos qué has
+visto. Es voluntario y puedes parar en cualquier momento. No necesitas Git, Python ni
+una campaña HIL. Tu informe no cualifica hardware ni activa más controles, y puedes
+seguir usando el control sin enviarlo.
+
+Este proyecto no tiene resultados de pruebas físicas de la versión actual de estos
+controles en ninguno de los dos modelos. Ningún informe cubre un AP R1500 LITE con un
+adaptador Bluetooth local. Ningún informe cubre un AP S700 V2.0 con un proxy ESPHome o
+con una carga conectada, ni el encendido y apagado de CA y CC a 60 Hz en ese modelo.
+Consulta [Evidencia y límites conocidos](#evidencia-y-límites-conocidos).
+
+#### Antes de empezar la comprobación
+
+- Sigue [Antes de activar un control](#antes-de-activar-un-control): sin cargas
+  críticas, con una persona junto a la estación, las automatizaciones en pausa, y Home
+  Assistant y el equipo Bluetooth alimentados desde otra fuente.
+- Elige un solo control, CA o CC. No toques la otra salida.
+- Comprueba que **Telemetría disponible** está activa y que Home Assistant y la pantalla
+  de la estación muestran los mismos estados de salida.
+- Apunta el estado inicial de las dos salidas.
+- Asegúrate de que puedes cambiar la salida con los botones de la estación.
+
+Si no puedes cumplir alguna de estas condiciones, no hagas la comprobación.
+
+#### Comprobar un control
+
+1. En Home Assistant, cambia la salida al estado contrario al inicial. Envía la acción
+   una sola vez.
+2. Observa la estación y Home Assistant durante un minuto como máximo. Apunta por
+   separado:
+   - si Home Assistant completó la acción o mostró un error;
+   - si el interruptor llegó al estado solicitado y cuántos segundos tardó, más o menos;
+   - qué viste en la pantalla de la estación o en una carga no crítica conectada;
+   - si cambió la otra salida.
+3. Si todo coincidió, devuelve la salida a su estado inicial, una sola vez, y apunta los
+   mismos datos. Las dos acciones cubren el encendido y el apagado.
+4. Comprueba en la estación que las dos salidas han vuelto a su estado inicial.
+
+Para comprobar el otro control, vuelve a empezar desde el principio. El minuto es un
+límite de esta comprobación, no una especificación de la estación. Si solicitas un estado
+que la estación ya comunica, la integración no envía ningún comando, así que no sirve como
+prueba.
+
+#### Cuándo parar
+
+Deja de enviar comandos desde Home Assistant si:
+
+- Home Assistant muestra un error;
+- el interruptor no llega al estado solicitado en un minuto o vuelve al anterior;
+- la estación y Home Assistant muestran estados distintos;
+- cambia la otra salida;
+- la telemetría se detiene, o la estación se desconecta o se reconecta;
+- ocurre cualquier otra cosa inesperada, como un código de fallo.
+
+No repitas el comando, aunque el mensaje de error sugiera reintentarlo. El primero puede
+haber tenido efecto. Usa los botones de la estación para recuperar el estado inicial y
+confírmalo en su pantalla. Si notas calor, humo o un olor o ruido extraño, ponte a salvo y
+sigue las instrucciones del fabricante.
+
+No reinicies la estación, cortes el Bluetooth ni repitas la comprobación para reproducir un
+problema. Una sola observación incompleta también es útil.
+
+#### Qué demuestra cada observación
+
+| Observación | Qué demuestra | Qué no demuestra |
+|---|---|---|
+| La acción se completó en Home Assistant | La acción se aceptó; puede haberse enviado un comando por Bluetooth | Que la estación lo aplicara |
+| El interruptor llegó al estado solicitado | La telemetría nueva de la estación comunica ese estado | Que tu comando lo causara o que haya tensión en la salida |
+| Viste encenderse o apagarse una carga conectada | El efecto físico en esa estación y en esa comprobación | Que otras estaciones, versiones de firmware, rutas Bluetooth o cargas se comporten igual |
+
+Nada de esto es una cualificación HIL. Ese es un proceso aparte, con revisión, para un
+modelo, una revisión, un firmware y una ruta exactos.
+
+#### Compartir lo que has visto
+
+Publica tu informe en uno de estos sitios:
+
+- AP R1500 LITE: [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+- AP S700 V2.0: [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+- Otro modelo o revisión, o un informe aparte:
+  [formulario de compatibilidad](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new?template=compatibility_report.yml)
+  (en inglés)
+
+Copia esta plantilla. Escribe `desconocido` en lugar de suponer un dato y no copies
+versiones de esta guía. AP S700 V2.0 no comunica su versión de hardware ni de firmware.
+
+```text
+Modelo de la etiqueta:
+Hardware / firmware que muestra Home Assistant:
+Versión de la integración (añade el commit o los cambios locales si no es una publicada):
+Versión de Home Assistant:
+Ruta Bluetooth: adaptador local / proxy ESPHome / desconocida
+Control comprobado: CA / CC
+Estado inicial: CA encendida/apagada, CC encendida/apagada
+Carga conectada: ninguna / tipo
+Estación reiniciada poco antes de la comprobación: sí / no / desconocido
+
+Primera acción: ENCENDER / APAGAR
+- Home Assistant: completada / mensaje de error
+- El interruptor llegó al estado solicitado: sí, en unos __ segundos / no
+- Visto en la pantalla o la carga: qué ocurrió / no observado
+- Cambió la otra salida: sí / no
+
+Segunda acción: ENCENDER / APAGAR / no enviada
+- Home Assistant: completada / mensaje de error
+- El interruptor llegó al estado solicitado: sí, en unos __ segundos / no
+- Visto en la pantalla o la carga: qué ocurrió / no observado
+- Cambió la otra salida: sí / no
+
+Silencio de telemetría, desconexión o reconexión: ninguno / qué ocurrió
+Parada anticipada: no / motivo
+Estado final y cómo lo recuperaste: Home Assistant / botones de la estación / sin recuperar
+```
+
+Las issues son públicas. La integración no sube nada, así que tú decides qué publicas, y
+basta con la plantilla de texto. Quita direcciones Bluetooth, números de serie,
+credenciales, nombres de red, ubicaciones, datos personales y horas exactas. Los
+diagnósticos descargados ocultan las direcciones Bluetooth y los nombres de dispositivo,
+pero incluyen las horas de conexión. Los registros pueden contener la dirección Bluetooth.
+Revisa cada archivo, captura y foto antes de adjuntarlos.
 
 ## Ejemplos de automatización conservadora
 

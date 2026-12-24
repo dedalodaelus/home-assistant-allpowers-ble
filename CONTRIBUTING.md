@@ -40,8 +40,9 @@ repository's safety and validation checklist.
 - Search existing issues and pull requests.
 - Share ordinary feedback on experimental controls without Git, Python or HIL.
   [ADR 0018](docs/architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md)
-  describes the contribution paths, and [#502](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/502)
-  tracks the optional volunteer checklist.
+  describes the contribution paths. The
+  [optional feedback checklist](docs/user-guide.md#optional-feedback-checklist)
+  has the steps, stop conditions, and a report template.
 - For the short, Git-based path from HIL onboarding through reviewed Bronze,
   Silver, or Gold evidence and a `devel` PR, start with the
   [HIL evidence contributor quickstart](docs/hil-contributor-quickstart.md).
