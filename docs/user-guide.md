@@ -167,9 +167,10 @@ old state to construct a write.
 
 Diagnostic and advanced tuning entities are disabled by default where appropriate.
 The car-charger control is unavailable until it is explicitly enabled in the
-integration options. Experimental profiles provide telemetry only. The exceptions are the AC and DC
-controls described in [Experimental AC and DC controls](#experimental-ac-and-dc-controls),
-which you must enable yourself for an eligible R1500 LITE or S700 V2.0.
+integration options. Experimental profiles provide telemetry only, except for the
+independently opted-in AC/DC controls for eligible R1500 LITE and S700 V2.0 scopes.
+For S700 V2.0, Refresh status is unavailable because its profile uses spontaneous
+notifications and the integration sends no status requests.
 Diagnostic counter entities accumulate over the client lifetime, including
 reconnects, and intentionally do not expose a long-term statistics state class.
 
@@ -279,10 +280,12 @@ stay blocked on the R1500 LITE, even if you turn on their general options.
    output control**, or both. Enable only what you need.
 4. Select **I understand and accept the experimental control risks** and submit.
 
-The switch appears without a restart. If the AC and DC options are missing, the
-station is not eligible at that moment: it may be disconnected, may not have sent
-its settings yet, or may have another version. Wait for a connection and open the
-options again.
+The options appear without a restart when a scope is eligible. R1500 LITE requires
+matching hardware and firmware facts from the current Bluetooth session. S700 V2.0
+requires its exact identity and a fresh compatible status frame with baseline bit
+`0x08` set and no unknown status bits. If the station is disconnected or the
+required current-session data is not fresh, the options are unavailable. A stored
+consent remains visible so you can withdraw it even when the scope is not eligible.
 
 Your choice is saved for this station and survives restarts and reconnections. If
 a later release changes the reviewed scope, the control stays blocked until you
@@ -312,9 +315,11 @@ control does not change the output or undo a command that was already sent.
   users who can control it can use it at any time, even when nobody is near the
   station. The warning does not prevent this.
 
-The integration rejects a command when the state or settings are out of date, the
-version does not match, a previous command is unresolved, or the station reports
-status flags that the integration does not know.
+The integration rejects output commands when status is stale, a previous output
+command is unresolved, or status flags are unknown. R1500 LITE also requires its
+current-session hardware and firmware values to match the reviewed scope. S700 V2.0
+does not report or require those versions; its output checks require exact identity
+and fresh compatible status with baseline bit `0x08` set and no unknown bits.
 
 ### Evidence and known limits
 
@@ -414,11 +419,13 @@ route and model-detection history can be compared after recovery.
 
 ## Communication contract and IoT class
 
-The manifest declares `iot_class: local_polling` because normal operation depends
-on periodic local status requests while still consuming push notifications.
+The manifest declares `iot_class: local_polling` because normal operation for
+active-poll profiles depends on periodic local status requests while still
+consuming push notifications. AP S700 V2.0 is a passive exception: it relies on
+spontaneous FFF1 status notifications and receives no status-request writes.
 
-- Polling path: the client sends a status-request frame every configured
-   `status_interval`.
+- Polling path: active-poll profiles send a status-request frame every configured
+  `status_interval`; S700 V2.0 does not.
 - Push path: status and settings notifications can arrive at any time and update
    entity state without waiting for the next request.
 - Recovery path: watchdog and reconnect traffic exists only to recover transport
@@ -452,9 +459,9 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
-| Settings keepalive | Off | Experimental; disabled unless explicitly enabled |
-| Settings keepalive interval | 540 s | 60–540 s |
-| Car charger control | Off | Experimental; exposes no writable control until enabled |
+| Settings keepalive | Off | Experimental; disabled unless explicitly enabled and not offered for telemetry-only `AP S*` models |
+| Settings keepalive interval | 540 s | 60–540 s; not in the options form for telemetry-only `AP S*` models. Their disabled-by-default number entity has no effect. |
+| Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |
 | Experimental AC output control | Off | Shown only for an [eligible station](#experimental-ac-and-dc-controls); requires accepting the risks |
 | Experimental DC output control | Off | Same conditions, independent of AC |
 

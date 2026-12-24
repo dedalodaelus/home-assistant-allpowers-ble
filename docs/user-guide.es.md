@@ -167,9 +167,10 @@ Los valores y controles pasan a no disponibles cuando la información necesaria
 está obsoleta. Así se evita mostrar como actual un estado antiguo o construir una
 escritura a partir de datos de una sesión anterior.
 
-Los perfiles experimentales solo ofrecen telemetría. Las excepciones son los
-[controles experimentales de CA y CC](#controles-experimentales-de-ca-y-cc), que
-debes activar tú para R1500 LITE o S700 V2.0 cuando su alcance sea elegible.
+Los perfiles experimentales solo ofrecen telemetría, salvo los controles de CA/CC
+con opt-in independiente para alcances elegibles de R1500 LITE y S700 V2.0. Para
+S700 V2.0, el botón Actualizar estado no está disponible porque el perfil usa
+notificaciones espontáneas y la integración no envía solicitudes de estado.
 Los contadores de diagnóstico son valores de sesión y no exponen una clase de
 estado para estadísticas de largo plazo.
 
@@ -285,9 +286,13 @@ opciones generales.
 4. Marca **Entiendo y acepto los riesgos del control experimental** y envía el
    formulario.
 
-El interruptor aparece sin reiniciar. Si no ves las opciones de CA y CC, la estación
-no es elegible en ese momento: puede estar desconectada, no haber enviado aún sus
-ajustes o tener otra versión. Espera a que se conecte y vuelve a abrir las opciones.
+Las opciones aparecen sin reiniciar cuando el alcance es elegible. R1500 LITE
+requiere que los datos de hardware y firmware coincidan en la sesión Bluetooth
+actual. S700 V2.0 requiere su identidad exacta y una trama de estado compatible y
+reciente, con el bit base `0x08` activo y sin bits desconocidos. Si la estación está
+desconectada o faltan datos recientes de la sesión, las opciones no están
+disponibles. Un opt-in guardado permanece visible para que puedas retirarlo aunque
+el alcance ya no sea elegible.
 
 Tu elección se guarda para esta estación y se conserva tras reinicios y
 reconexiones. Si una versión posterior cambia el alcance revisado, el control queda
@@ -318,9 +323,12 @@ un control no cambia la salida ni deshace un comando ya enviado.
   en cualquier momento, aunque no haya nadie junto a la estación. El aviso no lo
   impide.
 
-La integración rechaza un comando si el estado o los ajustes no son recientes, la
-versión no coincide, hay un comando anterior sin resolver o la estación comunica
-indicadores de estado que la integración no conoce.
+La integración rechaza comandos de salida si el estado está obsoleto, hay un
+comando de salida anterior sin resolver o los indicadores de estado son
+desconocidos. R1500 LITE también requiere que los valores de hardware y firmware
+de la sesión actual coincidan con el alcance revisado. S700 V2.0 no comunica ni
+requiere esas versiones; sus comprobaciones exigen identidad exacta y estado
+compatible reciente, con el bit base `0x08` activo y sin bits desconocidos.
 
 ### Evidencia y límites conocidos
 
@@ -421,12 +429,14 @@ de ruta y detección de modelo tras la recuperación.
 
 ## Contrato de comunicación y clase IoT
 
-El manifiesto declara `iot_class: local_polling` porque la operación normal
-depende de solicitudes periódicas locales de estado y, al mismo tiempo,
-consume notificaciones push.
+El manifiesto declara `iot_class: local_polling` porque la operación normal de
+los perfiles de polling activo depende de solicitudes periódicas locales de
+estado y, al mismo tiempo, consume notificaciones push. AP S700 V2.0 es una
+excepción pasiva: usa notificaciones espontáneas FFF1 y no recibe escrituras de
+solicitud de estado.
 
-- Ruta de polling: el cliente envía una solicitud de estado cada
-   `status_interval` configurado.
+- Ruta de polling: los perfiles activos envían una solicitud de estado cada
+  `status_interval` configurado; S700 V2.0 no la envía.
 - Ruta push: las notificaciones de estado y ajustes pueden llegar en cualquier
    momento y actualizan entidades sin esperar a la siguiente solicitud.
 - Ruta de recuperación: el tráfico de watchdog y reconexión solo recupera la
@@ -458,9 +468,9 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
-| Keepalive de ajustes | Desactivado | Experimental |
-| Intervalo de keepalive | 540 s | 60–540 s |
-| Cargador de coche | Desactivado | Experimental y requiere activación expresa |
+| Keepalive de ajustes | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
+| Intervalo de keepalive | 540 s | 60–540 s; no aparece en el formulario de opciones para modelos `AP S*` de solo telemetría. Su entidad numérica, desactivada por defecto, no tiene efecto. |
+| Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
 | Control experimental de salida CA | Desactivado | Solo aparece con una [estación elegible](#controles-experimentales-de-ca-y-cc); exige aceptar los riesgos |
 | Control experimental de salida CC | Desactivado | Mismas condiciones, independiente de CA |
 
