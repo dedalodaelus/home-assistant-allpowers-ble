@@ -200,10 +200,6 @@
               "settings_stale_timeout": "Час очікування застарілих параметрів (секунди)",
               "settings_keepalive": "Увімкнути keepalive параметрів",
               "settings_keepalive_interval": "Інтервал keepalive параметрів (секунди)"
-            },
-            "data_description": {
-              "settings_keepalive": "Використовуйте лише тоді, коли дані параметрів перестають регулярно оновлюватися у вашому BLE-середовищі.",
-              "settings_keepalive_interval": "Менші значення збільшують трафік BLE. Встановіть значення значно нижче за час очікування застарілих параметрів."
             }
           },
           "experimental_controls": {

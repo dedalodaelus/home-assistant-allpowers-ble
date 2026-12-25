@@ -200,10 +200,6 @@
               "settings_stale_timeout": "Zeitlimit für veraltete Einstellungsdaten (Sekunden)",
               "settings_keepalive": "Keepalive für Einstellungen aktivieren",
               "settings_keepalive_interval": "Keepalive-Intervall für Einstellungen (Sekunden)"
-            },
-            "data_description": {
-              "settings_keepalive": "Nur verwenden, wenn Einstellungsdaten in deiner BLE-Umgebung nicht mehr zuverlässig aktualisiert werden.",
-              "settings_keepalive_interval": "Niedrigere Werte erhöhen den BLE-Datenverkehr. Wähle einen Wert deutlich unter dem Zeitlimit für veraltete Einstellungsdaten."
             }
           },
           "experimental_controls": {

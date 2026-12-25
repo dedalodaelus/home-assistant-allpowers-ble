@@ -200,10 +200,6 @@
               "settings_stale_timeout": "Time-out voor verouderde instellingen (seconden)",
               "settings_keepalive": "Keepalive voor instellingen inschakelen",
               "settings_keepalive_interval": "Keepalive-interval voor instellingen (seconden)"
-            },
-            "data_description": {
-              "settings_keepalive": "Gebruik dit alleen als instellingsgegevens in jouw BLE-omgeving niet meer regelmatig worden bijgewerkt.",
-              "settings_keepalive_interval": "Lagere waarden verhogen het BLE-verkeer. Houd deze waarde ruim onder de time-out voor verouderde instellingen."
             }
           },
           "experimental_controls": {
