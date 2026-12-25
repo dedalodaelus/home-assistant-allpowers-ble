@@ -313,8 +313,11 @@ Merge coordinated Home Assistant upgrades one at a time. The merge gate checks
 each proposal against the exact `devel` base recorded for that run, so an
 earlier green gate does not account for a later `devel` advance. The gate and
 the merge are not atomic, and this window is not closed automatically. If
-`devel` advanced after the gate ran, update the proposal and wait for fresh
-required checks before merging. After each merge, wait for the push CI described
+`devel` advanced after the gate ran, a maintainer must close and reopen the PR
+to trigger fresh required checks, then confirm that they passed for the current
+base and head before merging. Do not use GitHub's **Update branch** button: it
+adds a commit that makes the publisher reject the branch on later dispatches.
+After each merge, wait for the push CI described
 in [Validating the integrated `devel` revision](#validating-the-integrated-devel-revision)
 to pass before merging another upgrade.
 
