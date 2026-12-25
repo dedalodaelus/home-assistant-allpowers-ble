@@ -185,6 +185,8 @@ def test_asset_content_is_never_parsed_as_markdown(root: Path) -> None:
         ('![Alt](image.png "Title")', ["image.png"]),
         ("![Alt](<my image.png>)", ["my image.png"]),
         ("[![](image.png)](https://example.invalid)", ["image.png"]),
+        ("[![thumb](https://e.invalid/t.png)](assets/x.png)", ["assets/x.png"]),
+        ("![a [b] c](assets/x.png)", ["assets/x.png"]),
         ("<IMG alt='a > b' SRC=\"image.png\" />", ["image.png"]),
         ("<img\n  width=3\n  src=image.png>", ["image.png"]),
         ('<img data-src="other.png" alt="src=no.png" src="image.png">', ["image.png"]),

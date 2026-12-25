@@ -47,7 +47,7 @@ REQUIRED_MARKDOWN_HEADINGS = {
         "## Repairs de Home Assistant",
     },
 }
-MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+MARKDOWN_LINK = re.compile(r"\]\(([^)]+)\)")
 LINK_TITLE = re.compile(r"""^(\S+)\s+["'].*$""", re.DOTALL)
 HTML_IMAGE = re.compile(r"""<img\b(?:"[^"]*"|'[^']*'|[^'">])*>""", re.IGNORECASE)
 EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "data:", "//")
