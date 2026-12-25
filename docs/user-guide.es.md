@@ -667,8 +667,8 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
-| Keepalive de ajustes | Desactivado | Escritura de ajustes opcional; puede aparecer en estaciones no compatibles y no enviar nada. Consulta [Keepalive de ajustes](#keepalive-de-ajustes). |
-| Intervalo de keepalive | 540 s | 60–540 s; debe ser menor que el tiempo de validez de ajustes mientras el keepalive esté activado |
+| Keepalive de ajustes | Desactivado | Oculto en perfiles `AP S*` de solo telemetría salvo que ya esté activado. En candidatos no identificados no envía escrituras de ajustes, pero puede solicitar estado o renovar la conexión. Consulta [Keepalive de ajustes](#keepalive-de-ajustes). |
+| Intervalo de keepalive | 540 s | 60–540 s; debe ser menor que la caducidad de ajustes mientras esté activado. No se ofrece en perfiles `AP S*` de solo telemetría; su entidad numérica, desactivada por defecto, no tiene efecto. |
 | Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
 | Control experimental de salida CA | Desactivado | Solo aparece con una [estación elegible](#controles-experimentales-de-ca-y-cc); exige aceptar los riesgos |
 | Control experimental de salida CC | Desactivado | Mismas condiciones, independiente de CA |
@@ -688,13 +688,24 @@ Hay tres tipos de tráfico que es fácil confundir:
 | Tráfico | Qué envía | Cuándo |
 |---|---|---|
 | Consulta de estado | Una solicitud de estado; no cambia los ajustes | En cada intervalo de solicitud de estado, en estaciones que usan polling. La opción de keepalive no le afecta. |
-| Keepalive automático de ajustes | Una escritura que repite los ajustes actuales de la estación | Solo con la opción activada: una vez al recibir ajustes recientes y después cuando pasa el intervalo sin ninguna escritura de ajustes |
+| Keepalive automático de ajustes | Una escritura que repite los ajustes actuales de la estación | Solo con la opción activada: una vez al recibir ajustes recientes en cada conexión Bluetooth y después cuando pasa el intervalo sin ninguna escritura de ajustes |
 | Botón **Enviar keepalive de ajustes** | La misma escritura, una sola vez | Solo al pulsarlo, aunque la opción automática esté desactivada. La entidad del botón está desactivada por defecto. |
 
 Ambas escrituras de keepalive requieren un perfil compatible (R600 o VOLIX P1800,
 hardware `0.3`) y ajustes recientes de la sesión Bluetooth actual. Se bloquean
-mientras otro cambio de ajustes espera confirmación. La opción también puede aparecer
-en otras estaciones, como AP R1500 LITE o AP S700 V2.0, pero en ellas no envía nada.
+mientras otro cambio de ajustes espera confirmación. La opción puede aparecer en
+otras estaciones, como AP R1500 LITE o AP S700 V2.0, pero los perfiles sin ese soporte
+nunca reciben escrituras de ajustes. Si el modelo o la autorización de escritura no
+están confirmados, el mantenimiento automático puede solicitar estado. Si los ajustes
+siguen faltando o no son seguros al llegar el intervalo configurado, puede renovar la
+conexión Bluetooth. Esto también puede ocurrir en un candidato sin identificar; la
+opción automática no controla solo escrituras de ajustes.
+
+Si una escritura de keepalive en un R600 no va seguida de una notificación nueva de
+ajustes, la integración renueva la sesión Bluetooth al siguiente intervalo de
+keepalive. La nueva sesión debe aportar ajustes recientes antes de otra escritura.
+El envío inicial de keepalive se realiza una vez tras recibir ajustes recientes en
+cada conexión Bluetooth.
 
 Plantéate la opción automática solo si los controles de ECO, modo de trabajo o tiempo
 de apagado ECO dejan de estar disponibles porque los ajustes caducan. Puede ayudar a

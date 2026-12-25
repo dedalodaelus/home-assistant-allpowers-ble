@@ -203,7 +203,7 @@
               "settings_keepalive_interval": "Settings keepalive interval (seconds)"
             },
             "data_description": {
-              "settings_keepalive": "Optional and off by default. Periodically re-sends the station's current settings. This is a settings write, separate from normal status polling. It may help if ECO or work mode controls become unavailable because settings data goes stale. Depending on model, firmware, and conditions, the station may beep, stay awake or change its auto-off behavior, and use more battery. It is not guaranteed to prevent shutdown. Turn this option off to stop automatic sends.",
+              "settings_keepalive": "Optional and off by default. With a supported profile, fresh settings, and no pending settings change, it can periodically re-send the station's current settings. This settings write is separate from normal status polling. If the model or write authorization is unconfirmed, it may request status; if settings remain missing or unsafe at the configured interval, it may renew the Bluetooth connection, including on an unidentified candidate. It may help if ECO or work mode controls become unavailable because settings data goes stale. Depending on model, firmware, and conditions, the station may beep, stay awake or change its auto-off behavior, and use more battery. It is not guaranteed to prevent shutdown. Turn this option off to stop automatic keepalive and recovery traffic.",
               "settings_keepalive_interval": "From 60 to 540 seconds. When keepalive is enabled, this must be less than the settings stale timeout. Lower values send settings writes more often and increase BLE traffic."
             }
           },

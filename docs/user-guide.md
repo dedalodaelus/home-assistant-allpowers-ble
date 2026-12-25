@@ -654,8 +654,8 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
-| Settings keepalive | Off | Optional settings write; may appear on unsupported stations and send nothing. See [Settings keepalive](#settings-keepalive). |
-| Settings keepalive interval | 540 s | 60–540 s; must be less than the settings stale timeout while keepalive is enabled |
+| Settings keepalive | Off | Hidden for telemetry-only `AP S*` profiles unless already enabled. On an unidentified candidate it never sends settings writes, but may request status or renew the connection. See [Settings keepalive](#settings-keepalive). |
+| Settings keepalive interval | 540 s | 60–540 s; must be less than settings stale timeout while enabled. Not offered on telemetry-only `AP S*` profiles; their disabled-by-default interval number entity has no effect. |
 | Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |
 | Experimental AC output control | Off | Shown only for an [eligible station](#experimental-ac-and-dc-controls); requires accepting the risks |
 | Experimental DC output control | Off | Same conditions, independent of AC |
@@ -675,13 +675,23 @@ Three kinds of traffic are easy to confuse:
 | Traffic | What it sends | When |
 |---|---|---|
 | Status polling | A status request; it does not change settings | Every status request interval, on stations that use polling. Not affected by the keepalive option. |
-| Automatic settings keepalive | A settings write that repeats the station's current settings | Only while the option is on: once after fresh settings arrive, then whenever the interval passes without a settings write |
+| Automatic settings keepalive | A settings write that repeats the station's current settings | Only while the option is on: once after fresh settings arrive on each Bluetooth connection, then whenever the interval passes without a settings write |
 | **Send settings keepalive** button | The same write, once | Only when you press it, even if the automatic option is off. The button entity is disabled by default. |
 
 Both keepalive writes require a supported profile (R600 or VOLIX P1800, hardware
 `0.3`) and fresh settings from the current Bluetooth session. They are blocked while
-another settings change is awaiting confirmation. The option may also appear for
-other stations, such as AP R1500 LITE or AP S700 V2.0, but it sends nothing there.
+another settings change is awaiting confirmation. The option can appear for other
+stations, such as AP R1500 LITE or AP S700 V2.0, but never sends settings writes on
+profiles without that write support. If the model or write authorization is
+unconfirmed, automatic maintenance may request status. If settings remain missing or
+unsafe at the configured interval, it may renew the Bluetooth connection. This can
+happen on an unidentified candidate; the automatic option can also cause recovery
+traffic.
+
+If an R600 keepalive write is not followed by a fresh settings notification, the
+integration renews the Bluetooth session at the next keepalive interval. The next
+session must provide fresh settings before another write. The initial keepalive is
+sent once after fresh settings arrive on each Bluetooth connection.
 
 Consider the automatic option only if ECO, work mode, or ECO shutdown time controls
 become unavailable because settings data goes stale. It may help keep that data
