@@ -31,6 +31,7 @@ from custom_components.allpowers_ble.const import (
     CONF_STATUS_INTERVAL,
     CONF_WATCHDOG_TIMEOUT,
 )
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests._config_flow.support import _config_entry
 from tests.helpers import configured_entry, settings, snapshot
@@ -258,24 +259,74 @@ def test_experimental_section_description_applies_to_all_profiles() -> None:
         assert "LITE" not in description
 
 
-@pytest.mark.asyncio
-async def test_options_form_resolves_scope_from_fresh_current_session_settings() -> (
-    None
-):
+def _eligible_r1500_state() -> AllpowersSnapshot:
     fresh_settings = settings(
         hardware_version="0.1",
         raw_hardware_version=1,
         firmware_version="0.6",
         raw_firmware_version=6,
     )
-    state = replace(
+    return replace(
         snapshot(settings_data=fresh_settings),
         model_identity="AP R1500 LITE",
         advertised_name="AP R1500 LITE",
         session_hardware_version="0.1",
         session_raw_hardware_version=1,
     )
-    entry, _, _, _ = configured_entry(state=state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["en", "es"])
+async def test_every_options_section_and_field_has_a_label_where_ha_reads_it(
+    language: str,
+) -> None:
+    """Home Assistant shows the raw key unless the label is under its section."""
+    entry, _, _, _ = configured_entry(state=_eligible_r1500_state())
+    flow = flow_options.AllpowersOptionsFlow()
+    cast(Any, flow).config_entry = entry
+    form = cast(Any, await flow.async_step_init())
+    rendered = {
+        section_key.key: {field.key for field in form_section.schema.schema}
+        for section_key, form_section in form["data_schema"].schema.items()
+    }
+    assert set(rendered) == {
+        "connection_health",
+        "advanced_timing",
+        "experimental_controls",
+    }
+    assert {
+        ENABLE_EXPERIMENTAL_AC_OUTPUT,
+        ENABLE_EXPERIMENTAL_DC_OUTPUT,
+        ACKNOWLEDGE_EXPERIMENTAL_RISK,
+    } <= rendered["experimental_controls"]
+
+    path = (
+        Path(__file__).parents[2]
+        / "custom_components"
+        / "allpowers_ble"
+        / "translations"
+        / f"{language}.json"
+    )
+    translation = json.loads(path.read_text(encoding="utf-8"))
+    sections = translation["options"]["step"]["init"]["sections"]
+    missing = {
+        f"{section}.name"
+        for section in rendered
+        if not sections.get(section, {}).get("name")
+    } | {
+        f"{section}.data.{field}"
+        for section, fields in rendered.items()
+        for field in fields
+        if not sections.get(section, {}).get("data", {}).get(field)
+    }
+    assert missing == set()
+
+
+@pytest.mark.asyncio
+async def test_options_form_resolves_scope_from_fresh_current_session_settings() -> (
+    None
+):
+    entry, _, _, _ = configured_entry(state=_eligible_r1500_state())
     flow = flow_options.AllpowersOptionsFlow()
     cast(Any, flow).config_entry = entry
     assert (await flow.async_step_init())["type"] == "form"

@@ -185,23 +185,28 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Temporizacion avanzada",
-          "connection_health": "Salud de conexion",
-          "experimental_controls": "Controles experimentales",
-          "reconnect_max_delay": "Retardo máximo de reconexión (segundos)",
-          "settings_keepalive": "Activar keepalive de ajustes",
-          "settings_keepalive_interval": "Intervalo de keepalive de ajustes (segundos)",
-          "settings_stale_timeout": "Tiempo de validez de los ajustes (segundos)",
-          "stale_timeout": "Tiempo de telemetría obsoleta (segundos)",
-          "status_interval": "Intervalo de solicitud de estado (segundos)",
-          "watchdog_timeout": "Tiempo del watchdog de protocolo (segundos)"
-        },
-        "data_description": {
-          "settings_keepalive": "Usala solo cuando los ajustes dejen de actualizarse de forma consistente en tu entorno BLE.",
-          "settings_keepalive_interval": "Valores bajos incrementan el trafico BLE. Mantenlo claramente por debajo del tiempo de validez de ajustes."
-        },
         "sections": {
+          "connection_health": {
+            "name": "Salud de conexión",
+            "data": {
+              "status_interval": "Intervalo de solicitud de estado (segundos)",
+              "stale_timeout": "Tiempo de telemetría obsoleta (segundos)",
+              "watchdog_timeout": "Tiempo del watchdog de protocolo (segundos)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Temporización avanzada",
+            "data": {
+              "reconnect_max_delay": "Retardo máximo de reconexión (segundos)",
+              "settings_stale_timeout": "Tiempo de validez de los ajustes (segundos)",
+              "settings_keepalive": "Activar keepalive de ajustes",
+              "settings_keepalive_interval": "Intervalo de keepalive de ajustes (segundos)"
+            },
+            "data_description": {
+              "settings_keepalive": "Úsala solo cuando los ajustes dejen de actualizarse de forma consistente en tu entorno BLE.",
+              "settings_keepalive_interval": "Valores bajos incrementan el tráfico BLE. Mantén este valor claramente por debajo del tiempo de validez de ajustes."
+            }
+          },
           "experimental_controls": {
             "name": "Controles experimentales",
             "description": "Estos controles experimentales solo están disponibles para los modelos y revisiones revisados individualmente que se indican abajo. El dispositivo puede aceptar un comando sin aplicarlo; las automatizaciones pueden llamar a los controles habilitados; y retirar el consentimiento no revierte un comando ya enviado.",
@@ -219,7 +224,7 @@
             }
           }
         },
-        "description": "Los valores por defecto coinciden con lo observado en R600. El keepalive y los controles experimentales estan desactivados salvo que se habiliten expresamente. Los controles experimentales se limitan a perfiles y revisiones revisados individualmente.",
+        "description": "Los valores por defecto coinciden con lo observado en R600. El keepalive y los controles experimentales están desactivados salvo que se habiliten expresamente. Los controles experimentales se limitan a perfiles y revisiones revisados individualmente.",
         "title": "Opciones de ALLPOWERS BLE"
       }
     }

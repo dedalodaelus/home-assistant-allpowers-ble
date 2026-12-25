@@ -183,23 +183,29 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "詳細なタイミング設定",
-          "connection_health": "接続状態",
-          "reconnect_max_delay": "最大再接続遅延（秒）",
-          "settings_keepalive": "設定のキープアライブを有効化",
-          "settings_keepalive_interval": "設定キープアライブ間隔（秒）",
-          "stale_timeout": "テレメトリー失効タイムアウト（秒）",
-          "status_interval": "ステータス要求間隔（秒）",
-          "watchdog_timeout": "プロトコルウォッチドッグのタイムアウト（秒）",
-          "settings_stale_timeout": "設定データ失効タイムアウト（秒）"
-        },
-        "data_description": {
-          "settings_keepalive": "BLE 環境で設定データが安定して更新されなくなった場合にのみ使用してください。",
-          "settings_keepalive_interval": "値を小さくすると BLE 通信量が増えます。設定データ失効タイムアウトより十分短くしてください。"
-        },
         "title": "ALLPOWERS BLE オプション",
         "sections": {
+          "connection_health": {
+            "name": "接続状態",
+            "data": {
+              "status_interval": "ステータス要求間隔（秒）",
+              "stale_timeout": "テレメトリー失効タイムアウト（秒）",
+              "watchdog_timeout": "プロトコルウォッチドッグのタイムアウト（秒）"
+            }
+          },
+          "advanced_timing": {
+            "name": "詳細なタイミング設定",
+            "data": {
+              "reconnect_max_delay": "最大再接続遅延（秒）",
+              "settings_stale_timeout": "設定データ失効タイムアウト（秒）",
+              "settings_keepalive": "設定のキープアライブを有効化",
+              "settings_keepalive_interval": "設定キープアライブ間隔（秒）"
+            },
+            "data_description": {
+              "settings_keepalive": "BLE 環境で設定データが安定して更新されなくなった場合にのみ使用してください。",
+              "settings_keepalive_interval": "値を小さくすると BLE 通信量が増えます。設定データ失効タイムアウトより十分短くしてください。"
+            }
+          },
           "experimental_controls": {
             "data": {
               "enable_car_charger": "実験的なカーチャージャー制御を有効化"

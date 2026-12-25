@@ -286,6 +286,12 @@ opciones generales.
 4. Marca **Entiendo y acepto los riesgos del control experimental** y envía el
    formulario.
 
+![Formulario de opciones de Home Assistant en inglés, con la sección Experimental controls abierta. Las opciones separadas de CA y CC y la aceptación de riesgos están desactivadas.](assets/home-assistant/experimental-ac-dc-options.png)
+
+*Solo interfaz de prueba: es el formulario real de Home Assistant, en inglés, con una
+AP R1500 LITE simulada y sin estación física. No demuestra detección, control ni
+validación del hardware. AP S700 V2.0 usa las mismas opciones.*
+
 Las opciones aparecen sin reiniciar cuando el alcance es elegible. R1500 LITE
 requiere que los datos de hardware y firmware coincidan en la sesión Bluetooth
 actual. S700 V2.0 requiere su identidad exacta y una trama de estado compatible y

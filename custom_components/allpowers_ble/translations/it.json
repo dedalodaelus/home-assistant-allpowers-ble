@@ -183,23 +183,29 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Temporizzazione avanzata",
-          "connection_health": "Stato della connessione",
-          "reconnect_max_delay": "Ritardo massimo di riconnessione (secondi)",
-          "settings_keepalive": "Attiva keepalive delle impostazioni",
-          "settings_keepalive_interval": "Intervallo keepalive delle impostazioni (secondi)",
-          "stale_timeout": "Timeout telemetria non aggiornata (secondi)",
-          "status_interval": "Intervallo richiesta stato (secondi)",
-          "watchdog_timeout": "Timeout watchdog del protocollo (secondi)",
-          "settings_stale_timeout": "Timeout dati impostazioni non aggiornati (secondi)"
-        },
-        "data_description": {
-          "settings_keepalive": "Usalo solo se i dati delle impostazioni smettono di aggiornarsi regolarmente nel tuo ambiente BLE.",
-          "settings_keepalive_interval": "Valori più bassi aumentano il traffico BLE. Mantieni questo intervallo ben al di sotto del timeout dei dati delle impostazioni non aggiornati."
-        },
         "title": "Opzioni ALLPOWERS BLE",
         "sections": {
+          "connection_health": {
+            "name": "Stato della connessione",
+            "data": {
+              "status_interval": "Intervallo richiesta stato (secondi)",
+              "stale_timeout": "Timeout telemetria non aggiornata (secondi)",
+              "watchdog_timeout": "Timeout watchdog del protocollo (secondi)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Temporizzazione avanzata",
+            "data": {
+              "reconnect_max_delay": "Ritardo massimo di riconnessione (secondi)",
+              "settings_stale_timeout": "Timeout dati impostazioni non aggiornati (secondi)",
+              "settings_keepalive": "Attiva keepalive delle impostazioni",
+              "settings_keepalive_interval": "Intervallo keepalive delle impostazioni (secondi)"
+            },
+            "data_description": {
+              "settings_keepalive": "Usalo solo se i dati delle impostazioni smettono di aggiornarsi regolarmente nel tuo ambiente BLE.",
+              "settings_keepalive_interval": "Valori più bassi aumentano il traffico BLE. Mantieni questo intervallo ben al di sotto del timeout dei dati delle impostazioni non aggiornati."
+            }
+          },
           "experimental_controls": {
             "data": {
               "enable_car_charger": "Attiva il controllo sperimentale del caricabatterie auto"

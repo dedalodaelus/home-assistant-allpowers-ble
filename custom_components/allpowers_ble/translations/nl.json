@@ -183,23 +183,29 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Geavanceerde timing",
-          "connection_health": "Verbindingsstatus",
-          "reconnect_max_delay": "Maximale vertraging voor opnieuw verbinden (seconden)",
-          "settings_keepalive": "Keepalive voor instellingen inschakelen",
-          "settings_keepalive_interval": "Keepalive-interval voor instellingen (seconden)",
-          "stale_timeout": "Time-out voor verouderde telemetrie (seconden)",
-          "status_interval": "Statusaanvraaginterval (seconden)",
-          "watchdog_timeout": "Time-out van protocolwatchdog (seconden)",
-          "settings_stale_timeout": "Time-out voor verouderde instellingen (seconden)"
-        },
-        "data_description": {
-          "settings_keepalive": "Gebruik dit alleen als instellingsgegevens in jouw BLE-omgeving niet meer regelmatig worden bijgewerkt.",
-          "settings_keepalive_interval": "Lagere waarden verhogen het BLE-verkeer. Houd deze waarde ruim onder de time-out voor verouderde instellingen."
-        },
         "title": "ALLPOWERS BLE-opties",
         "sections": {
+          "connection_health": {
+            "name": "Verbindingsstatus",
+            "data": {
+              "status_interval": "Statusaanvraaginterval (seconden)",
+              "stale_timeout": "Time-out voor verouderde telemetrie (seconden)",
+              "watchdog_timeout": "Time-out van protocolwatchdog (seconden)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Geavanceerde timing",
+            "data": {
+              "reconnect_max_delay": "Maximale vertraging voor opnieuw verbinden (seconden)",
+              "settings_stale_timeout": "Time-out voor verouderde instellingen (seconden)",
+              "settings_keepalive": "Keepalive voor instellingen inschakelen",
+              "settings_keepalive_interval": "Keepalive-interval voor instellingen (seconden)"
+            },
+            "data_description": {
+              "settings_keepalive": "Gebruik dit alleen als instellingsgegevens in jouw BLE-omgeving niet meer regelmatig worden bijgewerkt.",
+              "settings_keepalive_interval": "Lagere waarden verhogen het BLE-verkeer. Houd deze waarde ruim onder de time-out voor verouderde instellingen."
+            }
+          },
           "experimental_controls": {
             "data": {
               "enable_car_charger": "Experimentele bediening van de autolader inschakelen"

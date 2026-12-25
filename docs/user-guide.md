@@ -280,6 +280,12 @@ stay blocked on the R1500 LITE, even if you turn on their general options.
    output control**, or both. Enable only what you need.
 4. Select **I understand and accept the experimental control risks** and submit.
 
+![Home Assistant options form with the Experimental controls section open. The separate AC and DC options and the risk acknowledgment are all off.](assets/home-assistant/experimental-ac-dc-options.png)
+
+*Test UI only: the real Home Assistant form, shown with a simulated AP R1500 LITE
+and no physical station. It is not evidence of discovery, control, or hardware
+validation. AP S700 V2.0 uses the same options.*
+
 The options appear without a restart when a scope is eligible. R1500 LITE requires
 matching hardware and firmware facts from the current Bluetooth session. S700 V2.0
 requires its exact identity and a fresh compatible status frame with baseline bit
