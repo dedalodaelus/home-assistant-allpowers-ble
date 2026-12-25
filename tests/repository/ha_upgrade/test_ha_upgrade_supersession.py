@@ -97,6 +97,8 @@ class SupersessionGitHubAPI(FakeGitHubAPI):
             return open_prs
         if method == "GET" and clean_path.startswith("pulls/"):
             number = int(clean_path.rsplit("/", 1)[1])
+            if all(pr["number"] != number for pr in self.prs):
+                raise PublicationError(f"GitHub API GET {path} failed with HTTP 404")
             pr = next(pr for pr in self.prs if pr["number"] == number)
             if number == 17:
                 self.superseded_pr_reads += 1
@@ -650,6 +652,54 @@ def test_supersession_rejects_unsafe_prior_identity_before_mutation(
 
     assert not [
         event for event in api.events if event[0] in {"POST", "PATCH", "DELETE"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("missing", "pulls/404 failed with HTTP 404"),
+        ("closed", "must be open and unmerged"),
+        ("merged", "must be open and unmerged"),
+        ("unrecognized-ref", "does not use a recognized upgrade ref"),
+        ("stale-ref", "head and upgrade ref do not match"),
+    ],
+)
+def test_supersession_rejects_ineligible_prior_pr_without_writes(
+    upgrade_repo: tuple[Path, str], case: str, message: str
+) -> None:
+    repo, source_sha = upgrade_repo
+    _write_upgrade(repo, "2026.12.2")
+    api = SupersessionGitHubAPI(source_sha)
+    human_head = _prior_with_human_fix(api)
+    supersedes_pr = 17
+    if case == "missing":
+        supersedes_pr = 404
+    elif case == "closed":
+        api.prs[0]["state"] = "closed"
+    elif case == "merged":
+        api.prs[0]["merged"] = True
+    elif case == "unrecognized-ref":
+        api.refs["feature/unrelated"] = human_head
+        api.prs[0]["head"]["ref"] = "feature/unrelated"
+    else:
+        api.refs[BRANCH] = BRANCH_SHA
+        api.branch_sha = BRANCH_SHA
+    previous_prs = deepcopy(api.prs)
+    previous_refs = dict(api.refs)
+    event_start = len(api.events)
+
+    with pytest.raises(PublicationError, match=message):
+        _publish_superseding(
+            repo, source_sha, api, "2026.12.2", supersedes_pr=supersedes_pr
+        )
+
+    assert api.prs == previous_prs
+    assert api.refs == previous_refs
+    assert not [
+        event
+        for event in api.events[event_start:]
+        if event[0] in {"POST", "PATCH", "DELETE"}
     ]
 
 

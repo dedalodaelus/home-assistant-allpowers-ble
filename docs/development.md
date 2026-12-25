@@ -307,9 +307,19 @@ resolution. Version comparisons are numeric, including multi-digit patches.
 If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
 an existing PR. This includes the case where a merge leaves the automation
-branch behind. Review the upgrade diff and CI before merging. After the
-coordinated upgrade merges, run **Actions → Reconcile Home Assistant advisory
-proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
+branch behind. Review the upgrade diff and CI before merging.
+
+Merge coordinated Home Assistant upgrades one at a time. The merge gate checks
+each proposal against the exact `devel` base recorded for that run, so an
+earlier green gate does not account for a later `devel` advance. The gate and
+the merge are not atomic, and this window is not closed automatically. If
+`devel` advanced after the gate ran, update the proposal and wait for fresh
+required checks before merging. After each merge, wait for the push CI described
+in [Validating the integrated `devel` revision](#validating-the-integrated-devel-revision)
+to pass before merging another upgrade.
+
+After the coordinated upgrade merges, run **Actions → Reconcile Home Assistant
+advisory proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
 Its code comes from trusted `devel`; it verifies the PR was opened by the
 upgrade App from a recognized coordinated-upgrade branch and that current `devel` selects
 the same Home Assistant and official fixture versions. It reads Dependabot
