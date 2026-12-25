@@ -183,23 +183,29 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Temporisation avancée",
-          "connection_health": "État de la connexion",
-          "reconnect_max_delay": "Délai maximal avant reconnexion (secondes)",
-          "settings_keepalive": "Activer le maintien de connexion des paramètres",
-          "settings_keepalive_interval": "Intervalle de maintien de connexion des paramètres (secondes)",
-          "stale_timeout": "Délai d'expiration de la télémétrie obsolète (secondes)",
-          "status_interval": "Intervalle de requête d'état (secondes)",
-          "watchdog_timeout": "Délai d'expiration du watchdog de protocole (secondes)",
-          "settings_stale_timeout": "Délai d'expiration des paramètres obsolètes (secondes)"
-        },
-        "data_description": {
-          "settings_keepalive": "À utiliser uniquement si les données des paramètres cessent d'être mises à jour régulièrement dans votre environnement BLE.",
-          "settings_keepalive_interval": "Des valeurs plus faibles augmentent le trafic BLE. Gardez cette valeur nettement inférieure au délai d'expiration des paramètres obsolètes."
-        },
         "title": "Options ALLPOWERS BLE",
         "sections": {
+          "connection_health": {
+            "name": "État de la connexion",
+            "data": {
+              "status_interval": "Intervalle de requête d'état (secondes)",
+              "stale_timeout": "Délai d'expiration de la télémétrie obsolète (secondes)",
+              "watchdog_timeout": "Délai d'expiration du watchdog de protocole (secondes)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Temporisation avancée",
+            "data": {
+              "reconnect_max_delay": "Délai maximal avant reconnexion (secondes)",
+              "settings_stale_timeout": "Délai d'expiration des paramètres obsolètes (secondes)",
+              "settings_keepalive": "Activer le maintien de connexion des paramètres",
+              "settings_keepalive_interval": "Intervalle de maintien de connexion des paramètres (secondes)"
+            },
+            "data_description": {
+              "settings_keepalive": "À utiliser uniquement si les données des paramètres cessent d'être mises à jour régulièrement dans votre environnement BLE.",
+              "settings_keepalive_interval": "Des valeurs plus faibles augmentent le trafic BLE. Gardez cette valeur nettement inférieure au délai d'expiration des paramètres obsolètes."
+            }
+          },
           "experimental_controls": {
             "data": {
               "enable_car_charger": "Activer la commande expérimentale du chargeur de voiture"

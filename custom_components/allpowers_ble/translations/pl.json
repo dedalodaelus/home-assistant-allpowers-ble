@@ -183,23 +183,29 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Zaawansowane ustawienia czasu",
-          "connection_health": "Stan połączenia",
-          "reconnect_max_delay": "Maksymalne opóźnienie ponownego połączenia (sekundy)",
-          "settings_keepalive": "Włącz podtrzymanie ustawień",
-          "settings_keepalive_interval": "Interwał podtrzymania ustawień (sekundy)",
-          "stale_timeout": "Limit nieaktualności telemetrii (sekundy)",
-          "status_interval": "Interwał żądania stanu (sekundy)",
-          "watchdog_timeout": "Limit czasu watchdoga protokołu (sekundy)",
-          "settings_stale_timeout": "Limit nieaktualności ustawień (sekundy)"
-        },
-        "data_description": {
-          "settings_keepalive": "Używaj tylko wtedy, gdy dane ustawień przestają być regularnie aktualizowane w Twoim środowisku BLE.",
-          "settings_keepalive_interval": "Niższe wartości zwiększają ruch BLE. Ustaw tę wartość wyraźnie poniżej limitu nieaktualności ustawień."
-        },
         "title": "Opcje ALLPOWERS BLE",
         "sections": {
+          "connection_health": {
+            "name": "Stan połączenia",
+            "data": {
+              "status_interval": "Interwał żądania stanu (sekundy)",
+              "stale_timeout": "Limit nieaktualności telemetrii (sekundy)",
+              "watchdog_timeout": "Limit czasu watchdoga protokołu (sekundy)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Zaawansowane ustawienia czasu",
+            "data": {
+              "reconnect_max_delay": "Maksymalne opóźnienie ponownego połączenia (sekundy)",
+              "settings_stale_timeout": "Limit nieaktualności ustawień (sekundy)",
+              "settings_keepalive": "Włącz podtrzymanie ustawień",
+              "settings_keepalive_interval": "Interwał podtrzymania ustawień (sekundy)"
+            },
+            "data_description": {
+              "settings_keepalive": "Używaj tylko wtedy, gdy dane ustawień przestają być regularnie aktualizowane w Twoim środowisku BLE.",
+              "settings_keepalive_interval": "Niższe wartości zwiększają ruch BLE. Ustaw tę wartość wyraźnie poniżej limitu nieaktualności ustawień."
+            }
+          },
           "experimental_controls": {
             "data": {
               "enable_car_charger": "Włącz eksperymentalne sterowanie ładowarką samochodową"

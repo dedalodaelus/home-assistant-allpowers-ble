@@ -183,23 +183,29 @@
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Temporização avançada",
-          "connection_health": "Estado da ligação",
-          "reconnect_max_delay": "Atraso máximo para voltar a ligar (segundos)",
-          "settings_keepalive": "Ativar keepalive das definições",
-          "settings_keepalive_interval": "Intervalo de keepalive das definições (segundos)",
-          "stale_timeout": "Tempo limite de telemetria desatualizada (segundos)",
-          "status_interval": "Intervalo de pedido de estado (segundos)",
-          "watchdog_timeout": "Tempo limite do watchdog de protocolo (segundos)",
-          "settings_stale_timeout": "Tempo limite de definições desatualizadas (segundos)"
-        },
-        "data_description": {
-          "settings_keepalive": "Utilize apenas se os dados das definições deixarem de ser atualizados regularmente no seu ambiente BLE.",
-          "settings_keepalive_interval": "Valores mais baixos aumentam o tráfego BLE. Mantenha este valor confortavelmente abaixo do tempo limite de definições desatualizadas."
-        },
         "title": "Opções ALLPOWERS BLE",
         "sections": {
+          "connection_health": {
+            "name": "Estado da ligação",
+            "data": {
+              "status_interval": "Intervalo de pedido de estado (segundos)",
+              "stale_timeout": "Tempo limite de telemetria desatualizada (segundos)",
+              "watchdog_timeout": "Tempo limite do watchdog de protocolo (segundos)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Temporização avançada",
+            "data": {
+              "reconnect_max_delay": "Atraso máximo para voltar a ligar (segundos)",
+              "settings_stale_timeout": "Tempo limite de definições desatualizadas (segundos)",
+              "settings_keepalive": "Ativar keepalive das definições",
+              "settings_keepalive_interval": "Intervalo de keepalive das definições (segundos)"
+            },
+            "data_description": {
+              "settings_keepalive": "Utilize apenas se os dados das definições deixarem de ser atualizados regularmente no seu ambiente BLE.",
+              "settings_keepalive_interval": "Valores mais baixos aumentam o tráfego BLE. Mantenha este valor confortavelmente abaixo do tempo limite de definições desatualizadas."
+            }
+          },
           "experimental_controls": {
             "data": {
               "enable_car_charger": "Ativar o controlo experimental do carregador automóvel"
