@@ -14,6 +14,7 @@ from ...discovery import (
     safe_model,
     safe_version,
 )
+from ...revision import parse_capability_version
 from .plan import _public_tier_plan
 from ..schema.common import (
     PREFLIGHT_CHECKS,
@@ -174,6 +175,20 @@ def _project_preflight(value: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _project_runtime_revisions(value: dict[str, Any]) -> tuple[str | None, str | None]:
+    hardware = value.get("hardware_revision")
+    firmware = value.get("firmware_revision")
+    # Historical snapshots preserve strings only. Private live replies carry
+    # raw fields and must substantiate both versions before export.
+    if not ({"raw_hardware_revision", "raw_firmware_revision"} & value.keys()):
+        return safe_version(hardware), safe_version(firmware)
+    hardware, _ = parse_capability_version(hardware, value.get("raw_hardware_revision"))
+    firmware, _ = parse_capability_version(firmware, value.get("raw_firmware_revision"))
+    if value.get("connected") is not True or value.get("settings_fresh") is not True:
+        return None, None
+    return hardware, firmware
+
+
 def _project_runtime_capabilities(value: dict[str, Any]) -> dict[str, Any]:
     source_capabilities = value.get("capabilities")
     available = isinstance(source_capabilities, dict) and value.get("verified") is True
@@ -229,8 +244,7 @@ def _project_runtime_capabilities(value: dict[str, Any]) -> dict[str, Any]:
             }
         )
         model = value.get("model")
-        hardware = safe_version(value.get("hardware_revision"))
-        firmware = safe_version(value.get("firmware_revision"))
+        hardware, firmware = _project_runtime_revisions(value)
         if (
             safe_model(model) == model
             and model in KNOWN_MODELS

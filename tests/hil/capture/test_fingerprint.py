@@ -2,6 +2,9 @@
 
 import asyncio
 import os
+import shutil
+import struct
+import zlib
 from pathlib import Path
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -13,12 +16,86 @@ from custom_components.allpowers_ble.hil import trace as hil_trace
 from tests.hil.support.capture_fixtures import _temporary_integration
 
 
+def test_packaged_brand_asset_and_notice_fingerprint_fail_and_recover(
+    tmp_path: Path,
+) -> None:
+    package = _temporary_integration(tmp_path)
+    brand = package / "brand"
+    brand.mkdir()
+    icon = brand / "icon.png"
+    source_icon = (
+        Path(__file__).resolve().parents[3]
+        / "custom_components/allpowers_ble/brand/icon.png"
+    )
+    shutil.copyfile(source_icon, icon)
+    (package / "THIRD_PARTY_NOTICES.md").write_text(
+        "Third party notices fixture\n", encoding="utf-8"
+    )
+
+    expected = _integration_fingerprint(package)
+    assert len(expected) == 64
+
+    original = icon.read_bytes()
+    iend = original.rfind(b"\x00\x00\x00\x00IEND")
+    assert iend >= 0
+    chunk_type = b"tEXt"
+    payload = b"Comment\x00" + b"x" * (hil_trace.MAX_BUILD_FILE_BYTES + 1)
+    chunk = (
+        struct.pack(">I", len(payload))
+        + chunk_type
+        + payload
+        + struct.pack(">I", zlib.crc32(chunk_type + payload))
+    )
+    icon.write_bytes(original[:iend] + chunk + original[iend:])
+
+    with pytest.raises(OSError, match="integration file exceeds size limit"):
+        _integration_fingerprint(package)
+
+    icon.write_bytes(original)
+    assert _integration_fingerprint(package) == expected
+
+
+def test_default_installed_fingerprint_matches_runner_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default installed root covers the same package as the runner."""
+    from custom_components import allpowers_ble
+    from scripts.hil import environment
+
+    checkout_package = tmp_path / "custom_components" / "allpowers_ble"
+    shutil.copytree(Path(allpowers_ble.__file__).parent, checkout_package)
+    for name in environment.RELEASE_NOTICE_FILES:
+        shutil.copyfile(environment.ROOT / name, tmp_path / name)
+    package = tmp_path / "installed" / "custom_components" / "allpowers_ble"
+    package.parent.mkdir(parents=True)
+    shutil.copytree(checkout_package, package)
+    for name in environment.RELEASE_NOTICE_FILES:
+        shutil.copyfile(tmp_path / name, package / name)
+    monkeypatch.setattr(environment, "ROOT", tmp_path)
+    monkeypatch.setattr(allpowers_ble, "__file__", str(package / "__init__.py"))
+
+    checkout = environment.local_integration_fingerprint()
+    assert checkout is not None
+    assert _integration_fingerprint() == checkout
+
+    notice = tmp_path / "LICENSE"
+    notice.write_bytes(notice.read_bytes() + b"\n")
+    assert environment.local_integration_fingerprint() != checkout
+
+
 def test_installed_fingerprint_matches_checkout_algorithm_and_tracks_file_set(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from scripts.hil import environment
 
-    package = _temporary_integration(tmp_path)
+    checkout_package = _temporary_integration(tmp_path)
+    for name in environment.RELEASE_NOTICE_FILES:
+        (tmp_path / name).write_bytes(f"fixture:{name}".encode())
+    package = tmp_path / "installed" / "custom_components" / "allpowers_ble"
+    package.parent.mkdir(parents=True)
+    shutil.copytree(checkout_package, package)
+    for name in environment.RELEASE_NOTICE_FILES:
+        shutil.copyfile(tmp_path / name, package / name)
     monkeypatch.setattr(environment, "ROOT", tmp_path)
     checkout = environment.local_integration_fingerprint()
     assert checkout is not None

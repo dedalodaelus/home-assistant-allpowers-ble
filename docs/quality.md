@@ -17,7 +17,7 @@ marked as `Blocked` with an issue reference, or `N/A` with an explicit rationale
 |---|---|---|---|---|
 | IQS-01 custom integration scope is explicit | The landing page and roadmap state this is a community custom integration and not Home Assistant Core certification | [Roadmap quality flow](roadmap.md#release-and-quality-flow) | Done | None |
 | IQS-02 rule-by-rule quality contract is maintained | This section exists with measurable criteria, evidence links, and explicit status per criterion | [Quality contract](#10-readiness-contract), [Repository validator](../scripts/validate_repository.py) | Done | None |
-| IQS-03 lifecycle, reconfigure, and repairs behavior is regression-tested | CI executes lifecycle, config-flow, and repairs tests and enforces coverage thresholds | [Lifecycle tests](../tests/homeassistant/_lifecycle/), [Config flow tests](../tests/_config_flow/), [Repairs tests](../tests/_integration/test_repairs.py), [CI workflow](../.github/workflows/ci.yml) | Done | None |
+| IQS-03 lifecycle, reconfigure, and repairs behavior is regression-tested | CI executes lifecycle, config-flow, and repairs tests and enforces coverage thresholds | [Lifecycle setup tests](../tests/homeassistant/_lifecycle/test_lifecycle_setup.py), [Config flow reconfigure tests](../tests/_config_flow/test_reconfigure.py), [Repairs tests](../tests/_integration/test_repairs.py), [CI workflow](../.github/workflows/ci.yml) | Done | None |
 | IQS-04 diagnostics redaction and repository safety checks are enforced | Diagnostics tests and repository checks verify redaction, required files, metadata, and static-analysis contracts | [Diagnostics tests](../tests/_integration/test_diagnostics.py), [Repository validator](../scripts/validate_repository.py) | Done | None |
 | IQS-05 HIL qualification status and evidence scope are tracked for every verified code profile | Matrix records routes, scenarios, write capabilities, evidence scope, and pending results without implying completion | [Qualification matrix](../tests/hil/qualification_matrix.json), [HIL runbook](hil-qualification.md), [HIL validator](../scripts/validate_hil_qualification.py) | Done | None |
 | IQS-06 stable promotion is blocked until release blockers are cleared | Stable milestone close requires zero open `release-blocker` issues and all criteria marked `Done` or justified `N/A` | [Release checklist](release-checklist.md), [Merge gate workflow](../.github/workflows/merge-gate.yml), [Issue #55](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/55) | Done | None |
@@ -85,7 +85,7 @@ only to satisfy the metric.
 
 Config-flow readiness has an additional strict gate: CI runs
 `tests/_config_flow/` with branch coverage scoped to
-`custom_components.allpowers_ble.config_flow` and fails unless coverage is 100%.
+`custom_components.allpowers_ble.config_flow`, `custom_components.allpowers_ble._config_flow.options`, `custom_components.allpowers_ble._config_flow.reconfigure`, and `custom_components.allpowers_ble._config_flow.discovery`, and fails unless coverage is 100%.
 
 ## Static and repository checks
 
@@ -99,6 +99,15 @@ Config-flow readiness has an additional strict gate: CI runs
 - Dependency review for pull requests.
 - Dependabot for Python packages and GitHub Actions.
 - Conventional pull-request titles.
+
+The merge gate requires a `success` conclusion from every applicable required
+check. `neutral` and `skipped` do not satisfy the gate; missing or pending
+evidence continues to wait and fails closed if it does not become successful.
+The title workflow may be omitted from the external check lookup only when the
+PR title was edited in the triggering event, because the merge-gate workflow
+validates that edited title itself. HIL is required only for a non-draft PR to
+`main` when `REQUIRE_HIL_STABLE_GATE=true`, and its result must also be
+`success`.
 
 ## Reliability practices
 
@@ -154,8 +163,8 @@ hardware revision. Software code-profile classification, per-control production
 authorization, attended HIL candidate testing, and physical support-tier
 qualification are separate. Accepted [ADR 0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md)
 supersedes [ADR 0008](architecture/decisions/0008-authorize-writes-with-verified-capabilities-and-semantic-state.md)
-while retaining its five runtime safety gates. Before adding or newly enabling an
-individual production control, require operation-specific reviewed physical
+while retaining its five runtime safety gates. For a physically validated
+control, require operation-specific reviewed physical
 evidence, regression tests, fresh pre/post observations, preservation checks, and
 transaction/reconnect safety checks. The complete HIL matrix, both routes, and a
 24-hour soak are not prerequisites for each individual control.
@@ -179,22 +188,59 @@ applicable basic output controls; Gold is verified declared settings/functions
 and recovery. Platinum is an optional tier; earning it requires Gold plus a
 verified, uninterrupted 86,400-second soak. The soak is not required for Bronze
 or Gold, or for authorizing an individual control. These tiers classify support
-evidence and never grant writes. First-time
-experiments require a separately reviewed candidate and the temporary, attended,
-single-use HIL-only authorization implemented under #275; they never expose
-normal Home Assistant write controls.
+evidence and never grant writes. The temporary, attended, single-use #275
+authorization is reserved for separately reviewed candidate HIL testing.
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md) defines the
+separate experimental production path, with preliminary per-operation evidence,
+the existing runtime guards and explicit default-off opt-in per entry and per
+control.
 
 ## Python source-size guardrails
 
 `python scripts/check_module_sizes.py` enforces physical module limits through
 `[tool.module-size-budgets]` and AST function/method span limits through
-`[tool.function-span-budgets]`. Function limits are fixed at 200 lines in
+`[tool.function-span-budgets]`. Ordinary module limits are 600 lines in
+`custom_components/allpowers_ble` and `scripts`, and 1,000 lines in `tests`.
+They count physical lines with Python's `str.splitlines()` over the existing
+owned-source inventory. An oversized file fails unless it has an individually
+approved exact-path exception. Exceptions are configured as a table beneath
+`[tool.module-size-budgets.exceptions]`, with `max_lines` and `reason` fields:
+
+```toml
+[tool.module-size-budgets.exceptions."scripts/example.py"]
+max_lines = 650
+reason = "Approved cohesive responsibility; see the reviewed policy decision."
+```
+
+The example describes the schema only; the repository's delivered exception
+table stays empty. An exception must identify one existing owned Python source
+file, use an integer maximum greater than its ordinary limit and no greater
+than the absolute ceiling (900 lines for integration and scripts, 1,500 for
+tests), and include a nonempty technical rationale. Wildcards, directory or
+global allowances, automatic increases, and old `legacy` entries are rejected.
+An exception applies only to its named file; every other file keeps its normal
+limit. The rationale should explain the cohesive responsibility, why a
+meaningful extraction would increase design or maintenance cost, and why the
+chosen maximum is the minimum justified size. Convenience, avoiding tests, or
+being close to a limit are not sufficient reasons.
+
+Only the maintainer may approve adding or increasing an exception through an
+explicit reviewed policy decision, documented in the relevant issue or PR and
+in the configuration rationale. The checker validates path, schema, and
+numeric bounds; a configuration string does not prove that a human approved
+it. Reassess and remove an exception when its file is touched and fits its
+ordinary budget. No periodic job or automatic ratchet is used. Keep normal
+limits fixed and prefer a cohesive extraction when it improves ownership or
+reviewability.
+
+Function limits are fixed at 200 lines in
 `custom_components/allpowers_ble` and `scripts`, and 300 lines in `tests`.
 Spans count from the `def` line through the final body line, including blank
 lines, comments, multiline signatures, and docstrings; decorator lines are
 excluded. Nested definitions are checked independently and remain part of the
-enclosing definition's span. TOML cannot add exceptions or change these
-approved values. Parse and source-read errors fail validation.
+enclosing definition's span. Module exceptions do not affect function spans or
+the existing Ruff complexity, branch, and statement rules. TOML cannot change
+these approved values. Parse and source-read errors fail validation.
 
 ### Function-span inventory and refactoring cost for #475
 

@@ -404,6 +404,79 @@ async def test_reconfigure_duplicate_target_returns_field_error(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("interleaving", ["duplicate", "changed", "removed"])
+async def test_reconfigure_revalidates_entry_and_address_after_probe(
+    monkeypatch: pytest.MonkeyPatch,
+    interleaving: str,
+) -> None:
+    target = "11:22:33:44:55:66"
+    entry = _config_entry(
+        title="Original station",
+        data={"address": ADDRESS, "device_name": "ALLPOWERS R600"},
+        unique_id=ADDRESS,
+    )
+    flow = new_reconfigure_flow(entry)
+    fake_entries = cast(FakeHass, flow.hass).config_entries
+
+    async def request_scan(hass: Any) -> None:
+        del hass
+
+    async def probe(*args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+        if interleaving == "duplicate":
+            fake_entries.entries.append(
+                cast(
+                    StubConfigEntry[Any],
+                    _config_entry(
+                        title="Other station",
+                        data={"address": target},
+                        unique_id=target,
+                        entry_id="other-entry",
+                    ),
+                )
+            )
+        elif interleaving == "changed":
+            flow.hass.config_entries.async_update_entry(
+                entry, title="Updated concurrently"
+            )
+        else:
+            fake_entries.entries.remove(cast(StubConfigEntry[Any], entry))
+
+    monkeypatch.setattr(
+        config_flow.bluetooth, "async_request_active_scan", request_scan
+    )
+    monkeypatch.setattr(
+        config_flow.bluetooth, "async_discovered_service_info", lambda *a, **k: []
+    )
+    monkeypatch.setattr(config_flow, "async_probe_device", probe)
+    result = await flow.async_step_reconfigure(
+        {
+            "address": target,
+            "device_name": "Changed station",
+            "device_change": "replacement",
+        }
+    )
+
+    if interleaving == "duplicate":
+        assert result["type"] == "form"
+        assert result["errors"] == {"address": "already_configured"}
+        assert entry.data["address"] == ADDRESS
+        assert entry.title == "Original station"
+        assert entry.unique_id == ADDRESS
+    elif interleaving == "changed":
+        assert result["type"] == "form"
+        assert result["errors"] == {"base": "reconfigure_changed"}
+        assert entry.data["address"] == ADDRESS
+        assert entry.title == "Updated concurrently"
+        assert entry.unique_id == ADDRESS
+    else:
+        assert result["type"] == "abort"
+        assert result["reason"] == "reconfigure_entry_removed"
+        assert entry not in flow.hass.config_entries.async_entries()
+    assert fake_entries.scheduled_reloads == []
+
+
+@pytest.mark.asyncio
 async def test_reconfigure_unavailable_target_returns_form_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

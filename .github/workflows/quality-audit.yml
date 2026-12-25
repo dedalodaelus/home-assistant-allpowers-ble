@@ -34,14 +34,16 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: "3.14"
+          python-version-file: .python-version
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.5"
+          version-file: pyproject.toml
           enable-cache: true
-          cache-dependency-glob: requirements_test.txt
+          cache-dependency-glob: |
+            requirements_test.txt
+            requirements_coverage.txt
           cache-suffix: py314-quality-audit
 
       - name: Install audit dependencies
@@ -97,7 +99,7 @@ jobs:
           AUDIT_OUTPUT: ${{ runner.temp }}/structural-quality
           AUDIT_SHA: ${{ steps.audit-ref.outputs.sha }}
         run: |
-          printf 'Audited revision: `%s`\n\n' "$AUDIT_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf "Audited revision: \`%s\`\n\n" "$AUDIT_SHA" >> "$GITHUB_STEP_SUMMARY"
           cat "$AUDIT_OUTPUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload audit reports

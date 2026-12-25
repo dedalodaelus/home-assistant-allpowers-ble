@@ -22,8 +22,10 @@ A UUID match alone is insufficient.
 
 ## 3. Capture read-only behavior first
 
-Start with advertisements, service discovery, the known status request, and
-notifications. Do not transmit control frames until the payload and checksum are
+Start with advertisements, service discovery, status notifications, and the
+known status request only when the device is known to support it. Some profiles
+such as AP S700 V2.0 require passive acquisition and must never receive a status
+request. Do not transmit control frames until the payload and checksum are
 understood.
 
 Sanitize captures before committing or attaching them. Remove Bluetooth addresses,
@@ -63,10 +65,18 @@ The preferred pattern is:
 In addition to structural payload parsing, define profile-driven semantic checks
 that decide whether a snapshot may authorize writes. Keep semantically invalid
 values observable for diagnostics while denying writes that depend on them.
+`protocol/semantics.py` owns these value contracts; `device_client/model_support.py`
+owns feature authorization. A production write needs both. Contracts are keyed
+by the runtime profile resolved from current-session revision evidence, so
+metadata aliases such as VOLIX's profile key do not create a second contract
+when the runtime code profile remains `r600-hw-0.3`. Register output and
+settings separately; settings updates and keepalive share one settings
+contract. A profile with no additional value restrictions still needs an
+explicit contract that returns no errors.
 
 Do not add a guessed default frame as a fallback.
 
-Before adding or newly enabling an individual production control, require
+Before adding or newly enabling a physically validated control, require
 maintainer-reviewed evidence for the exact model/revision and operation:
 understood frame and masks; representative read/write vectors and negative tests;
 fresh pre/post GATT observations; operator-confirmed physical effect in both
@@ -75,17 +85,28 @@ bits; and transaction/reconnect checks. Record tested firmware and observed BLE
 route. Require a reviewed equivalence rationale before generalizing to another
 firmware or route. Completing both routes, vendor-app contention, the full HIL
 scenario set, or a 24-hour soak is not a prerequisite for each individual
-control.
+control. Experimental production controls follow [ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md)
+while HIL tiers and qualification continue under the existing requirements.
 
 ## 6. Extend model policy
 
-Update `custom_components/allpowers_ble/device_client/model_support.py` only
-after protocol evidence exists and the individual
-control's production evidence has been reviewed. Keep explicit rejections ahead
-of broad family matches. Add tests for capitalization, missing names, exact
-rejected revisions, and generic service-UUID candidates. Candidate HIL eligibility
-and temporary authorization are separate follow-up work in #266 and #275; they
-must not enable normal HA controls.
+Put profile data in
+`custom_components/allpowers_ble/device_client/model_profiles.py`; keep identity
+matching and model selection policy in
+`custom_components/allpowers_ble/device_client/model_support.py`. Update either
+module only after protocol evidence exists and the individual control's
+production evidence has been reviewed. Add a profile data record when evidence
+is ready, and change policy logic only when the evidence requires a new
+classification or selection rule. Keep explicit rejections ahead of broad
+family matches. Add tests for capitalization, missing names, exact rejected
+revisions, and generic service-UUID candidates.
+is determined by the model policy and evidence plan; it is not production
+authorization. The #275 attended candidate grant is enforced at runtime for
+eligible HIL operations and does not enable ordinary Home Assistant controls or
+qualify physical behavior. Follow the [guided HIL CLI contributor procedure](hil-cli.md#contributor-paths-and-evidence-tiers)
+and the grant owner in [`hil/write.py`](../custom_components/allpowers_ble/hil/write.py).
+The policy boundary and transition rationale are recorded in
+[ADR 0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md).
 
 ## 7. Add Home Assistant entities
 
@@ -100,9 +121,11 @@ Use existing platforms and entity descriptions. New entities should:
 
 ## 8. Update user-facing material
 
-Update the compatibility matrix, entity table, protocol notes, diagnostics, tests,
-and changelog. State whether support is verified or experimental and identify the
-specific hardware revision.
+Update the compatibility matrix, entity table, protocol notes, diagnostics, and
+tests. State whether support is verified or experimental and identify the
+specific hardware revision. Release Please owns version and changelog updates;
+do not edit `CHANGELOG.md` or the manifest version manually. See
+[`AGENTS.md`](../AGENTS.md) and the [release process](development.md#release-process).
 
 For verified write-capable profiles, also:
 

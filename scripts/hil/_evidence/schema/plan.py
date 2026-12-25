@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...tier_contract import PUBLIC_STEP_FEATURES, TIER_REQUIRED_STEP_IDS
 from .common import _is_public_model, _is_public_version
 from .plan_contract import (
     GUIDED_PLAN_REASONS,
@@ -233,6 +234,25 @@ def _valid_public_steps(
     return not inventory_present or projected_features == inventory_features
 
 
+def _valid_declared_steps(value: dict[str, Any]) -> bool:
+    """Require exactly the unique, correctly labelled steps of the plan's tier.
+
+    The effective tier is ``execution_tier`` when present, as a refreshed plan
+    is rebuilt for it. Every released schema-v1 producer has emitted exactly
+    these declarations, so v1 enforces them without a new schema version.
+    """
+    tier = value.get("execution_tier", value["requested_tier"])
+    ids = [step["id"] for step in value["steps"]]
+    return (
+        len(ids) == len(set(ids))
+        and set(ids) == TIER_REQUIRED_STEP_IDS[tier]
+        and all(
+            step["feature"] == PUBLIC_STEP_FEATURES[step["id"]]
+            for step in value["steps"]
+        )
+    )
+
+
 def _valid_public_tier_plan(value: Any) -> bool:
     """Validate the public plan's exact representation without projecting it."""
     if not isinstance(value, dict) or not _valid_plan_envelope(value):
@@ -242,4 +262,6 @@ def _valid_public_tier_plan(value: Any) -> bool:
     inventory_present, inventory_features = _inventory_features(value)
     if inventory_features is None:
         return False
-    return _valid_public_steps(value["steps"], inventory_present, inventory_features)
+    return _valid_public_steps(
+        value["steps"], inventory_present, inventory_features
+    ) and _valid_declared_steps(value)

@@ -491,6 +491,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             "uv pip check passes",
         )
     )
+    try:
+        from scripts.repository.ha_upgrade.sync_ha_test_deps import (
+            DEFAULT_REQUIREMENTS,
+            validate_installed_stack,
+        )
+
+        selected_ha = validate_installed_stack(
+            DEFAULT_REQUIREMENTS.read_text(encoding="utf-8")
+        )
+        stack_ok = True
+        stack_detail = f"all managed requirements for HA {selected_ha} are installed"
+    except (ImportError, OSError, ValueError) as error:
+        stack_ok = False
+        stack_detail = (
+            "stack checker dependencies unavailable; rerun Dev Container bootstrap"
+            if isinstance(error, ImportError)
+            else str(error)
+        )
+    base.append(_check("managed HA test stack", stack_ok, stack_detail))
     agent = _agent_checks() if args.agent else []
     print(
         "Agent credential checks are optional; pass --agent to require them."

@@ -46,7 +46,7 @@ class AdvisoryGitHub:
         self.proposal_blob_reads: dict[str, int] = {}
         self.events: list[tuple[str, str, dict[str, object] | None]] = []
         self.merged_pr = self._upgrade_pr(900, "2026.12.1")
-        self.gate_conclusion = "success"
+        self.gate_conclusion: str | None = "success"
         self.selected_version = "2026.12.1"
         self.devel_sha = BASE_SHA
         self.on_candidate_blob_read: Any = None
@@ -203,6 +203,8 @@ class AdvisoryGitHub:
             return deepcopy(next(pr for pr in self.proposals if pr["number"] == number))
         if method == "GET" and "/check-runs" in parsed.path:
             head_sha = parsed.path.split("/")[1]
+            if self.gate_conclusion is None:
+                return {"check_runs": []}
             return {
                 "check_runs": [
                     {
@@ -455,6 +457,22 @@ def test_reconciliation_closes_only_obsolete_proposals_and_is_idempotent() -> No
     assert len([event for event in api.events if event[0] == "PATCH"]) == 2
 
 
+def test_reconciliation_accepts_versioned_ref_only_when_it_matches_pins() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(34, "2026.12.0")
+    api.merged_pr["head"]["ref"] = "automation/ha-stack-upgrades/2026.12.1"
+
+    reconcile_merged_upgrade(api, 900, APP_SLUG)
+    assert api.proposals[0]["state"] == "closed"
+
+    mismatch = AdvisoryGitHub()
+    mismatch.add_proposal(35, "2026.12.0")
+    mismatch.merged_pr["head"]["ref"] = "automation/ha-stack-upgrades/2026.12.2"
+    with pytest.raises(PublicationError, match="ref does not match"):
+        reconcile_merged_upgrade(mismatch, 900, APP_SLUG)
+    assert mismatch.proposals[0]["state"] == "open"
+
+
 def test_unmerged_upgrade_and_mismatched_devel_baseline_cannot_close_proposals() -> (
     None
 ):
@@ -479,6 +497,17 @@ def test_failed_merge_gate_cannot_close_an_obsolete_proposal() -> None:
     api.gate_conclusion = "failure"
 
     with pytest.raises(PublicationError, match="Merge gate did not succeed"):
+        reconcile_merged_upgrade(api, 900, APP_SLUG)
+    assert api.proposals[0]["state"] == "open"
+    assert not [event for event in api.events if event[0] == "PATCH"]
+
+
+def test_missing_merge_gate_cannot_close_an_obsolete_proposal() -> None:
+    api = AdvisoryGitHub()
+    api.add_proposal(51, "2026.12.0")
+    api.gate_conclusion = None
+
+    with pytest.raises(PublicationError, match="has no Merge gate result"):
         reconcile_merged_upgrade(api, 900, APP_SLUG)
     assert api.proposals[0]["state"] == "open"
     assert not [event for event in api.events if event[0] == "PATCH"]

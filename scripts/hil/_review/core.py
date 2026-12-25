@@ -31,6 +31,7 @@ from ..importer import (
     _canonical_model as _canonical_model,
 )
 from ..interaction import present as present
+from ..tier_contract import GUIDED_STEP_FEATURES
 
 CLAIMS = ("identity", "protocol_probe", "fresh_telemetry")
 STATUS_REQUEST_HEX = validation.STATUS_REQUEST.hex()
@@ -159,15 +160,7 @@ def _review_file(
     )
 
 
-_TIER_STEP_FEATURES = {
-    "ac_output_cycle": "ac_output",
-    "dc_output_cycle": "dc_output",
-    "light_output_cycle": "light_output",
-    "eco_mode_reversal": "eco_mode",
-    "work_mode_reversal": "work_mode",
-    "eco_timeout_reversal": "eco_timeout",
-    "car_charger_reversal": "car_charger",
-}
+_TIER_STEP_FEATURES = GUIDED_STEP_FEATURES
 
 
 def _attained_tier(

@@ -13,6 +13,11 @@ These instructions apply to AI coding agents. Human contributors follow
 - Follow existing architecture and safety requirements. Keep changes focused
   and proportionate to this mostly single-developer project; avoid unrelated
   refactors, speculative abstractions, and unnecessary dependencies.
+- For role-specific planning, approved-plan execution, independent review, and
+  revalidation, follow the applicable section of
+  [the agent workflow](docs/agent-workflow.md), including its shared context-
+  efficiency guidance. This reference does not replace the repository policies
+  in this file, the PR template, or the applicable checks and branch rules.
 
 - Use Python for repository-owned executable CI/CD, release automation,
   validation scripts, and their tests. Keep GitHub Actions YAML declarative;
@@ -47,8 +52,10 @@ in a follow-up pull request.
 
 - Use Conventional Commits and sign every agent-created commit with a signature
   GitHub verifies. Do not bypass signing or pre-commit hooks (`--no-verify` is
-  forbidden). Run `pre-commit run --all-files` before pushing, as required by
-  `CONTRIBUTING.md`, and verify signatures before presenting the pull request
+  forbidden). Keep normal staged hooks enabled, and run the change-aware
+  pre-push plan described below. FULL runs `pre-commit run --all-files`; narrow
+  profiles run hooks on changed existing files while the global size/span
+  invariants remain active. Verify signatures before presenting the pull request
   as ready. If verified signing is unavailable, report the blocker; do not make
   unsigned commits.
 - Use a Conventional Commits pull request title, target `devel` except for an
@@ -64,59 +71,36 @@ in a follow-up pull request.
 - A mature pull request may be opened before remote CI finishes. Fix CI failures
   on the same pull request. Opening a pull request is not approval; passing CI
   alone does not prove correctness or authorize merging.
-- Before every normal push of an implementation or review-fix commit, inspect
-  the current [CI workflow](.github/workflows/ci.yml) and other applicable
-  [pull-request workflows](.github/workflows/). Use Python 3.14 with
-  `requirements_test.txt`, and run every locally reproducible check in the
-  current CI job on the final working tree, including for documentation-only
-  changes. `make all`, focused tests, and pre-commit alone are not equivalent
-  to CI. Follow CI's commands, environment variables, coverage options, and
-  dependency-safe ordering rather than copying a second pipeline here. This
-  includes dependency synchronization, HA candidate validation, and
-  `uv pip check`; then pre-commit and
-  repository validation before tests create caches; then all lint, type,
-  coverage, real-Home-Assistant, simulated HIL transaction-safety, and HIL
-  metadata checks; finally clean generated caches and run the repository,
-  release build, release-metadata dry-run, and archive-layout checks. In a fresh
-  isolated environment installed from `requirements_hil.txt`, run
-  `python -m scripts.hil --help`, `python -m scripts.hil doctor --help`, and
-  `python -m scripts.hil onboard --help` with that environment's Python. Do not
-  publish a release.
-- Before local CI checks, identify whether the session is running in a container
-  and whether it is specifically a Dev Container. Check runtime signals such as
-  `/.dockerenv`, `/run/.containerenv`, `/proc/1/mountinfo`, and
-  `systemd-detect-virt --container`. Use reliable launcher or runtime metadata,
-  including VS Code metadata or explicitly configured Dev Container markers,
-  when available. Support both VS Code and headless Dev Container CLI sessions.
-  Report container detection and Dev Container confirmation separately.
-  Missing metadata means the environment is unconfirmed, not necessarily absent.
-  Neither a workspace path nor the presence of `.devcontainer/` alone proves
-  that the session is running in a Dev Container. Unconfirmed detection must not
-  block local CI or require additional privileges or Docker socket access.
-  A command sandbox failure (for example, failure to create a `bwrap` namespace)
-  is a separate restriction and does not establish that commands such as `gh`
-  cannot run in the container. If the sandbox blocks a locally reproducible CI
-  check, report the exact command and error; when an approved execution path is
-  available, retry the same check without weakening or skipping it. Report any
-  check that could not be completed.
-  Record the observed container and Dev Container detection result during local
-  validation. State whether per-invocation pytest cleanup was exercised, and
-  distinguish observed validation behavior from this intended cleanup policy.
-- After each `pytest` process exits, remove that invocation's own `--basetemp`
-  and `cache_dir`, whether it passed or failed. Before cleanup, preserve any
-  diagnostic output required to investigate failures or substantiate validation
-  claims. Use unique paths for parallel checks so cleanup cannot remove another
-  running check's files. After all checks have finished, remove remaining
-  generated `.pytest_cache*`, `.pytest-tmp-*`, `__pycache__`, and `.pyc` artifacts
-  belonging to the current validation session before the final repository
-  validation. Preserve required HIL reports and diagnostic evidence outside
-  disposable paths. Do not remove another session's artifacts or modify
-  unrelated files.
-- A failing check blocks a green validation claim. After any fix or autofix,
-  rerun the complete applicable local CI pipeline on the final tree. Do not
-  skip failures, suppress results, lower coverage, weaken tests, or change CI to
-  obtain a pass. If an environment limitation prevents a check, name the exact
-  command and blocker; do not present the PR as ready or locally validated.
+- Before local validation and a normal push, inspect the current
+  [CI workflow](.github/workflows/ci.yml) and applicable pull-request workflows.
+  Update the target branch reference with `git fetch origin <target-branch>` and
+  use Python 3.14 with the existing test environment. Run `make check-plan` to
+  inspect the selected plan, then run `make check` on the final, clean, signed
+  commit tree. The selector alone determines which checks run: do not omit,
+  replace, or manually alter them. Fix failures and repeat the applicable
+  validation after changes or autofixes. Use `make check-full` when a complete
+  local validation is required. Keep the selector conservative and
+  allowlist-first; do not duplicate its classification rules, add persistent
+  validation caches or arbitrary skip options, or add a blocking pre-push hook.
+  Do not publish a release.
+- Before local checks, record container detection and Dev Container confirmation
+  separately using runtime or launcher metadata; missing metadata means
+  unconfirmed. Treat sandbox errors separately from environment or tool
+  availability, and retry the same blocked check through an approved path when
+  available without weakening or skipping it.
+- For standalone pytest runs, use invocation-specific `--basetemp` and
+  `cache_dir`; preserve needed diagnostics and HIL evidence, then remove only
+  that invocation's artifacts. After validation, remove remaining generated
+  pytest artifacts from the current session without touching another session's
+  files, and report the cleanup performed.
+- Report checks run, failed checks, and checks omitted with their selected
+  profile and reason. A selective local run is not full local validation. All
+  required hosted checks, exact-head verification, merge gate, protections,
+  promotion audit, and maintainer approval remain mandatory.
+- A failing check blocks a green validation claim. Do not skip failures,
+  suppress results, lower coverage, or weaken checks. If an environment
+  limitation prevents validation, report the command and blocker; do not present
+  the PR as locally validated.
 - After pushing, inspect remote PR check results for the exact latest head SHA.
   Verify `Python, tests, and release validation`, `HACS validation`, `Home
   Assistant Hassfest`, `Analyze Python`, `Review dependency changes`,
@@ -162,15 +146,21 @@ in a follow-up pull request.
   for `custom_components/allpowers_ble` (600), `scripts` (600), and `tests`
   (1,000). The check counts `str.splitlines()` and runs over the full source
   tree through pre-commit and repository validation. Do not split cohesive code
-  only to satisfy a count. The checker rejects legacy entries and TOML changes
-  to these approved limits; policy changes require a reviewed checker and config
-  update.
+  only to satisfy a count. Exact-path exceptions require explicit maintainer
+  approval, a technical rationale, and an individual maximum within the
+  absolute ceilings (900/900/1,500); the checker validates structure, not human
+  approval. Keep the exception table empty absent that approval. See
+  [Python source-size guardrails](docs/quality.md#python-source-size-guardrails)
+  for the schema and maintenance policy. The checker rejects legacy entries
+  and TOML changes to ordinary limits.
 - Enforce inclusive AST function and method spans with approved fixed limits
   of 200 lines in `custom_components/allpowers_ble` and `scripts`, and 300 in
   `tests`, through `[tool.function-span-budgets]`. The span starts at `def` and
   ends at the final body line; decorators are excluded. Nested definitions are
   checked independently and included in the enclosing span. TOML cannot add
-  exceptions or change limits, and unreadable or malformed source fails.
+  exceptions or change these limits, and unreadable or malformed source fails.
+  Ruff complexity, branch, and statement limits are also unchanged by module
+  size exceptions.
 - Test observable behavior and relevant success and failure paths, including
   malformed input, stale data, timeout, disconnect, cancellation, retry, and
   recovery where applicable. Use realistic protocol fixtures and validated

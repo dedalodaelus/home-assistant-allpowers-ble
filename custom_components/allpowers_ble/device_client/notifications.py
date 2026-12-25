@@ -12,10 +12,13 @@ from ..protocol import (
     DeviceNameData,
     SettingsData,
     StatusData,
+    StateUnavailableError,
+    preserved_output_flags,
 )
 from .gatt import _write_with_response
 from .models import NotConnectedError
 from .utils import _utcnow
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -29,6 +32,8 @@ def _handle_status_packet(
     owner._status_monotonic = now
     owner._status_version += 1
     owner._session_status_notification_count += 1
+    if acquisition.uses_passive_status(owner):
+        owner._persist_model_identity_if_validated()
     poll_id = owner._runtime_status_poll_id
     if (
         poll_id is not None
@@ -59,6 +64,10 @@ def _handle_status_packet(
                 packet.dc_enabled == pending_output.target_dc
                 and packet.ac_enabled == pending_output.target_ac
                 and packet.light_enabled == pending_output.target_light
+                and preserved_output_flags(
+                    owner._runtime_model_support().profile, packet
+                )
+                == pending_output.target_preserved_flags
             ),
         )
         if output_decision.event is not None:
@@ -71,6 +80,7 @@ def _handle_status_packet(
             owner._output_blocked_until_version = owner._status_version + 1
         owner._pending_output_transaction = output_decision.transaction
     owner._ready_event.set()
+    owner._readiness_changed_event.set()
     owner._hil_status_event.set()
     owner._mark_functionally_healthy(
         owner._active_session_generation,
@@ -273,7 +283,7 @@ async def _write_frame_unlocked(
             owner._last_error = f"{type(ex).__name__}: {ex}"
             if owner._disconnect_reason_category is None:
                 owner._disconnect_reason_category = "write_failure"
-            owner._request_disconnect(owner._advertisement_generation)
+            owner._request_disconnect(owner._retry_route_generation)
             owner._emit_update()
         raise
     except (Exception, asyncio.CancelledError) as ex:
@@ -290,6 +300,8 @@ async def _write_frame_unlocked(
 
 
 def _schedule_status_refresh(owner: AllpowersDeviceClient) -> None:
+    if acquisition.uses_passive_status(owner):
+        return
     if owner._refresh_task is not None:
         owner._refresh_task.cancel()
     owner._refresh_task = asyncio.create_task(
@@ -304,7 +316,12 @@ async def _delayed_status_refresh(owner: AllpowersDeviceClient) -> None:
         await owner.async_request_status()
     except asyncio.CancelledError:
         raise
-    except (NotConnectedError, TimeoutError, *BLEAK_RETRY_EXCEPTIONS):
+    except (
+        NotConnectedError,
+        TimeoutError,
+        StateUnavailableError,
+        *BLEAK_RETRY_EXCEPTIONS,
+    ):
         return
     finally:
         if owner._refresh_task is asyncio.current_task():

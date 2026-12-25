@@ -190,6 +190,14 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     assert "pytest-homeassistant[bluetooth]==2026.11.3" in updated
     assert "bleak-esphome==4.1.0" in updated
     assert "serialx-next==1.15.1" in updated
+    versions.update(
+        {
+            name: next(iter(Requirement(requirement).specifier)).version
+            for name, requirement in _expected("new", ha_version="2026.11.3").items()
+            if name not in {sync.HA_DISTRIBUTION, sync.FIXTURE_DISTRIBUTION}
+        }
+    )
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
     assert sync.main(["--check", "--requirements", str(requirements)]) == 0
     assert requirements.read_text(encoding="utf-8") == updated
     assert "Synchronized HA 2026.11.3" in capsys.readouterr().out
@@ -476,8 +484,14 @@ def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
     versions = {
         sync.HA_DISTRIBUTION: "2026.10.4",
         sync.FIXTURE_DISTRIBUTION: "2026.10.4",
+        **{
+            name: next(iter(Requirement(requirement).specifier)).version
+            for name, requirement in _expected("old", ha_version="2026.10.4").items()
+            if name not in {sync.HA_DISTRIBUTION, sync.FIXTURE_DISTRIBUTION}
+        },
     }
     monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
     monkeypatch.setattr(
         sync,
         "components_root_for_ha",
@@ -510,11 +524,86 @@ def test_check_rejects_installed_versions_that_differ_from_requirements(
     versions = {
         sync.HA_DISTRIBUTION: "2026.10.4",
         sync.FIXTURE_DISTRIBUTION: "2026.11.3",
+        **{
+            name: next(iter(Requirement(requirement).specifier)).version
+            for name, requirement in _expected("old", ha_version="2026.10.4").items()
+            if name not in {sync.HA_DISTRIBUTION, sync.FIXTURE_DISTRIBUTION}
+        },
     }
     monkeypatch.setattr(sync, "installed_version", lambda name: versions[name])
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
 
     assert sync.main(["--check", "--requirements", str(requirements)]) == 1
-    assert "do not match" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "pytest-homeassistant" in error
+    assert "expected pytest-homeassistant[bluetooth]==2026.10.4" in error
+    assert "observed 2026.11.3" in error
+
+
+@pytest.mark.parametrize(
+    ("observed", "error"),
+    [("2.5", None), ("4.0", "observed 4.0"), (None, "observed missing")],
+    ids=("matching", "incompatible-version", "missing-distribution"),
+)
+def test_installed_stack_checks_each_requirement(
+    observed: str | None,
+    error: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The selected HA and fixture cannot hide a bad component dependency."""
+    requirements = {
+        sync.HA_DISTRIBUTION: "homeassistant==2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "pytest-homeassistant[bluetooth]==2026.11.3",
+        "component-example": "component-example>=2,<3",
+    }
+    text = sync.render_stack_block(requirements)
+    versions = {
+        sync.HA_DISTRIBUTION: "2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
+        "component-example": observed,
+    }
+
+    def installed(distribution: str) -> str:
+        version = versions[distribution]
+        if version is None:
+            raise sync.MissingDistributionError(f"{distribution} not installed")
+        return version
+
+    monkeypatch.setattr(sync, "installed_version", installed)
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
+
+    if error is None:
+        assert sync.validate_installed_stack(text) == "2026.11.3"
+    else:
+        with pytest.raises(sync.SyncError, match=error):
+            sync.validate_installed_stack(text)
+
+
+def test_installed_stack_skips_requirements_with_false_environment_markers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PEP 508 markers keep platform-specific declarations conditional."""
+    text = sync.render_stack_block(
+        {
+            sync.HA_DISTRIBUTION: "homeassistant==2026.11.3",
+            sync.FIXTURE_DISTRIBUTION: "pytest-homeassistant[bluetooth]==2026.11.3",
+            "windows-only-package": "windows-only-package==1; sys_platform == 'win32'",
+        }
+    )
+    versions = {
+        sync.HA_DISTRIBUTION: "2026.11.3",
+        sync.FIXTURE_DISTRIBUTION: "2026.11.3",
+    }
+
+    def installed(distribution: str) -> str:
+        if distribution not in versions:
+            pytest.fail(f"unexpected lookup for {distribution}")
+        return versions[distribution]
+
+    monkeypatch.setattr(sync, "installed_version", installed)
+    monkeypatch.setattr(sync, "ensure_legacy_fixture_absent", lambda: None)
+
+    assert sync.validate_installed_stack(text) == "2026.11.3"
 
 
 def test_dependabot_ignores_match_all_managed_pins_and_leave_tools_eligible() -> None:

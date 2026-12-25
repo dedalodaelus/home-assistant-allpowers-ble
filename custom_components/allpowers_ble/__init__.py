@@ -380,8 +380,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
                 if entry.data != config_data or entry.title != config_title:
                     continue
                 raise ConfigEntryNotReady(
-                    "Connected path exists, but no valid status frame was received "
-                    f"from {address}"
+                    "Current-session readiness was not established within the "
+                    f"setup timeout for {address}"
                 ) from ex
 
             while entry.options != config_options:
@@ -487,7 +487,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -> None:
-    """Delete persistent unload and runtime Repairs when the entry is removed."""
+    """Delete persistent setup and runtime Repairs when the entry is removed."""
+    _delete_migration_issue(hass, entry)
     async_delete_unload_failed_issue(hass, entry)
     async_delete_runtime_task_issue(hass, entry)
 
@@ -507,7 +508,7 @@ def _create_migration_issue(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
         DOMAIN,
         _migration_issue_id(entry),
         issue_domain=DOMAIN,
-        is_fixable=True,
+        is_fixable=False,
         is_persistent=True,
         severity=ir.IssueSeverity.ERROR,
         translation_key=ISSUE_INVALID_MIGRATION,

@@ -12,9 +12,12 @@ from .constants import (
 from .models import (
     DeviceNotFoundError,
     NotConnectedError,
+    ProbeTransportOwnershipError,
     RuntimeTaskFailureError,
     UnsupportedDeviceError,
 )
+from .api import has_current_session_readiness
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -85,37 +88,71 @@ async def async_stop(owner: AllpowersDeviceClient) -> None:
 
 
 async def async_wait_ready(owner: AllpowersDeviceClient, timeout: float) -> None:
-    """Wait until the first valid status notification is received."""
-    ready_waiter = asyncio.create_task(owner._ready_event.wait())
-    terminal_waiter = asyncio.create_task(owner._runtime_terminal_event.wait())
+    """Wait until the active connected session has valid status telemetry."""
     try:
         async with asyncio.timeout(timeout):
-            await asyncio.wait(
-                {ready_waiter, terminal_waiter},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-        if owner._runtime_terminal_event.is_set():
-            raise RuntimeTaskFailureError(
-                "Runtime recovery stopped before initial status was received: "
-                f"{owner._runtime_failure_reason or 'terminal runtime failure'}"
-            )
+            while True:
+                if owner._runtime_terminal_event.is_set():
+                    raise RuntimeTaskFailureError(
+                        "Runtime recovery stopped before current session readiness "
+                        "was established: "
+                        f"{owner._runtime_failure_reason or 'terminal runtime failure'}"
+                    )
+                if owner._stop_event.is_set():
+                    raise RuntimeTaskFailureError(
+                        "Runtime stopped before current session readiness was "
+                        "established"
+                    )
+                if has_current_session_readiness(owner):
+                    return
+
+                # Clear before the second predicate check so transitions between
+                # the check and waiter creation cannot be lost.
+                owner._readiness_changed_event.clear()
+                if has_current_session_readiness(owner):
+                    return
+                if owner._runtime_terminal_event.is_set() or owner._stop_event.is_set():
+                    continue
+
+                waiters = {
+                    asyncio.create_task(
+                        owner._readiness_changed_event.wait(),
+                        name="allpowers-readiness-change",
+                    ),
+                    asyncio.create_task(
+                        owner._runtime_terminal_event.wait(),
+                        name="allpowers-readiness-terminal",
+                    ),
+                    asyncio.create_task(
+                        owner._stop_event.wait(),
+                        name="allpowers-readiness-stop",
+                    ),
+                }
+                try:
+                    await asyncio.wait(
+                        waiters,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for waiter in waiters:
+                        if not waiter.done():
+                            waiter.cancel()
+                    await asyncio.gather(*waiters, return_exceptions=True)
     except TimeoutError:
-        if owner._connected and owner._last_status_request_monotonic is not None:
+        if (
+            owner._connected
+            and (
+                owner._last_status_request_monotonic is not None
+                or acquisition.uses_passive_status(owner)
+            )
+            and owner._session_status_notification_count == 0
+        ):
             owner._record_connection_failure(
                 "first_telemetry",
                 owner._active_session_generation,
                 TimeoutError(),
             )
         raise
-    finally:
-        for waiter in (ready_waiter, terminal_waiter):
-            if not waiter.done():
-                waiter.cancel()
-        await asyncio.gather(
-            ready_waiter,
-            terminal_waiter,
-            return_exceptions=True,
-        )
 
 
 async def _connection_loop(owner: AllpowersDeviceClient) -> None:
@@ -127,7 +164,8 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             continue
         owner._disconnect_event.clear()
         established = False
-        retry_after_generation = owner._advertisement_generation
+        retry_after_generation = owner._retry_route_generation
+        owner._retry_not_before_monotonic = owner._loop_time() + 1.0
         try:
             await owner._connect_once()
             established = True
@@ -138,10 +176,11 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
                 )
             ever_connected = True
             delay = 1.0
+            owner._retry_not_before_monotonic = None
             await owner._disconnect_event.wait()
             retry_after_generation = max(
                 retry_after_generation,
-                owner._retry_after_advertisement_generation,
+                owner._retry_after_route_generation,
             )
         except asyncio.CancelledError:
             raise
@@ -149,6 +188,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             DeviceNotFoundError,
             UnsupportedDeviceError,
             NotConnectedError,
+            ProbeTransportOwnershipError,
             TimeoutError,
             *BLEAK_RETRY_EXCEPTIONS,
         ) as ex:
@@ -171,11 +211,11 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             if established
             else owner._retry_delay_with_jitter(delay)
         )
-        advertisement_triggered = await owner._wait_for_retry_trigger(
+        await owner._wait_for_retry_trigger(
             after_generation=retry_after_generation,
             timeout=retry_timeout,
         )
-        if established or advertisement_triggered:
+        if established:
             delay = 1.0
         else:
             delay = min(delay * 2, owner._options.reconnect_max_delay)
@@ -311,7 +351,7 @@ def _set_terminal_runtime_failure(owner: AllpowersDeviceClient, reason: str) -> 
     owner._last_error = reason
     owner._stop_event.set()
     owner._advertisement_event.set()
-    owner._request_disconnect(owner._advertisement_generation)
+    owner._request_disconnect(owner._retry_route_generation)
     owner._wake_maintenance_loop()
     _LOGGER.error("ALLPOWERS BLE runtime recovery stopped: %s", reason)
     owner._emit_update()

@@ -9,194 +9,19 @@ import pytest
 from scripts.repository.automation import merge_gate, promotion_metadata
 from scripts.repository.automation.merge_gate import (
     REQUIRED_CHECKS,
-    REQUIRED_EVIDENCE_IDS,
-    REQUIRED_WORKFLOWS,
     GateError,
     run_gate,
 )
-
-BASE_SHA = "base-current"
-HEAD_SHA = "head-current"
-TESTED_SHA = "merge-current"
-PR_NUMBER = 396
-OWNER = "owner"
-REPO = "repo"
-
-
-def _heading(version: str) -> str:
-    return f"## [{version}](https://example.test/compare/previous...{version})"
-
-
-class FakeApi:
-    def __init__(
-        self,
-        *,
-        base_ref: str = "devel",
-        head_ref: str = "main",
-        base_sha: str = BASE_SHA,
-        head_sha: str = HEAD_SHA,
-        base_version: str = "1.0.0",
-        head_version: str = "1.2.0",
-        base_repo: str | None = f"{OWNER}/{REPO}",
-        head_repo: str | None = f"{OWNER}/{REPO}",
-        files: list[dict[str, Any]] | None = None,
-    ) -> None:
-        self.base_ref = base_ref
-        self.head_ref = head_ref
-        self.base_sha = base_sha
-        self.head_sha = head_sha
-        self.base_version = base_version
-        self.head_version = head_version
-        self.base_repo = base_repo
-        self.head_repo = head_repo
-        self.files = files or []
-        self.runs = self._success_runs()
-        self.contents = self._metadata_contents()
-        self.current_pr_overrides: dict[str, Any] = {}
-        self.run_pages: list[list[dict[str, Any]]] | None = None
-
-    def _metadata_contents(self) -> dict[tuple[str, str], str]:
-        base_changelog = f"# Changelog\n\n{_heading(self.base_version)}\n"
-        head_changelog = (
-            f"# Changelog\n\n{_heading(self.head_version)}\n"
-            f"\n{_heading(self.base_version)}\n"
-        )
-        return {
-            (
-                self.base_sha,
-                "custom_components/allpowers_ble/manifest.json",
-            ): json.dumps({"version": self.base_version}),
-            (
-                self.head_sha,
-                "custom_components/allpowers_ble/manifest.json",
-            ): json.dumps({"version": self.head_version}),
-            (self.base_sha, ".release-please-manifest.json"): json.dumps(
-                {".": self.base_version}
-            ),
-            (self.head_sha, ".release-please-manifest.json"): json.dumps(
-                {".": self.head_version}
-            ),
-            (self.base_sha, "CHANGELOG.md"): base_changelog,
-            (self.head_sha, "CHANGELOG.md"): head_changelog,
-        }
-
-    def _success_runs(self) -> list[dict[str, Any]]:
-        values = []
-        self.workflow_runs = {}
-        self.workflows = {}
-        self.workflow_jobs = {}
-        for index, name in enumerate(REQUIRED_CHECKS, start=10):
-            workflow_id = index + 1000
-            association = {
-                "number": PR_NUMBER,
-                "base": {"sha": self.base_sha},
-                "head": {"sha": self.head_sha},
-            }
-            self.workflow_runs[workflow_id] = {
-                "event": "pull_request",
-                "id": workflow_id,
-                "workflow_id": workflow_id,
-                "run_number": index,
-                "run_attempt": 1,
-                "status": "completed",
-                "head_sha": self.head_sha,
-                "display_title": (
-                    f"evidence w={REQUIRED_EVIDENCE_IDS[name][0]} "
-                    f"j={REQUIRED_EVIDENCE_IDS[name][1]} pr={PR_NUMBER} "
-                    f"r={OWNER}/{REPO} b={self.base_sha} h={self.head_sha} "
-                    f"s={TESTED_SHA}"
-                ),
-            }
-            workflow_name = REQUIRED_WORKFLOWS[name]
-            self.workflows[workflow_id] = {
-                "name": workflow_name,
-                "path": merge_gate.WORKFLOW_PATHS[workflow_name],
-            }
-            values.append(
-                {
-                    "id": index,
-                    "name": name,
-                    "head_sha": self.head_sha,
-                    "status": "completed",
-                    "conclusion": "success",
-                    "pull_requests": [association],
-                    "details_url": (
-                        f"https://github.com/{OWNER}/{REPO}/actions/runs/"
-                        f"{workflow_id}/job/1"
-                    ),
-                }
-            )
-            self.workflow_jobs[(workflow_id, 1)] = [
-                {
-                    "id": workflow_id + 10000,
-                    "run_id": workflow_id,
-                    "run_attempt": 1,
-                    "name": name,
-                    "status": "completed",
-                    "conclusion": "success",
-                    "check_run_url": (
-                        f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{index}"
-                    ),
-                }
-            ]
-        return values
-
-    def pull_request(self, number: int) -> dict[str, Any]:
-        assert number == PR_NUMBER
-        value = {
-            "number": number,
-            "merge_commit_sha": TESTED_SHA,
-            "title": "chore(ci): synchronize main into devel",
-            "draft": False,
-            "user": {"login": "maintainer", "type": "User"},
-            "base": {
-                "ref": self.base_ref,
-                "sha": self.base_sha,
-                "repo": {"full_name": self.base_repo},
-            },
-            "head": {
-                "ref": self.head_ref,
-                "sha": self.head_sha,
-                "repo": {"full_name": self.head_repo},
-            },
-        }
-        value.update(self.current_pr_overrides)
-        return value
-
-    def pull_request_files(self, number: int) -> list[dict[str, Any]]:
-        assert number == PR_NUMBER
-        return self.files
-
-    def compare(self, base: str, head: str) -> dict[str, Any]:
-        assert (base, head) == ("main", self.head_sha)
-        return {"status": "ahead"}
-
-    def content(
-        self, path: str, ref: str, repository_full_name: str | None = None
-    ) -> str:
-        try:
-            return self.contents[(ref, path)]
-        except KeyError as error:
-            raise GateError(f"GitHub returned no file at {ref}:{path}") from error
-
-    def check_runs(self, ref: str) -> list[dict[str, Any]]:
-        assert ref == self.head_sha
-        if self.run_pages is not None:
-            return (
-                self.run_pages.pop(0) if len(self.run_pages) > 1 else self.run_pages[0]
-            )
-        return self.runs
-
-    def workflow_run(self, run_id: int) -> dict[str, Any]:
-        return self.workflow_runs[run_id]
-
-    def workflow(self, workflow_id: int) -> dict[str, Any]:
-        return self.workflows[workflow_id]
-
-    def workflow_run_attempt_jobs(
-        self, run_id: int, attempt: int
-    ) -> list[dict[str, Any]]:
-        return self.workflow_jobs.get((run_id, attempt), [])
+from tests._merge_gate.support import (
+    BASE_SHA,
+    HEAD_SHA,
+    OWNER,
+    PR_NUMBER,
+    REPO,
+    TESTED_SHA,
+    FakeApi,
+    _heading,
+)
 
 
 def _event(api: FakeApi, *, action: str = "opened") -> dict[str, Any]:
@@ -213,6 +38,17 @@ def _run(api: FakeApi, *, action: str = "opened") -> list[str]:
     messages: list[str] = []
     run_gate(_event(api, action=action), api, OWNER, REPO, log=messages.append)
     return messages
+
+
+def _set_upgrade_revisions(api: FakeApi, *, base: str, head: str, tested: str) -> None:
+    for ref, version in (
+        (api.base_sha, base),
+        (api.head_sha, head),
+        (TESTED_SHA, tested),
+    ):
+        api.contents[(ref, "requirements_test.txt")] = (
+            f"homeassistant=={version}\npytest-homeassistant[bluetooth]=={version}\n"
+        )
 
 
 def _add_ci_attempt(
@@ -276,6 +112,145 @@ def test_same_repository_sync_accepts_new_release_metadata_and_checks() -> None:
     messages = _run(api)
 
     assert messages[-1] == "All required checks completed successfully."
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "error"),
+    [
+        ("2026.12.9", "2026.12.10", None),
+        ("2026.12.10", "2026.12.10", None),
+        ("2026.12.10", "2026.12.9", "regressed"),
+        ("2026.12.9", "2026.12.10", "must match exactly"),
+    ],
+)
+def test_coordinated_upgrade_gate_compares_current_baseline_numerically(
+    baseline: str, candidate: str, error: str | None
+) -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrade",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    fixture = baseline if error == "must match exactly" else candidate
+    _set_upgrade_revisions(api, base=baseline, head=candidate, tested=fixture)
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        f"homeassistant=={candidate}\npytest-homeassistant[bluetooth]=={fixture}\n"
+    )
+
+    if error:
+        with pytest.raises(GateError, match=error):
+            _run(api)
+    else:
+        assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_coordinated_upgrade_gate_checks_versioned_ref_against_head_pins() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(api, base="2026.12.9", head="2026.12.9", tested="2026.12.9")
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+    )
+
+    with pytest.raises(GateError, match="versioned coordinated upgrade ref"):
+        _run(api)
+
+
+def test_coordinated_upgrade_gate_rejects_malformed_versioned_ref() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10-extra",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.10\npytest-homeassistant[bluetooth]==2026.12.10\n"
+    )
+
+    with pytest.raises(
+        GateError, match="versioned coordinated upgrade ref is malformed"
+    ):
+        _run(api)
+
+
+def test_ordinary_pr_keeps_same_ha_baseline_and_rejects_downgrade() -> None:
+    api = FakeApi(
+        head_ref="feature/repository-maintenance",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(api, base="2026.12.10", head="2026.12.9", tested="2026.12.9")
+
+    with pytest.raises(GateError, match="regressed from 2026.12.10 to 2026.12.9"):
+        _run(api)
+
+    same = FakeApi(
+        head_ref="feature/repository-maintenance",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        same, base="2026.12.10", head="2026.12.9", tested="2026.12.10"
+    )
+    same.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+    )
+    assert _run(same)[-1] == "All required checks completed successfully."
+
+
+def test_hotfix_uses_its_exact_main_baseline_when_devel_is_newer() -> None:
+    api = FakeApi(
+        base_ref="main",
+        head_ref="hotfix/restore-test-tool",
+        base_version="2026.12.9",
+        head_version="2026.12.10",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    api.contents[(BASE_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+    )
+    api.contents[(HEAD_SHA, "requirements_test.txt")] = (
+        "homeassistant==2026.12.9\npytest-homeassistant[bluetooth]==2026.12.9\n"
+        "mypy==1.0.0\n"
+    )
+    api.contents[(TESTED_SHA, "requirements_test.txt")] = api.contents[
+        (BASE_SHA, "requirements_test.txt")
+    ]
+    api.contents[("devel", "requirements_test.txt")] = (
+        "homeassistant==2026.12.10\npytest-homeassistant[bluetooth]==2026.12.10\n"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_matching_versioned_upgrade_ref_passes_against_exact_base() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+
+
+def test_coordinated_fork_head_is_read_from_its_own_repository() -> None:
+    api = FakeApi(
+        head_ref="automation/ha-stack-upgrades/2026.12.10",
+        head_repo="contributor/fork",
+        files=[{"filename": "requirements_test.txt"}],
+    )
+    _set_upgrade_revisions(
+        api, base="2026.12.9", head="2026.12.10", tested="2026.12.10"
+    )
+
+    assert _run(api)[-1] == "All required checks completed successfully."
+    assert (
+        "requirements_test.txt",
+        HEAD_SHA,
+        "contributor/fork",
+    ) in api.content_requests
 
 
 @pytest.mark.parametrize(

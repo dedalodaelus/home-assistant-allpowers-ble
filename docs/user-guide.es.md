@@ -11,11 +11,13 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 - [Límite de confianza BLE](#límite-de-confianza-ble)
 - [Entidades](#entidades)
 - [Seguridad de las escrituras](#seguridad-de-las-escrituras)
+- [Controles experimentales de CA y CC](#controles-experimentales-de-ca-y-cc)
 - [Ejemplos de automatización conservadora](#ejemplos-de-automatización-conservadora)
 - [Retirada y recuperación](#retirada-y-recuperación)
 - [Contrato de comunicación y clase IoT](#contrato-de-comunicación-y-clase-iot)
 - [Opciones](#opciones)
 - [Reconfiguración de la entrada](#reconfiguración-de-la-entrada)
+- [Idiomas](#idiomas)
 - [Diagnósticos](#diagnósticos)
 - [Repairs de Home Assistant](#repairs-de-home-assistant)
 
@@ -27,8 +29,11 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 | Candidato R600 detectado con identidad no reconocida (por ejemplo, `R6000` o `AP R1500`) | Experimental de solo lectura | La coincidencia amplia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
 | Identidad canónica VOLIX P1800 con firma de revisión (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Perfil de código verificado; HIL física sin calificar | Utiliza el perfil de protocolo R600. El PR #183 reporta una unidad con firmware `0xF1`, sin ruta observada ni resultados por control; el firmware no es una lista de autorización en tiempo de ejecución. |
 | Candidato VOLIX P1800 detectado con identidad o revisión no reconocida | Experimental de solo lectura | La coincidencia de discovery por sí sola no concede identidad verificada ni capacidades de escritura. |
-| AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. |
-| AP S500 / AP S700 V2 | Rechazado | Utilizan una revisión de protocolo diferente. |
+| AP S300 y unidades similares `AP S*` | Experimental de solo lectura | Solo se aceptan tras una prueba activa GATT y de protocolo. Se exponen entidades de telemetría, pero no controles de escritura. No se ha verificado ningún AP S300 físico; las pruebas usan tramas simuladas y V2.0/V3.0 son nombres de catálogo, no unidades probadas. Consulta [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). |
+| AP R1500 LITE, hardware `0.1` (raw `0x01`) y firmware `0.6` (raw `0x06`) | Experimental | Telemetría y controles separados de CA y CC, desactivados por defecto. Sin validación física. Consulta [Controles experimentales de CA y CC](#controles-experimentales-de-ca-y-cc). |
+| AP R1500 LITE con otro hardware o firmware, o sin identificar | Experimental de solo lectura | Solo telemetría. |
+| AP S700 V2.0 | Telemetría experimental pasiva; opt-ins CA/CC | El estado llega espontáneamente tras suscribirse a las notificaciones. Para autorizar salidas se requiere la identidad exacta S700 V2.0 y una trama reciente con el bit base `0x08` activo y sin bits de estado desconocidos. No se requieren versiones de hardware ni firmware. Una unidad comunicada por un colaborador, firmware desconocido y ruta de adaptador local; el proxy no está verificado. |
+| AP S500 / otras revisiones AP S700 | Rechazado | Revisión de protocolo distinta o S700 no compatible. |
 | Anuncio genérico `ALLPOWERS*` o servicio FFF0 | Experimental de solo lectura | La configuración continúa únicamente si la validación de protocolo termina correctamente. Se expone telemetría, pero no controles de escritura. |
 
 Consulta [Compatibilidad](compatibility.md) antes de declarar compatible otro
@@ -131,15 +136,19 @@ permanente a uno concreto.
 
 ## Límite de confianza BLE
 
-Esta integración asume un entorno local de Home Assistant de confianza:
-
-- los comandos de escritura solo se aceptan desde usuarios con permisos sobre entidades;
+- Home Assistant decide quién puede enviar comandos: los usuarios que pueden controlar las entidades y las automatizaciones o scripts. Esto incluye el uso remoto si has configurado el acceso remoto;
 - las capacidades usan una identidad de modelo observada por BLE y guardada separada del nombre visible y del título editable; los placeholders y las entradas sintéticas de reconfiguración no pueden establecerla ni reemplazarla;
 - las entradas antiguas solo migran nombres que reconocen una familia, pero su historial no permite demostrar que ese nombre nunca se editó; las escrituras también requieren ajustes de revisión de hardware coincidentes recibidos en la sesión GATT actual;
 - una observación posterior de una familia contradictoria se guarda como degradación conservadora para no perderla al reiniciar;
-- la proximidad BLE limita el alcance, pero el acceso por radio cercano sigue siendo parte del riesgo;
+- el nombre del modelo, el UUID del servicio y las versiones de hardware y firmware comunicadas identifican un protocolo compatible. No demuestran que la estación sea auténtica, porque otro dispositivo Bluetooth podría imitarlos;
+- la suma de comprobación XOR detecta algunos errores accidentales. No indica quién envió un mensaje;
+- la telemetría reciente de la misma sesión evita crear un comando a partir de un estado antiguo. No protege frente a mensajes Bluetooth capturados y reenviados;
+- la integración no solicita emparejamiento ni vinculación Bluetooth y no comprueba si el enlace está cifrado;
+- el alcance BLE limita quién puede llegar a la estación por radio, pero el acceso cercano sigue siendo parte del riesgo y estar cerca no demuestra la identidad;
 - los proxies ESPHome son relés de transporte y deben gestionarse como infraestructura local de confianza;
-- no existe una frontera de credenciales en nube que rotar si el acceso local se compromete.
+- la integración no necesita cuenta ni credenciales de la nube de ALLPOWERS. La herramienta HIL para desarrolladores, que es independiente, sí necesita un token de acceso de Home Assistant.
+
+Consulta los detalles en la [política de seguridad](../SECURITY.md#ble-trust-model-and-authentication-boundaries) (en inglés).
 
 No uses esta integración como enclavamiento duro de seguridad para cargas críticas desatendidas.
 
@@ -158,9 +167,10 @@ Los valores y controles pasan a no disponibles cuando la información necesaria
 está obsoleta. Así se evita mostrar como actual un estado antiguo o construir una
 escritura a partir de datos de una sesión anterior.
 
-Los perfiles experimentales funcionan en modo de solo lectura: no crean entidades
-de control de escritura hasta validar explícitamente las capacidades por modelo y
-revisión de hardware.
+Los perfiles experimentales solo ofrecen telemetría, salvo los controles de CA/CC
+con opt-in independiente para alcances elegibles de R1500 LITE y S700 V2.0. Para
+S700 V2.0, el botón Actualizar estado no está disponible porque el perfil usa
+notificaciones espontáneas y la integración no envía solicitudes de estado.
 Los contadores de diagnóstico son valores de sesión y no exponen una clase de
 estado para estadísticas de largo plazo.
 
@@ -216,19 +226,336 @@ transacciones pendientes o ambiguas. El keepalive explícito sí envía una tram
 
 Consulta [Arquitectura](architecture/README.md) y [Protocolo](protocol.md).
 
+## Controles experimentales de CA y CC
+
+Algunas estaciones pueden ofrecer interruptores de CA y CC antes de que esos
+controles estén validados físicamente. Cada interruptor no aparece entre las
+entidades hasta que lo activas. El acceso experimental no es una validación de
+hardware ni un nivel Bronze, Silver o Gold. Consulta
+[Compatibilidad](compatibility.md#experimental-access-is-not-qualification) (en inglés).
+
+### Qué estaciones son elegibles
+
+| Estación | Controles de CA y CC en esta versión |
+|---|---|
+| AP R1500 LITE, hardware `0.1` (raw `0x01`) y firmware `0.6` (raw `0x06`) | Disponibles. Una opción para CA y otra para CC, ambas desactivadas por defecto. |
+| AP R1500 LITE con otro hardware o firmware, o sin identificar | No disponibles. Solo telemetría. |
+| AP S700 V2.0 | Disponibles tras identidad exacta y una trama de estado reciente con el bit base `0x08` activo y sin bits desconocidos. Opt-ins CA y CC independientes y desactivados por defecto. No se requieren versiones de hardware/firmware. |
+| AP S300 | No disponibles. Solo telemetría. |
+
+Para AP R1500 LITE, la estación debe comunicar hardware `0.1`/raw `0x01` y
+firmware `0.6`/raw `0x06` en la sesión Bluetooth actual. Para S700 V2.0 se
+requieren la identidad exacta y una trama de estado reciente con el bit base
+`0x08` activo y sin bits desconocidos; no se comunican ni requieren versiones
+de hardware o firmware. Una etiqueta del producto o datos obsoletos no bastan.
+
+Puedes usar un adaptador Bluetooth local o un proxy ESPHome activo. Cambiar de ruta
+no anula tu elección. El informe de R1500 LITE usó solo un proxy ESPHome, así que el
+adaptador local está permitido, pero no se ha probado físicamente. El informe S700
+usó un adaptador local; el comportamiento con proxy no está verificado. La
+integración no envía solicitudes de estado al S700 V2.0 y espera notificaciones
+espontáneas.
+
+La luz, el modo ECO, el modo de trabajo, el tiempo de apagado ECO, el cargador de
+coche y el keepalive de ajustes siguen bloqueados en R1500 LITE, aunque actives sus
+opciones generales.
+
+### Antes de activar un control
+
+> **Aviso:** La alimentación de CA o CC puede conectarse o cortarse de forma
+> inesperada, y un comando puede no tener efecto. No uses nunca estos controles para
+> cargas médicas, de seguridad u otras cargas críticas.
+
+- Desconecta las cargas importantes. Prueba primero sin carga o con una no crítica.
+- Quédate junto a la estación para poder usar sus botones.
+- Alimenta Home Assistant y el proxy Bluetooth desde otra fuente. Si dependen de la
+  estación, apagar CA también puede cortar la conexión Bluetooth.
+- Comprueba que la telemetría es actual y coincide con la pantalla de la estación.
+- Cierra la aplicación de ALLPOWERS. Según el informe de R1500 LITE, la estación solo
+  admite una conexión Bluetooth.
+- Pausa las automatizaciones que puedan usar los nuevos interruptores hasta que los
+  hayas probado a mano.
+
+### Activar un control
+
+1. Abre **Ajustes → Dispositivos y servicios → ALLPOWERS BLE** y selecciona
+   **Configurar** en tu estación.
+2. Despliega **Controles experimentales**.
+3. Marca **Activar el control experimental de salida CA**, **Activar el control
+   experimental de salida CC** o ambos. Activa solo lo que necesites.
+4. Marca **Entiendo y acepto los riesgos del control experimental** y envía el
+   formulario.
+
+![Formulario de opciones de Home Assistant en inglés, con la sección Experimental controls abierta. Las opciones separadas de CA y CC y la aceptación de riesgos están desactivadas.](assets/home-assistant/experimental-ac-dc-options.png)
+
+*Solo interfaz de prueba: es el formulario real de Home Assistant, en inglés, con una
+AP R1500 LITE simulada y sin estación física. No demuestra detección, control ni
+validación del hardware. AP S700 V2.0 usa las mismas opciones.*
+
+Las opciones aparecen sin reiniciar cuando el alcance es elegible. R1500 LITE
+requiere que los datos de hardware y firmware coincidan en la sesión Bluetooth
+actual. S700 V2.0 requiere su identidad exacta y una trama de estado compatible y
+reciente, con el bit base `0x08` activo y sin bits desconocidos. Si la estación está
+desconectada o faltan datos recientes de la sesión, las opciones no están
+disponibles. Un opt-in guardado permanece visible para que puedas retirarlo aunque
+el alcance ya no sea elegible.
+
+Tu elección se guarda para esta estación y se conserva tras reinicios y
+reconexiones. Si una versión posterior cambia el alcance revisado, el control queda
+bloqueado hasta que vuelvas a aceptar los riesgos.
+
+### Desactivar un control
+
+1. Deja la salida en el estado que quieras.
+2. Abre las mismas opciones, desmarca CA o CC y envía el formulario.
+3. Quita el interruptor de tus automatizaciones y paneles.
+
+El cambio se aplica de inmediato y el interruptor pasa a no disponible. Un comando
+que siga en espera no se envía. La otra salida conserva su propia opción. Desactivar
+un control no cambia la salida ni deshace un comando ya enviado.
+
+### Qué significa que una acción se complete
+
+- Una acción completada puede significar solo que el comando se envió por Bluetooth.
+  No confirma que la estación lo haya aplicado.
+- El interruptor cambia solo cuando la estación comunica un estado nuevo. Espera a
+  ese estado antes de enviar otro comando. La integración no reenvía comandos.
+- Un estado comunicado no demuestra que haya tensión en la toma. R1500 LITE no tiene
+  luz y aun así comunica un estado de luz.
+- Si el estado no cambia, contradice lo que pediste o la telemetría se detiene, no
+  repitas el comando. Revisa la propia estación y espera a tener telemetría actual.
+- Un control activado es un interruptor normal de Home Assistant. Las
+  automatizaciones, los scripts y los usuarios que pueden controlarlo pueden usarlo
+  en cualquier momento, aunque no haya nadie junto a la estación. El aviso no lo
+  impide.
+
+La integración rechaza comandos de salida si el estado está obsoleto, hay un
+comando de salida anterior sin resolver o los indicadores de estado son
+desconocidos. R1500 LITE también requiere que los valores de hardware y firmware
+de la sesión actual coincidan con el alcance revisado. S700 V2.0 no comunica ni
+requiere esas versiones; sus comprobaciones exigen identidad exacta y estado
+compatible reciente, con el bit base `0x08` activo y sin bits desconocidos.
+
+### Evidencia y límites conocidos
+
+Los dos informes proceden de colaboradores de la comunidad. No son pruebas de la
+versión actual de esta integración y no cualifican ningún hardware.
+
+**AP R1500 LITE ([#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)).**
+Una estación con hardware `0.1` y firmware `0.6`, un proxy ESPHome y una versión
+anterior de la integración modificada localmente.
+
+- La estación comunicó el apagado y el encendido de CA y CC.
+- El efecto físico solo se observó de forma indirecta y para el apagado de CA: el
+  proxy alimentado por la estación se quedó sin corriente.
+- Tras reiniciar la estación, esta dejó de responder unos 20 segundos después de
+  cambios de ajustes y de un comando de CC, hasta que la integración reconectó.
+- Una acción de apagar CA se completó en Home Assistant, pero CA siguió encendida. La
+  misma acción funcionó tras reconectar.
+- Se desconoce la causa del silencio y del comando perdido.
+
+**AP S700 V2.0 ([#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)).**
+Una estación, un adaptador Bluetooth local y un cliente distinto.
+
+- El colaborador vio encenderse y apagarse CA y CC a 50 Hz y sin carga.
+- Se desconoce la versión de firmware. "AP-SS-007" es un número de modelo de la
+  etiqueta del producto, no una versión comunicada por Bluetooth.
+- La estación envió telemetría sin que se le pidiera. Sus mensajes usan la misma suma
+  de comprobación XOR que R600, lo que corrige la primera descripción del informe,
+  pero los indicadores ocupan otras posiciones. No se pueden reutilizar los comandos
+  de R600.
+- En esta versión, S700 V2.0 ofrece telemetría pasiva y opt-ins de CA/CC separados.
+  No envía solicitudes de estado. Para autorizar una salida, exige identidad exacta
+  y estado reciente con el bit base `0x08` activo y sin bits desconocidos. El firmware
+  no está disponible y el proxy no se ha verificado. No se afirma cualificación
+  física de esta versión.
+
+Para compartir tus observaciones, usa la
+[lista opcional de observaciones](#lista-opcional-de-observaciones).
+
+### Lista opcional de observaciones
+
+Si ya usas uno de estos controles, puedes comprobarlo una vez y contarnos qué has
+visto. Es voluntario y puedes parar en cualquier momento. No necesitas Git, Python ni
+una campaña HIL. Tu informe no cualifica hardware ni activa más controles, y puedes
+seguir usando el control sin enviarlo.
+
+Este proyecto no tiene resultados de pruebas físicas de la versión actual de estos
+controles en ninguno de los dos modelos. Ningún informe cubre un AP R1500 LITE con un
+adaptador Bluetooth local. Ningún informe cubre un AP S700 V2.0 con un proxy ESPHome o
+con una carga conectada, ni el encendido y apagado de CA y CC a 60 Hz en ese modelo.
+Consulta [Evidencia y límites conocidos](#evidencia-y-límites-conocidos).
+
+#### Antes de empezar la comprobación
+
+- Sigue [Antes de activar un control](#antes-de-activar-un-control): sin cargas
+  críticas, con una persona junto a la estación, las automatizaciones en pausa, y Home
+  Assistant y el equipo Bluetooth alimentados desde otra fuente.
+- Elige un solo control, CA o CC. No toques la otra salida.
+- Comprueba que **Telemetría disponible** está activa y que Home Assistant y la pantalla
+  de la estación muestran los mismos estados de salida.
+- Apunta el estado inicial de las dos salidas.
+- Asegúrate de que puedes cambiar la salida con los botones de la estación.
+
+Si no puedes cumplir alguna de estas condiciones, no hagas la comprobación.
+
+#### Comprobar un control
+
+1. En Home Assistant, cambia la salida al estado contrario al inicial. Envía la acción
+   una sola vez.
+2. Observa la estación y Home Assistant durante un minuto como máximo. Apunta por
+   separado:
+   - si Home Assistant completó la acción o mostró un error;
+   - si el interruptor llegó al estado solicitado y cuántos segundos tardó, más o menos;
+   - qué viste en la pantalla de la estación o en una carga no crítica conectada;
+   - si cambió la otra salida.
+3. Si todo coincidió, devuelve la salida a su estado inicial, una sola vez, y apunta los
+   mismos datos. Las dos acciones cubren el encendido y el apagado.
+4. Comprueba en la estación que las dos salidas han vuelto a su estado inicial.
+
+Para comprobar el otro control, vuelve a empezar desde el principio. El minuto es un
+límite de esta comprobación, no una especificación de la estación. Si solicitas un estado
+que la estación ya comunica, la integración no envía ningún comando, así que no sirve como
+prueba.
+
+#### Cuándo parar
+
+Deja de enviar comandos desde Home Assistant si:
+
+- Home Assistant muestra un error;
+- el interruptor no llega al estado solicitado en un minuto o vuelve al anterior;
+- la estación y Home Assistant muestran estados distintos;
+- cambia la otra salida;
+- la telemetría se detiene, o la estación se desconecta o se reconecta;
+- ocurre cualquier otra cosa inesperada, como un código de fallo.
+
+No repitas el comando, aunque el mensaje de error sugiera reintentarlo. El primero puede
+haber tenido efecto. Usa los botones de la estación para recuperar el estado inicial y
+confírmalo en su pantalla. Si notas calor, humo o un olor o ruido extraño, ponte a salvo y
+sigue las instrucciones del fabricante.
+
+No reinicies la estación, cortes el Bluetooth ni repitas la comprobación para reproducir un
+problema. Una sola observación incompleta también es útil.
+
+#### Qué demuestra cada observación
+
+| Observación | Qué demuestra | Qué no demuestra |
+|---|---|---|
+| La acción se completó en Home Assistant | La acción se aceptó; puede haberse enviado un comando por Bluetooth | Que la estación lo aplicara |
+| El interruptor llegó al estado solicitado | La telemetría nueva de la estación comunica ese estado | Que tu comando lo causara o que haya tensión en la salida |
+| Viste encenderse o apagarse una carga conectada | El efecto físico en esa estación y en esa comprobación | Que otras estaciones, versiones de firmware, rutas Bluetooth o cargas se comporten igual |
+
+Nada de esto es una cualificación HIL. Ese es un proceso aparte, con revisión, para un
+modelo, una revisión, un firmware y una ruta exactos.
+
+#### Compartir lo que has visto
+
+Publica tu informe en uno de estos sitios:
+
+- AP R1500 LITE: [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+- AP S700 V2.0: [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+- Otro modelo o revisión, o un informe aparte:
+  [formulario de compatibilidad](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/new?template=compatibility_report.yml)
+  (en inglés)
+
+Copia esta plantilla. Escribe `desconocido` en lugar de suponer un dato y no copies
+versiones de esta guía. AP S700 V2.0 no comunica su versión de hardware ni de firmware.
+
+```text
+Modelo de la etiqueta:
+Hardware / firmware que muestra Home Assistant:
+Versión de la integración (añade el commit o los cambios locales si no es una publicada):
+Versión de Home Assistant:
+Ruta Bluetooth: adaptador local / proxy ESPHome / desconocida
+Control comprobado: CA / CC
+Estado inicial: CA encendida/apagada, CC encendida/apagada
+Carga conectada: ninguna / tipo
+Estación reiniciada poco antes de la comprobación: sí / no / desconocido
+
+Primera acción: ENCENDER / APAGAR
+- Home Assistant: completada / mensaje de error
+- El interruptor llegó al estado solicitado: sí, en unos __ segundos / no
+- Visto en la pantalla o la carga: qué ocurrió / no observado
+- Cambió la otra salida: sí / no
+
+Segunda acción: ENCENDER / APAGAR / no enviada
+- Home Assistant: completada / mensaje de error
+- El interruptor llegó al estado solicitado: sí, en unos __ segundos / no
+- Visto en la pantalla o la carga: qué ocurrió / no observado
+- Cambió la otra salida: sí / no
+
+Silencio de telemetría, desconexión o reconexión: ninguno / qué ocurrió
+Parada anticipada: no / motivo
+Estado final y cómo lo recuperaste: Home Assistant / botones de la estación / sin recuperar
+```
+
+Las issues son públicas. La integración no sube nada, así que tú decides qué publicas, y
+basta con la plantilla de texto. Quita direcciones Bluetooth, números de serie,
+credenciales, nombres de red, ubicaciones, datos personales y horas exactas. Los
+diagnósticos descargados ocultan las direcciones Bluetooth y los nombres de dispositivo,
+pero incluyen las horas de conexión. Los registros pueden contener la dirección Bluetooth.
+Revisa cada archivo, captura y foto antes de adjuntarlos.
+
 ## Ejemplos de automatización conservadora
 
 Usa automatizaciones que fallen de forma segura cuando la telemetría esté obsoleta
-o no disponible, y evita control autónomo de cargas críticas.
+o no disponible, y evita el control autónomo de cargas críticas.
 
-Ejemplo 1: notificar cuando cae la telemetría en lugar de forzar escrituras.
+### Antes de copiar un ejemplo
+
+Los ejemplos usan identificadores de entidad ficticios que contienen `replace_me`. Home
+Assistant crea los reales a partir del nombre de la estación, el idioma y las entradas
+anteriores de su registro, así que cambian entre instalaciones y entre estaciones.
+
+1. Abre **Ajustes → Dispositivos y servicios → ALLPOWERS BLE** y selecciona tu estación.
+2. Busca **Telemetría disponible** entre las entidades de diagnóstico. Está desactivada
+   por defecto: abre su configuración, actívala y espera a que Home Assistant recargue la
+   integración.
+3. Abre la configuración de cada entidad de la tabla, copia su identificador y sustituye
+   el ficticio en todo el ejemplo. Repítelo para cada estación.
+
+| Identificador ficticio | Entidad | Activada por defecto | Ejemplo |
+|---|---|---|---|
+| `binary_sensor.replace_me_telemetry_available` | Telemetría disponible | No | 1 y 2 |
+| `sensor.replace_me_battery` | Batería | Sí | 2 |
+| `switch.replace_me_ac_output` | Salida CA (el interruptor, no el sensor binario) | Sí, si tu modelo ofrece este control | 2 |
+| `input_button.replace_me_ac_request` | Un ayudante de tipo botón que creas tú | No aplicable | 2 |
+
+Si un identificador es incorrecto o su entidad está desactivada, Home Assistant puede
+cargar la automatización sin mostrar un error, pero el ejemplo 1 nunca notifica y el
+ejemplo 2 nunca envía un comando. En los modelos experimentales, el interruptor de CA
+solo aparece después de [activar el control](#controles-experimentales-de-ca-y-cc).
+
+### Qué indica cada estado
+
+| Qué ves | Qué significa | Qué no significa |
+|---|---|---|
+| **Conectado** está encendido | La conexión Bluetooth está abierta. | Que la estación haya enviado datos válidos. |
+| **Telemetría disponible** está encendida | Ha llegado un mensaje de estado reciente en esta conexión. | Que se permitan comandos. |
+| El interruptor de CA está disponible | La telemetría es reciente y la integración permite este control en tu estación. | Que el siguiente comando se vaya a aceptar. |
+| La acción termina sin error | Home Assistant ha terminado de procesar la acción. | Que se haya enviado un comando ni que la salida haya cambiado. |
+| El interruptor de CA pasa a encendido | La estación ha comunicado que CA está encendida. | Que haya tensión en la toma. |
+
+Ninguna entidad indica que un comando se vaya a aceptar. La integración comprueba cada
+vez la identidad de la estación, los controles permitidos, la antigüedad de los datos,
+los indicadores de estado desconocidos y los comandos anteriores sin confirmar, y aun
+así puede rechazar el comando. Home Assistant omite un interruptor no disponible, y la
+integración no envía nada si la salida ya tiene el estado solicitado.
+
+No reintentes automáticamente tras un error ni cuando el estado no cambie. Revisa antes
+la estación y espera a tener telemetría actual. Consulta
+[Seguridad de las escrituras](#seguridad-de-las-escrituras).
+
+### Ejemplo 1: notificar cuando se detiene la telemetría
+
+Este ejemplo solo crea una notificación. Nunca envía un comando a la estación.
 
 ```yaml
 automation:
   - alias: allpowers_telemetry_unavailable
     triggers:
       - trigger: state
-        entity_id: binary_sensor.allpowers_telemetry_available
+        entity_id: binary_sensor.replace_me_telemetry_available
         to: "off"
         for: "00:01:00"
     actions:
@@ -238,27 +565,50 @@ automation:
           message: Revisa ruta BLE, disponibilidad del proxy y estado de la estación.
 ```
 
-Ejemplo 2: condicionar una activación no crítica de salida CA.
+Notifica cuando **Telemetría disponible** lleva un minuto apagada. Si la telemetría vuelve
+antes, no hay notificación. Tampoco notifica cuando la propia entidad está en
+`unavailable`, por ejemplo porque la integración no está cargada, ni cuando la entidad
+está desactivada.
+
+### Ejemplo 2: encender CA al pulsar un botón
+
+Este ejemplo solo envía un comando después de que alguien pulse un botón. Una estación
+que se reconecta no enciende CA. Úsalo solo con una carga no crítica que sea seguro
+alimentar, y asegúrate de que solo puedan pulsar el botón las personas autorizadas.
+
+Crea primero el botón: abre **Ajustes → Dispositivos y servicios → Ayudantes**, selecciona
+**Crear ayudante → Botón** y copia su identificador de entidad.
 
 ```yaml
 automation:
-  - alias: allpowers_enable_ac_non_critical
+  - alias: allpowers_enable_ac_on_request
     triggers:
-      - trigger: state
-        entity_id: binary_sensor.allpowers_connected
-        to: "on"
+      - trigger: button.pressed
+        target:
+          entity_id: input_button.replace_me_ac_request
     conditions:
       - condition: state
-        entity_id: binary_sensor.allpowers_telemetry_available
+        entity_id: binary_sensor.replace_me_telemetry_available
         state: "on"
       - condition: numeric_state
-        entity_id: sensor.allpowers_battery
+        entity_id: sensor.replace_me_battery
         above: 40
+      - condition: state
+        entity_id: switch.replace_me_ac_output
+        state: "off"
     actions:
       - action: switch.turn_on
         target:
-          entity_id: switch.allpowers_ac_output
+          entity_id: switch.replace_me_ac_output
 ```
+
+Cada pulsación se comprueba una sola vez. Si la telemetría no está disponible, la batería
+está al 40 % o menos, o el interruptor de CA no está apagado, la pulsación se descarta. No
+se guarda para después, así que CA no se enciende cuando vuelve la telemetría. Tras pulsar,
+espera a que el interruptor de CA comunique el nuevo estado y comprueba la propia carga.
+
+Cualquier automatización o script que pueda pulsar el botón también puede iniciar este
+ejemplo. No lo pulses desde un disparador que reaccione a la conexión de la estación.
 
 Prueba siempre estas automatizaciones manualmente con cargas no críticas antes de activarlas.
 
@@ -278,12 +628,14 @@ de ruta y detección de modelo tras la recuperación.
 
 ## Contrato de comunicación y clase IoT
 
-El manifiesto declara `iot_class: local_polling` porque la operación normal
-depende de solicitudes periódicas locales de estado y, al mismo tiempo,
-consume notificaciones push.
+El manifiesto declara `iot_class: local_polling` porque la operación normal de
+los perfiles de polling activo depende de solicitudes periódicas locales de
+estado y, al mismo tiempo, consume notificaciones push. AP S700 V2.0 es una
+excepción pasiva: usa notificaciones espontáneas FFF1 y no recibe escrituras de
+solicitud de estado.
 
-- Ruta de polling: el cliente envía una solicitud de estado cada
-   `status_interval` configurado.
+- Ruta de polling: los perfiles activos envían una solicitud de estado cada
+  `status_interval` configurado; S700 V2.0 no la envía.
 - Ruta push: las notificaciones de estado y ajustes pueden llegar en cualquier
    momento y actualizan entidades sin esperar a la siguiente solicitud.
 - Ruta de recuperación: el tráfico de watchdog y reconexión solo recupera la
@@ -311,16 +663,70 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Opción | Valor inicial | Restricción |
 |---|---:|---|
 | Intervalo de solicitud de estado | 20 s | 10–120 s |
-| Caducidad de telemetría | 30 s | Debe superar el intervalo de estado |
-| Tiempo del watchdog de telemetría y transporte | 45 s | Debe superar la caducidad de telemetría |
+| Caducidad de telemetría | 30 s | 15–300 s |
+| Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
-| Keepalive de ajustes | Desactivado | Experimental |
-| Intervalo de keepalive | 540 s | 60–540 s; la caducidad de ajustes debe ser mayor |
-| Cargador de coche | Desactivado | Experimental y requiere activación expresa |
+| Keepalive de ajustes | Desactivado | Oculto en perfiles `AP S*` de solo telemetría salvo que ya esté activado. En candidatos no identificados no envía escrituras de ajustes, pero puede solicitar estado o renovar la conexión. Consulta [Keepalive de ajustes](#keepalive-de-ajustes). |
+| Intervalo de keepalive | 540 s | 60–540 s; debe ser menor que la caducidad de ajustes mientras esté activado. No se ofrece en perfiles `AP S*` de solo telemetría; su entidad numérica, desactivada por defecto, no tiene efecto. |
+| Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
+| Control experimental de salida CA | Desactivado | Solo aparece con una [estación elegible](#controles-experimentales-de-ca-y-cc); exige aceptar los riesgos |
+| Control experimental de salida CC | Desactivado | Mismas condiciones, independiente de CA |
+
+El orden estricto es `status_interval < stale_timeout < watchdog_timeout`.
+Cuando el keepalive de ajustes está activado,
+`settings_keepalive_interval` debe ser menor que `settings_stale_timeout`. Cada
+rango temporal se aplica también cuando el keepalive está desactivado.
 
 Los cambios de opciones se aplican en caliente, incluso durante la inicialización,
 sin reiniciar el cliente Bluetooth ni recargar la integración.
+
+### Keepalive de ajustes
+
+Hay tres tipos de tráfico que es fácil confundir:
+
+| Tráfico | Qué envía | Cuándo |
+|---|---|---|
+| Consulta de estado | Una solicitud de estado; no cambia los ajustes | En cada intervalo de solicitud de estado, en estaciones que usan polling. La opción de keepalive no le afecta. |
+| Keepalive automático de ajustes | Una escritura que repite los ajustes actuales de la estación | Solo con la opción activada: una vez al recibir ajustes recientes en cada conexión Bluetooth y después cuando pasa el intervalo sin ninguna escritura de ajustes |
+| Botón **Enviar keepalive de ajustes** | La misma escritura, una sola vez | Solo al pulsarlo, aunque la opción automática esté desactivada. La entidad del botón está desactivada por defecto. |
+
+Ambas escrituras de keepalive requieren un perfil compatible (R600 o VOLIX P1800,
+hardware `0.3`) y ajustes recientes de la sesión Bluetooth actual. Se bloquean
+mientras otro cambio de ajustes espera confirmación. La opción puede aparecer en
+otras estaciones, como AP R1500 LITE o AP S700 V2.0, pero los perfiles sin ese soporte
+nunca reciben escrituras de ajustes. Si el modelo o la autorización de escritura no
+están confirmados, el mantenimiento automático puede solicitar estado. Si los ajustes
+siguen faltando o no son seguros al llegar el intervalo configurado, puede renovar la
+conexión Bluetooth. Esto también puede ocurrir en un candidato sin identificar; la
+opción automática no controla solo escrituras de ajustes.
+
+Si una escritura de keepalive en un R600 no va seguida de una notificación nueva de
+ajustes, la integración renueva la sesión Bluetooth al siguiente intervalo de
+keepalive. La nueva sesión debe aportar ajustes recientes antes de otra escritura.
+En un perfil compatible, la escritura inicial de keepalive se realiza una vez tras
+recibir ajustes recientes en cada conexión Bluetooth.
+
+Plantéate la opción automática solo si los controles de ECO, modo de trabajo o tiempo
+de apagado ECO dejan de estar disponibles porque los ajustes caducan. Puede ayudar a
+mantener esos datos recientes, pero no está garantizado.
+
+> **Antes de activarlo:** según el modelo, el firmware y las condiciones, la estación
+> puede emitir pitidos, permanecer encendida o cambiar su apagado automático, y
+> consumir más batería. Son efectos posibles, no confirmados en todas las estaciones.
+> Activar el keepalive no garantiza evitar el apagado, y desactivarlo no garantiza
+> silencio, reposo ni menor consumo.
+
+Para activarlo o desactivarlo:
+
+1. Abre **Ajustes → Dispositivos y servicios → ALLPOWERS BLE** y selecciona
+   **Configurar** en tu estación.
+2. Despliega **Temporización avanzada**.
+3. Marca o desmarca **Activar keepalive de ajustes** y envía el formulario.
+
+El cambio se aplica sin reiniciar. Al desactivarlo se detienen las escrituras
+automáticas aún no enviadas; no se puede deshacer una ya enviada. Los avisos de
+Repairs por pérdida de conexión funcionan igual con el keepalive activado o no.
 
 ## Reconfiguración de la entrada
 
@@ -375,6 +781,16 @@ reiniciar Home Assistant; no basta con recargar la integracion.
 
 Usa **Opciones** para el ajuste en runtime (`status_interval`, watchdog y
 keepalive). No uses reconfiguracion para esos valores opcionales.
+
+## Idiomas
+
+Las traducciones distintas del inglés y el español son traducciones
+comunitarias asistidas por máquina y pueden contener errores; los textos que
+falten se muestran en inglés. Las correcciones de hablantes nativos son
+bienvenidas: edita solo el archivo
+`custom_components/allpowers_ble/translations/<idioma>.json` correspondiente y
+abre una pull request (consulta
+[Contribuir](../CONTRIBUTING.md#translations)).
 
 ## Diagnósticos
 

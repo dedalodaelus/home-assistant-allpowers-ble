@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -28,29 +27,22 @@ from tests._support.client_state import (
     assert_no_active_session_generation,
 )
 from tests.ha_stubs import FakeBleakError, FakeCharacteristic, FakeClient, FakeDevice
+from tests._client_runtime.support import Services
 from tests.helpers import FakeHass, settings
 
 
-class Services:
-    """Minimal service-owned GATT characteristics for runtime setup tests."""
+def test_services_instances_have_independent_gatt_state() -> None:
+    first = Services()
+    second = Services()
 
-    def __init__(self) -> None:
-        self.notify = FakeCharacteristic(("notify",))
-        self.write = FakeCharacteristic(("write-without-response",))
-        self.required_service = SimpleNamespace(
-            get_characteristic=self._get_characteristic
-        )
+    first.service = False
+    first.characteristics = False
 
-    def _get_characteristic(self, uuid: str) -> object | None:
-        return {
-            client_module.NOTIFY_UUID: self.notify,
-            client_module.WRITE_UUID: self.write,
-        }.get(uuid)
-
-    def get_service(self, uuid: str) -> object | None:
-        if uuid == client_module.SERVICE_UUID:
-            return self.required_service
-        return None
+    assert first.get_service(client_module.SERVICE_UUID) is None
+    assert first.get_characteristic(client_module.NOTIFY_UUID) is None
+    assert second.get_service(client_module.SERVICE_UUID) is second.required_service
+    assert second.get_characteristic(client_module.NOTIFY_UUID) is second.notify
+    assert second.notify is not first.notify
 
 
 def make_client() -> AllpowersBLEClient:
@@ -98,6 +90,119 @@ async def test_runtime_write_failure_after_session_revocation_does_not_publish()
     assert client.snapshot().last_error is None
     assert not client._disconnect_event.is_set()
     assert updates == 0
+
+
+@pytest.mark.asyncio
+async def test_revoked_setup_cannot_clear_previous_connection_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late successful write cannot turn a revoked setup into route recovery."""
+    client = make_client()
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: None)
+    with pytest.raises(client_module.DeviceNotFoundError):
+        await client._connect_once()
+    failure = client.snapshot().connection_failure
+    assert failure is not None and failure.reason == "no_route"
+
+    class RevokedSetupClient(FakeClient):
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            await super().write_gatt_char(characteristic, data, response=response)
+            client._invalidate_runtime_session()
+
+    fake = RevokedSetupClient()
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> RevokedSetupClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    try:
+        with pytest.raises(client_module.NotConnectedError, match="session changed"):
+            await client._connect_once()
+        assert fake.writes == [client_module.encode_status_request()]
+        assert_no_active_session_generation(client)
+        assert client.snapshot().connection_failure == failure
+    finally:
+        await client._disconnect_client()
+
+
+@pytest.mark.asyncio
+async def test_setup_deadline_expiring_at_exit_is_a_completed_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expiry after the final write check must not look like route recovery."""
+    client = make_client()
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: None)
+    with pytest.raises(client_module.DeviceNotFoundError):
+        await client._connect_once()
+    first_failure = client.snapshot().connection_failure
+    assert first_failure is not None and first_failure.reason == "no_route"
+
+    fake = FakeClient()
+    fake.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    wake_maintenance = client._wake_maintenance_loop
+
+    def advance_past_deadline() -> None:
+        deadline = client._runtime_setup_deadline
+        if deadline is not None and deadline.active and not deadline.expired:
+            assert fake.writes == [client_module.encode_status_request()]
+            deadline._deadline = asyncio.get_running_loop().time() - 1
+        wake_maintenance()
+
+    connect_once = client._connect_once
+    timeouts: list[TimeoutError] = []
+    last_published = client.snapshot()
+
+    async def observe_attempt_result() -> None:
+        try:
+            await connect_once()
+        except TimeoutError as error:
+            timeouts.append(error)
+            raise
+
+    async def finish_after_retry_boundary(**_kwargs: Any) -> bool:
+        client._stop_event.set()
+        return False
+
+    def observe_update() -> None:
+        nonlocal last_published
+        last_published = client.snapshot()
+        if last_published.last_error == "TimeoutError: initial_status_request":
+            # Let the old implementation reach the retry boundary even if it
+            # mistakenly enters the "connected, wait for disconnect" branch.
+            client._disconnect_event.set()
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(client, "_wake_maintenance_loop", advance_past_deadline)
+    monkeypatch.setattr(client, "_connect_once", observe_attempt_result)
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", finish_after_retry_boundary)
+    client.set_update_callback(observe_update)
+    async with asyncio.timeout(2):
+        await client._connection_loop()
+
+    assert [str(error) for error in timeouts] == ["GATT setup deadline expired"]
+    assert fake.disconnect_calls == 1
+    assert_fake_transport_disconnected(fake)
+    assert_client_transport_released(client)
+    assert_no_active_session_generation(client)
+    snapshot = client.snapshot()
+    assert not snapshot.connected
+    assert snapshot.last_error == "TimeoutError: initial_status_request"
+    failure = snapshot.connection_failure
+    assert failure is not None
+    assert failure.reason == "other"
+    assert failure.generation > first_failure.generation
+    assert last_published.connection_failure == failure
 
 
 @pytest.mark.asyncio
@@ -796,19 +901,45 @@ async def test_runtime_waits_for_current_session_status_only_within_readiness_bo
     client.set_update_callback(on_update)
 
     await client.async_start()
-    await connected.wait()
+    try:
+        await asyncio.wait_for(connected.wait(), timeout=0.5)
+        with pytest.raises(TimeoutError):
+            await client.async_wait_ready(0.01)
+
+        assert not client._ready_event.is_set()
+        assert client._status_monotonic is None
+        assert fake.writes == [client_module.encode_status_request()]
+        observer.connection.assert_any_call(
+            "connect_failed",
+            1,
+            stage="first_telemetry",
+            error_type="TimeoutError",
+        )
+    finally:
+        await client.async_stop()
+    assert fake.disconnect_calls == 1
+    assert not fake.is_connected
+
+
+@pytest.mark.asyncio
+async def test_timeout_after_status_and_pending_disconnect_skips_first_telemetry_failure(
+    status_frame: bytes,
+) -> None:
+    """Accepted current-session status is not misclassified after disconnect."""
+    client = make_client()
+    observer = Mock(spec=ClientObserver)
+    client.attach_observer(observer)
+    fake = FakeClient()
+    generation = client._activate_session_generation()
+    client._client = require_bleak_client(fake)
+    client._connected = True
+    client._last_status_request_monotonic = client._loop_time()
+    notify = client._make_notification_handler(generation, require_bleak_client(fake))
+    notify(require_bleak_characteristic(FakeCharacteristic()), bytearray(status_frame))
+    assert client._session_status_notification_count == 1
+
+    client._request_disconnect(client._advertisement_generation)
     with pytest.raises(TimeoutError):
         await client.async_wait_ready(0.01)
 
-    assert not client._ready_event.is_set()
-    assert client._status_monotonic is None
-    assert fake.writes == [client_module.encode_status_request()]
-    observer.connection.assert_any_call(
-        "connect_failed",
-        1,
-        stage="first_telemetry",
-        error_type="TimeoutError",
-    )
-    await client.async_stop()
-    assert fake.disconnect_calls == 1
-    assert not fake.is_connected
+    observer.connection.assert_not_called()

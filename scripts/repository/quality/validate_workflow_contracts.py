@@ -8,6 +8,11 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import yaml
+from scripts.repository.quality.validate_benchmark_contract import (
+    validate_pytest_benchmark_dependencies,
+)
+
 ROOT = Path(__file__).resolve().parents[3]
 DEPENDABOT_TARGET_BRANCH = re.compile(r"^\s*target-branch:\s*(\S+)\s*$", re.MULTILINE)
 RELEASE_MAIN_PUSH_BRANCH = re.compile(
@@ -19,8 +24,6 @@ RELEASE_MAIN_IF_GUARD = re.compile(
 )
 RELEASE_TAG_TRIGGER = re.compile(r"^\s*tags:\s*$", re.MULTILINE)
 RELEASE_TAGGED_JOB = re.compile(r"^\s*tagged-release:\s*$", re.MULTILINE)
-RELEASE_METADATA_VALIDATION_STEP = re.compile(r"scripts/validate_release_metadata\.py")
-RELEASE_CHECKSUM_ASSET = re.compile(r"dist/allpowers_ble\.zip\.sha256")
 BLOCKED_RUFF_IGNORE_RULES = {"ALL"}
 BLOCKED_REPO_CODE_GLOBS = {
     "*",
@@ -95,12 +98,17 @@ def _validate_release_contract(errors: list[str], workflow: str) -> None:
         errors.append("release workflow must not publish from pushed tags")
     if RELEASE_TAGGED_JOB.search(workflow) is not None:
         errors.append("release workflow must not define a tagged-release job")
-    if RELEASE_METADATA_VALIDATION_STEP.search(workflow) is None:
-        errors.append("release workflow must validate release metadata before upload")
-    if RELEASE_CHECKSUM_ASSET.search(workflow) is None:
-        errors.append(
-            "release workflow must upload checksum asset for allpowers_ble.zip"
-        )
+    label = "release workflow"
+    required = (
+        "scripts/validate_release_metadata.py",
+        "dist/allpowers_ble.zip.sha256",
+        "scripts/smoke_release_archive.py",
+        "scripts.repository.release.publish_release_assets",
+    )
+    _validate_required_tokens(errors, workflow, required, label)
+    _validate_forbidden_tokens(
+        errors, workflow, ("--clobber", "include-v-in-tag"), label
+    )
 
 
 def _validate_required_tokens(
@@ -167,6 +175,133 @@ def _validate_merge_gate_contract(errors: list[str]) -> None:
     ci = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
     if "pytest tests/_merge_gate" not in ci:
         errors.append("CI must execute the Merge gate behavior tests")
+
+
+def _validate_ci_triggers(errors: list[str], workflow: dict[str, Any]) -> None:
+    triggers = workflow.get("on")
+    if not isinstance(triggers, dict):
+        errors.append("CI workflow must retain push and pull_request triggers")
+        return
+    push = triggers.get("push")
+    branches = push.get("branches") if isinstance(push, dict) else None
+    if not isinstance(branches, list) or not {"main", "devel"} <= set(branches):
+        errors.append("CI push trigger must include both main and devel branches")
+    if "pull_request" not in triggers:
+        errors.append("CI workflow must retain its pull_request trigger")
+
+
+def _validate_ci_run_name(errors: list[str], run_name: Any) -> None:
+    required_markers = (
+        "evidence w=ci j=quality pr=${{ github.event.pull_request.number }}",
+        "r=${{ github.repository }}",
+        "b=${{ github.event.pull_request.base.sha }}",
+        "h=${{ github.event.pull_request.head.sha }}",
+        "s=${{ github.sha }}",
+        "github.event_name == 'push'",
+        "event=push branch={0}",
+        "github.ref_name",
+    )
+    if not isinstance(run_name, str) or not all(
+        marker in run_name for marker in required_markers
+    ):
+        errors.append(
+            "CI run-name must preserve PR evidence and identify push event, branch, and SHA"
+        )
+
+
+def _validate_ci_config_flow_step(errors: list[str], step: dict[str, Any]) -> None:
+    if "if" in step:
+        errors.append("CI config-flow step must run for pushes and pull requests")
+    if str(step.get("continue-on-error", "")).lower() == "true":
+        errors.append("CI config-flow step must not ignore test failures")
+    run = step.get("run")
+    if not isinstance(run, str) or not all(
+        marker in run
+        for marker in (
+            "pytest tests/_config_flow",
+            "--cov=custom_components.allpowers_ble.config_flow",
+            "--cov=custom_components.allpowers_ble._config_flow.options",
+            "--cov=custom_components.allpowers_ble._config_flow.reconfigure",
+            "--cov=custom_components.allpowers_ble._config_flow.discovery",
+        )
+    ):
+        errors.append(
+            "CI config-flow step must run the complete config-flow test suite"
+        )
+    elif "--cov-branch" not in run:
+        errors.append("CI config-flow step must retain branch coverage enforcement")
+    elif "--cov-fail-under=100" not in run:
+        errors.append("CI config-flow step must retain 100% line and branch coverage")
+    env = step.get("env")
+    if not isinstance(env, dict) or env.get("USE_REAL_HOMEASSISTANT") != "0":
+        errors.append("CI config-flow step must retain its fake Home Assistant mode")
+
+
+def _validate_ci_config_flow_contract(errors: list[str], jobs: dict[str, Any]) -> None:
+    short_validation = jobs.get("short_validation")
+    if not isinstance(short_validation, dict):
+        errors.append("CI must retain the short validation job")
+        return
+    if "if" in short_validation:
+        errors.append("CI short_validation job must run for pushes and pull requests")
+    steps = short_validation.get("steps")
+    config_flow_steps = (
+        [
+            step
+            for step in steps
+            if isinstance(step, dict) and step.get("id") == "config_flow_tests"
+        ]
+        if isinstance(steps, list)
+        else []
+    )
+    if len(config_flow_steps) != 1:
+        errors.append("CI short validation must define one config_flow_tests step")
+        return
+    _validate_ci_config_flow_step(errors, config_flow_steps[0])
+
+
+def _validate_ci_jobs(errors: list[str], jobs: Any) -> None:
+    if not isinstance(jobs, dict):
+        errors.append("CI workflow must define its ordinary validation jobs")
+        return
+    required_jobs = {
+        "quality",
+        "short_validation",
+        "unit_tests",
+        "real_ha_tests",
+        "release_validation",
+    }
+    if not required_jobs <= jobs.keys():
+        errors.append("CI must retain all ordinary validation jobs for devel pushes")
+        return
+    aggregate = jobs.get("quality_aggregate")
+    if not isinstance(aggregate, dict):
+        errors.append("CI must retain the required aggregate validation job")
+        return
+    needs = aggregate.get("needs")
+    if not isinstance(needs, list) or not required_jobs <= set(needs):
+        errors.append("CI aggregate must require every ordinary validation job")
+    if aggregate.get("name") != "Python, tests, and release validation":
+        errors.append("CI must preserve the required aggregate check name")
+    _validate_ci_config_flow_contract(errors, jobs)
+
+
+def _validate_ci_post_merge_contract(errors: list[str]) -> None:
+    """Keep push validation on both permanent branches and PR evidence distinct."""
+    source = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
+    if not source:
+        return
+    try:
+        workflow = yaml.load(source, Loader=yaml.BaseLoader)
+    except yaml.YAMLError as ex:
+        errors.append(f"CI workflow is not valid YAML: {ex}")
+        return
+    if not isinstance(workflow, dict):
+        errors.append("CI workflow must contain a YAML mapping")
+        return
+    _validate_ci_triggers(errors, workflow)
+    _validate_ci_run_name(errors, workflow.get("run-name"))
+    _validate_ci_jobs(errors, workflow.get("jobs"))
 
 
 def _validate_sync_contract(errors: list[str], workflow: str) -> None:
@@ -290,7 +425,6 @@ def _validate_pytest_benchmark_contract(errors: list[str]) -> None:
         "runs-on: ubuntu-latest",
         "timeout-minutes: 120",
         "contents: read",
-        "pytest-xdist==3.8.0",
         "--durations=0",
         "--dist=loadfile",
         "if: always()",
@@ -313,6 +447,7 @@ def _validate_pytest_benchmark_contract(errors: list[str]) -> None:
         ),
         "pytest benchmark",
     )
+    validate_pytest_benchmark_dependencies(errors, workflow, root=ROOT)
     if workflow.count('--junitxml="$JUNIT_FILE"') != 18:
         errors.append("pytest benchmark must retain one JUnit report per test run")
     if workflow.count("--durations=0") != 18:
@@ -360,6 +495,7 @@ def validate_branch_workflow_contract(
     )
     if sync:
         _validate_sync_contract(errors, sync)
+    _validate_ci_post_merge_contract(errors)
     _validate_quality_workflow_contract(errors)
     _validate_pytest_benchmark_contract(errors)
 

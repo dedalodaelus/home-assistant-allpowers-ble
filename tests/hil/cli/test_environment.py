@@ -6,21 +6,13 @@ import json
 import subprocess
 from pathlib import Path
 from typing import Any, NoReturn
+import zipfile
 
 import pytest
 
 from scripts.hil import api, cli, discovery, environment, storage
+from scripts.hil.evidence import export_archive, verify_public_archive
 from tests.hil.support.cli_fixtures import RegistryData
-
-
-def test_compatibility_version_is_explicit() -> None:
-    environment.check_ha_version("2026.11.3")
-    with pytest.raises(api.HAAPIError, match="Unsupported"):
-        environment.check_ha_version("2026.7.4")
-    with pytest.raises(api.HAAPIError, match="verify"):
-        environment.check_ha_version(None)
-    with pytest.raises(api.HAAPIError, match="Unsupported"):
-        environment.check_ha_version("untrusted")
 
 
 def test_public_environment_allowlists_ha_config_and_labels() -> None:
@@ -73,6 +65,8 @@ def test_integration_fingerprint_is_deterministic_and_ignores_generated_files(
     package.mkdir(parents=True)
     (package / "manifest.json").write_text('{"version":"0.3.0"}')
     (package / "module.py").write_text("VALUE = 1")
+    for name in environment.RELEASE_NOTICE_FILES:
+        (tmp_path / name).write_text(f"fixture:{name}")
     first = environment.local_integration_fingerprint()
     (package / "__pycache__").mkdir()
     (package / "__pycache__" / "module.cpython.pyc").write_bytes(b"generated")
@@ -163,6 +157,9 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
     manifest = package / "manifest.json"
     module.write_text("VALUE = 1\n")
     manifest.write_text('{"version":"0.3.0"}')
+    notice_files = [root / name for name in environment.RELEASE_NOTICE_FILES]
+    for path in notice_files:
+        path.write_text(f"fixture:{path.name}\n")
     (root / ".gitignore").write_text("custom_components/allpowers_ble/*.ignored\n")
     subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
     subprocess.run(
@@ -197,7 +194,7 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
         check=True,
     )
     monkeypatch.setattr(environment, "ROOT", root)
-    files = [module, manifest]
+    files = [module, manifest, *notice_files]
     assert environment._checkout_clean(files) is True
 
     extra = package / "untracked.py"
@@ -213,6 +210,9 @@ def test_checkout_clean_requires_exact_tracked_integration_subtree(
     module.write_text("VALUE = 2\n")
     assert environment._checkout_clean(files) is False
     module.write_text("VALUE = 1\n")
+    notice_files[0].write_text("changed notice\n")
+    assert environment._checkout_clean(files) is False
+    notice_files[0].write_text(f"fixture:{notice_files[0].name}\n")
     manifest.unlink()
     assert environment._checkout_clean([module]) is False
 
@@ -271,6 +271,44 @@ def test_json_storage_excludes_internal_ids_when_public_types_are_used(
     assert "secret-device-id" not in saved
     assert "AA:BB" not in saved
     assert session["route"]["qualification_allowed"] is False
+
+
+def test_r1500_registry_identity_survives_session_and_verified_public_archive(
+    tmp_path: Path, allpowers_registry: RegistryData
+) -> None:
+    entities, devices, entries = allpowers_registry
+    devices[0]["model"] = "AP R1500 LITE"
+    devices[0]["hw_version"] = "0.1"
+    devices[0]["sw_version"] = "0.6"
+    device = discovery.find_devices(entities, devices, entries)[0]
+    assert device.model == "AP R1500 LITE"
+
+    env = environment.build_environment({"version": "2026.11.3"}, {"version": "0.3.0"})
+    session = environment.build_session(
+        run_id="0123456789abcdef",
+        requested_route="auto",
+        device=device,
+        environment=env,
+        sample={},
+    )
+    assert session["device"]["model"] == {
+        "value": "AP R1500 LITE",
+        "source": "ha_device_registry",
+        "verified": True,
+    }
+
+    run_dir = storage.write_run(tmp_path, "r1500-model", env, session).parent
+    archive = export_archive(run_dir, confirmed=True)
+    verified = verify_public_archive(archive)
+    assert isinstance(verified, dict)
+    assert verified["qualification_status"] == "inconclusive"
+    with zipfile.ZipFile(archive) as public_zip:
+        archived_session = json.loads(public_zip.read("public/session.json"))
+    assert archived_session["data"]["device"]["model"] == {
+        "value": "AP R1500 LITE",
+        "source": "ha_device_registry",
+        "verified": True,
+    }
 
 
 def test_checkpoint_round_trip_is_versioned_private_and_run_bound(

@@ -17,6 +17,7 @@ from ._onboard.proofs import (
 )
 
 
+from .tier_contract import REQUESTED_ROUTES
 from ._onboard.contracts import (
     BRONZE_REQUIRED_STEP_CONTRACTS,
     PASS_OUTCOMES,  # noqa: F401 - re-exported for callers and assessment module
@@ -236,7 +237,7 @@ def _validate_tier_route_scope(
     requested_route = execution.get("requested_route")
     route_mismatch = (
         not isinstance(requested_route, str)
-        or requested_route not in {"auto", *VERIFIED_ROUTES}
+        or requested_route not in REQUESTED_ROUTES
         or isinstance(routes, list)
         and requested_route != "auto"
         and any(route != requested_route for route in routes)
@@ -363,7 +364,7 @@ def assess_run_gate(
         if (
             planned.get("feature") != contract["feature"]
             or planned.get("action") != contract["action"]
-            or planned.get("required_evidence") != contract["required_evidence"]
+            or planned.get("required_evidence") != list(contract["required_evidence"])
             or planned.get("eligibility") != "eligible"
         ):
             blockers.append(

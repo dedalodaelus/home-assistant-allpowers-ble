@@ -3,6 +3,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
+from time import monotonic
 from types import SimpleNamespace
 from typing import Any
 import re
@@ -21,7 +22,10 @@ from custom_components.allpowers_ble.const import (
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests.helpers import snapshot
-from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
+from custom_components.allpowers_ble.device_client.models import (
+    AllpowersSnapshot,
+    DiagnosticSummary,
+)
 from tests.ha_stubs import FakeCharacteristic
 
 
@@ -70,6 +74,9 @@ class StatefulFakeClient:
 
     def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot
+
+    def diagnostic_summary(self) -> DiagnosticSummary:
+        return DiagnosticSummary(sampled_monotonic=monotonic())
 
     def set_snapshot(self, value: AllpowersSnapshot) -> None:
         self._snapshot = value
@@ -193,15 +200,24 @@ class LifecycleFakeGattClient:
         self.is_connected = False
 
 
-def _make_entry(address: str, *, title: str) -> MockConfigEntry:
+def _make_entry(
+    address: str,
+    *,
+    title: str,
+    minor_version: int = 1,
+    device_identity: str | None = None,
+) -> MockConfigEntry:
     device_name = re.sub(r"\s+[0-9A-Fa-f]{4}$", "", title)
+    data = {CONF_ADDRESS: address, "device_name": device_name}
+    if device_identity is not None:
+        data["device_identity"] = device_identity
     return MockConfigEntry(
         domain=DOMAIN,
         unique_id=address,
         version=1,
-        minor_version=1,
+        minor_version=minor_version,
         title=title,
-        data={CONF_ADDRESS: address, "device_name": device_name},
+        data=data,
         options=ConnectionOptions().as_dict(),
     )
 

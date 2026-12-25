@@ -17,6 +17,7 @@ from custom_components.allpowers_ble.coordinator import (
 from custom_components.allpowers_ble.device_client.models import (
     AllpowersSnapshot,
     ConnectionStatistics,
+    DiagnosticSummary,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
@@ -172,6 +173,9 @@ class FakeIntegrationClient:
 
     def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot
+
+    def diagnostic_summary(self) -> DiagnosticSummary:
+        return DiagnosticSummary(sampled_monotonic=monotonic())
 
     def set_snapshot(self, value: AllpowersSnapshot, *, emit: bool = True) -> None:
         self._snapshot = value

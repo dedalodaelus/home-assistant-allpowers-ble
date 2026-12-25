@@ -1,21 +1,35 @@
 """Tests for conservative model-family detection."""
 
 from dataclasses import replace
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
+import custom_components.allpowers_ble.device_client.model_support as support_module
 
 from custom_components.allpowers_ble.device_client.model_support import (
+    MODEL_FEATURE_PROFILES,
+    _VERIFIED_R600_REVISIONS,
     FeatureQualification,
     ModelFeature,
     ModelSupport,
     PhysicalPresence,
     canonical_model_identity,
     has_specific_model_identity,
+    is_public_model_display,
     identify_model,
     model_feature_capability,
+    experimental_control_scope,
     resolve_runtime_model_support,
 )
+from custom_components.allpowers_ble.device_client.model_profiles import (
+    ExperimentalControlPolicy,
+)
+from custom_components.allpowers_ble.protocol import (
+    has_output_write_contract,
+    has_settings_write_contract,
+)
+from tests.helpers import settings
 
 
 @pytest.mark.parametrize(
@@ -32,7 +46,15 @@ from custom_components.allpowers_ble.device_client.model_support import (
         ("AP R6000", None),
         ("AP S", None),
         ("AP S300", "AP S300"),
+        ("AP S300 V2.0", "AP S300"),
+        ("AP S300 V3.0", "AP S300"),
+        ("AP S300 V2.0 1A2B", "AP S300"),
+        ("AP S3000", "AP S3000"),
+        ("AP S300 PRO", None),
         ("AP S500 V2.0 CE3A", "AP S500"),
+        ("AP S700 V2.0", "S700 V2.0"),
+        ("AP S700 V2.0 CE3A", "S700 V2.0"),
+        ("S700 V2.0", "S700 V2.0"),
         ("VOLIX P1800 CE3A", "VOLIX P1800"),
         ("AP R1500 LITE", "AP R1500 LITE"),
         ("AP R1500 LITE 1A2B", "AP R1500 LITE"),
@@ -44,6 +66,8 @@ def test_model_identity_is_specific_and_canonical(
 ) -> None:
     assert canonical_model_identity(name) == expected
     assert has_specific_model_identity(name) is (expected is not None)
+    if expected == "S700 V2.0":
+        assert is_public_model_display(expected)
 
 
 @pytest.mark.parametrize(
@@ -89,16 +113,137 @@ def test_r600_unknown_revision_is_read_only_experimental() -> None:
     assert support.capabilities.write_settings_keepalive is False
 
 
-def test_s500_and_s700_are_rejected() -> None:
-    for name in (
-        "AP S500",
-        "AP S500 V2 CE3A",
-        "AP S500 V2.0 CE3A",
-        "AP S700 V2",
-        "AP S700 V2 CE3A",
-        "AP S700 V2.0 CE3A",
+def test_every_verified_r600_revision_has_contracts_for_authorized_groups() -> None:
+    for identity in ("ALLPOWERS R600", "VOLIX P1800"):
+        for (
+            hardware_version,
+            raw_hardware_version,
+        ), _profile in _VERIFIED_R600_REVISIONS.items():
+            support = identify_model(
+                identity,
+                hardware_version=hardware_version,
+                raw_hardware_version=raw_hardware_version,
+            )
+            assert support.capabilities.write_output_controls
+            assert support.capabilities.write_settings_controls
+            assert support.capabilities.write_settings_keepalive
+            assert has_output_write_contract(support.profile)
+            assert has_settings_write_contract(support.profile)
+
+
+def test_r1500_experimental_scope_requires_exact_session_revision() -> None:
+    support = resolve_runtime_model_support(
+        "AP R1500 LITE", hardware_version="0.1", raw_hardware_version=0x01
+    )
+    exact = settings(
+        hardware_version="0.1",
+        raw_hardware_version=0x01,
+        firmware_version="0.6",
+        raw_firmware_version=0x06,
+    )
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+
+    assert experimental_control_scope(support, ModelFeature.AC_OUTPUT, exact) == scope
+    assert experimental_control_scope(support, ModelFeature.DC_OUTPUT, exact) == scope
+    assert experimental_control_scope(support, ModelFeature.LIGHT_OUTPUT, exact) is None
+    assert experimental_control_scope(support, ModelFeature.AC_OUTPUT, None) is None
+    assert (
+        experimental_control_scope(
+            support, ModelFeature.AC_OUTPUT, settings(raw_hardware_version=2)
+        )
+        is None
+    )
+    assert (
+        experimental_control_scope(
+            support,
+            ModelFeature.AC_OUTPUT,
+            settings(
+                hardware_version="0.1",
+                raw_hardware_version=0x01,
+                firmware_version="0.5",
+                raw_firmware_version=5,
+            ),
+        )
+        is None
+    )
+
+
+def test_experimental_scope_handles_unknown_and_optional_revision_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = resolve_runtime_model_support(
+        "AP R1500 LITE", hardware_version="0.1", raw_hardware_version=1
+    )
+    assert experimental_control_scope(base, "not-a-feature", settings()) is None
+    assert (
+        experimental_control_scope(
+            replace(base, profile="missing"), ModelFeature.AC_OUTPUT, settings()
+        )
+        is None
+    )
+
+    policy = ExperimentalControlPolicy(
+        scope="test-profile/v1",
+        hardware=None,
+        firmware=None,
+        features=frozenset({ModelFeature.AC_OUTPUT, ModelFeature.LIGHT_OUTPUT}),
+    )
+    monkeypatch.setattr(
+        support_module,
+        "EXPERIMENTAL_CONTROL_POLICIES",
+        MappingProxyType({"test-profile": policy}),
+    )
+    monkeypatch.setattr(
+        support_module,
+        "model_feature_capability",
+        lambda support, feature: replace(
+            model_feature_capability(base, feature),
+            physical_presence=(
+                PhysicalPresence.PRESENT
+                if feature is ModelFeature.AC_OUTPUT
+                else PhysicalPresence.ABSENT
+            ),
+        ),
+    )
+    assert (
+        experimental_control_scope(
+            replace(base, profile="test-profile"),
+            ModelFeature.AC_OUTPUT,
+            settings(hardware_version="9.9", raw_hardware_version=99),
+        )
+        == "test-profile/v1"
+    )
+    assert (
+        experimental_control_scope(
+            replace(base, profile="test-profile"),
+            ModelFeature.LIGHT_OUTPUT,
+            settings(),
+        )
+        is None
+    )
+
+
+def test_writable_feature_profiles_are_explicitly_allowlisted() -> None:
+    writable = {
+        profile_id
+        for profile_id, profile in MODEL_FEATURE_PROFILES.items()
+        if any(cap.production_authorized for cap in profile.features.values())
+    }
+    assert writable == {"r600-hw-0.3", "volix-p1800-hw-0.3"}
+
+
+def test_s500_and_other_s700_revisions_are_rejected() -> None:
+    for name, expected in (
+        ("AP S500", "S500"),
+        ("AP S500 V2 CE3A", "S500"),
+        ("AP S500 V2.0 CE3A", "S500"),
+        ("AP S700 V2", "S700"),
+        ("AP S700 V2 CE3A", "S700"),
+        ("AP S700 V2.1", "S700"),
+        ("AP S700 V3.0", "S700"),
     ):
         support = identify_model(name)
+        assert support.model == expected
         assert support.supported is False
         assert support.verified is False
         assert support.classification == "rejected"
@@ -107,6 +252,48 @@ def test_s500_and_s700_are_rejected() -> None:
             model_feature_capability(support, ModelFeature.TELEMETRY).read_authorized
             is False
         )
+
+
+@pytest.mark.parametrize("name", ["XAP S700 V2.0", "AP S700 V2.0 ZZ99"])
+def test_malformed_s700_identity_cannot_select_s700_profile(name: str) -> None:
+    support = identify_model(name)
+    assert support.model != "S700 V2.0"
+    assert support.profile != "ap-s700-v2.0-evidence"
+
+
+def test_s700_v2_is_passive_and_requires_compatible_status_for_opt_in() -> None:
+    support = identify_model("AP S700 V2.0")
+    scope = "ap-s700-v2.0/hw-unreported/fw-unreported/v1"
+
+    assert support.model == "S700 V2.0"
+    assert support.supported and not support.verified
+    assert support.classification == "experimental_read_only"
+    assert support.passive_telemetry
+    assert support.capabilities.read_telemetry
+    assert not support.capabilities.write_output_controls
+    assert model_feature_capability(support, ModelFeature.TELEMETRY).read_authorized
+    assert experimental_control_scope(support, ModelFeature.AC_OUTPUT, None) is None
+    assert (
+        experimental_control_scope(
+            support, ModelFeature.AC_OUTPUT, None, status_compatible=True
+        )
+        == scope
+    )
+    assert (
+        experimental_control_scope(
+            support, ModelFeature.LIGHT_OUTPUT, None, status_compatible=True
+        )
+        is None
+    )
+    assert (
+        experimental_control_scope(
+            resolve_runtime_model_support("AP S700 V2.0", identity_conflicted=True),
+            ModelFeature.AC_OUTPUT,
+            None,
+            status_compatible=True,
+        )
+        is None
+    )
 
 
 def test_ap_s_family_is_unverified() -> None:
@@ -118,6 +305,26 @@ def test_ap_s_family_is_unverified() -> None:
     assert support.classification == "experimental_read_only"
     assert support.capabilities.write_output_controls is False
     assert support.capabilities.write_settings_controls is False
+
+
+@pytest.mark.parametrize(("hardware", "raw"), (("0.3", 3), ("0.1", 1)))
+def test_s300_revision_signatures_remain_telemetry_only(
+    hardware: str, raw: int
+) -> None:
+    support = identify_model(
+        "AP S300", hardware_version=hardware, raw_hardware_version=raw
+    )
+    assert support.profile == "ap-s-experimental"
+    assert support.capabilities.write_output_controls is False
+    assert support.capabilities.write_settings_controls is False
+    assert support.capabilities.write_settings_keepalive is False
+    for feature in ModelFeature:
+        capability = model_feature_capability(support, feature)
+        assert capability.production_authorized is False
+        assert capability.hil_candidate_eligible is False
+        assert experimental_control_scope(support, feature, settings()) is None
+    assert not has_output_write_contract(support.profile)
+    assert not has_settings_write_contract(support.profile)
 
 
 def test_generic_allpowers_requires_probe() -> None:

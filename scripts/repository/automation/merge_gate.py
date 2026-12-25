@@ -27,6 +27,7 @@ from scripts.repository.automation.merge_gate_evidence import (
     _mapping,
     _workflow_run_id,
 )
+from scripts.repository.automation.ha_upgrade_gate import validate_ha_upgrade_pr
 from scripts.repository.automation.merge_gate_evidence import (
     REQUIRED_EVIDENCE_IDS as REQUIRED_EVIDENCE_IDS,
 )
@@ -48,8 +49,15 @@ REQUIRED_CHECKS = (
     "Review dependency changes",
     "Analyze Python",
 )
-ACCEPTED_CONCLUSIONS = {"success", "neutral", "skipped"}
-SUCCESS_ONLY_CHECKS = {"Python, tests, and release validation"}
+REQUIRED_CHECK_CONCLUSIONS = {
+    "Python, tests, and release validation": frozenset({"success"}),
+    "HACS validation": frozenset({"success"}),
+    "Home Assistant Hassfest": frozenset({"success"}),
+    "Validate title": frozenset({"success"}),
+    "Review dependency changes": frozenset({"success"}),
+    "Analyze Python": frozenset({"success"}),
+    "HIL qualification (opt-in)": frozenset({"success"}),
+}
 POLL_INTERVAL_SECONDS = 15
 TIMEOUT_SECONDS = 30 * 60
 MISSING_CHECKS_GRACE_SECONDS = 10 * 60
@@ -86,7 +94,12 @@ def _validate_release_metadata(
 
 
 def _check_policy(
-    api: GitHubApi, event: dict[str, Any], owner: str, repo: str
+    api: GitHubApi,
+    event: dict[str, Any],
+    owner: str,
+    repo: str,
+    *,
+    tested_sha: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], bool, bool]:
     pr = event.get("pull_request")
     if not isinstance(pr, dict):
@@ -173,6 +186,24 @@ def _check_policy(
         for path in (file.get("filename"), file.get("previous_filename"))
         if isinstance(path, str)
     }
+    if "requirements_test.txt" in changed_paths:
+        upgrade_test_sha = tested_sha or str(pr.get("merge_commit_sha") or "")
+        if not upgrade_test_sha:
+            raise GateError(
+                "Home Assistant baseline validation requires the exact tested merge SHA."
+            )
+        validate_ha_upgrade_pr(
+            api,
+            number,
+            base_ref,
+            head_ref,
+            base_sha,
+            head_sha,
+            upgrade_test_sha,
+            base_repo,
+            head_repo,
+            repository_name,
+        )
     manifest_deleted_or_renamed = any(
         file.get("filename") == INTEGRATION_MANIFEST
         and file.get("status") in {"removed", "renamed"}
@@ -198,37 +229,74 @@ def _check_policy(
                 "Head repository identity is required to validate manifest changes."
             )
 
-    if is_sync or is_promotion or release_please_update or manifest_changed:
-        allow_newer = is_sync or release_please_update
-        try:
-            _validate_release_metadata(
-                api,
-                base_sha,
-                head_sha,
-                allow_newer=allow_newer,
-                head_repository=head_repo if head_repo != repository_name else None,
-            )
-        except MetadataError as error:
-            raise GateError(f"Release metadata validation failed: {error}") from error
-        current = api.pull_request(number)
-        current_base = _mapping(current.get("base"))
-        current_head = _mapping(current.get("head"))
-        identity_changed = (
-            _mapping(current_base.get("repo")).get("full_name") != base_repo
-            or _mapping(current_head.get("repo")).get("full_name") != head_repo
-        )
-        if (
-            current_base.get("ref") != base_ref
-            or current_head.get("ref") != head_ref
-            or current_base.get("sha") != base_sha
-            or current_head.get("sha") != head_sha
-            or identity_changed
-        ):
-            raise GateError(
-                "PR refs moved during release metadata validation; rerun the merge gate."
-            )
+    _validate_release_pr_metadata(
+        api,
+        number,
+        base_ref,
+        head_ref,
+        base_sha,
+        head_sha,
+        base_repo,
+        head_repo,
+        repository_name,
+        is_sync=is_sync,
+        is_promotion=is_promotion,
+        release_please_update=release_please_update,
+        manifest_changed=manifest_changed,
+    )
 
     return pr, files, is_sync, is_promotion
+
+
+def _validate_release_pr_metadata(
+    api: GitHubApi,
+    number: int,
+    base_ref: str,
+    head_ref: str,
+    base_sha: str,
+    head_sha: str,
+    base_repo: object,
+    head_repo: object,
+    repository_name: str,
+    *,
+    is_sync: bool,
+    is_promotion: bool,
+    release_please_update: bool,
+    manifest_changed: bool,
+) -> None:
+    if not (is_sync or is_promotion or release_please_update or manifest_changed):
+        return
+    try:
+        _validate_release_metadata(
+            api,
+            base_sha,
+            head_sha,
+            allow_newer=is_sync or release_please_update,
+            head_repository=(
+                head_repo
+                if isinstance(head_repo, str) and head_repo != repository_name
+                else None
+            ),
+        )
+    except MetadataError as error:
+        raise GateError(f"Release metadata validation failed: {error}") from error
+    current = api.pull_request(number)
+    current_base = _mapping(current.get("base"))
+    current_head = _mapping(current.get("head"))
+    identity_changed = (
+        _mapping(current_base.get("repo")).get("full_name") != base_repo
+        or _mapping(current_head.get("repo")).get("full_name") != head_repo
+    )
+    if (
+        current_base.get("ref") != base_ref
+        or current_head.get("ref") != head_ref
+        or current_base.get("sha") != base_sha
+        or current_head.get("sha") != head_sha
+        or identity_changed
+    ):
+        raise GateError(
+            "PR refs moved during release metadata validation; rerun the merge gate."
+        )
 
 
 def _applicable_workflow_runs(
@@ -377,10 +445,12 @@ def _classify_required_checks(
             raise GateError(f"Required check {name} has malformed status {status!r}.")
         if status in NONTERMINAL_STATUSES:
             pending.append(f"{name} ({status})")
-        elif check.get("conclusion") not in (
-            {"success"} if name in SUCCESS_ONLY_CHECKS else ACCEPTED_CONCLUSIONS
-        ):
-            failed.append(f"{name} ({check.get('conclusion') or 'unknown'})")
+        else:
+            accepted_conclusions = REQUIRED_CHECK_CONCLUSIONS.get(name)
+            if accepted_conclusions is None:
+                raise GateError(f"Required check {name} has no conclusion policy.")
+            if check.get("conclusion") not in accepted_conclusions:
+                failed.append(f"{name} ({check.get('conclusion') or 'unknown'})")
     return missing, pending, failed
 
 
@@ -397,7 +467,11 @@ def run_gate(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     """Validate policy and wait until each required check passes for this PR."""
-    pr, _files, _is_sync, _is_promotion = _check_policy(api, event, owner, repo)
+    event_pr = _mapping(event.get("pull_request"))
+    tested_sha = tested_sha or str(event_pr.get("merge_commit_sha") or "")
+    pr, _files, _is_sync, _is_promotion = _check_policy(
+        api, event, owner, repo, tested_sha=tested_sha or None
+    )
     if pr.get("draft") is True:
         log("Draft PR detected. Skipping strict gate until ready for review.")
         return

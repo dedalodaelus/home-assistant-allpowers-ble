@@ -16,189 +16,15 @@ from scripts.repository.automation.merge_gate import (
     GateError,
     run_gate,
 )
-
-BASE_SHA = "base-current"
-HEAD_SHA = "head-current"
-TESTED_SHA = "merge-current"
-PR_NUMBER = 396
-OWNER = "owner"
-REPO = "repo"
-
-
-def _heading(version: str) -> str:
-    return f"## [{version}](https://example.test/compare/previous...{version})"
-
-
-class FakeApi:
-    def __init__(
-        self,
-        *,
-        base_ref: str = "devel",
-        head_ref: str = "main",
-        base_sha: str = BASE_SHA,
-        head_sha: str = HEAD_SHA,
-        base_version: str = "1.0.0",
-        head_version: str = "1.2.0",
-        base_repo: str | None = f"{OWNER}/{REPO}",
-        head_repo: str | None = f"{OWNER}/{REPO}",
-        files: list[dict[str, Any]] | None = None,
-    ) -> None:
-        self.base_ref = base_ref
-        self.head_ref = head_ref
-        self.base_sha = base_sha
-        self.head_sha = head_sha
-        self.base_version = base_version
-        self.head_version = head_version
-        self.base_repo = base_repo
-        self.head_repo = head_repo
-        self.files = files or []
-        self.runs = self._success_runs()
-        self.contents = self._metadata_contents()
-        self.current_pr_overrides: dict[str, Any] = {}
-        self.run_pages: list[list[dict[str, Any]]] | None = None
-
-    def _metadata_contents(self) -> dict[tuple[str, str], str]:
-        base_changelog = f"# Changelog\n\n{_heading(self.base_version)}\n"
-        head_changelog = (
-            f"# Changelog\n\n{_heading(self.head_version)}\n"
-            f"\n{_heading(self.base_version)}\n"
-        )
-        return {
-            (
-                self.base_sha,
-                "custom_components/allpowers_ble/manifest.json",
-            ): json.dumps({"version": self.base_version}),
-            (
-                self.head_sha,
-                "custom_components/allpowers_ble/manifest.json",
-            ): json.dumps({"version": self.head_version}),
-            (self.base_sha, ".release-please-manifest.json"): json.dumps(
-                {".": self.base_version}
-            ),
-            (self.head_sha, ".release-please-manifest.json"): json.dumps(
-                {".": self.head_version}
-            ),
-            (self.base_sha, "CHANGELOG.md"): base_changelog,
-            (self.head_sha, "CHANGELOG.md"): head_changelog,
-        }
-
-    def _success_runs(self) -> list[dict[str, Any]]:
-        values = []
-        self.workflow_runs = {}
-        self.workflows = {}
-        self.workflow_jobs = {}
-        for index, name in enumerate(REQUIRED_CHECKS, start=10):
-            workflow_id = index + 1000
-            association = {
-                "number": PR_NUMBER,
-                "base": {"sha": self.base_sha},
-                "head": {"sha": self.head_sha},
-            }
-            self.workflow_runs[workflow_id] = {
-                "event": "pull_request",
-                "id": workflow_id,
-                "workflow_id": workflow_id,
-                "run_number": index,
-                "run_attempt": 1,
-                "status": "completed",
-                "head_sha": self.head_sha,
-                "display_title": (
-                    f"evidence w={REQUIRED_EVIDENCE_IDS[name][0]} "
-                    f"j={REQUIRED_EVIDENCE_IDS[name][1]} pr={PR_NUMBER} "
-                    f"r={OWNER}/{REPO} b={self.base_sha} h={self.head_sha} "
-                    f"s={TESTED_SHA}"
-                ),
-            }
-            workflow_name = REQUIRED_WORKFLOWS[name]
-            self.workflows[workflow_id] = {
-                "name": workflow_name,
-                "path": merge_gate.WORKFLOW_PATHS[workflow_name],
-            }
-            values.append(
-                {
-                    "id": index,
-                    "name": name,
-                    "head_sha": self.head_sha,
-                    "status": "completed",
-                    "conclusion": "success",
-                    "pull_requests": [association],
-                    "details_url": (
-                        f"https://github.com/{OWNER}/{REPO}/actions/runs/"
-                        f"{workflow_id}/job/1"
-                    ),
-                }
-            )
-            self.workflow_jobs[(workflow_id, 1)] = [
-                {
-                    "id": workflow_id + 10000,
-                    "run_id": workflow_id,
-                    "run_attempt": 1,
-                    "name": name,
-                    "status": "completed",
-                    "conclusion": "success",
-                    "check_run_url": (
-                        f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{index}"
-                    ),
-                }
-            ]
-        return values
-
-    def pull_request(self, number: int) -> dict[str, Any]:
-        assert number == PR_NUMBER
-        value = {
-            "number": number,
-            "merge_commit_sha": TESTED_SHA,
-            "title": "chore(ci): synchronize main into devel",
-            "draft": False,
-            "user": {"login": "maintainer", "type": "User"},
-            "base": {
-                "ref": self.base_ref,
-                "sha": self.base_sha,
-                "repo": {"full_name": self.base_repo},
-            },
-            "head": {
-                "ref": self.head_ref,
-                "sha": self.head_sha,
-                "repo": {"full_name": self.head_repo},
-            },
-        }
-        value.update(self.current_pr_overrides)
-        return value
-
-    def pull_request_files(self, number: int) -> list[dict[str, Any]]:
-        assert number == PR_NUMBER
-        return self.files
-
-    def compare(self, base: str, head: str) -> dict[str, Any]:
-        assert (base, head) == ("main", self.head_sha)
-        return {"status": "ahead"}
-
-    def content(
-        self, path: str, ref: str, repository_full_name: str | None = None
-    ) -> str:
-        try:
-            return self.contents[(ref, path)]
-        except KeyError as error:
-            raise GateError(f"GitHub returned no file at {ref}:{path}") from error
-
-    def check_runs(self, ref: str) -> list[dict[str, Any]]:
-        assert ref == self.head_sha
-        if self.run_pages is not None:
-            return (
-                self.run_pages.pop(0) if len(self.run_pages) > 1 else self.run_pages[0]
-            )
-        return self.runs
-
-    def workflow_run(self, run_id: int) -> dict[str, Any]:
-        return self.workflow_runs[run_id]
-
-    def workflow(self, workflow_id: int) -> dict[str, Any]:
-        return self.workflows[workflow_id]
-
-    def workflow_run_attempt_jobs(
-        self, run_id: int, attempt: int
-    ) -> list[dict[str, Any]]:
-        return self.workflow_jobs.get((run_id, attempt), [])
+from tests._merge_gate.support import (
+    BASE_SHA,
+    HEAD_SHA,
+    OWNER,
+    PR_NUMBER,
+    REPO,
+    TESTED_SHA,
+    FakeApi,
+)
 
 
 def _event(api: FakeApi, *, action: str = "opened") -> dict[str, Any]:
@@ -215,6 +41,20 @@ def _run(api: FakeApi, *, action: str = "opened") -> list[str]:
     messages: list[str] = []
     run_gate(_event(api, action=action), api, OWNER, REPO, log=messages.append)
     return messages
+
+
+def test_fake_api_instances_have_independent_mutable_evidence() -> None:
+    first = FakeApi()
+    second = FakeApi()
+    run_id = next(iter(first.workflow_runs))
+
+    first.workflow_jobs[(run_id, 1)][0]["name"] = "mutated"
+    first.workflow_runs[run_id]["display_title"] = "mutated"
+    first.current_pr_overrides["title"] = "mutated"
+
+    assert second.workflow_jobs[(run_id, 1)][0]["name"] != "mutated"
+    assert second.workflow_runs[run_id]["display_title"] != "mutated"
+    assert second.pull_request(PR_NUMBER)["title"] != "mutated"
 
 
 def _add_ci_attempt(
@@ -272,6 +112,79 @@ class FakeClock:
         self.value = 1801.0
 
 
+def _assert_gate_fails(
+    api: FakeApi,
+    match: str,
+    *,
+    timeout: bool = False,
+    require_hil_stable: bool = False,
+) -> None:
+    clock = FakeClock()
+    with pytest.raises(GateError, match=match):
+        run_gate(
+            _event(api),
+            api,
+            OWNER,
+            REPO,
+            log=lambda _message: None,
+            now=clock.now,
+            sleep=clock.sleep_to_timeout if timeout else clock.sleep_to_missing_grace,
+            require_hil_stable=require_hil_stable,
+        )
+
+
+def _add_hil_check(
+    api: FakeApi,
+    *,
+    run_attempt: int = 1,
+    job_attempt: int = 1,
+    status: str = "completed",
+    conclusion: str | None = "success",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    hil_id = 999
+    name = "HIL qualification (opt-in)"
+    template_id = next(iter(api.workflow_runs))
+    template_run = api.workflow_runs[template_id]
+    api.workflow_runs[hil_id] = {
+        **template_run,
+        "id": hil_id,
+        "workflow_id": hil_id,
+        "run_number": 999,
+        "run_attempt": run_attempt,
+        "status": status,
+        "display_title": str(template_run["display_title"]).replace(
+            "w=ci j=quality", "w=hil j=qualification"
+        ),
+    }
+    workflow_name = REQUIRED_WORKFLOWS[name]
+    api.workflows[hil_id] = {
+        **api.workflows[template_id],
+        "name": workflow_name,
+        "path": merge_gate.WORKFLOW_PATHS[workflow_name],
+    }
+    job = {
+        **api.workflow_jobs[(template_id, 1)][0],
+        "id": 10999,
+        "run_id": hil_id,
+        "run_attempt": job_attempt,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "check_run_url": f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{hil_id}",
+    }
+    api.workflow_jobs[(hil_id, run_attempt)] = [job]
+    run = {
+        **api.runs[0],
+        "id": hil_id,
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{hil_id}",
+    }
+    api.runs.append(run)
+    return run, job
+
+
 @pytest.mark.parametrize("first_runs", [[], "pending"])
 def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
@@ -295,38 +208,61 @@ def test_missing_or_pending_checks_can_finish_successfully(first_runs: Any) -> N
     assert messages[-1] == "All required checks completed successfully."
 
 
-@pytest.mark.parametrize("conclusion", ["neutral", "skipped"])
-def test_accepted_terminal_conclusions_remain_allowed(conclusion: str) -> None:
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "neutral", "skipped"])
+def test_non_success_conclusions_block_each_required_check(
+    check_name: str, conclusion: str
+) -> None:
     api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    aggregate = REQUIRED_CHECKS[0]
     api.runs = [
-        {**run, "conclusion": "success" if run["name"] == aggregate else conclusion}
+        {
+            **run,
+            "conclusion": conclusion
+            if run["name"] == check_name
+            else run["conclusion"],
+        }
         for run in api.runs
     ]
     for jobs in api.workflow_jobs.values():
-        jobs[0]["conclusion"] = (
-            "success" if jobs[0]["name"] == aggregate else conclusion
-        )
-
-    assert _run(api)[-1] == "All required checks completed successfully."
-
-
-@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "neutral", "skipped"])
-def test_non_success_ci_aggregate_blocks_merge(conclusion: str) -> None:
-    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
-    aggregate = REQUIRED_CHECKS[0]
-    for run in api.runs:
-        if run["name"] == aggregate:
-            run["conclusion"] = conclusion
-    for jobs in api.workflow_jobs.values():
-        if jobs[0]["name"] == aggregate:
+        if jobs[0]["name"] == check_name:
             jobs[0]["conclusion"] = conclusion
 
     with pytest.raises(
         GateError,
-        match="Required checks failed:.*Python, tests, and release validation",
+        match=f"Required checks failed:.*{check_name}",
     ):
         _run(api)
+
+
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+def test_missing_required_check_does_not_pass(check_name: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    api.runs = [run for run in api.runs if run["name"] != check_name]
+    _assert_gate_fails(api, f"Missing required checks after 10 minutes:.*{check_name}")
+
+
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+def test_pending_required_check_does_not_pass(check_name: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run = next(run for run in api.runs if run["name"] == check_name)
+    run_id = int(run["details_url"].split("/runs/")[1].split("/")[0])
+    run["status"] = "in_progress"
+    api.workflow_runs[run_id]["status"] = "in_progress"
+    job = api.workflow_jobs[(run_id, 1)][0]
+    job["status"] = "in_progress"
+    job["conclusion"] = None
+    _assert_gate_fails(api, "Timeout waiting for required checks", timeout=True)
+
+
+@pytest.mark.parametrize("check_name", REQUIRED_CHECKS)
+def test_stale_attempt_cannot_satisfy_each_required_check(check_name: str) -> None:
+    api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run = next(run for run in api.runs if run["name"] == check_name)
+    run_id = int(run["details_url"].split("/runs/")[1].split("/")[0])
+    api.workflow_runs[run_id]["run_attempt"] = 2
+    stale_job = dict(api.workflow_jobs[(run_id, 1)][0])
+    api.workflow_jobs[(run_id, 2)] = [stale_job]
+    _assert_gate_fails(api, f"Missing required checks after 10 minutes:.*{check_name}")
 
 
 def test_green_checks_from_push_event_do_not_satisfy_gate() -> None:
@@ -473,6 +409,9 @@ def test_draft_still_fails_policy_but_skips_check_polling_when_valid() -> None:
 
 
 def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
+    devel_api = FakeApi(head_ref="feature/docs", files=[{"filename": "README.md"}])
+    run_gate(_event(devel_api), devel_api, OWNER, REPO, require_hil_stable=True)
+
     api = FakeApi(
         base_ref="main",
         head_ref="devel",
@@ -483,73 +422,51 @@ def test_hil_gate_is_conditional_on_main_and_configuration() -> None:
     api.contents[(HEAD_SHA, "CHANGELOG.md")] = api.contents[(BASE_SHA, "CHANGELOG.md")]
     assert _run(api)[-1] == "All required checks completed successfully."
 
-    clock = FakeClock()
-    with pytest.raises(GateError, match="Missing required checks after 10 minutes"):
-        run_gate(
-            _event(api),
-            api,
-            OWNER,
-            REPO,
-            require_hil_stable=True,
-            log=lambda _message: None,
-            now=clock.now,
-            sleep=clock.sleep_to_missing_grace,
-        )
-
-    hil_id = 999
-    association = {
-        "number": PR_NUMBER,
-        "base": {"sha": BASE_SHA},
-        "head": {"sha": HEAD_SHA},
-    }
-    api.workflow_runs[hil_id] = {
-        "event": "pull_request",
-        "id": hil_id,
-        "workflow_id": hil_id,
-        "run_number": 999,
-        "run_attempt": 1,
-        "status": "completed",
-        "head_sha": api.head_sha,
-        "display_title": (
-            f"evidence w=hil j=qualification pr={PR_NUMBER} r={OWNER}/{REPO} "
-            f"b={api.base_sha} h={api.head_sha} s={TESTED_SHA}"
-        ),
-    }
-    api.workflows[hil_id] = {
-        "name": REQUIRED_WORKFLOWS["HIL qualification (opt-in)"],
-        "path": merge_gate.WORKFLOW_PATHS[
-            REQUIRED_WORKFLOWS["HIL qualification (opt-in)"]
-        ],
-    }
-    api.workflow_jobs[(hil_id, 1)] = [
-        {
-            "id": 10999,
-            "run_id": hil_id,
-            "run_attempt": 1,
-            "name": "HIL qualification (opt-in)",
-            "status": "completed",
-            "conclusion": "success",
-            "check_run_url": f"https://api.github.com/repos/{OWNER}/{REPO}/check-runs/{hil_id}",
-        }
-    ]
-    api.runs.append(
-        {
-            "id": hil_id,
-            "name": "HIL qualification (opt-in)",
-            "head_sha": api.head_sha,
-            "status": "completed",
-            "conclusion": "success",
-            "pull_requests": [association],
-            "details_url": f"https://github.com/{OWNER}/{REPO}/actions/runs/{hil_id}",
-        }
-    )
-    run_gate(
-        _event(api),
+    _assert_gate_fails(
         api,
-        OWNER,
-        REPO,
+        "Missing required checks after 10 minutes:.*HIL qualification",
         require_hil_stable=True,
-        log=lambda _message: None,
+    )
+
+    hil_run, hil_job = _add_hil_check(api)
+    for conclusion in ("failure", "cancelled", "neutral", "skipped"):
+        hil_run["conclusion"] = conclusion
+        hil_job["conclusion"] = conclusion
+        with pytest.raises(
+            GateError,
+            match=r"Required checks failed:.*HIL qualification \(opt-in\)",
+        ):
+            run_gate(_event(api), api, OWNER, REPO, require_hil_stable=True)
+    hil_run["conclusion"] = "success"
+    hil_job["conclusion"] = "success"
+    run_gate(_event(api), api, OWNER, REPO, require_hil_stable=True)
+
+    hil_run["conclusion"] = hil_job["conclusion"] = "skipped"
+    _run(api)
+
+    hil_run["status"] = "in_progress"
+    hil_run["conclusion"] = None
+    api.workflow_runs[999]["status"] = "in_progress"
+    hil_job["status"] = "in_progress"
+    hil_job["conclusion"] = None
+    _assert_gate_fails(
+        api,
+        "Timeout waiting for required checks",
+        timeout=True,
+        require_hil_stable=True,
+    )
+
+    hil_run["status"] = "completed"
+    hil_run["conclusion"] = "success"
+    api.workflow_runs[999]["status"] = "completed"
+    api.workflow_runs[999]["run_attempt"] = 2
+    hil_job["status"] = "completed"
+    hil_job["conclusion"] = "success"
+    api.workflow_jobs[(999, 2)] = [dict(hil_job)]
+    _assert_gate_fails(
+        api,
+        "Missing required checks after 10 minutes:.*HIL qualification",
+        require_hil_stable=True,
     )
 
 
@@ -634,7 +551,7 @@ def _assert_ci_workflow_contract() -> None:
     ]
     assert aggregate_job["steps"][0]["name"] == "Check out repository"
     assert aggregate_job["steps"][1]["name"] == "Set up Python"
-    assert aggregate_job["steps"][1]["with"]["python-version"] == "3.14"
+    assert aggregate_job["steps"][1]["with"]["python-version-file"] == ".python-version"
     aggregate = aggregate_job["steps"][2]
     assert aggregate["name"] == "Require every CI job to succeed"
     assert aggregate["run"].startswith("python -m scripts.ci_job_aggregate")
@@ -651,7 +568,7 @@ def _assert_ci_workflow_contract() -> None:
     short_steps = short_job["steps"]
     assert short_steps[0]["name"] == "Check out repository"
     assert short_steps[1]["name"] == "Set up Python"
-    assert short_steps[1]["with"]["python-version"] == "3.14"
+    assert short_steps[1]["with"]["python-version-file"] == ".python-version"
     assert short_steps[2]["name"] == "Set up uv"
     assert short_steps[3]["name"] == "Install test dependencies"
     assert "requirements_test.txt -r requirements_hil.txt" in short_steps[3]["run"]
@@ -705,7 +622,8 @@ def _assert_ci_workflow_contract() -> None:
         for step in unit_steps
         if step.get("name") == "Unit and simulated transport tests"
     )
-    assert "pytest $UNIT_TEST_SELECTION" in unit_branch["run"]
+    assert 'read -r -a test_selection <<< "$UNIT_TEST_SELECTION"' in unit_branch["run"]
+    assert 'pytest "${test_selection[@]}"' in unit_branch["run"]
     assert '--basetemp=".pytest-tmp-unit-$shard"' in unit_branch["run"]
     assert "cache_dir=.pytest_cache-unit-$shard" in unit_branch["run"]
     for token in (
@@ -716,11 +634,15 @@ def _assert_ci_workflow_contract() -> None:
         "-n 4 --dist=loadfile",
     ):
         assert token in unit_branch["run"]
+    assert "--coverage-metadata-output" in unit_branch["run"]
     upload_shards = next(
         step for step in unit_steps if step.get("name") == "Upload unit shard results"
     )
     assert "${{ github.run_attempt }}" in upload_shards["with"]["name"]
     assert upload_shards["with"]["include-hidden-files"] == "true"
+    assert (
+        ".coverage-metadata.${{ matrix.shard }}.json" in upload_shards["with"]["path"]
+    )
     assert "junit-${{ matrix.shard }}.xml" in upload_shards["with"]["path"]
     aggregate_steps = jobs["quality_aggregate"]["steps"]
     shard_download = next(
@@ -734,7 +656,7 @@ def _assert_ci_workflow_contract() -> None:
         for step in aggregate_steps
         if step.get("name") == "Combine and enforce integration coverage"
     )
-    assert "coverage==7.18.0" in combine_step["run"]
+    assert "pip install -r requirements_coverage.txt" in combine_step["run"]
     assert "python -m scripts.ci_job_aggregate" in combine_step["run"]
     assert "--coverage-results-dir .ci-unit-results" in combine_step["run"]
     assert "--coverage-output coverage.xml" in combine_step["run"]

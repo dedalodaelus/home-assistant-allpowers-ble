@@ -22,6 +22,8 @@ from .model_support import (
     resolve_runtime_model_support,
 )
 from ..protocol import (
+    has_output_write_contract,
+    has_settings_write_contract,
     SettingsData,
     StateUnavailableError,
     StatusData,
@@ -362,18 +364,27 @@ def _settings_are_fresh(owner: AllpowersDeviceClient) -> bool:
     )
 
 
+def _status_is_fresh(owner: AllpowersDeviceClient) -> bool:
+    """Return whether status belongs to the connected, current GATT session."""
+    return (
+        owner._connected
+        and not owner._disconnect_event.is_set()
+        and owner._status is not None
+        and telemetry_is_fresh(
+            owner._status_monotonic,
+            now=owner._loop_time(),
+            stale_timeout=owner._options.stale_timeout,
+        )
+    )
+
+
 def _require_feature_write_capability_unlocked(
     owner: AllpowersDeviceClient, feature: ModelFeature
 ) -> None:
     """Reject a write unless its exact feature is authorized by the profile."""
     support = owner._runtime_model_support()
     capability = owner._model_feature_capability(support, feature)
-    if (
-        capability.production_authorized
-        and capability.physical_presence is not PhysicalPresence.ABSENT
-    ):
-        return
-    group = (
+    group: Literal["output", "settings"] = (
         "output"
         if feature
         in {
@@ -383,6 +394,15 @@ def _require_feature_write_capability_unlocked(
         }
         else "settings"
     )
+    if (
+        capability.production_authorized
+        and capability.physical_presence is not PhysicalPresence.ABSENT
+    ):
+        _require_semantic_contract(owner, group=group, profile=support.profile)
+        return
+    if _experimental_control_authorized(owner, support, feature):
+        _require_semantic_contract(owner, group=group, profile=support.profile)
+        return
     owner._observe_rejection(group, "unsupported_capability")
     if group == "output":
         raise StateUnavailableError(
@@ -395,15 +415,78 @@ def _require_feature_write_capability_unlocked(
     )
 
 
+def _experimental_control_scope(
+    owner: AllpowersDeviceClient, feature: ModelFeature
+) -> str | None:
+    """Resolve a reviewed scope from fresh settings in this GATT session."""
+    support = owner._runtime_model_support()
+    status_compatible = (
+        _status_is_fresh(owner)
+        and has_output_write_contract(support.profile)
+        and owner._status is not None
+        and not owner._status_validator(support.profile, owner._status)
+    )
+    from .model_support import experimental_control_scope
+
+    return experimental_control_scope(
+        support,
+        feature,
+        owner._settings if _settings_are_fresh(owner) else None,
+        status_compatible=status_compatible,
+    )
+
+
+def _experimental_control_authorized(
+    owner: AllpowersDeviceClient, support: ModelSupport, feature: ModelFeature
+) -> bool:
+    scope = _experimental_control_scope(owner, feature)
+    if scope is None:
+        return False
+    consent = (
+        owner._options.experimental_ac_output_scope
+        if feature is ModelFeature.AC_OUTPUT
+        else owner._options.experimental_dc_output_scope
+    )
+    if consent != scope:
+        owner._observe_rejection("output", "unsupported_capability")
+        raise StateUnavailableError(
+            "Experimental output control is disabled in integration options"
+        )
+    return True
+
+
 def _require_settings_keepalive_capability_unlocked(
     owner: AllpowersDeviceClient,
 ) -> None:
     """Reject keepalive writes when the active model profile disallows them."""
     support = owner._runtime_model_support()
     if support.capabilities.write_settings_keepalive:
+        _require_semantic_contract(owner, group="keepalive", profile=support.profile)
         return
     owner._observe_rejection("keepalive", "unsupported_capability")
     raise StateUnavailableError(
         "Unsupported settings keepalive command for active model profile: "
         f"{support.profile}"
+    )
+
+
+def _require_semantic_contract(
+    owner: AllpowersDeviceClient,
+    *,
+    group: Literal["output", "settings", "keepalive"],
+    profile: str,
+) -> None:
+    """Reject production writes whose runtime profile has no value contract."""
+    has_contract = (
+        has_output_write_contract(profile)
+        if group == "output"
+        else has_settings_write_contract(profile)
+    )
+    if has_contract:
+        return
+    owner._observe_rejection(group, "semantic_validation")
+    label = "Output" if group == "output" else "Settings"
+    raise StateUnavailableError(
+        f"{label} writes are blocked by semantic validation: no semantic contract "
+        f"is defined for active model profile {profile}"
     )

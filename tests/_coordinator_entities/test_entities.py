@@ -6,7 +6,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from collections.abc import Callable
 
 import pytest
@@ -21,8 +21,12 @@ from custom_components.allpowers_ble import (
     sensor,
     switch,
 )
+from custom_components.allpowers_ble import entity as entity_module
 from custom_components.allpowers_ble.client import NotConnectedError
+from custom_components.allpowers_ble.coordinator import AllpowersConfigEntry
+from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.entity import AllpowersEntity
 from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
 
 from tests.helpers import (
@@ -111,12 +115,86 @@ async def test_entity_setup_and_state_values() -> None:
     assert all(entity.available for entity in binary_entities)
 
     device_info = ordinary.device_info
-    assert device_info.identifiers == {("allpowers_ble", ADDRESS)}
-    assert device_info.connections == {("bluetooth", ADDRESS)}
-    assert device_info.model == "R600"
-    assert device_info.hw_version == "0.3"
-    assert device_info.sw_version == "3.4"
+    assert device_info["identifiers"] == {("allpowers_ble", ADDRESS)}
+    assert device_info["connections"] == {("bluetooth", ADDRESS)}
+    assert device_info["model"] == "R600"
+    assert device_info["hw_version"] == "0.3"
+    assert device_info["sw_version"] == "3.4"
     assert coordinator.data.status is not None
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (snapshot(settings_age=100_000), (None, None)),
+        (snapshot(settings_data=settings(hardware_version="1.3")), (None, "3.4")),
+        (
+            snapshot(
+                settings_data=settings(firmware_version="0.0", raw_firmware_version=0)
+            ),
+            ("0.3", None),
+        ),
+    ],
+    ids=("stale", "inconsistent-hardware", "unknown-firmware"),
+)
+def test_device_info_omits_unusable_observed_versions(
+    state: AllpowersSnapshot, expected: tuple[str | None, str | None]
+) -> None:
+    entry, _, _, _ = configured_entry(state=state)
+    info = AllpowersEntity(cast(AllpowersConfigEntry, entry), "battery").device_info
+    assert (info.get("hw_version"), info.get("sw_version")) == expected
+
+
+class _LegacyDeviceInfo(TypedDict, total=False):
+    """Home Assistant <=2026.10 DeviceInfo: a TypedDict, i.e. a plain dict."""
+
+    identifiers: set[tuple[str, str]]
+    connections: set[tuple[str, str]]
+    manufacturer: str
+    model: str
+    name: str
+    hw_version: str
+    sw_version: str
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        (snapshot(), {"hw_version": "0.3", "sw_version": "3.4"}),
+        (snapshot(settings_age=100_000), {}),
+        (
+            snapshot(settings_data=settings(hardware_version="1.3")),
+            {"sw_version": "3.4"},
+        ),
+        (
+            snapshot(
+                settings_data=settings(firmware_version="0.0", raw_firmware_version=0)
+            ),
+            {"hw_version": "0.3"},
+        ),
+    ],
+    ids=("fresh", "stale", "inconsistent-hardware", "unknown-firmware"),
+)
+def test_device_info_builds_mapping_style_device_info(
+    monkeypatch: pytest.MonkeyPatch,
+    state: AllpowersSnapshot,
+    expected: dict[str, str],
+) -> None:
+    """Guard the HA boundary contract: DeviceInfo may be a plain dict (#625).
+
+    Fails if device_info mutates DeviceInfo by attribute, or passes an unusable
+    version as None instead of omitting it.
+    """
+    monkeypatch.setattr(entity_module, "DeviceInfo", _LegacyDeviceInfo)
+    entry, _, _, _ = configured_entry(state=state)
+    info = cast(
+        Any,
+        AllpowersEntity(cast(AllpowersConfigEntry, entry), "battery").device_info,
+    )
+    assert type(info) is dict
+    assert {k: info[k] for k in ("hw_version", "sw_version") if k in info} == expected
+    assert info["model"] == "R600"
+    assert info["identifiers"] == {("allpowers_ble", ADDRESS)}
 
 
 @pytest.mark.asyncio
@@ -246,7 +324,8 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
     )
 
     client.errors["set_ac"] = StateUnavailableError(
-        "Unsupported output command for active model profile: r600-unverified-revision"
+        "Output writes are blocked by semantic validation: no semantic contract "
+        "is defined for active model profile r600-unverified-revision"
     )
     with pytest.raises(HomeAssistantError) as error_info:
         await by_key["ac_output"].async_turn_on()
@@ -285,6 +364,53 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
     with pytest.raises(HomeAssistantError) as error_info:
         await by_key["car_charger"].async_turn_off()
     assert_command_error(error_info, key="command_transport", cause=RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_r1500_opt_in_creates_only_selected_output_without_reload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+    entry, client, coordinator, _ = configured_entry()
+    exact_settings = settings(
+        hardware_version="0.1",
+        raw_hardware_version=0x01,
+        firmware_version="0.6",
+        raw_firmware_version=0x06,
+    )
+    client.set_snapshot(
+        replace(
+            snapshot(settings_data=exact_settings),
+            model_identity="AP R1500 LITE",
+            advertised_name="AP R1500 LITE",
+            session_hardware_version="0.1",
+            session_raw_hardware_version=0x01,
+        )
+    )
+    listeners: list[Callable[[], None]] = []
+
+    def add_listener(callback: Callable[[], None]) -> Callable[[], None]:
+        listeners.append(callback)
+        return lambda: None
+
+    monkeypatch.setattr(coordinator, "async_add_listener", add_listener, raising=False)
+    entities: list[Any] = []
+    await cast(Any, switch.async_setup_entry)(
+        None, entry, lambda values: entities.extend(values)
+    )
+    assert entities == []
+    await coordinator.async_apply_options(
+        ConnectionOptions(experimental_ac_output_scope=scope)
+    )
+    for callback in listeners:
+        callback()
+    assert [entity.entity_description.key for entity in entities] == ["ac_output"]
+    assert entities[0].available
+
+    await coordinator.async_apply_options(ConnectionOptions())
+    for callback in listeners:
+        callback()
+    assert not entities[0].available
 
 
 @pytest.mark.asyncio
@@ -602,7 +728,6 @@ def test_command_exception_translations_are_present() -> None:
     }
     root = Path(__file__).resolve().parents[2]
     for relative in (
-        "custom_components/allpowers_ble/strings.json",
         "custom_components/allpowers_ble/translations/en.json",
         "custom_components/allpowers_ble/translations/es.json",
     ):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..tier_contract import OUTPUT_FEATURES, valid_feature_state
 from . import core as _core
 
 
@@ -92,56 +93,16 @@ def _validate_tier_review_transition(
     feature = (
         _core._TIER_STEP_FEATURES.get(step_name) if isinstance(step_name, str) else None
     )
-    output_feature = feature in {"ac_output", "dc_output", "light_output"}
+    output_feature = feature in OUTPUT_FEATURES
     initial_state = item.get("initial_state") if isinstance(item, dict) else None
     target_state = item.get("target_state") if isinstance(item, dict) else None
     final_restore_state = (
         item.get("final_restore_state") if isinstance(item, dict) else None
     )
-    valid_final_state = (
-        isinstance(final_restore_state, str) and final_restore_state in {"on", "off"}
-        if output_feature
-        else (
-            type(final_restore_state) is bool
-            if feature in {"eco_mode", "car_charger"}
-            else (
-                type(final_restore_state) is int and final_restore_state in {0, 1, 2}
-                if feature == "work_mode"
-                else (
-                    type(final_restore_state) is int
-                    and final_restore_state in {1, 2, 4, 6}
-                    if feature == "eco_timeout"
-                    else False
-                )
-            )
-        )
-    )
-    allowed_states = (
-        isinstance(initial_state, str)
-        and initial_state in {"on", "off"}
-        and isinstance(target_state, str)
-        and target_state in {"on", "off"}
-        if output_feature
-        else (
-            type(initial_state) is bool and type(target_state) is bool
-            if feature in {"eco_mode", "car_charger"}
-            else (
-                type(initial_state) is int
-                and initial_state in {0, 1, 2}
-                and type(target_state) is int
-                and target_state in {0, 1, 2}
-                if feature == "work_mode"
-                else (
-                    type(initial_state) is int
-                    and initial_state in {1, 2, 4, 6}
-                    and type(target_state) is int
-                    and target_state in {1, 2, 4, 6}
-                    if feature == "eco_timeout"
-                    else False
-                )
-            )
-        )
-    )
+    valid_final_state = valid_feature_state(feature, final_restore_state)
+    allowed_states = valid_feature_state(
+        feature, initial_state
+    ) and valid_feature_state(feature, target_state)
     if (
         not isinstance(item, dict)
         or set(item) != transition_keys

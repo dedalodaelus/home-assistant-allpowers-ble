@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
+import json
 import shutil
 import sys
 import tempfile
@@ -51,8 +53,8 @@ def validate_job_results(arguments: Sequence[str]) -> None:
         raise ValueError("Required CI jobs did not succeed: " + ", ".join(failed))
 
 
-def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
-    """Read testcase identities and skip state from one JUnit report."""
+def _junit_cases(path: Path) -> Counter[tuple[str, str]]:
+    """Read canonical testcase identities, preserving duplicates and skip variants."""
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as error:
@@ -61,7 +63,6 @@ def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
         (
             case.attrib.get("classname", ""),
             case.attrib.get("name", ""),
-            case.find("skipped") is not None,
         )
         for case in root.iter("testcase")
     )
@@ -71,7 +72,12 @@ def _junit_cases(path: Path) -> Counter[tuple[str, str, bool]]:
 
 
 def validate_unit_shards(results_dir: Path) -> None:
-    """Require shard artifacts and validate their JUnit union."""
+    """Require shard artifacts and validate unique identities in their JUnit union.
+
+    This checks the cases present in the reports; without an independent
+    collection inventory, it does not prove that the reports contain every
+    expected testcase.
+    """
     for shard in UNIT_SHARDS:
         for artifact in (
             results_dir / f".coverage.{shard}",
@@ -85,9 +91,7 @@ def validate_unit_shards(results_dir: Path) -> None:
     shard_identities: Counter[tuple[str, str]] = Counter()
     for shard in UNIT_SHARDS:
         cases = _junit_cases(results_dir / f"junit-{shard}.xml")
-        shard_identities.update(
-            {identity[:2]: count for identity, count in cases.items()}
-        )
+        shard_identities.update(cases)
     duplicates = [
         identity for identity, count in shard_identities.items() if count != 1
     ]
@@ -97,19 +101,84 @@ def validate_unit_shards(results_dir: Path) -> None:
         )
 
 
+def _coverage_metadata(data_file: Path, config_file: Path) -> dict[str, str]:
+    """Validate one coverage database and describe its producer environment."""
+    import coverage
+    from coverage import CoverageData
+    from coverage.exceptions import CoverageException
+
+    try:
+        data = CoverageData(basename=str(data_file))
+        data.read()
+    except CoverageException as error:
+        raise CoverageAggregationError(
+            f"Invalid coverage shard database {data_file}: {error}"
+        ) from error
+    if not data.measured_files():
+        raise CoverageAggregationError(
+            f"Coverage shard database contains no measured files: {data_file}"
+        )
+    if not data.has_arcs():
+        raise CoverageAggregationError(
+            f"Coverage shard database contains no branch arcs: {data_file}"
+        )
+    try:
+        config_digest = hashlib.sha256(config_file.read_bytes()).hexdigest()
+    except OSError as error:
+        raise CoverageAggregationError(
+            f"Cannot read coverage configuration {config_file}: {error}"
+        ) from error
+    return {
+        "coverage_version": coverage.__version__,
+        "config_sha256": config_digest,
+    }
+
+
+def write_coverage_metadata(
+    data_file: Path, output: Path, *, config_file: Path = Path("pyproject.toml")
+) -> None:
+    """Record the validated coverage version and configuration for a shard."""
+    metadata = _coverage_metadata(data_file, config_file)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(metadata, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _validate_coverage_shard_metadata(results_dir: Path, *, config_file: Path) -> None:
+    """Require both shard databases to match the aggregate environment."""
+    expected = _coverage_metadata(
+        results_dir / f".coverage.{UNIT_SHARDS[0]}", config_file
+    )
+    for shard in UNIT_SHARDS:
+        data_file = results_dir / f".coverage.{shard}"
+        metadata_file = results_dir / f".coverage-metadata.{shard}.json"
+        try:
+            metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise CoverageAggregationError(
+                f"Missing or invalid coverage shard metadata: {metadata_file}"
+            ) from error
+        actual = _coverage_metadata(data_file, config_file)
+        if metadata != actual or actual != expected:
+            raise CoverageAggregationError(
+                f"Coverage shard {shard} version or configuration does not match "
+                "the other shard and aggregate environment"
+            )
+
+
 def combine_unit_coverage(
     results_dir: Path,
     output: Path,
     *,
     config_file: Path = Path("pyproject.toml"),
-    fail_under: float = 100.0,
 ) -> float:
     """Combine only the two shard databases and generate the gated XML report."""
     from coverage import Coverage
     from coverage.exceptions import CoverageException
 
     validate_unit_shards(results_dir)
+    _validate_coverage_shard_metadata(results_dir, config_file=config_file)
     output.parent.mkdir(parents=True, exist_ok=True)
+    output.unlink(missing_ok=True)
     data_file = output.parent / ".coverage"
     data_file.unlink(missing_ok=True)
     try:
@@ -118,15 +187,36 @@ def combine_unit_coverage(
             for shard in UNIT_SHARDS:
                 shutil.copy2(results_dir / f".coverage.{shard}", shard_data)
             coverage = Coverage(data_file=str(data_file), config_file=str(config_file))
+            branch_coverage = coverage.get_option("run:branch")
+            fail_under = coverage.get_option("report:fail_under")
+            if branch_coverage is not True:
+                raise CoverageAggregationError(
+                    "Coverage policy must require branch coverage"
+                )
+            if fail_under != 100:
+                raise CoverageAggregationError(
+                    "Coverage policy must require 100% line and branch coverage"
+                )
             coverage.combine(data_paths=[str(shard_data)], strict=True, keep=True)
             coverage.load()
+            coverage.xml_report(outfile=str(output))
+            totals = ET.parse(output).getroot().attrib
+            branches_valid = int(totals.get("branches-valid", "0"))
+            branches_covered = int(totals.get("branches-covered", "0"))
+            if branches_covered < branches_valid:
+                output.unlink(missing_ok=True)
+                raise CoverageAggregationError(
+                    "Branch coverage failure: "
+                    f"{branches_covered} of {branches_valid} branches are covered"
+                )
+            coverage.set_option("report:fail_under", 0)
             percentage = coverage.report(file=io.StringIO())
             if percentage < fail_under:
+                output.unlink(missing_ok=True)
                 raise CoverageAggregationError(
                     f"Coverage failure: total of {percentage:.0f} is less than "
                     f"fail-under={fail_under:g}"
                 )
-            coverage.xml_report(outfile=str(output))
     except CoverageException as error:
         raise CoverageAggregationError(str(error)) from error
     return percentage
@@ -138,9 +228,27 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--coverage-results-dir", type=Path)
     parser.add_argument("--coverage-output", type=Path)
     parser.add_argument("--coverage-config", type=Path, default=Path("pyproject.toml"))
+    parser.add_argument("--coverage-data-file", type=Path)
+    parser.add_argument("--coverage-metadata-output", type=Path)
     parser.add_argument("job_results", nargs="*")
     options = parser.parse_args(sys.argv[1:] if arguments is None else arguments)
     try:
+        if options.coverage_metadata_output is not None:
+            if options.coverage_data_file is None or options.job_results:
+                raise ValueError(
+                    "coverage metadata requires --coverage-data-file and no job results"
+                )
+            write_coverage_metadata(
+                options.coverage_data_file,
+                options.coverage_metadata_output,
+                config_file=options.coverage_config,
+            )
+            print(
+                f"Coverage shard metadata written to {options.coverage_metadata_output}."
+            )
+            return 0
+        if options.coverage_data_file is not None:
+            raise ValueError("--coverage-data-file requires --coverage-metadata-output")
         validate_job_results(options.job_results)
         if options.coverage_results_dir is not None:
             if options.coverage_output is None:

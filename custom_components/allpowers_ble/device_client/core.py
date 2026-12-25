@@ -26,7 +26,7 @@ from .model_support import (
     identify_model,
     model_feature_capability,
 )
-from .models import ConnectionStatistics
+from .models import ConnectionFailureOutcome, ConnectionStatistics
 from .options import ConnectionOptions
 from ..protocol import (
     NotificationStreamDecoder,
@@ -48,6 +48,7 @@ from . import supervision as _supervision
 from . import connection as _connection
 from . import notifications as _notifications
 from . import maintenance as _maintenance
+from . import acquisition as _acquisition
 from . import session as _session
 
 
@@ -171,7 +172,11 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._stop_event = asyncio.Event()
         self._disconnect_event = asyncio.Event()
         self._advertisement_event = asyncio.Event()
+        self._retry_route_generation = 0
+        self._retry_route_key: tuple[str, str] | None = None
+        self._retry_not_before_monotonic: float | None = None
         self._ready_event = asyncio.Event()
+        self._readiness_changed_event = asyncio.Event()
         self._hil_status_event = asyncio.Event()
         self._maintenance_wakeup = asyncio.Event()
         # One lock owns every operation that mutates or uses the active client.
@@ -180,7 +185,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._session_generation_counter = 0
         self._active_session_generation: int | None = None
         self._advertisement_generation = 0
-        self._retry_after_advertisement_generation = 0
+        self._retry_after_route_generation = 0
 
     def _initialize_snapshot_state(self) -> None:
         """Start all observed device values and pending transactions as unknown."""
@@ -193,9 +198,11 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._settings_monotonic: float | None = None
         self._status_version = 0
         self._session_status_notification_count = 0
+        self._passive_health_marker: tuple[int, int] | None = None
         self._settings_version = 0
         self._last_packet_monotonic: float | None = None
         self._last_status_request_monotonic: float | None = None
+        self._status_poll_retry_not_before_monotonic: float | None = None
         self._last_settings_keepalive_monotonic: float | None = None
         self._last_settings_keepalive_attempt_monotonic: float | None = None
         self._settings_keepalive_retry_not_before_monotonic: float | None = None
@@ -204,6 +211,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._last_disconnected_at: datetime | None = None
         self._last_packet_at: datetime | None = None
         self._last_error: str | None = None
+        self._connection_failure: ConnectionFailureOutcome | None = None
         self._statistics = ConnectionStatistics()
 
         self._pending_output_transaction: PendingOutputTransaction | None = None
@@ -304,9 +312,12 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self,
         *,
         expected_session_generation: int | None = None,
+        automatic: bool = False,
     ) -> None:
         return await _commands.async_send_settings_keepalive(
-            self, expected_session_generation=expected_session_generation
+            self,
+            expected_session_generation=expected_session_generation,
+            automatic=automatic,
         )
 
     @staticmethod
@@ -515,17 +526,17 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         )
 
     def _arm_runtime_status_poll(self, poll_id: int, generation: int | None) -> None:
-        return _maintenance._arm_runtime_status_poll(self, poll_id, generation)
+        return _acquisition.arm_runtime_status_poll(self, poll_id, generation)
 
     def _clear_runtime_status_poll(self, poll_id: int | None = None) -> None:
-        return _maintenance._clear_runtime_status_poll(self, poll_id)
+        return _acquisition.clear_runtime_status_poll(self, poll_id)
 
     def _mark_functionally_healthy(
         self,
         generation: int | None,
         poll_id: int | None,
     ) -> None:
-        return _maintenance._mark_functionally_healthy(self, generation, poll_id)
+        return _acquisition.mark_functionally_healthy(self, generation, poll_id)
 
     def _wake_maintenance_loop(self) -> None:
         return _maintenance._wake_maintenance_loop(self)

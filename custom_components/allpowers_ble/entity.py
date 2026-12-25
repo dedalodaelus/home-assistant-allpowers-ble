@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import NoReturn
+from typing import NoReturn, TypedDict
 
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
 
@@ -20,9 +20,11 @@ from .device_client.model_support import (
     ModelSupport,
     PhysicalPresence,
     model_feature_capability,
+    experimental_control_scope,
     resolve_runtime_model_support,
 )
-from .protocol import StateUnavailableError
+from .protocol import StateUnavailableError, status_satisfies_output_contract
+from .protocol.codec import observed_version
 
 
 def _translated_command_error(key: str) -> HomeAssistantError:
@@ -116,6 +118,49 @@ def feature_is_production_authorized(
     )
 
 
+def output_control_is_authorized(coordinator: AllpowersCoordinator, key: str) -> bool:
+    """Return production authority or matching live per-control consent."""
+    if feature_is_production_authorized(coordinator, key):
+        return True
+    try:
+        feature = ModelFeature(key)
+    except ValueError:
+        return False
+    data = coordinator.data
+    settings = data.settings if coordinator.settings_are_fresh else None
+    support = runtime_model_support(coordinator)
+    scope = experimental_control_scope(
+        support,
+        feature,
+        settings,
+        status_compatible=status_supports_experimental_control(
+            coordinator, support.profile
+        ),
+    )
+    consent = (
+        coordinator.client.options.experimental_ac_output_scope
+        if feature is ModelFeature.AC_OUTPUT
+        else coordinator.client.options.experimental_dc_output_scope
+    )
+    return scope is not None and scope == consent
+
+
+def status_supports_experimental_control(
+    coordinator: AllpowersCoordinator, profile: str
+) -> bool:
+    """Return whether fresh status satisfies this profile's output contract."""
+    return coordinator.status_is_fresh and status_satisfies_output_contract(
+        profile, coordinator.data.status
+    )
+
+
+class _ObservedVersions(TypedDict, total=False):
+    """Device-registry versions included only when observed and usable."""
+
+    hw_version: str
+    sw_version: str
+
+
 class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
     """Base entity tied to one ALLPOWERS power station."""
 
@@ -141,15 +186,29 @@ class AllpowersEntity(CoordinatorEntity[AllpowersCoordinator]):
         """Return device-registry metadata from the latest protocol snapshot."""
         data = self.coordinator.data
         support = runtime_model_support(self.coordinator)
-        settings = data.settings
+        settings = data.settings if self.coordinator.settings_are_fresh else None
+        # Omit unusable versions instead of passing None so the registry keeps
+        # the last valid value. HA 2026.10.4 exposes DeviceInfo as a TypedDict,
+        # so pass versions to its constructor instead of mutating the object.
+        versions: _ObservedVersions = {}
+        if settings is not None:
+            hardware = observed_version(
+                settings.hardware_version, settings.raw_hardware_version
+            )
+            firmware = observed_version(
+                settings.firmware_version, settings.raw_firmware_version
+            )
+            if hardware is not None:
+                versions["hw_version"] = hardware
+            if firmware is not None:
+                versions["sw_version"] = firmware
         return DeviceInfo(
             identifiers={(DOMAIN, self._registry_id)},
             connections={(CONNECTION_BLUETOOTH, self._address)},
             manufacturer=MANUFACTURER,
             model=support.model,
             name=self._entry.title,
-            hw_version=settings.hardware_version if settings else None,
-            sw_version=settings.firmware_version if settings else None,
+            **versions,
         )
 
 
@@ -178,7 +237,7 @@ class AllpowersOutputControlEntity(AllpowersEntity):
     def available(self) -> bool:
         """Return whether a safe combined output command can be built."""
         return (
-            feature_is_production_authorized(self.coordinator, self._key)
+            output_control_is_authorized(self.coordinator, self._key)
             and self.coordinator.controls_available
         )
 

@@ -12,9 +12,10 @@ minimum is an installation floor, not a compatibility guarantee for every
 later release.
 <!-- END HA VERSION POLICY -->
 
-The read-only HIL preflight CLI has a separate **2026.8+** requirement for its
-remote registry contract; see the [HIL CLI guide](hil-cli.md). That tool-specific
-minimum does not lower the integration requirement.
+Every live HIL command enforces the Home Assistant minimum declared in its
+checkout's [`hacs.json`](../hacs.json) before discovery; see the
+[HIL CLI guide](hil-cli.md). Offline evidence import and review are unaffected
+by this live preflight.
 
 ## Support levels
 
@@ -26,7 +27,9 @@ The repository distinguishes three runtime code-profile levels:
   qualification is complete.
 - **Experimental**: the device advertises a candidate name and passes the active
   GATT/protocol probe, but the exact hardware revision has not been fully
-  validated. These devices run in read-only mode.
+  validated. These devices run in read-only mode, except for individually
+  reviewed AC and DC controls that the user enables. See
+  [Experimental access is not qualification](#experimental-access-is-not-qualification).
 - **Rejected**: available evidence indicates another protocol revision; setup is
   stopped before a persistent entry is created.
 
@@ -93,7 +96,7 @@ and Gold guided plans and the [qualification runbook](hil-qualification.md) for
 evidence review.
 
 Production write authorization is reviewed per model/revision and individual
-control. Before adding or newly enabling a control, require an understood command
+control. For physically validated controls, require an understood command
 frame and masks, representative read/write vectors and negative regression tests,
 fresh pre/post GATT observations, operator-confirmed physical effect in both
 directions (or a safe reversible change and restoration), preservation of
@@ -103,12 +106,19 @@ other firmware or routes; maintainers must review an equivalence rationale.
 Full matrix completion, both routes, vendor-app contention, and a 24-hour soak
 are not prerequisites for each individual control.
 
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md) defines three
+access categories: read-only candidates, individually reviewed experimental
+production controls with default-off opt-in per entry and per control, and
+physically validated controls. Experimental review uses preliminary physical
+observations and retains the production runtime guards. HIL support tiers and
+the attended #275 test grant have separate criteria and purposes.
+
 The per-feature qualification validator and evidence-backed tier evaluator
 (#268/#269) are implemented. The per-feature production authorization guards
 (#266/#267) and experimental HIL grant infrastructure (#275) are also
 implemented. Legacy grouped R600/VOLIX flags remain in the code for
 compatibility; their presence does not mean individual authorization checks are
-missing. Experimental grants use a separate attended, temporary path and do not
+missing. The #275 candidate grants use a separate attended, temporary path and do not
 expose normal Home Assistant write entities or authorize production writes.
 The scoped qualification validator does not itself authorize Home Assistant
 writes. A support tier never grants a write capability. Unknown, absent,
@@ -133,14 +143,48 @@ change runtime authorization. Follow-up: #206, #227, #248, #266–#269, #273, an
 | Model or advertised family | Level | Setup behavior |
 |---|---|---|
 | Canonical R600 identity recognized by the integration with revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; HIL Gold for firmware `0.2` on `local_adapter` and `active_proxy` (`operator_attested`) | Accepted after active probe with writable controls enabled. Output writes are rejected if status includes unknown output-related bits; settings writes are rejected when semantic safety checks fail. The scoped tiers do not qualify another firmware/route or authorize writes. |
-| R600 discovery candidate with an unrecognized identity (for example, `R6000` or `AP R1500`) | Experimental | A discovery-prefix match is not canonical identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
+| R600 discovery candidate with an unrecognized identity (for example, `R6000`) | Experimental | A discovery-prefix match is not canonical identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
 | Canonical VOLIX P1800 identity with verified revision signature (`hardware_version=0.3`, `raw_hardware_version=0x03`) | Verified code profile; physical HIL unqualified | Accepted after active probe using the R600 protocol profile and the same runtime write safety checks. PR #183 reports one physical unit with firmware `0xF1`, but no observed route or per-control results. |
+| AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current GATT session | Experimental AC/DC, each disabled by default and independently opted in | Scope-bound consent and serialized output contract apply. Contributor evidence #248 supports preliminary eligibility; no current-build physical qualification is claimed. Other revisions, firmware, light, settings, and keepalive remain unavailable. |
+| AP R1500 LITE with other or missing hardware/firmware facts | Experimental | Telemetry only. AC and DC opt-ins are not offered and stored consent does not authorize writes. |
 | VOLIX P1800 discovery candidate with an unrecognized identity or missing/unverified revision | Experimental | A broad discovery match is not identity verification. Accepted candidates remain telemetry-only; writable entities are not created. |
-| AP S300 / other `AP S*` candidates | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; writable entities are not created. |
-| AP S500 | Rejected | Aborted as a known different protocol family. |
-| AP S700 V2 | Rejected | Aborted as a known different protocol family. |
+| AP S300 | Experimental | Accepted only if FFF0/FFF1/FFF2 and a valid status response are confirmed. Telemetry only; car-charger and settings-keepalive options are not offered, no writable entities are created, and physical compatibility is unverified. |
+| Other AP S* candidates | Experimental | Accepted only after the active protocol probe. Telemetry only; writable entities are not created. |
+| AP S500 / other AP S700 revisions | Rejected | Aborted as a known different or unsupported protocol revision. |
+| AP S700 V2.0 | Experimental passive telemetry; AC and DC each require a separate opt-in | Exact S700 V2.0 identity and a fresh status frame with baseline bit `0x08` set and no unknown status bits. No hardware/firmware version is required. One contributor/unit, firmware unavailable; only local adapter observed. Proxy behavior is unverified. No current-build or physical qualification. No status request, light, frequency, settings, or keepalive. |
 | Generic `ALLPOWERS*` | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
 | Service UUID FFF0 without a useful name | Experimental candidate | Requires active probe. Telemetry only; writable entities are not created. |
+
+### AP S300 evidence scope
+
+Catalog names listed in #207 identify advertisements; they do not prove protocol
+compatibility. Synthetic status frames exercise software parsing and lifecycle
+behavior, but they are not captures from an AP S300. This project has no physical
+AP S300 evidence and has not assigned an HIL tier to the model.
+
+The accepted setup path sends the known status request, which requests state and
+does not change device state. AC, DC, and light values are interpretations of
+the shared status protocol and have not been confirmed on an AP S300. The model
+has no output/settings controls or experimental opt-ins. The options form does
+not offer settings keepalive.
+
+### Experimental access is not qualification
+
+Experimental access lets a user try one reviewed control. Qualification records
+physical evidence for an exact model, revision, firmware, and route. One does not
+imply the other, and user feedback changes neither automatically.
+
+| Model | Access in this version | Evidence | HIL qualification |
+|---|---|---|---|
+| AP R1500 LITE HW 0.1, FW 0.6 | Separate AC and DC opt-ins, off by default | Contributor report [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248): one unit, active ESPHome proxy, locally modified earlier build. Unresolved telemetry silence and one lost command. | None |
+| AP S700 V2.0 | Separate AC and DC opt-ins, off by default, after a fresh compatible status frame | Contributor report [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608): one unit, local adapter, independent client, firmware unknown. "AP-SS-007" is a label, not a revision observed over BLE. Proxy route unverified. | None |
+| AP S300 | Telemetry only | No physical report; verification is tracked in [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609). | None |
+
+The observed route is provenance, not a restriction. A compatible local adapter or
+active ESPHome proxy can be used, but a route without a report is physically
+untested. The [qualification matrix](../tests/hil/qualification_matrix.json) has no
+entries for these models. For steps, risks, and limits, see the
+[user guide](user-guide.md#experimental-ac-and-dc-controls).
 
 ## Why advertisement matching is broad
 
@@ -154,12 +198,15 @@ Model identity is resolved separately with stricter canonical-name matching.
 Writable R600 and VOLIX P1800 profiles require a recognized canonical identity and
 the exact verified hardware signature. Unrecognized identities and other or
 missing revisions stay experimental/read-only, even if they match a discovery
-prefix or pass the probe. A persisted canonical identity can survive generic or
+prefix or pass the probe. AP R1500 LITE requires its exact current-session HW/FW
+scope. S700 V2.0 instead requires its exact identity and a fresh compatible status
+frame; hardware and firmware versions are not reported or required. A persisted canonical identity can survive generic or
 missing advertisements; a conflicting specific identity blocks writes until the
 conflict is resolved using a later identity observation and current-session
 settings telemetry.
 
-The final protocol filter is the active probe, which requires:
+For active-poll profiles, the final protocol filter is the active probe, which
+requires:
 
 1. a connectable route selected by Home Assistant;
 2. service FFF0;
@@ -167,6 +214,9 @@ The final protocol filter is the active probe, which requires:
 4. write characteristic FFF2;
 5. a valid status response after the known request;
 6. a frame that passes header, length, checksum, and payload validation.
+
+S700 V2.0 is passive: it waits for spontaneous status notifications after
+subscribing and does not send status requests.
 
 ## Hardware revisions
 
@@ -258,12 +308,14 @@ recovery check succeeds.
 
 ## Security and trust model
 
-Write authorization is a local trust decision and depends on multiple layers:
-
-- Home Assistant user permissions control who can issue entity writes.
-- BLE proximity constrains range but does not remove local radio risk.
-- ESPHome proxies and local adapters are part of the trusted transport boundary.
-- Experimental/read-only profiles are intentionally prevented from creating write entities.
+- Home Assistant decides which users, automations, and scripts can call entity
+  actions, including through remote access.
+- An experimental opt-in allows one reviewed control for one entry. It is not a user
+  permission and does not require anyone to be present.
+- BLE range limits radio reach. It does not prove device identity.
+- ESPHome proxies and local adapters are trusted transport, not authentication.
+- Telemetry and successful actions do not replace physical observation.
+- Experimental profiles create only individually consented entities when their exact live scope is eligible; other experimental profiles remain read-only.
 
 For safety, avoid unattended automation of critical loads. Prefer notifications,
 manual acknowledgements, and explicit conditions for connectivity, telemetry
@@ -285,9 +337,10 @@ The BLE protocol used by ALLPOWERS devices does not provide cryptographic device
 authentication. Write authorization therefore depends on:
 
 1. **Hardware identity verification**: The canonical model identity and exact
-  hardware revision must match a supported code profile. Firmware version is
-  recorded as qualification evidence, but the current runtime authorization code
-  does not enforce a firmware allowlist.
+  hardware revision must match a supported code profile. For the verified R600
+  and VOLIX P1800 profiles, firmware version is recorded as qualification
+  evidence and is not enforced at runtime. The experimental AP R1500 LITE scope
+  also requires its exact reviewed firmware.
 2. **Protocol stability**: Flag bits, reserved fields, and payload structure must
    be fully understood to perform safe read-modify-write operations without
    corrupting device state.
@@ -296,15 +349,15 @@ authentication. Write authorization therefore depends on:
 
 For VOLIX P1800, the only reported physical evidence is one unit running firmware
 `0xF1` (PR #183). Other firmware versions are not physically qualified by that
-report, but the current code does not enforce a firmware allowlist: the shipped
-transitional profile may grant existing writes when canonical identity and the
+report, but the code does not enforce a firmware allowlist for this profile: the
+shipped transitional profile may grant existing writes when canonical identity and the
 current-session hardware revision match. This is an evidence-scope limitation,
 not evidence that other firmware is qualified or a newly approved firmware policy.
 
 ### Read-only mode for experimental devices
 
-Devices that pass active protocol validation but cannot be matched to a verified
-hardware revision profile operate in read-only mode. This includes:
+Devices that pass bounded protocol validation but lack a reviewed production
+or exact experimental control scope operate in read-only mode. This includes:
 
 - R600 devices with an unverified hardware revision signature.
 - AP S* protocol family candidates.
@@ -316,7 +369,7 @@ monitoring and data gathering to support future hardware verification.
 
 ### Adding a new profile with write capabilities
 
-To add or newly enable an individual production write control requires:
+To add or newly enable a physically validated production control:
 
 1. Capturing representative traffic from the exact hardware revision on your
    physical device.
@@ -333,7 +386,9 @@ To add or newly enable an individual production write control requires:
 
 Completing every HIL route, scenario, or 24-hour soak is not required to authorize
 one individually evidenced control. Qualification and support-tier claims remain
-separately scoped to the matrix.
+separately scoped to the matrix. For experimental access, follow
+[ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md)'s
+operation-specific checklist and explicit, default-off opt-in policy.
 
 Contributing a new unverified device that merely exposes the FFF0 service will
 not enable writes. The integration distinguishes between "device is working" and
@@ -348,10 +403,13 @@ control entities remain in the registry but become unavailable.
 
 Write authorization assumes:
 
-- **Local network isolation**: Only devices on the local network can be discovered
-  or issued commands.
-- **Physical proximity**: BLE range limits attack surface to nearby locations.
-- **Home Assistant access control**: Only users with configuration or entity
-  control permissions can issue commands.
-- **No credential compromise**: The protocol uses no shared secrets; there is no
-  token or key to leak remotely.
+- **Radio proximity**: BLE range limits who can reach the station by radio. An
+  authorized Home Assistant user or automation can still send commands remotely.
+- **Trusted transport**: Home Assistant and its adapters and proxies are managed by
+  trusted administrators.
+- **Home Assistant access control**: Home Assistant authenticates users and applies
+  entity permissions.
+- **Unauthenticated protocol**: The station protocol has no key or signature.
+  Matching names, UUIDs, and reported revisions show compatibility, not authenticity.
+
+See the [security policy](../SECURITY.md#ble-trust-model-and-authentication-boundaries).

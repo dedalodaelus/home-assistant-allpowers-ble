@@ -1,42 +1,57 @@
-"""Model detection and compatibility metadata."""
+"""Model detection and compatibility policy."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from enum import StrEnum
-from types import MappingProxyType
+from dataclasses import replace
 import re
-from collections.abc import Mapping
+from typing import Protocol
 
-
-@dataclass(frozen=True, slots=True)
-class ModelCapabilities:
-    """Per-model command authorization flags."""
-
-    read_telemetry: bool
-    write_output_controls: bool
-    write_settings_controls: bool
-    write_settings_keepalive: bool
-
-
-READ_ONLY_CAPABILITIES = ModelCapabilities(
-    read_telemetry=True,
-    write_output_controls=False,
-    write_settings_controls=False,
-    write_settings_keepalive=False,
+from .model_profiles import (
+    ModelCapabilities as ModelCapabilities,
+    READ_ONLY_CAPABILITIES as READ_ONLY_CAPABILITIES,
+    FULL_R600_CAPABILITIES as FULL_R600_CAPABILITIES,
+    _VERIFIED_R600_REVISIONS as _VERIFIED_R600_REVISIONS,
+    ModelFeature as ModelFeature,
+    EXPERIMENTAL_CONTROL_POLICIES as EXPERIMENTAL_CONTROL_POLICIES,
+    PhysicalPresence as PhysicalPresence,
+    FeatureQualification as FeatureQualification,
+    ModelFeatureCapability as ModelFeatureCapability,
+    ModelFeatureProfile as ModelFeatureProfile,
+    _feature_profile as _feature_profile,
+    _R600_FEATURE_PRODUCTION as _R600_FEATURE_PRODUCTION,
+    MODEL_FEATURE_PROFILES as MODEL_FEATURE_PROFILES,
+    ModelClassification as ModelClassification,
+    FallbackProfile as FallbackProfile,
+    GENERIC_MODEL_DISPLAY as GENERIC_MODEL_DISPLAY,
+    ModelSupport as ModelSupport,
+    VERIFIED_VOLIX_SUPPORT as VERIFIED_VOLIX_SUPPORT,
+    VERIFIED_R600_SUPPORT as VERIFIED_R600_SUPPORT,
+    R1500_EVIDENCE_SUPPORT as R1500_EVIDENCE_SUPPORT,
+    S700_V2_SUPPORT as S700_V2_SUPPORT,
+    R1500_UNVERIFIED_SUPPORT as R1500_UNVERIFIED_SUPPORT,
+    R600_UNVERIFIED_SUPPORT as R600_UNVERIFIED_SUPPORT,
+    KNOWN_DIFFERENT_PROTOCOL_SUPPORT as KNOWN_DIFFERENT_PROTOCOL_SUPPORT,
+    AP_S_EXPERIMENTAL_SUPPORT as AP_S_EXPERIMENTAL_SUPPORT,
+    GENERIC_ALLPOWERS_SUPPORT as GENERIC_ALLPOWERS_SUPPORT,
+    SERVICE_UUID_SUPPORT as SERVICE_UUID_SUPPORT,
 )
 
-FULL_R600_CAPABILITIES = ModelCapabilities(
-    read_telemetry=True,
-    write_output_controls=True,
-    write_settings_controls=True,
-    write_settings_keepalive=True,
-)
 
+class _SessionSettingsRevision(Protocol):
+    """Structural view of current-session settings revision fields."""
 
-_VERIFIED_R600_REVISIONS = {
-    ("0.3", 0x03): "r600-hw-0.3",
-}
+    @property
+    def hardware_version(self) -> str: ...
+
+    @property
+    def raw_hardware_version(self) -> int: ...
+
+    @property
+    def firmware_version(self) -> str: ...
+
+    @property
+    def raw_firmware_version(self) -> int: ...
+
 
 _DEVICE_SUFFIX = r"(?:\s+[A-F0-9]{4})?"
 _R600_IDENTITY_RE = re.compile(
@@ -51,174 +66,7 @@ _AP_S_IDENTITY_RE = re.compile(
 _AP_R1500_LITE_IDENTITY_RE = re.compile(
     rf"^AP\s+R1500\s+LITE(?:\s+V\d+(?:\.\d+)*)?{_DEVICE_SUFFIX}$"
 )
-
-
-class ModelFeature(StrEnum):
-    """Stable feature identifiers shared with the HIL evidence matrix."""
-
-    AC_OUTPUT = "ac_output"
-    DC_OUTPUT = "dc_output"
-    LIGHT_OUTPUT = "light_output"
-    ECO_MODE = "eco_mode"
-    WORK_MODE = "work_mode"
-    ECO_TIMEOUT = "eco_timeout"
-    CAR_CHARGER = "car_charger"
-    TELEMETRY = "telemetry"
-
-
-class PhysicalPresence(StrEnum):
-    """Evidence-backed physical presence; protocol bits do not establish it."""
-
-    PRESENT = "present"
-    ABSENT = "absent"
-    UNKNOWN = "unknown"
-
-
-class FeatureQualification(StrEnum):
-    """Evidence-matrix state, kept separate from either authorization."""
-
-    PENDING = "pending"
-    NOT_APPLICABLE = "not_applicable"
-
-
-@dataclass(frozen=True, slots=True)
-class ModelFeatureCapability:
-    """Immutable metadata for one feature in an exact model profile."""
-
-    feature: ModelFeature | str
-    physical_presence: PhysicalPresence
-    production_authorized: bool = False
-    hil_candidate_eligible: bool = False
-    qualification: FeatureQualification = FeatureQualification.PENDING
-    read_authorized: bool = False
-    evidence: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class ModelFeatureProfile:
-    """Immutable feature inventory scoped to a model and hardware revision."""
-
-    profile: str
-    model: str
-    hardware_revision: str
-    firmware_evidence: str | None
-    features: Mapping[ModelFeature, ModelFeatureCapability]
-
-
-def _feature_profile(
-    profile: str,
-    model: str,
-    hardware_revision: str,
-    *,
-    physical: Mapping[ModelFeature, PhysicalPresence],
-    production: frozenset[ModelFeature] = frozenset(),
-    readable: frozenset[ModelFeature] = frozenset(),
-    evidence: Mapping[ModelFeature, str] | None = None,
-    firmware_evidence: str | None = None,
-) -> ModelFeatureProfile:
-    evidence = evidence or {}
-    features = {
-        feature: ModelFeatureCapability(
-            feature=feature,
-            physical_presence=physical.get(feature, PhysicalPresence.UNKNOWN),
-            production_authorized=feature in production,
-            hil_candidate_eligible=False,
-            qualification=FeatureQualification.PENDING,
-            read_authorized=feature in readable,
-            evidence=evidence.get(feature, ""),
-        )
-        for feature in ModelFeature
-    }
-    return ModelFeatureProfile(
-        profile=profile,
-        model=model,
-        hardware_revision=hardware_revision,
-        firmware_evidence=firmware_evidence,
-        features=MappingProxyType(features),
-    )
-
-
-_R600_FEATURE_PRODUCTION = frozenset(
-    {
-        ModelFeature.AC_OUTPUT,
-        ModelFeature.DC_OUTPUT,
-        ModelFeature.LIGHT_OUTPUT,
-        ModelFeature.ECO_MODE,
-        ModelFeature.WORK_MODE,
-        ModelFeature.ECO_TIMEOUT,
-        ModelFeature.CAR_CHARGER,
-    }
-)
-MODEL_FEATURE_PROFILES: Mapping[str, ModelFeatureProfile] = MappingProxyType(
-    {
-        profile: _feature_profile(
-            profile,
-            model,
-            "0.3",
-            physical={},
-            production=_R600_FEATURE_PRODUCTION,
-            readable=frozenset({ModelFeature.TELEMETRY}),
-            evidence={
-                feature: "Transitional production allowance from ADR 0017; "
-                "physical qualification remains pending."
-                for feature in _R600_FEATURE_PRODUCTION
-            },
-        )
-        for profile, model in (
-            ("r600-hw-0.3", "R600"),
-            ("volix-p1800-hw-0.3", "VOLIX P1800"),
-        )
-    }
-    | {
-        "ap-r1500-lite-hw-0.1-evidence": _feature_profile(
-            "ap-r1500-lite-hw-0.1-evidence",
-            "AP R1500 LITE",
-            "0.1",
-            firmware_evidence="0.6 reported in issue #248; provenance only",
-            physical={
-                ModelFeature.AC_OUTPUT: PhysicalPresence.PRESENT,
-                ModelFeature.DC_OUTPUT: PhysicalPresence.PRESENT,
-                ModelFeature.LIGHT_OUTPUT: PhysicalPresence.ABSENT,
-            },
-            readable=frozenset({ModelFeature.TELEMETRY}),
-            evidence={
-                ModelFeature.AC_OUTPUT: (
-                    "AC off/on were reported in issue #248. Follow-ups also report "
-                    "about 20 seconds of telemetry silence/reconnects and an AC-off "
-                    "service call that returned success without changing the output. "
-                    "The earlier E2 was attributed to a pre-existing fault after "
-                    "restart; no write authorization."
-                ),
-                ModelFeature.DC_OUTPUT: (
-                    "DC on/off were reported in issue #248. A DC write was once "
-                    "followed by about 20 seconds of telemetry silence/reconnect; "
-                    "no write authorization."
-                ),
-                ModelFeature.LIGHT_OUTPUT: (
-                    "No physical light reported; echoed protocol bit 0x20 is not proof."
-                ),
-                ModelFeature.ECO_MODE: (
-                    "ECO on/off transitions were reported in issue #248. Settings "
-                    "writes were followed by telemetry silence/reconnects; no write "
-                    "authorization."
-                ),
-                ModelFeature.WORK_MODE: (
-                    "Work-mode transitions were reported in issue #248. Settings "
-                    "writes were followed by telemetry silence/reconnects; no write "
-                    "authorization."
-                ),
-                ModelFeature.ECO_TIMEOUT: (
-                    "ECO timeout 6 h to 2 h and back was reported in issue #248. "
-                    "Settings writes were followed by telemetry silence/reconnects; "
-                    "no write authorization."
-                ),
-                ModelFeature.CAR_CHARGER: (
-                    "Car-charger control was not tested in issue #248."
-                ),
-            },
-        )
-    }
-)
+_AP_S700_V2_IDENTITY_RE = re.compile(rf"^(?:AP\s+)?S700\s+V2\.0{_DEVICE_SUFFIX}$")
 
 
 def model_feature_capability(
@@ -290,6 +138,14 @@ def model_feature_capability(
         and support.classification == "experimental_read_only"
     ):
         profile_model = "AP R1500 LITE"
+    elif (
+        support.model == "S700 V2.0"
+        and profile_id == "ap-s700-v2.0-evidence"
+        and support.supported
+        and not support.verified
+        and support.classification == "experimental_read_only"
+    ):
+        profile_model = "S700 V2.0"
 
     record = MODEL_FEATURE_PROFILES.get(profile_id)
     if record is not None and record.model == profile_model:
@@ -331,6 +187,8 @@ def canonical_model_identity(name: str | None) -> str | None:
         return "VOLIX P1800"
     if _AP_R1500_LITE_IDENTITY_RE.fullmatch(normalized):
         return "AP R1500 LITE"
+    if _AP_S700_V2_IDENTITY_RE.fullmatch(normalized):
+        return "S700 V2.0"
     match = _AP_S_IDENTITY_RE.fullmatch(normalized)
     if match:
         return f"AP {match.group(1)}"
@@ -342,18 +200,16 @@ def has_specific_model_identity(name: str | None) -> bool:
     return canonical_model_identity(name) is not None
 
 
-@dataclass(frozen=True, slots=True)
-class ModelSupport:
-    """Known compatibility information for an advertised device name."""
-
-    model: str
-    supported: bool
-    verified: bool
-    classification: str
-    profile: str
-    capabilities: ModelCapabilities
-    evidence: str
-    reason: str | None = None
+def is_public_model_display(value: str) -> bool:
+    """Match the exact display forms produced by model support."""
+    return (
+        value == GENERIC_MODEL_DISPLAY
+        or (not value.startswith("AP S") and canonical_model_identity(value) == value)
+        or (
+            value.startswith("S")
+            and canonical_model_identity(f"AP {value}") == f"AP {value}"
+        )
+    )
 
 
 def identify_model(
@@ -373,130 +229,29 @@ def identify_model(
         )
 
     if identity == "VOLIX P1800" and revision_profile is not None:
-        return ModelSupport(
-            model="VOLIX P1800",
-            supported=True,
-            verified=True,
-            classification="verified",
-            profile=revision_profile,
-            capabilities=FULL_R600_CAPABILITIES,
-            evidence=(
-                "VOLIX P1800 reports the verified R600 hardware revision and uses the "
-                "same status/settings frames"
-            ),
-        )
+        return replace(VERIFIED_VOLIX_SUPPORT, profile=revision_profile)
 
     if identity == "R600" and revision_profile is not None:
-        return ModelSupport(
-            model="R600",
-            supported=True,
-            verified=True,
-            classification="verified",
-            profile=revision_profile,
-            capabilities=FULL_R600_CAPABILITIES,
-            evidence=(
-                "Verified R600 profile matched by model family and hardware revision"
-            ),
-        )
+        return replace(VERIFIED_R600_SUPPORT, profile=revision_profile)
 
     if identity == "AP R1500 LITE":
         if normalized_hw == "0.1" and raw_hardware_version in (None, 0x01):
-            return ModelSupport(
-                model="AP R1500 LITE",
-                supported=True,
-                verified=False,
-                classification="experimental_read_only",
-                profile="ap-r1500-lite-hw-0.1-evidence",
-                capabilities=READ_ONLY_CAPABILITIES,
-                evidence=(
-                    "Exact AP R1500 LITE hardware 0.1 evidence profile; firmware 0.6 "
-                    "is provenance only and grants no write authorization"
-                ),
-                reason="Physical controls remain read-only pending maintainer review",
-            )
-        return ModelSupport(
-            model="AP R1500 LITE",
-            supported=True,
-            verified=False,
-            classification="experimental_read_only",
-            profile="ap-r1500-lite-unverified-revision",
-            capabilities=READ_ONLY_CAPABILITIES,
-            evidence="AP R1500 LITE identity without the exact hardware 0.1 revision",
-            reason="Only the documented hardware 0.1 evidence profile is known",
-        )
+            return R1500_EVIDENCE_SUPPORT
+        return R1500_UNVERIFIED_SUPPORT
+    if identity == "S700 V2.0":
+        return S700_V2_SUPPORT
 
     if identity == "R600":
-        return ModelSupport(
-            model="R600",
-            supported=True,
-            verified=False,
-            classification="experimental_read_only",
-            profile="r600-unverified-revision",
-            capabilities=READ_ONLY_CAPABILITIES,
-            evidence=(
-                "R600 family detected but hardware revision is not in the verified "
-                "capability map"
-            ),
-            reason=(
-                "R600 detected, but this hardware revision is not yet verified for "
-                "write controls"
-            ),
-        )
+        return R600_UNVERIFIED_SUPPORT
     if identity in {"AP S500", "AP S700"}:
-        return ModelSupport(
-            model=normalized.removeprefix("AP "),
-            supported=False,
-            verified=False,
-            classification="rejected",
-            profile="rejected-known-different-protocol",
-            capabilities=READ_ONLY_CAPABILITIES,
-            evidence="Known incompatible protocol family",
-            reason="This hardware revision is known to use a different protocol",
+        return replace(
+            KNOWN_DIFFERENT_PROTOCOL_SUPPORT, model=identity.removeprefix("AP ")
         )
     if identity is not None and identity.startswith("AP S"):
-        return ModelSupport(
-            model=identity.removeprefix("AP "),
-            supported=True,
-            verified=False,
-            classification="experimental_read_only",
-            profile="ap-s-experimental",
-            capabilities=READ_ONLY_CAPABILITIES,
-            evidence=(
-                "Protocol family candidate passed discovery/probe gates but lacks "
-                "write-capability verification"
-            ),
-            reason=(
-                "Protocol family match; hardware verification is still required and "
-                "write controls remain disabled"
-            ),
-        )
+        return replace(AP_S_EXPERIMENTAL_SUPPORT, model=identity.removeprefix("AP "))
     if normalized.startswith("ALLPOWERS"):
-        return ModelSupport(
-            model="BLE power station",
-            supported=True,
-            verified=False,
-            classification="experimental_read_only",
-            profile="generic-allpowers-experimental",
-            capabilities=READ_ONLY_CAPABILITIES,
-            evidence="Generic advertisement with probe-only validation",
-            reason=(
-                "Generic ALLPOWERS advertisement; only telemetry is enabled until "
-                "write capabilities are verified"
-            ),
-        )
-    return ModelSupport(
-        model="BLE power station",
-        supported=True,
-        verified=False,
-        classification="experimental_read_only",
-        profile="service-uuid-experimental",
-        capabilities=READ_ONLY_CAPABILITIES,
-        evidence="Service UUID candidate with probe-only validation",
-        reason=(
-            "Matched by service UUID; only telemetry is enabled until write "
-            "capabilities are verified"
-        ),
-    )
+        return GENERIC_ALLPOWERS_SUPPORT
+    return SERVICE_UUID_SUPPORT
 
 
 def resolve_runtime_model_support(
@@ -517,8 +272,55 @@ def resolve_runtime_model_support(
     return replace(
         support,
         verified=False,
-        classification="identity_conflict",
-        profile="identity-conflict-read-only",
+        classification=ModelClassification.IDENTITY_CONFLICT.value,
+        profile=FallbackProfile.IDENTITY_CONFLICT.value,
         capabilities=READ_ONLY_CAPABILITIES,
         reason="Conflicting model identities require a fresh identifying observation",
     )
+
+
+def experimental_control_scope(
+    support: ModelSupport,
+    feature: ModelFeature | str,
+    session_settings: _SessionSettingsRevision | None,
+    *,
+    status_compatible: bool = False,
+) -> str | None:
+    """Return a reviewed scope only when current-session revision evidence matches."""
+    try:
+        feature_id = ModelFeature(feature)
+    except ValueError:
+        return None
+    policy = EXPERIMENTAL_CONTROL_POLICIES.get(support.profile)
+    if policy is None or feature_id not in policy.features:
+        return None
+    if (
+        model_feature_capability(support, feature_id).physical_presence
+        is not PhysicalPresence.PRESENT
+    ):
+        return None
+    if policy.requires_status_contract:
+        if not status_compatible:
+            return None
+        return policy.scope
+    if session_settings is None:
+        return None
+    if (
+        policy.hardware is not None
+        and (
+            session_settings.hardware_version,
+            session_settings.raw_hardware_version,
+        )
+        != policy.hardware
+    ):
+        return None
+    if (
+        policy.firmware is not None
+        and (
+            session_settings.firmware_version,
+            session_settings.raw_firmware_version,
+        )
+        != policy.firmware
+    ):
+        return None
+    return policy.scope

@@ -27,6 +27,8 @@ from ._api.types import (
 from ._api.optional_fields import (
     normalize_hil_optional_fields as _normalize_hil_optional_fields,
 )
+from .model import is_public_model
+from .revision import parse_capability_version
 
 if TYPE_CHECKING:
     from ._api.websocket import AuthenticatedWebSocketSession
@@ -254,18 +256,7 @@ class HAClient:
         ):
             raise HAAPIError("Malformed HIL capability snapshot")
         model = result["model"]
-        canonical_models = {
-            "R600",
-            "VOLIX P1800",
-            "AP R1500 LITE",
-            "S500",
-            "S700",
-            "BLE power station",
-        }
-        if not isinstance(model, str) or (
-            model not in canonical_models
-            and re.fullmatch(r"S[0-9]{3,4}", model) is None
-        ):
+        if not is_public_model(model):
             raise HAAPIError("Malformed HIL model identity")
         capabilities = result.get("capabilities")
         capability_keys = {
@@ -296,23 +287,20 @@ class HAClient:
                 "pending_transaction",
             )
         }
-        for key in ("hardware_revision", "firmware_revision"):
-            value = result.get(key)
-            if value is not None and (
-                not isinstance(value, str)
-                or re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){0,3}", value) is None
-            ):
-                raise HAAPIError("Malformed HIL version metadata")
-            normalized[key] = value
-        for key in ("raw_hardware_revision", "raw_firmware_revision"):
-            value = result.get(key)
-            if value is not None and (type(value) is not int or not 0 <= value <= 255):
-                raise HAAPIError("Malformed HIL raw version metadata")
-            normalized[key] = value
         generation = result.get("session_generation")
         if generation is not None and (type(generation) is not int or generation < 1):
             raise HAAPIError("Malformed HIL session generation")
         normalized["session_generation"] = generation
+        for key in ("hardware_revision", "firmware_revision"):
+            raw_key = "raw_" + key
+            value, raw = parse_capability_version(result.get(key), result.get(raw_key))
+            current = (
+                result["connected"]
+                and generation is not None
+                and (key == "hardware_revision" or result["settings_fresh"])
+            )
+            normalized[key] = value if current else None
+            normalized[raw_key] = raw if current else None
         observed_route = result.get("observed_route", "unverified")
         if not isinstance(observed_route, str) or observed_route not in {
             "local_adapter",

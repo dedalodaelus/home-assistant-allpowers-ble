@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from custom_components.allpowers_ble.device_client.model_support import (
     MODEL_FEATURE_PROFILES,
 )
@@ -12,6 +14,7 @@ from custom_components.allpowers_ble.device_client.model_support import (
     identify_model,
     model_feature_capability,
 )
+from scripts.hil._evidence.schema.plan_contract import PUBLIC_GUIDED_STEP_IDS
 from scripts.hil.guided import build_tier_plan
 
 
@@ -392,3 +395,98 @@ def test_present_authorized_output_requirement_waits_for_route_and_pass() -> Non
     assert requirement["reasons"] == [
         "minimum output requirement awaits a reviewed output PASS"
     ]
+
+
+_OUTPUT_EVIDENCE = [
+    "per-action consent",
+    "same-session GATT transaction",
+    "readback",
+    "physical observation",
+    "separate restore consent",
+]
+_SETTING_EVIDENCE = [
+    "per-action consent",
+    "same-session GATT transaction",
+    "readback",
+    "restore consent",
+]
+_BRONZE_PLAN = [
+    (
+        "read_only_probe",
+        "telemetry",
+        "read_only",
+        ["fresh telemetry", "physical plausibility"],
+    ),
+    (
+        "physical_plausibility_observation",
+        "telemetry",
+        "manual",
+        ["separate operator observation", "fresh telemetry context"],
+    ),
+]
+_SILVER_PLAN = [
+    *_BRONZE_PLAN,
+    ("ac_output_cycle", "ac_output", "write", _OUTPUT_EVIDENCE),
+    ("dc_output_cycle", "dc_output", "write", _OUTPUT_EVIDENCE),
+    ("light_output_cycle", "light_output", "write", _OUTPUT_EVIDENCE),
+    (
+        "basic_reconnect",
+        "telemetry",
+        "manual",
+        ["fresh telemetry", "verified route", "physical confirmation"],
+    ),
+]
+_GOLD_PLAN = [
+    *_SILVER_PLAN,
+    ("eco_mode_reversal", "eco_mode", "write", _SETTING_EVIDENCE),
+    ("work_mode_reversal", "work_mode", "write", _SETTING_EVIDENCE),
+    ("eco_timeout_reversal", "eco_timeout", "write", _SETTING_EVIDENCE),
+    ("car_charger_reversal", "car_charger", "write", _SETTING_EVIDENCE),
+    (
+        "guarded_recovery",
+        "telemetry",
+        "manual",
+        ["checkpoint", "verified route", "physical confirmation"],
+    ),
+]
+_PlanRow = tuple[str, str, str, list[str]]
+_REQUIREMENT: _PlanRow = ("minimum_output_requirement", "output", "requirement", [])
+
+
+@pytest.mark.parametrize(
+    ("tier", "expected"),
+    [
+        ("bronze", _BRONZE_PLAN),
+        ("silver", [*_SILVER_PLAN, _REQUIREMENT]),
+        ("gold", [*_GOLD_PLAN, _REQUIREMENT]),
+    ],
+)
+def test_tier_plan_declares_ordered_steps_and_evidence(
+    tier: str, expected: list[_PlanRow]
+) -> None:
+    profile_id = "r600-hw-0.3"
+    plan = build_tier_plan(
+        tier,
+        _capabilities(profile_id),
+        _controls(profile_id),
+        observed_route="local_adapter",
+    )
+
+    assert [
+        (step["id"], step["feature"], step["action"], step["required_evidence"])
+        for step in plan["steps"]
+    ] == expected
+
+
+def test_gold_plan_spans_public_vocabulary_and_unknown_tiers_fail() -> None:
+    profile_id = "r600-hw-0.3"
+    plan = build_tier_plan(
+        "gold", _capabilities(profile_id), _controls(profile_id), observed_route=None
+    )
+
+    assert {step["id"] for step in plan["steps"]} == PUBLIC_GUIDED_STEP_IDS
+    assert PUBLIC_GUIDED_STEP_IDS == {step for step, *_ in _GOLD_PLAN} | {
+        "minimum_output_requirement"
+    }
+    with pytest.raises(ValueError, match="tier must be"):
+        build_tier_plan("platinum", None, None, observed_route=None)

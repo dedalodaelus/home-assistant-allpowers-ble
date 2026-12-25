@@ -72,6 +72,13 @@ def format_version(raw: int) -> str:
     return f"0x{raw:02X}"
 
 
+def observed_version(value: str | None, raw: int | None) -> str | None:
+    """Return the exact representation of a nonzero observed version byte."""
+    if type(raw) is int and 0 < raw <= 255 and value == format_version(raw):
+        return value
+    return None
+
+
 def decode_notification(data: bytes | bytearray | memoryview) -> ProtocolPacket:
     """Decode and validate one complete GATT notification frame."""
     frame = bytes(data)
@@ -174,9 +181,11 @@ def encode_status_request() -> bytes:
     return STATUS_REQUEST
 
 
-def encode_output_control(*, dc: bool, ac: bool, light: bool) -> bytes:
+def encode_output_control(
+    *, dc: bool, ac: bool, light: bool, preserved_flags: int = 0
+) -> bytes:
     """Encode one combined AC/DC/light output-control command."""
-    flags = 0
+    flags = preserved_flags
     if dc:
         flags |= OUTPUT_DC_MASK
     if ac:

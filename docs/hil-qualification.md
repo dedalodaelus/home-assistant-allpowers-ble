@@ -93,8 +93,8 @@ not an all-or-nothing prerequisite for each individual production write. One
 verified, actually observed route is sufficient to collect operation-specific
 evidence for an individual control; record that route with the tested firmware.
 Under [ADR 0017](architecture/decisions/0017-reconcile-hil-qualification-with-write-capability-policy.md),
-adding or newly enabling a control requires reviewed, operation-specific physical
-evidence for its exact model/revision, firmware, and observed route. Bronze is
+physically validated controls require reviewed, operation-specific physical
+evidence for the exact model/revision, firmware, and observed route. Bronze is
 evidence-backed read-only; Silver is physically verified applicable basic output
 control; Gold adds verified declared settings/functions and recovery. Platinum
 is an optional tier; earning it requires Gold plus a verified, uninterrupted
@@ -102,6 +102,8 @@ is an optional tier; earning it requires Gold plus a verified, uninterrupted
 authorizing an individual control. These tiers classify coverage and never
 authorize writes. Candidate testing is intended to use a separate
 attended, temporary #275 grant and does not enable normal Home Assistant controls.
+Review experimental production controls under [ADR 0018](architecture/decisions/0018-allow-reviewed-experimental-controls-from-community-evidence.md)
+with the existing HIL tiers and qualification requirements continuing to apply.
 
 For `soak_24h`, complete the [station stability preflight](hil-cli.md#qualify-station-stability-before-a-24-hour-soak)
 before starting the 24-hour clock. Do not duplicate the process restart and
@@ -144,9 +146,9 @@ Use this process when you need to:
 - run a focused evidence freshness audit when requested for a release;
 - qualify a new hardware revision for write-capable support.
 
-For one control, collect operation-specific evidence on one verified, actually
-observed route as required by ADR 0017. The broader release gate can be used
-separately when a release requires wider coverage.
+For one physically validated control, collect operation-specific evidence on
+one verified, actually observed route as required by ADR 0017. Use the broader
+release gate when a release requires wider coverage.
 
 Use the [guided HIL CLI](hil-cli.md) to collect a run and make a public evidence
 ZIP. Read-only snapshots and guided software steps are useful review evidence;
@@ -544,7 +546,7 @@ No build-level physical qualification is claimed.
 
 ### Installed integration build identity
 
-`doctor`, `run`, and `trace` request the admin-only HIL WebSocket build fingerprint and compare it with the CLI checkout. The SHA-256 stream includes sorted relative paths and file bytes for the integration package, excluding `__pycache__` and `.pyc`. A matching fingerprint is `verified` only when those checkout files are clean in Git; the matching commit SHA is then recorded. Different fingerprints are `mismatch`, even when both manifests say `0.3.0`. Missing/unsupported endpoints, invalid responses, failed scans, or dirty checkouts are `unverified` with a reason. This metadata does not award a scenario PASS or prove that Home Assistant's already-loaded Python modules match its on-disk files. Install the desired development checkout and restart HA before HIL execution, then confirm the exact `Installed integration commit` reported by the CLI. The CLI does not modify installed files or restart/reload HA.
+`doctor`, `run`, and `trace` request the admin-only HIL WebSocket build fingerprint and compare it with the CLI checkout. The SHA-256 stream includes sorted relative paths and file bytes for the complete installed package, excluding `__pycache__` and `.pyc`. The checkout represents the HACS package by hashing its integration directory plus the authoritative repository-root `LICENSE` and `THIRD_PARTY_NOTICES.md` under those same relative names. A matching fingerprint is `verified` only when the tracked integration files and both root notices are clean in Git; the matching commit SHA is then recorded. Different fingerprints are `mismatch`, even when both manifests say `0.3.0`. A source-only deployment that copies just `custom_components/allpowers_ble/` omits the notice members and cannot establish a matching build until both notices are deployed to the installed integration root. Redeploy the complete candidate from the exact checkout and restart Home Assistant. Missing/unsupported endpoints, invalid responses, failed scans, or dirty checkouts are `unverified` with a reason. This metadata does not award a scenario PASS or prove that Home Assistant's already-loaded Python modules match its on-disk files. Confirm the exact `Installed integration commit` reported by the CLI. The CLI does not modify installed files or restart/reload HA.
 
 ## Calculated hardware support tiers
 

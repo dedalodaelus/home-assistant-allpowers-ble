@@ -8,6 +8,7 @@ from typing import Any, cast
 from scripts.hil.evidence import verify_public_archive
 from tests.hil.support.archives import _captured_archive
 from tests.hil.support.import_archive_fixtures import _rewrite_capture_archive
+from tests.hil.support.tier_plans import complete_plan_steps
 
 
 def _guided_setting_action_artifacts(
@@ -52,12 +53,27 @@ def _guided_setting_action_artifacts(
             }
             for seq, event in enumerate(
                 ("write_attempt", "transaction_submitted", "transaction_confirmed"),
-                start=1,
+                start=2,
             )
         ]
+        events.insert(
+            0,
+            {
+                "schema_version": 2,
+                "seq": 1,
+                "utc": stamp,
+                "elapsed_ms": 100.0,
+                "run_id": source_run_id,
+                "scenario_id": scenario_id,
+                "layer": "gatt_api",
+                "session_generation": 3,
+                "observed_route": observed_route,
+                "event": "route_observed",
+            },
+        )
         frames = [
             {
-                **events[0],
+                **events[1],
                 "direction": "tx",
                 "command_type": "settings_control",
                 "frame_validation": "validated_tx",
@@ -132,9 +148,9 @@ def _guided_setting_action_artifacts(
                 "session_generation": 3,
                 "transaction": {
                     "transaction_id": transaction_id,
-                    "write_seq": 1,
-                    "submitted_seq": 2,
-                    "confirmed_seq": 3,
+                    "write_seq": 2,
+                    "submitted_seq": 3,
+                    "confirmed_seq": 4,
                     "session_generation": 3,
                     "kind": "settings",
                     "command_type": "settings_control",
@@ -314,7 +330,9 @@ def _guided_setting_review_archive(
                 }
             ],
         }
-        session_data["test_plan"] = _public_tier_plan(session_data["test_plan"])
+        session_data["test_plan"] = _public_tier_plan(
+            complete_plan_steps(session_data["test_plan"])
+        )
         public_execution = json.loads(member_updates["tier-execution.json"])
         public_artifacts = json.loads(member_updates["tier-artifacts.json"])
         captures = cast(Any, _manifest)["captures"]

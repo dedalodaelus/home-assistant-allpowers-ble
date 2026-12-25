@@ -15,6 +15,124 @@ pre-commit install
 The custom integration itself does not install a separate protocol package. At
 runtime it uses the Bleak and retry connector versions supplied by Home Assistant.
 
+## Agent-assisted work
+
+Agents can use the role prompts, review rubric, and acceptance procedure in the
+[canonical agent workflow](agent-workflow.md). It complements this guide and
+`AGENTS.md`; repository validation commands and merge authority remain defined
+by their existing owners.
+
+## Change-aware local validation
+
+Fetch the branch the PR targets, inspect the selected checks, then execute the
+plan against a clean committed tree:
+
+```bash
+git fetch origin devel
+make check-plan
+make check
+```
+
+The selector compares the merge base of `origin/devel` and `HEAD`, then unions
+committed branch paths with staged, unstaged, and untracked non-ignored paths.
+It uses NUL-delimited Git output, includes deleted paths, and treats both sides
+of a rename as changes. An unavailable baseline selects FULL or fails clearly;
+unmerged index entries fail. Planning makes no network requests and installs no
+packages. Select another already-fetched base with `make check BASE=REF` or
+`make check-plan BASE=REF`, for example `make check-plan BASE=origin/main`;
+`origin/main` always selects FULL for planning and execution. `make check-full
+BASE=REF` forces the full locally reproducible CI sequence against that fetched
+target.
+
+Profiles are allowlist-first and additive. Ordinary Markdown in the repository
+root, `docs/`, reviewed template locations, and editorial fixture notes selects
+DOCS by default, including new guides and non-contract ADRs. DOCS runs changed
+file hooks and outgoing/incoming link checks. Consumer contracts add their real
+checks: support-baseline documents run the read-only HA support validator;
+`CONTRIBUTING.md` and `docs/development.md` run the Pylint policy test;
+`docs/quality.md` runs the readiness table validator and its behavior test; and
+both PR templates run their actual consumer tests. HIL fixture reports and
+matrix-referenced notes use HIL metadata/provenance checks rather than the
+ordinary prose profile. `CHANGELOG.md` remains release-managed and selects FULL.
+
+Images under `docs/assets/` with a `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, or
+`.webp` extension, matched without regard to case, also select DOCS. Added,
+modified, deleted, and renamed images run the link check against incoming
+references from Markdown files; the image itself is never parsed as Markdown.
+The check covers Markdown links, Markdown images with or without alternative
+text, and local HTML `img` sources. Deleting or renaming an image that is still
+referenced fails, while deleting an unreferenced image stays in DOCS.
+`docs/assets/branding/` keeps its own rules: `.png` selects the resource profile
+and other image formats select FULL. Unsupported formats and images in other
+unreviewed locations also select FULL.
+
+Workflow YAML runs changed-file hooks, pinned Actionlint, workflow contracts,
+and mapped behavior tests. Every change under `scripts/` selects FULL,
+including additions, modifications, deletions, and both sides of renames;
+this covers release tools, repository automation, and HIL helpers. Release
+notices retain the archive checks. Resource metadata uses existing repository
+validation, while distributed brand assets also build and validate the HACS
+archive. Every top-level `translations/<language>.json` selects the translation
+profile: the English/Spanish reference locales run JSON syntax, key and
+placeholder parity, and nonempty command-exception message checks, while
+community locales run JSON syntax, language-tag file name, unknown-key and
+placeholder checks and may omit keys. Transaction safety and
+qualification/build-identity trust boundaries remain FULL.
+
+Only read-only HA entity adapters use the narrow HA profile. Shared entity
+authorization and all config-flow source files use FULL because they include
+write-safety, freshness, or identity decisions. Explicit `test_*.py` modules
+run their containing suites, and changes under `tests/_config_flow` retain the
+100% config-flow coverage gate across config_flow, _config_flow.options, _config_flow.reconfigure, and _config_flow.discovery. Shared test helpers, global fixtures, global
+`conftest.py`, package initializers, dependencies, validators, and ambiguous
+inputs use FULL. Reviewed local fixtures use only their demonstrated consumer
+suites. Reviewed non-script document or asset deletions may remain narrow only
+with incoming-reference, required-file, consumer, and repository checks;
+unknown or critical deletions select FULL. Script deletions always select FULL.
+Renames retain both paths, so a broken incoming reference to a
+removed name still fails validation.
+
+For mixed changes the checks are unioned and FULL dominates while preserving
+applicable narrow checks that are not already covered by an equivalent full
+check. For example, a mixed FULL and Markdown change still checks links in the
+changed document. Equivalent checks run once. The plan prints
+the base/merge/head SHAs, every changed path and classification, exact commands,
+reasons, and major omitted lanes. `make check` runs each selected check once,
+reports elapsed time, stops on the first failure, and returns nonzero. Mixed
+profiles use a fixed prerequisite order. An inapplicable check is reported as
+SKIPPED, distinct from a passing check. Missing required test mappings fail
+closed. A missing tool, empty required test selection, or failed check is not a
+pass. It has no persistent
+result cache; run it again after changing relevant content or the environment.
+If pre-commit fixes files, the run stops so the new content can be reviewed,
+signed, and checked again. For final evidence, use a clean signed commit tree and
+report local checks separately from hosted results. Required hosted CI, exact
+head SHA validation, branch protection, promotion checks, and human merge review
+are unchanged. Selective local validation does not claim full coverage or
+physical device behavior.
+
+Paired wall-clock samples were collected on 2026-12-11 in the same Dev
+Container with Python 3.14.10 and Actionlint 1.7.12. Each selective command ran
+first, followed by the full command, against the same checkout with one
+temporary comment as the only change. Bash's `time` measured the complete
+commands; Actionlint was available at `/tmp/actionlint`.
+
+| Change | Selective command and wall time | Full command and wall time |
+| --- | --- | --- |
+| Markdown comment in `README.md` | `PATH=/tmp:$PATH make check BASE=HEAD` — 2.769 s | `PATH=/tmp:$PATH make check-full BASE=HEAD` — 307.365 s |
+| YAML comment in `.github/workflows/promote-devel.yml` | `PATH=/tmp:$PATH make check BASE=HEAD` — 12.284 s | `PATH=/tmp:$PATH make check-full BASE=HEAD` — 437.807 s |
+
+Both full runs passed all locally reproducible checks. These are one paired
+sample per change type, not a controlled benchmark or a historical before/after
+comparison. Host load varied between samples, as the full-run times show; cache
+state and process startup can also affect elapsed time. Treat the results as
+illustrative measurements from this container, not a performance guarantee.
+
+The Dev Container image supplies Actionlint from the official release with an
+architecture-specific SHA-256 check. Outside that image, install the same pinned
+release before validating workflow changes. This is a standalone
+external tool; the repository does not build or maintain a Go toolchain.
+
 ## Coordinated test-stack upgrades
 
 Dependabot excludes every package in the managed `requirements_test.txt` block
@@ -168,17 +286,45 @@ maintainer commit, unexpected file, or other ownership/history mismatch is
 preserved and reported with the existing PR URL and reason; resolve that PR
 explicitly with the maintainer instead of rerunning over the work. A ref update
 can succeed while a later PR metadata update fails; a retry repairs stale PR
-metadata. The token action is pinned to an immutable release commit. It creates
-or refreshes one
+metadata. The token action is pinned to an immutable release commit. Without an
+explicit supersession, the publisher creates or refreshes one
 `automation/ha-stack-upgrade` PR against `devel`; repeated dispatches reuse that
-PR. If a dispatch finds the requested baseline already selected on `devel`, it
+PR. If an older coordinated proposal has agent or maintainer work, the ordinary
+dispatch preserves it and reports the conflict. To prepare a newer proposal
+without replacing that work, dispatch from `main` with the optional
+`supersedes-pr` input set to the older PR number. The publisher validates its
+repository, bot creator, `devel` target, recognized branch, current ref/head,
+and matching HA/fixture selection. It creates a separate
+`automation/ha-stack-upgrades/<version>` branch from the exact current `devel`
+SHA, links the old PR and observed head, and leaves the old PR, branch, commits,
+and metadata unchanged. Retry of the same selection reuses the eligible new
+bot-only proposal. If that new proposal gains human commits, the publisher
+preserves it and stops. Review and manually transfer relevant fixes before
+merging the new proposal; explicitly close the old proposal as superseded only
+after its work is accounted for. The new proposal does not prove that old fixes
+were transferred. Multiple other open coordinated proposals require maintainer
+resolution. Version comparisons are numeric, including multi-digit patches.
+If a dispatch finds the requested baseline already selected on `devel`, it
 validates remote state and completes as a no-op without returning or changing
 an existing PR. This includes the case where a merge leaves the automation
-branch behind. Review the upgrade diff and CI before merging. After the
-coordinated upgrade merges, run **Actions → Reconcile Home Assistant advisory
-proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
+branch behind. Review the upgrade diff and CI before merging.
+
+Merge coordinated Home Assistant upgrades one at a time. The merge gate checks
+each proposal against the exact `devel` base recorded for that run, so an
+earlier green gate does not account for a later `devel` advance. The gate and
+the merge are not atomic, and this window is not closed automatically. If
+`devel` advanced after the gate ran, a maintainer must close and reopen the PR
+to trigger fresh required checks, then confirm that they passed for the current
+base and head before merging. Do not use GitHub's **Update branch** button: it
+adds a commit that makes the publisher reject the branch on later dispatches.
+After each merge, wait for the push CI described
+in [Validating the integrated `devel` revision](#validating-the-integrated-devel-revision)
+to pass before merging another upgrade.
+
+After the coordinated upgrade merges, run **Actions → Reconcile Home Assistant
+advisory proposals → Run workflow** on `main`, supplying the merged coordinated PR number.
 Its code comes from trusted `devel`; it verifies the PR was opened by the
-upgrade App from the fixed automation branch and that current `devel` selects
+upgrade App from a recognized coordinated-upgrade branch and that current `devel` selects
 the same Home Assistant and official fixture versions. It reads Dependabot
 proposal metadata and the candidate manifest from the commit tree at each PR
 head without checking out or running proposal code. The workflow closes only
@@ -195,12 +341,16 @@ immediately before requesting closure.
 Proposal links in the coordinated PR are advisory and never select the target.
 
 An agent-assisted upgrade may leave agent commits on the automation branch after
-merge. A later dispatch validates that branch before checking for a no-op, so it
-will reject and preserve the retained agent commit even when `devel` already has
-the selected version. Keep the branch while its PR or fixes are active. Once the
-PR is merged and no follow-up work remains, the maintainer may delete the
-retained branch; the next upgrade can then create a fresh branch and PR. Do not
-delete an unmerged proposal or active agent work.
+merge or after a proposal is explicitly closed as superseded. A later dispatch
+validates that branch before checking for a no-op, so it will reject and preserve
+the retained agent commit even when `devel` already has the selected version.
+Keep the branch while its PR is open or any fix remains untransferred. After a
+proposal is merged, or closed as superseded and every relevant fix has been
+reviewed and transferred, the maintainer may verify the retained commits are
+accounted for and manually delete the stale branch. The next ordinary dispatch
+can then create a fresh legacy branch and PR. Closing an old proposal does not
+authorize discarding its work; do not delete the ref while any fix remains
+untransferred or under active review.
 
 The dispatch workflows must first be present on default branch `main` to appear
 in the Actions UI. Their code runs from trusted `devel` and does not execute a
@@ -262,6 +412,9 @@ USE_REAL_HOMEASSISTANT=0 pytest \
 # Dedicated config-flow gate (must stay at 100% line+branch coverage)
 USE_REAL_HOMEASSISTANT=0 pytest tests/_config_flow \
   --cov=custom_components.allpowers_ble.config_flow \
+  --cov=custom_components.allpowers_ble._config_flow.options \
+  --cov=custom_components.allpowers_ble._config_flow.reconfigure \
+  --cov=custom_components.allpowers_ble._config_flow.discovery \
   --cov-branch \
   --cov-report=term-missing \
   --cov-fail-under=100
@@ -449,6 +602,56 @@ gate, HIL metadata validation, and standalone HIL CLI smoke check. Pytest runs
 have separate coverage/cache paths and remove their own temporary and cache
 directories after each invocation.
 
+Coverage settings have separate responsibilities. `requirements_coverage.txt`
+is the single pinned coverage package manifest; `requirements_test.txt` includes
+it, and the aggregate job installs it directly. Both unit shards explicitly use
+`pyproject.toml` and `--cov-fail-under=0` to collect branch data without applying
+the global threshold independently. The aggregate rejects shards without branch
+arcs and applies the 100% line and branch threshold from `pyproject.toml` before
+publishing coverage. The short-validation config-flow job retains its separate
+100% line and branch gate. Update the package pin only in the shared manifest;
+keep the global reporting policy in `pyproject.toml` and the config-flow gate in
+its workflow command.
+
+## Python and uv version authority
+
+`.python-version` is the development Python major/minor authority. Normal CI,
+benchmark, HIL, and trusted automation workflows select Python with the pinned
+`setup-python` action's `python-version-file` input. `quality-audit.yml` checks
+out trusted `main` and selects Python from that workspace before it checks out
+candidate or baseline files into separate directories. Ordinary test workflows
+select from the tested checkout; the HA upgrade and advisory workflows select
+from trusted `devel`. Ruff, Mypy, Pylint, and the Dev Container Python base tag
+are projections of the same major/minor version and are checked by repository
+validation. The release build selects Python from the authorized tag checkout,
+and the publishing job selects Python from the trusted workflow revision on
+`main`. The merge gate retains an explicit Python bootstrap pin because it
+evaluates a pull-request revision. A Python upgrade must update that pin and
+its validator constant alongside the development authority.
+
+`[tool.uv].required-version` in `pyproject.toml` is the exact uv version
+authority for setup-uv in CI, release builds, benchmark, quality-audit, and
+HA upgrade preparation. The setup action reads that field through its `version-file`
+input; uv itself enforces the required version when invoked. The Dev Container
+`UV_VERSION` build argument is a checked projection. These Python and uv
+authorities are independent: changing one does not change the other. The
+repository contract accepts equivalent Python major/minor spellings and fails
+when a Docker or static-analysis projection becomes stale.
+
+Use the Dev Container for a matching local uv. Outside it, install the pinned
+version with the installer used on that machine; `uv self update 0.13.5`
+works for uv installed by the standalone installation script, while
+package-managed installations must be updated through their package manager.
+
+The aggregate rejects repeated `(classname, name)` identities within or across
+the available shard JUnit reports, including duplicates split between executed
+and skipped states. This proves uniqueness only for cases present in those
+reports. The workflow does not currently provide an independent collected-test
+inventory to the aggregate, so this check does not prove that the union contains
+every expected testcase. The same-revision comparison above is evidence for that
+measured comparison only; final per-run inventory comparison remains tracked by
+#391.
+
 The merge-gate and config-flow suites still run in both Short validation and the
 remaining unit shard. Deduplicating them needs a follow-up that transfers their
 JUnit evidence and, for config-flow, combines its coverage into the global
@@ -508,7 +711,7 @@ The validator checks:
 - one HACS integration under `custom_components`;
 - required metadata and brand files;
 - manifest/HACS contracts and semantic version;
-- translation-key parity;
+- reference-locale key parity and community-locale key and placeholder contracts;
 - PNG dimensions;
 - text encoding, line endings, whitespace, and generated caches;
 - Python syntax;
@@ -524,13 +727,22 @@ python scripts/validate_release_metadata.py --tag X.Y.Z --zip-path dist/allpower
 
 The builder sorts files, normalizes timestamps and permissions, excludes caches,
 and creates a reproducible archive with integration files at its root. The script
-prints a SHA-256 digest.
+prints a SHA-256 digest. `--clean` refreshes only the requested archive after a
+complete candidate has been built; it does not remove the output directory or
+unrelated files. Custom outputs must be outside the integration source tree and
+must end in `.zip`, must not use parent traversal (`..`) or a symbolic link in
+the destination path. The source integration path and tree also cannot contain
+symlinks. A failed build keeps any previous archive intact and removes its own
+temporary candidate.
 
 ## Release process
 
 Conventional commits feed Release Please. Merging its release pull request updates
 the changelog and manifest version, creates a GitHub release, builds
 `allpowers_ble.zip`, and uploads the HACS asset with checksum.
+
+Before merging that pull request, add the user-facing summary described in
+[Curated release notes](release-checklist.md#curated-release-notes).
 
 A release is valid only when:
 
@@ -549,8 +761,8 @@ reuses one draft PR. It does not merge, push, tag, or publish. The repository
 setting **Allow GitHub Actions to create and approve pull requests** must be
 enabled. Because the PR uses `GITHUB_TOKEN`, GitHub may require someone with
 write access to select **Approve workflows to run** before CI begins. The
-existing Merge gate checks promotion metadata again at the PR revisions before
-the PR can pass.
+`Merge gate` workflow's **Gate all required checks** job checks promotion
+metadata again at the PR revisions before the PR can pass.
 
 The workflow file must first reach the default `main` branch before GitHub makes
 it available to `workflow_dispatch`. A reviewed synchronization/bootstrap may
@@ -653,10 +865,20 @@ reviewable PR and reports if GitHub cannot create it; defer or ask the
 maintainer to define a reviewed recovery rather than treating equal files as
 synchronized.
 
-The current `devel` ruleset permits squash merges only, so this workflow is not
-ready for deployment until a maintainer approves an ancestry-preserving merge
-policy and a procedure for revalidating against the current base. The Merge gate
-requires each check's Actions workflow run to carry an immutable display title
+The workflow is deployed on `main`; the return-sync run
+[48836972900](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/48836972900)
+successfully observed the branch tips after reviewed [return-sync #553](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/553).
+The active [`devel` merge-method ruleset](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/19717313)
+permits ordinary squash merges; the explicitly
+approved return-sync PR uses a merge commit to preserve ancestry and remains
+subject to required checks. The merge-method rule has a configured
+repository-role bypass limited to pull requests; an authorized actor must use
+that exception for an explicitly maintainer-authorized return-sync merge commit.
+It bypasses only the squash-only merge-method rule, not required checks. The
+separate required-status-check rulesets have no bypass actor, so **Gate all
+required checks** remains mandatory. Do not infer which exception was used for
+historical return-sync merges from the resulting merge commits. The gate requires each check's
+Actions workflow run to carry an immutable display title
 that records workflow/job identity, PR number, repository, base/head SHAs, the
 tested `github.sha` merge revision. The gate reads the latest `run_attempt` from
 Actions, fetches jobs for that exact attempt, and matches the required job's
@@ -666,13 +888,83 @@ PR association fields are mutable and are not accepted as proof.
 A base update alone may not trigger every required workflow. If `devel` advances,
 a maintainer must close and reopen the PR to trigger fresh `reopened` runs, then
 verify every required check links to a successful run whose display title
-records the current revisions, and confirm the Merge gate completed for that
-merge revision. This remains manual guidance; branch protection does not enforce
-current-base revalidation.
+records the current revisions, and confirm the **Gate all required checks** job
+in the `Merge gate` workflow completed for that merge revision. This remains
+manual guidance; the active ruleset does not enforce
+current-base revalidation. The required-check rulesets on
+[`devel`](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/19717368)
+and [`main`](https://github.com/dedalodaelus/home-assistant-allpowers-ble/rules/26291107)
+require **Gate all required checks**; `main` additionally requires an up-to-date
+base. Approval of `GITHUB_TOKEN`-created PR workflows may be
+required through GitHub's **Approve workflows to run** control. The repository
+setting allowing Actions to create and approve PRs does not approve each run;
+the required-check ruleset has no bypass actor.
 
-The workflow file must reach default `main` before push events or manual
-dispatches can invoke it. First deployment and live trigger/check behavior remain
-unverified until that reviewed deployment occurs.
+At the observed refs on 2026-12-13, `main` (`f88dcaff`) is an ancestor of
+`devel` (`fc4fe66`); this is a commit-graph observation, not an inference from
+equal trees. Reviewed history includes return-sync #551, promotion #552, and
+return-sync #553. Ordinary development PRs to `devel` use squash merges under
+its active ruleset. Return sync is a separately reviewed ancestry-preserving
+merge procedure. If a concurrent `devel` change causes the return PR to conflict
+or invalidates its base evidence, stop and request a maintainer-reviewed recovery;
+never merge unreleased `devel` commits into `main` merely to make the sync pass.
+
+The Release workflow validates the actual HACS ZIP from the released tag
+with the existing real Home Assistant installed-archive smoke using simulated
+transport. Its build job records the approved commit, tree, and SHA-256. The
+publishing job checks the tag commit and candidate digest, uploads missing
+assets, and checks the remote pair before reporting completion.
+
+For an incomplete public release, inspect `gh release view TAG --json assets`.
+Dispatch **Release** from `main` with the existing tag and `dry_run=true`,
+review the plan, then repeat with `dry_run=false` to upload missing assets.
+Follow the [release asset recovery procedure](release-checklist.md#release-asset-recovery)
+for conflicts and defective releases.
+
+### Validating the integrated `devel` revision
+
+The ordinary **CI** workflow runs on pushes to both `main` and `devel`, and on
+pull requests. For a push, it checks out and validates the pushed revision; its
+run name identifies the event, branch, and exact SHA. It runs the existing
+quality, short validation, unit, real Home Assistant, and release validation
+jobs and their required aggregate. Push evidence is separate from PR evidence:
+it does not satisfy PR-required checks, which continue to require results tied
+to the exact PR, base, head, and tested merge revision.
+
+After every ordinary PR or reviewed return sync is merged into `devel`, open
+Actions and filter the **CI** workflow to branch `devel`. Confirm that the latest
+run is for the current `devel` HEAD, has event `push`, records that exact SHA,
+and completed successfully. A successful run for an earlier revision does not
+validate the current branch tip. A newer push can cancel a superseded run; that
+old cancellation is not a failure of the newer revision, which still needs its
+own completed successful run. Do not merge unrelated changes or promote
+`devel` while the current revision's run is missing, pending, cancelled, or
+failed.
+
+The successful push run [49147628757](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49147628757)
+validated the observed `devel` base `fc4fe66ef9a407dcf4532030f264c831ff69d522`;
+earlier run [49145083415](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/49145083415)
+is historical evidence for its prior SHA, not validation of a later candidate.
+
+If the current run fails, inspect its logs and integrate a focused correction
+through the existing reviewed PR checks. That corrective PR is the necessary
+exception to the stop-on-failure procedure. After it is merged, wait for the
+corrected `devel` HEAD's own successful push run before resuming unrelated
+merges or promotion. A rerun of an older revision does not validate the current
+HEAD.
+
+GitHub can send native Actions failure notifications from
+[notification settings](https://github.com/settings/notifications). Configure
+the desired failure notifications for the account that needs them; delivery
+depends on that account's preferences and the triggering account. Treat a
+notification as a prompt to inspect Actions, not as evidence that the branch is
+healthy. The Actions workflow and branch filters remain the manual fallback.
+
+This detects regressions after integration; it does not eliminate stale
+pre-merge evidence as a cause of integration, add a merge-time block, or lock
+`devel` while a post-merge run is pending. The stop procedure is manual, and CI
+can detect only failures covered by its existing checks. Revisit this tradeoff
+if concurrent integration or repeated post-merge regressions increase.
 
 ## Installed release archive smoke
 

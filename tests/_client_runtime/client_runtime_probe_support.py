@@ -2,50 +2,14 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from custom_components.allpowers_ble import client as client_module
+from tests._client_runtime.support import Services
 from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
 from tests.helpers import FakeHass
-
-
-class Services:
-    """GATT collection with service-owned characteristics."""
-
-    def __init__(
-        self,
-        *,
-        service: bool = True,
-        characteristics: bool = True,
-        notify_properties: tuple[str, ...] = ("notify",),
-        write_properties: tuple[str, ...] = ("write-without-response",),
-    ) -> None:
-        self.notify = FakeCharacteristic(notify_properties)
-        self.write = FakeCharacteristic(write_properties)
-        self.service = service
-        self.characteristics = characteristics
-        self.required_service = SimpleNamespace(
-            get_characteristic=self._get_characteristic
-        )
-
-    def _get_characteristic(self, uuid: str) -> object | None:
-        if not self.characteristics:
-            return None
-        return {
-            client_module.NOTIFY_UUID: self.notify,
-            client_module.WRITE_UUID: self.write,
-        }.get(uuid)
-
-    def get_service(self, uuid: str) -> object | None:
-        if self.service and uuid == client_module.SERVICE_UUID:
-            return self.required_service
-        return None
-
-    def get_characteristic(self, uuid: str) -> object | None:
-        return self._get_characteristic(uuid)
 
 
 class ProbeClient(FakeClient):
@@ -97,6 +61,7 @@ async def _probe_for_cleanup_test(
     fake: ProbeClient,
     *,
     timeout: float,
+    hass: FakeHass | None = None,
 ) -> client_module.ProbeResult:
     """Run a real probe against a controlled temporary BLE client."""
 
@@ -111,7 +76,7 @@ async def _probe_for_cleanup_test(
         lambda *args, **kwargs: FakeDevice(),
     )
     return await client_module.async_probe_device(
-        FakeHass(),  # type: ignore[arg-type]
+        hass or FakeHass(),  # type: ignore[arg-type]
         address="aa:bb:cc:dd:ee:ff",
         advertised_name="ALLPOWERS R600",
         timeout=timeout,

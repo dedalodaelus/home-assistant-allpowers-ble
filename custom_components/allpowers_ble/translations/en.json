@@ -3,10 +3,13 @@
     "abort": {
       "no_devices_found": "No compatible connectable ALLPOWERS device was found. Confirm that the device is powered on and visible to a Bluetooth proxy or local adapter.",
       "not_connectable": "The discovery source cannot make active Bluetooth connections. Use a connectable ESPHome Bluetooth proxy or a supported local adapter.",
-      "not_supported": "This ALLPOWERS model uses an unsupported protocol revision."
+      "not_supported": "This ALLPOWERS model uses an unsupported protocol revision.",
+      "reconfigure_changed": "This entry changed while reconfiguration was starting. Reopen reconfiguration to use its current settings.",
+      "reconfigure_entry_removed": "This entry was removed while reconfiguration was starting."
     },
     "error": {
       "already_configured": "This Bluetooth address is already configured in another ALLPOWERS BLE entry.",
+      "reconfigure_changed": "This entry changed or was removed while reconfiguration was checking the device. Review its current settings and try again.",
       "device_change_required": "When changing the Bluetooth address, select whether this is the same physical device or a replacement.",
       "registry_conflict": "The target registry identity is already in use. No configuration or registry records were changed.",
       "failed_unload": "The integration could not unload. Restart Home Assistant before reconfiguring; reloading cannot recover this state. No changes were applied.",
@@ -17,6 +20,7 @@
       "not_supported": "The selected device is not compatible with this integration.",
       "notify_failed": "The device connected but notification setup failed before telemetry could be validated.",
       "timeout": "The device connected but did not return a valid status frame before the timeout.",
+      "transport_cleanup_failed": "A previous Bluetooth probe could not confirm that its connection was released. Restart Home Assistant before trying again.",
       "unknown": "Unexpected error while validating the device. Check the logs for details."
     },
     "step": {
@@ -175,29 +179,52 @@
       "out_of_range": "Value is outside the allowed range.",
       "settings_stale_timeout_must_exceed_keepalive_interval": "Settings stale timeout must be greater than the settings keepalive interval when keepalive is enabled.",
       "stale_timeout_must_exceed_status_interval": "Telemetry stale timeout must be greater than the status request interval.",
-      "watchdog_timeout_must_exceed_stale_timeout": "Protocol watchdog timeout must be greater than telemetry stale timeout."
+      "watchdog_timeout_must_exceed_stale_timeout": "Protocol watchdog timeout must be greater than telemetry stale timeout.",
+      "experimental_control_not_eligible": "This control is not eligible on the current connected device and revision.",
+      "experimental_risk_not_acknowledged": "Acknowledge the experimental control risks before enabling this control."
     },
     "step": {
       "init": {
-        "data": {
-          "advanced_timing": "Advanced timing",
-          "connection_health": "Connection health",
-          "enable_car_charger": "Enable experimental car charger control",
-          "experimental_controls": "Experimental controls",
-          "reconnect_max_delay": "Maximum reconnect delay (seconds)",
-          "settings_keepalive": "Enable settings keepalive",
-          "settings_keepalive_interval": "Settings keepalive interval (seconds)",
-          "stale_timeout": "Telemetry stale timeout (seconds)",
-          "status_interval": "Status request interval (seconds)",
-          "watchdog_timeout": "Protocol watchdog timeout (seconds)",
-          "settings_stale_timeout": "Settings stale timeout (seconds)"
+        "sections": {
+          "connection_health": {
+            "name": "Connection health",
+            "data": {
+              "status_interval": "Status request interval (seconds)",
+              "stale_timeout": "Telemetry stale timeout (seconds)",
+              "watchdog_timeout": "Protocol watchdog timeout (seconds)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Advanced timing",
+            "data": {
+              "reconnect_max_delay": "Maximum reconnect delay (seconds)",
+              "settings_stale_timeout": "Settings stale timeout (seconds)",
+              "settings_keepalive": "Enable settings keepalive",
+              "settings_keepalive_interval": "Settings keepalive interval (seconds)"
+            },
+            "data_description": {
+              "settings_keepalive": "Optional and off by default. Periodically re-sends the station's current settings. This is a settings write, separate from normal status polling. Depending on model, firmware, and conditions, the station may beep, stay awake or change its auto-off behavior, and use more battery. It may help if ECO or work mode controls become unavailable because settings data goes stale, but it is not guaranteed to prevent shutdown. Writes require a supported profile, fresh settings, and no pending settings change. If settings are missing or unconfirmed, this option may also request status or renew the Bluetooth connection. Turn it off to stop automatic keepalive writes and recovery traffic caused by this option. Normal reconnection still works.",
+              "settings_keepalive_interval": "From 60 to 540 seconds. When keepalive is enabled, this must be less than the settings stale timeout. Lower values send settings writes more often and increase BLE traffic."
+            }
+          },
+          "experimental_controls": {
+            "name": "Experimental controls",
+            "description": "These experimental controls are available only for individually reviewed device models and revisions described below. A device may accept a command without applying it; automations can call enabled controls; and opting out cannot undo a command already sent.",
+            "data": {
+              "enable_car_charger": "Enable experimental car charger control",
+              "enable_experimental_ac_output": "Enable experimental AC output control",
+              "enable_experimental_dc_output": "Enable experimental DC output control",
+              "acknowledge_experimental_risk": "I understand and accept the experimental control risks"
+            },
+            "data_description": {
+              "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
+              "enable_experimental_ac_output": "For AP R1500 LITE HW 0.1/FW 0.6 or AP S700 V2.0 with fresh compatible status only. S700 firmware is unavailable and has no current-build physical validation. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "enable_experimental_dc_output": "For AP R1500 LITE HW 0.1/FW 0.6 or AP S700 V2.0 with fresh compatible status only. S700 firmware is unavailable and has no current-build physical validation. A successful call may mean only that the command was submitted. Automations can call this switch. Opting out cannot undo a command already sent.",
+              "acknowledge_experimental_risk": "No current-build physical qualification is claimed. Enable each output separately only after reviewing these risks."
+            }
+          }
         },
-        "data_description": {
-          "enable_car_charger": "Experimental write path. Keep disabled unless your model/revision has verified support.",
-          "settings_keepalive": "Use only when settings data stops updating consistently in your BLE environment.",
-          "settings_keepalive_interval": "Lower values increase BLE traffic. Keep this comfortably below settings stale timeout."
-        },
-        "description": "Defaults match the observed R600 behavior. Keepalive and car charger control are disabled unless explicitly enabled. Experimental profiles remain telemetry-only until write capabilities are verified.",
+        "description": "Defaults match observed R600 behavior. Keepalive and experimental controls are disabled unless explicitly enabled. Experimental controls are limited to individually reviewed profile and revision scopes.",
         "title": "ALLPOWERS BLE options"
       }
     }
@@ -232,7 +259,7 @@
       "title": "Invalid migrated options in {entry_title}"
     },
     "persistent_no_route": {
-      "description": "Home Assistant cannot find a connectable Bluetooth route for {entry_title} after multiple retries. Check Bluetooth Proxy connectivity, adapter availability, and ensure no other app keeps the station connected.",
+      "description": "Three consecutive connection attempts for {entry_title} failed because Home Assistant could not find a connectable Bluetooth route. Check Bluetooth Proxy connectivity, adapter availability, and ensure no other app keeps the station connected.",
       "title": "No connectable Bluetooth route for {entry_title}"
     },
     "repeated_watchdog_resets": {

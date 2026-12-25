@@ -131,7 +131,11 @@ def _scan_build_tree(
 
 def _integration_fingerprint(root: Path | None = None) -> str:
     """Fingerprint packaged files with bounded I/O and race/change detection."""
-    root = (root or Path(__file__).parent).absolute()
+    if root is None:
+        from .. import __file__ as integration_package_file
+
+        root = Path(integration_package_file).parent
+    root = root.absolute()
     if root.is_symlink():
         raise OSError("invalid integration directory")
     root = root.resolve(strict=True)

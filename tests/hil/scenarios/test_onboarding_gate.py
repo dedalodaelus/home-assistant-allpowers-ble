@@ -264,10 +264,49 @@ def test_complete_bronze_run_is_eligible_for_review(tmp_path: Path) -> None:
     )
 
 
-def test_gold_disabled_optional_control_is_pending_review_not_na(
+@pytest.mark.parametrize(
+    ("revisions", "raw_fields", "expected_outcome"),
+    [
+        pytest.param(("0.3", "1.1"), {}, None, id="historical-string-only"),
+        pytest.param(("0.3", "1.2.3"), {}, None, id="historical-multicomponent"),
+        pytest.param(("0.3", "0xF1"), {}, None, id="historical-hex"),
+        pytest.param(
+            ("0.3", "192.0.2.21"), {}, "invalid_exclusion", id="historical-ip-firmware"
+        ),
+        pytest.param(
+            ("bad-revision", "1.1"),
+            {},
+            "invalid_exclusion",
+            id="historical-bad-hardware",
+        ),
+        pytest.param(
+            ("0.3", "1.1"),
+            {"raw_hardware_revision": 0x03, "raw_firmware_revision": 0x11},
+            None,
+            id="matching-live-pairs",
+        ),
+        pytest.param(
+            ("0.3", "1.1"),
+            {"raw_hardware_revision": 0x03, "raw_firmware_revision": 0x12},
+            "invalid_exclusion",
+            id="contradictory-firmware-byte",
+        ),
+        pytest.param(
+            ("0.3", "1.1"),
+            {"raw_firmware_revision": 0x11},
+            "invalid_exclusion",
+            id="missing-hardware-byte",
+        ),
+    ],
+)
+def test_gold_disabled_optional_control_requires_consistent_revision_identity(
     tmp_path: Path,
+    revisions: tuple[str, str],
+    raw_fields: dict[str, int],
+    expected_outcome: str | None,
 ) -> None:
     private, session, execution, _artifact, status_exchange = _run(tmp_path)
+    hardware, firmware = revisions
     session["test_plan"]["requested_tier"] = "gold"
     session["runtime_capabilities"]["capabilities"] = {"car_charger_enabled": False}
     session["runtime_capabilities"].update(
@@ -275,13 +314,14 @@ def test_gold_disabled_optional_control_is_pending_review_not_na(
         verified=True,
         identity_conflicted=False,
         model="R600",
-        hardware_revision="0.3",
-        firmware_revision="1.1",
+        hardware_revision=hardware,
+        firmware_revision=firmware,
         connected=True,
         settings_fresh=True,
         pending_transaction=False,
         session_generation=1,
     )
+    session["runtime_capabilities"].update(raw_fields)
     session["runtime_capabilities"]["features"]["car_charger"] = {
         "physical_presence": "unknown",
         "runtime_ready": True,
@@ -291,6 +331,11 @@ def test_gold_disabled_optional_control_is_pending_review_not_na(
     }
     for field in ("model", "hardware_version", "firmware_version"):
         session["device"][field]["source"] = "ha_device_registry"
+    session["device"]["hardware_version"]["value"] = hardware
+    session["device"]["firmware_version"]["value"] = firmware
+    session["test_plan"]["device"].update(
+        hardware_revision=hardware, firmware_revision=firmware
+    )
     session["test_plan"]["steps"].append(
         {
             "id": "car_charger_reversal",
@@ -325,7 +370,11 @@ def test_gold_disabled_optional_control_is_pending_review_not_na(
         requested_tier="gold",
         status_exchange=status_exchange,
     )
-    assert not any(item["step_id"] == "car_charger_reversal" for item in blockers)
+    assert [
+        item["outcome"]
+        for item in blockers
+        if item["step_id"] == "car_charger_reversal"
+    ] == ([expected_outcome] if expected_outcome is not None else [])
     row = next(
         item for item in execution["steps"] if item["step_id"] == "car_charger_reversal"
     )
@@ -821,6 +870,74 @@ def test_silver_onboarding_requires_its_tier_specific_plan(
         and item["outcome"] == "missing_or_ambiguous_plan_step"
         for item in blockers
     )
+
+
+_SILVER_REQUIRED_BEYOND_BRONZE = {
+    "ac_output_cycle",
+    "dc_output_cycle",
+    "light_output_cycle",
+    "basic_reconnect",
+    "minimum_output_requirement",
+}
+
+
+@pytest.mark.parametrize(
+    ("tier", "missing"),
+    [
+        ("silver", _SILVER_REQUIRED_BEYOND_BRONZE),
+        (
+            "gold",
+            _SILVER_REQUIRED_BEYOND_BRONZE
+            | {
+                "eco_mode_reversal",
+                "work_mode_reversal",
+                "eco_timeout_reversal",
+                "car_charger_reversal",
+                "guarded_recovery",
+            },
+        ),
+    ],
+)
+def test_tier_gate_reports_exact_missing_required_steps(
+    tmp_path: Path, tier: str, missing: set[str]
+) -> None:
+    private, session, execution, _, status_exchange = _run(tmp_path)
+    session["test_plan"]["requested_tier"] = tier
+    execution["requested_tier"] = tier
+    execution["execution_tier"] = tier
+    _save(private, session, execution)
+
+    blockers = assess_run_gate(
+        private, run_result=0, requested_tier=tier, status_exchange=status_exchange
+    )
+
+    assert {
+        item["step_id"]
+        for item in blockers
+        if item["outcome"] == "missing_or_ambiguous_plan_step"
+    } == missing
+
+
+def test_bronze_gate_rejects_missing_physical_observation_step(
+    tmp_path: Path,
+) -> None:
+    private, session, execution, _, status_exchange = _run(tmp_path)
+    session["test_plan"]["steps"] = [
+        step
+        for step in session["test_plan"]["steps"]
+        if step["id"] != "physical_plausibility_observation"
+    ]
+    _save(private, session, execution)
+
+    blockers = assess_run_gate(
+        private, run_result=0, requested_tier="bronze", status_exchange=status_exchange
+    )
+
+    assert {
+        item["step_id"]
+        for item in blockers
+        if item["outcome"] == "missing_or_ambiguous_plan_step"
+    } == {"physical_plausibility_observation"}
 
 
 def test_artifact_path_cannot_escape_run_tree(tmp_path: Path) -> None:

@@ -43,6 +43,42 @@ from tests._client_runtime.support import (
 )
 
 
+class ControlledRetryEvent:
+    """Advance a supplied monotonic clock when production retry wait clears."""
+
+    def __init__(self, clock: list[float]) -> None:
+        self._event = asyncio.Event()
+        self._clock = clock
+        self._loop = asyncio.get_running_loop()
+        self.next_advance: float | None = None
+        self.advance_plan: list[tuple[float, Any | None]] = []
+
+    def clear(self) -> None:
+        self._event.clear()
+        if self.advance_plan:
+            delay, callback = self.advance_plan.pop(0)
+            self._loop.call_soon(self._advance, delay, callback)
+        elif self.next_advance is not None:
+            delay = self.next_advance
+            self.next_advance = None
+            self._loop.call_soon(self._advance, delay, None)
+
+    def _advance(self, delay: float, callback: Any | None) -> None:
+        self._clock[0] += delay
+        if callback is not None:
+            callback()
+        self._event.set()
+
+    def set(self) -> None:
+        self._event.set()
+
+    def is_set(self) -> bool:
+        return self._event.is_set()
+
+    async def wait(self) -> None:
+        await self._event.wait()
+
+
 @pytest.mark.asyncio
 async def test_expired_pending_transactions_require_fresh_updates(
     monkeypatch: pytest.MonkeyPatch,
@@ -157,7 +193,7 @@ async def test_failed_connection_retry_trigger_controls_backoff(
     async def fail() -> None:
         nonlocal attempts
         attempts += 1
-        if attempts == 2:
+        if attempts == 3:
             client._stop_event.set()
         raise DeviceNotFoundError("missing")
 
@@ -175,8 +211,155 @@ async def test_failed_connection_retry_trigger_controls_backoff(
 
     await client._connection_loop()
 
-    assert attempts == 2
-    assert waits == [(0, 1.0)]
+    assert attempts == 3
+    assert waits == [(0, 1.0), (0, 2.0)]
+
+
+@pytest.mark.asyncio
+async def test_connection_loop_bounds_retries_under_repeated_same_route_ads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(reconnect_max_delay=10))
+    clock = [100.0]
+    route: Any = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-a"},
+    )
+    client._device_provider = lambda address: route
+    client._loop_time = lambda: clock[0]  # type: ignore[method-assign]
+    retry_event = ControlledRetryEvent(clock)
+    client._advertisement_event = retry_event  # type: ignore[assignment]
+    client.update_advertisement(SimpleNamespace(name=client.advertised_name, rssi=-50))
+    retry_event._event.clear()
+
+    attempt_times: list[float] = []
+    requested_delays: list[float] = []
+    attempts = 0
+
+    def no_jitter(delay: float) -> float:
+        requested_delays.append(delay)
+        retry_event.next_advance = delay
+        return delay
+
+    async def transport_boundary(*args: Any, **kwargs: Any) -> FakeClient:
+        nonlocal attempts
+        del args, kwargs
+        attempts += 1
+        attempt_times.append(clock[0])
+        clock[0] += 0.25
+        if attempts == 4:
+            connected = FakeClient()
+            connected.services = Services()
+            retry_event.next_advance = 1.0
+            client._disconnect_event.set()
+            return connected
+        for rssi in (-51, -52, -53):
+            client.update_advertisement(
+                SimpleNamespace(name=client.advertised_name, rssi=rssi)
+            )
+        if attempts == 7:
+            client._stop_event.set()
+        raise DeviceNotFoundError("simulated connection failure")
+
+    monkeypatch.setattr(client, "_retry_delay_with_jitter", no_jitter)
+    monkeypatch.setattr(client, "_establish_connection", transport_boundary)
+
+    await client._connection_loop()
+
+    assert attempts == 7
+    assert client.snapshot().statistics.successful_connections == 1
+    assert requested_delays == [1.0, 2.0, 4.0, 1.0, 2.0]
+    assert attempt_times == [
+        100.0,
+        101.25,
+        103.5,
+        107.75,
+        109.0,
+        110.25,
+        112.5,
+    ]
+    assert client._advertisement_generation == 19
+    assert client._retry_route_generation == 1
+
+
+@pytest.mark.asyncio
+async def test_connection_loop_bounds_alternating_routes_and_recovers_early(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(reconnect_max_delay=10))
+    clock = [100.0]
+    routes: list[Any] = [
+        SimpleNamespace(address=client.address, details={"source": "proxy-a"})
+    ]
+    client._device_provider = lambda address: routes[0]
+    client._loop_time = lambda: clock[0]  # type: ignore[method-assign]
+    retry_event = ControlledRetryEvent(clock)
+    client._advertisement_event = retry_event  # type: ignore[assignment]
+    client.update_advertisement(SimpleNamespace(name=client.advertised_name, rssi=-50))
+    retry_event._event.clear()
+
+    attempt_times: list[float] = []
+    requested_delays: list[float] = []
+    attempts = 0
+
+    def change_route(source: str | None) -> None:
+        routes[0] = (
+            SimpleNamespace(address=client.address, details={"source": source})
+            if source is not None
+            else None
+        )
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=-50)
+        )
+
+    def no_jitter(delay: float) -> float:
+        requested_delays.append(delay)
+        if attempts in (1, 3, 4):
+            current_source = (
+                routes[0].details["source"] if routes[0] is not None else None
+            )
+            source = "proxy-a" if current_source == "proxy-b" else "proxy-b"
+            if attempts == 1:
+                retry_event.advance_plan.extend(
+                    [
+                        (0.1, lambda: change_route(None)),
+                        (0.1, lambda: change_route(None)),
+                        (0.2, lambda: change_route(source)),
+                        (0.36, None),
+                    ]
+                )
+            else:
+                retry_event.advance_plan.extend(
+                    [(0.25, lambda: change_route(source)), (0.5, None)]
+                )
+        return 0.6 if attempts == 1 else delay
+
+    async def transport_boundary(*args: Any, **kwargs: Any) -> FakeClient:
+        nonlocal attempts
+        del args, kwargs
+        attempts += 1
+        attempt_times.append(clock[0])
+        if attempts == 2:
+            connected = FakeClient()
+            connected.services = Services()
+            retry_event.next_advance = 1.0
+            client._disconnect_event.set()
+            return connected
+
+        clock[0] += 0.25
+        if attempts == 5:
+            client._stop_event.set()
+        raise DeviceNotFoundError("simulated connection failure")
+
+    monkeypatch.setattr(client, "_retry_delay_with_jitter", no_jitter)
+    monkeypatch.setattr(client, "_establish_connection", transport_boundary)
+
+    await client._connection_loop()
+
+    assert attempt_times == pytest.approx([100.0, 101.01, 102.01, 103.01, 104.01])
+    assert requested_delays == [1.0, 1.0, 2.0]
+    assert client.snapshot().statistics.successful_connections == 1
+    assert client._retry_route_generation >= 4
 
 
 def test_retry_delay_with_jitter_is_bounded_and_seeded_per_client() -> None:
@@ -585,6 +768,67 @@ async def test_reconnect_requires_current_session_settings_for_write_capability(
 
 
 @pytest.mark.asyncio
+async def test_early_status_waits_for_live_session_without_retry_churn(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    """Keep valid telemetry delivered during start_notify until the session is live."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    fake = FakeClient()
+    fake.services = Services()
+    notify_started = asyncio.Event()
+    release_notify = asyncio.Event()
+    waiter_rechecks = 0
+    original_wait = asyncio.wait
+
+    async def establish(*args: Any, **kwargs: Any) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    async def gated_start_notify(characteristic: object, callback: Any) -> None:
+        del characteristic
+        fake.notification_callback = callback
+        _emit_fake_callback(fake, status_frame)
+        notify_started.set()
+        await release_notify.wait()
+
+    async def observed_wait(*args: Any, **kwargs: Any) -> Any:
+        nonlocal waiter_rechecks
+        waiter_rechecks += 1
+        return await original_wait(*args, **kwargs)
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    monkeypatch.setattr(fake, "start_notify", gated_start_notify)
+    monkeypatch.setattr(supervision.asyncio, "wait", observed_wait)
+    wait_task = asyncio.create_task(client.async_wait_ready(0.5))
+    connect_task = asyncio.create_task(client._connect_once())
+    try:
+        await asyncio.wait_for(notify_started.wait(), timeout=0.2)
+        await asyncio.sleep(0.02)
+        assert not wait_task.done()
+        assert client._ready_event.is_set()
+        assert not _runtime_is_connected(client)
+        assert waiter_rechecks == 2
+
+        release_notify.set()
+        await asyncio.wait_for(connect_task, timeout=0.3)
+        await asyncio.wait_for(wait_task, timeout=0.3)
+        assert _runtime_is_connected(client)
+        assert client._status_monotonic is not None
+        assert waiter_rechecks == 2
+    finally:
+        release_notify.set()
+        for task in (connect_task, wait_task):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(connect_task, wait_task, return_exceptions=True)
+        await client.async_stop()
+
+
+@pytest.mark.asyncio
 async def test_connect_once_disconnects_when_gatt_validation_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -606,8 +850,13 @@ async def test_connect_once_disconnects_when_gatt_validation_fails(
 @pytest.mark.asyncio
 async def test_disconnect_failure_retains_transport_ownership() -> None:
     class ErrorDisconnectClient(FakeClient):
+        failures_remaining = 1
+
         async def disconnect(self) -> None:
-            raise FakeBleakError("disconnect failed")
+            if self.failures_remaining:
+                self.failures_remaining -= 1
+                raise FakeBleakError("disconnect failed")
+            await super().disconnect()
 
     client = make_client()
     fake = ErrorDisconnectClient()

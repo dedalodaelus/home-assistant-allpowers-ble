@@ -17,6 +17,7 @@ from .const import CONF_REGISTRY_ID, DOMAIN
 from .client import AllpowersBLEClient
 from .device_client.models import AllpowersSnapshot
 from .device_client.options import ConnectionOptions
+from .protocol.codec import observed_version
 
 if TYPE_CHECKING:
     from .repairs import AllpowersRepairsManager
@@ -147,7 +148,7 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
     def _async_refresh_device_registry_metadata(self) -> None:
         """Refresh persisted version metadata when valid settings arrive or change."""
         settings = self.data.settings
-        if settings is None:
+        if settings is None or not self.settings_are_fresh:
             return
 
         address = self._registry_id
@@ -167,11 +168,11 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
             return
 
         updates: dict[str, str] = {}
-        hardware_version = _validated_registry_version(
+        hardware_version = observed_version(
             settings.hardware_version,
             settings.raw_hardware_version,
         )
-        firmware_version = _validated_registry_version(
+        firmware_version = observed_version(
             settings.firmware_version,
             settings.raw_firmware_version,
         )
@@ -217,19 +218,3 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
 
 def _is_fresh(timestamp: float | None, timeout: float) -> bool:
     return timestamp is not None and monotonic() - timestamp <= timeout
-
-
-def _validated_registry_version(value: str | None, raw: int | None) -> str | None:
-    """Return a stable registry version only for semantically valid bytes."""
-    if not value:
-        return None
-    if not isinstance(raw, int) or raw == 0:
-        return None
-
-    high = raw >> 4
-    low = raw & 0x0F
-    if high > 9 or low > 9:
-        return None
-
-    normalized = value.strip()
-    return normalized or None

@@ -96,6 +96,7 @@ class _MaintenanceModule(Protocol):
         connected_monotonic: float | None,
         last_status_request_monotonic: float | None,
         status_interval: float,
+        status_retry_not_before_monotonic: float | None,
         keepalive_deadline: float | None,
         stale_timeout: float,
         settings_monotonic: float | None,
@@ -161,6 +162,33 @@ class _KeepaliveDeadlineOverrides(TypedDict, total=False):
     connected_monotonic: float | None
     keepalive_interval: float
     retry_not_before_monotonic: float | None
+
+
+class _MaintenanceDeadlineArguments(TypedDict):
+    now: float
+    connected_monotonic: float | None
+    status_interval: float
+    last_status_request_monotonic: float | None
+    status_retry_not_before_monotonic: float | None
+    keepalive_deadline: float | None
+    settings_monotonic: float | None
+    settings_stale_timeout: float
+    watchdog_timeout: float
+    status_monotonic: float | None
+    last_packet_monotonic: float | None
+    stale_timeout: float
+
+
+class _MaintenanceDeadlineOverrides(TypedDict, total=False):
+    status_interval: float
+    status_retry_not_before_monotonic: float | None
+    keepalive_deadline: float | None
+    settings_monotonic: float | None
+    settings_stale_timeout: float
+    watchdog_timeout: float
+    status_monotonic: float | None
+    last_packet_monotonic: float | None
+    stale_timeout: float
 
 
 def load_maintenance_module(
@@ -513,6 +541,7 @@ def test_maintenance_deadline_uses_poll_when_other_times_are_missing(
             connected_monotonic=None,
             last_status_request_monotonic=None,
             status_interval=20.0,
+            status_retry_not_before_monotonic=None,
             keepalive_deadline=None,
             stale_timeout=15.0,
             settings_monotonic=None,
@@ -536,6 +565,7 @@ def test_maintenance_deadline_selects_each_live_watchdog_poll_and_freshness_time
             connected_monotonic=90.0,
             last_status_request_monotonic=110.0,
             status_interval=20.0,
+            status_retry_not_before_monotonic=None,
             keepalive_deadline=140.0,
             stale_timeout=15.0,
             settings_monotonic=100.0,
@@ -559,6 +589,7 @@ def test_expired_freshness_deadlines_are_not_reinserted(
             connected_monotonic=90.0,
             last_status_request_monotonic=110.0,
             status_interval=20.0,
+            status_retry_not_before_monotonic=None,
             keepalive_deadline=140.0,
             stale_timeout=15.0,
             settings_monotonic=100.0,
@@ -566,3 +597,70 @@ def test_expired_freshness_deadlines_are_not_reinserted(
         )
         == 130.0
     )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"watchdog_timeout": 300.0, "stale_timeout": 60.0}, 135.0),
+        ({"watchdog_timeout": 40.0, "stale_timeout": 60.0}, 130.0),
+        ({"watchdog_timeout": 300.0, "stale_timeout": 25.0}, 115.0),
+        (
+            {
+                "watchdog_timeout": 300.0,
+                "stale_timeout": 60.0,
+                "settings_monotonic": 80.0,
+                "settings_stale_timeout": 40.0,
+            },
+            120.0,
+        ),
+        (
+            {
+                "watchdog_timeout": 300.0,
+                "stale_timeout": 60.0,
+                "keepalive_deadline": 125.0,
+            },
+            125.0,
+        ),
+        (
+            {
+                "watchdog_timeout": 300.0,
+                "stale_timeout": 60.0,
+                "status_interval": 50.0,
+                "status_retry_not_before_monotonic": 120.0,
+            },
+            145.0,
+        ),
+    ],
+    ids=[
+        "retry-delays-poll",
+        "watchdog-before-retry",
+        "status-freshness-before-retry",
+        "settings-freshness-before-retry",
+        "keepalive-before-retry",
+        "retry-never-advances-poll",
+    ],
+)
+def test_status_retry_delays_only_the_poll_deadline(
+    overrides: _MaintenanceDeadlineOverrides,
+    expected: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+    values: _MaintenanceDeadlineArguments = {
+        "now": 100.0,
+        "connected_monotonic": 50.0,
+        "status_interval": 10.0,
+        "last_status_request_monotonic": 95.0,
+        "status_retry_not_before_monotonic": 135.0,
+        "keepalive_deadline": None,
+        "settings_monotonic": None,
+        "settings_stale_timeout": 90.0,
+        "watchdog_timeout": 300.0,
+        "status_monotonic": 90.0,
+        "last_packet_monotonic": 90.0,
+        "stale_timeout": 60.0,
+    }
+    values.update(overrides)
+
+    assert module.next_maintenance_deadline(**values) == expected

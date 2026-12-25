@@ -223,7 +223,7 @@ def _validate_environment_contract(
         '"pytest-homeassistant[bluetooth]==${HA_VERSION}"',
         '--sync --ha-version "$HA_VERSION"',
         '"homeassistant==${HA_VERSION}"',
-        'scripts/prepare_ha_upgrade.py validate-version "$HA_VERSION"',
+        'python scripts/prepare_ha_upgrade.py validate-version "$HA_VERSION" "$SUPERSEDES_PR"',
         'scripts/prepare_ha_upgrade.py publish "$HA_VERSION"',
     ):
         if required not in run_commands:
@@ -333,8 +333,21 @@ def validate_upgrade_workflow(
         else None
     )
     inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
-    if not isinstance(inputs, dict) or set(inputs) != {"ha-version"}:
-        errors.append("HA upgrade workflow must dispatch with one HA version input")
+    if not isinstance(inputs, dict) or set(inputs) != {"ha-version", "supersedes-pr"}:
+        errors.append(
+            "HA upgrade workflow must keep one HA version input and optional supersedes-pr"
+        )
+    else:
+        supersedes_input = inputs.get("supersedes-pr")
+        if (
+            not isinstance(supersedes_input, dict)
+            or supersedes_input.get("required") is not False
+            or supersedes_input.get("type") != "string"
+            or supersedes_input.get("default") != ""
+        ):
+            errors.append(
+                "supersedes-pr must be an optional empty-default string input"
+            )
     if isinstance(workflow_events, dict) and "pull_request_target" in workflow_events:
         errors.append("HA upgrade workflow must not use pull_request_target")
     if workflow.get("permissions") != {}:
@@ -363,6 +376,9 @@ def validate_upgrade_workflow(
             (ROOT / path).read_text(encoding="utf-8")
             for path in (
                 "scripts/ha_upgrade/publisher.py",
+                "scripts/ha_upgrade/publisher_support.py",
+                "scripts/ha_upgrade/publication.py",
+                "scripts/ha_upgrade/supersession.py",
                 "scripts/ha_upgrade/remote.py",
                 "scripts/repository/ha_upgrade/support_baseline.py",
                 "scripts/repository/ha_upgrade/version.py",

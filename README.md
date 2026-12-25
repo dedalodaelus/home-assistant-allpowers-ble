@@ -29,8 +29,17 @@ Bluetooth Proxy.
   connectable adapters or proxies.
 - **Diagnostics:** monitor connection health and receive actionable Home
   Assistant Repairs.
+- **Languages:** English and Spanish, plus machine-assisted community
+  translations (German, French, Ukrainian, Polish, Italian, Dutch, Portuguese
+  (Brazil and Portugal), Simplified Chinese and Japanese).
 
 Available features depend on the station model and hardware revision.
+
+Translations other than English and Spanish are machine-assisted community
+translations and may contain errors; missing texts are shown in English.
+Corrections from native speakers are welcome: edit only the corresponding
+`custom_components/allpowers_ble/translations/<language>.json` file and open a
+pull request (see [Contributing](CONTRIBUTING.md#translations)).
 
 ## Compatibility
 
@@ -38,17 +47,40 @@ Available features depend on the station model and hardware revision.
 |---|:---:|:---:|---|
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
-| AP R1500 LITE | ✅² | ❌ | Experimental |
-| AP S300 | ✅² | ❌ | Experimental |
+| AP R1500 LITE | ✅² | 🟡³ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental⁶ |
+| AP S700 V2.0 | ✅⁴ | 🟡⁵ | Experimental |
 | Other candidate models / revisions | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | Unsupported |
-| AP S700 V2 | ❌ | ❌ | Unsupported |
+| Other AP S700 revisions | ❌ | ❌ | Unsupported |
+
+✅ Available · 🟡 Partial: experimental AC and DC only · ❌ Not available
+
+🟡 AC and DC are enabled separately and are off by default. No other controls
+are exposed. See
+[how to enable them and their limits](docs/user-guide.md#experimental-ac-and-dc-controls).
 
 ¹ Gold covers firmware 0.2 on the observed local-adapter and active-proxy
 routes; operator-attested, excluding car-charger control. Other firmware and
 routes are not automatically qualified.
 
 ² Requires Bluetooth discovery and successful active protocol validation.
+
+³ Only AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current
+Bluetooth session is eligible. This experimental scope has no current-build
+physical qualification.
+
+⁴ Uses spontaneous status notifications after FFF1 subscription; the integration
+does not send status requests for this model. A compatible status frame is needed
+for telemetry and control eligibility.
+
+⁵ Based on one contributor-reported unit (label AP-SS-007 / S700 V2.0), unknown
+firmware and local-adapter observations. Proxy behavior is unverified. A
+submitted command does not prove its physical effect.
+
+⁶ No physical AP S300 has been verified by this project. Setup still depends on
+the protocol check, and tests use simulated frames. V2.0 and V3.0 are catalog
+names, not tested units. Optional feedback: [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
 
 Controls depend on the recognized hardware profile and runtime safety checks,
 not the qualification tier. These are project hardware validation levels, not
@@ -58,13 +90,24 @@ for exact scope, available features and limitations.
 **Your model is not listed?**
 
 Try adding your station through Home Assistant. Compatible experimental devices
-can provide monitoring without modifying the integration; output and settings
-controls remain disabled.
+can provide monitoring without modifying the integration. The exact R1500 and
+S700 V2.0 scopes above can expose AC and DC after separate opt-in and risk
+acknowledgment; other experimental controls remain disabled.
 
 **Help us expand compatibility**
 
 If your station has limited or experimental support, help us enable more
 features by [contributing hardware test results](docs/hil-contributor-quickstart.md).
+If you already use an enabled experimental AC/DC control, optional feedback
+about normal use is welcome; no formal HIL campaign is required. If telemetry
+goes silent, a command appears not to take effect, or the observed state
+conflicts with the request, stop sending output commands and do not blindly
+retry. You can report sanitized model/revision, route, integration/HA versions,
+and observations in [#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+for R1500 LITE or [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+for S700 V2.0. Feedback is voluntary and does not qualify hardware or enable
+additional controls. The [optional feedback checklist](docs/user-guide.md#optional-feedback-checklist)
+has the steps, stop conditions, and a report template.
 
 ## Requirements & installation
 
@@ -118,8 +161,11 @@ See the [user guide](docs/user-guide.md) for configuration options.
 > unattended critical loads. A successful service call means the command was
 > submitted over BLE, not physically confirmed.
 
-- Controls require verified capabilities and fresh data from the current
-  Bluetooth session.
+- Controls require verified capabilities, or an exact reviewed experimental
+  scope with fresh identity and revision data from the current Bluetooth session.
+- An experimental AC/DC switch can be called by automations. A successful call
+  may mean only that the command was submitted; opting out cannot undo a command
+  already sent.
 - Entity states come from device telemetry, which may become stale or unavailable.
 - Wait for matching device state before sending dependent commands. Matching
   telemetry does not establish command causality.
@@ -151,6 +197,11 @@ For developers:
 - [Development documentation](docs/development.md)
 - [System architecture](docs/architecture/README.md)
 - [BLE protocol documentation](docs/protocol.md)
+
+Maintainers prepare Home Assistant baseline upgrades through the Actions
+workflow. Its optional supersession input creates a separate versioned proposal
+and preserves the older PR and its commits. Review and transfer any relevant
+human fixes manually before merging; see the [development guide](docs/development.md).
 
 ## License
 

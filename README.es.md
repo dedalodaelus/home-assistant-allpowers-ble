@@ -30,8 +30,18 @@ local o un ESPHome Bluetooth Proxy **activo**.
   adaptadores o proxies disponibles con capacidad de conexión.
 - **Diagnósticos:** consulta el estado de la conexión y recibe avisos de
   reparación de Home Assistant que requieren acción.
+- **Idiomas:** inglés y español, además de traducciones comunitarias asistidas
+  por máquina (alemán, francés, ucraniano, polaco, italiano, neerlandés,
+  portugués (Brasil y Portugal), chino simplificado y japonés).
 
 Las funciones disponibles dependen del modelo y la revisión de hardware.
+
+Las traducciones distintas del inglés y el español son traducciones
+comunitarias asistidas por máquina y pueden contener errores; los textos que
+falten se muestran en inglés. Las correcciones de hablantes nativos son
+bienvenidas: edita solo el archivo
+`custom_components/allpowers_ble/translations/<idioma>.json` correspondiente y
+abre una pull request (consulta [Contribuir](CONTRIBUTING.md#translations)).
 
 ## Compatibilidad
 
@@ -39,17 +49,41 @@ Las funciones disponibles dependen del modelo y la revisión de hardware.
 |---|:---:|:---:|---|
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Evidencia de campo limitada; sin cualificación HIL |
-| AP R1500 LITE | ✅² | ❌ | Experimental |
-| AP S300 | ✅² | ❌ | Experimental |
+| AP R1500 LITE | ✅² | 🟡³ | Experimental |
+| AP S300 | ✅² | ❌ | Experimental⁶ |
+| AP S700 V2.0 | ✅⁴ | 🟡⁵ | Experimental |
 | Otros modelos / revisiones candidatos | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | No compatible |
-| AP S700 V2 | ❌ | ❌ | No compatible |
+| Otras revisiones AP S700 | ❌ | ❌ | No compatible |
+
+✅ Disponible · 🟡 Parcial: solo CA y CC, experimental · ❌ No disponible
+
+🟡 CA y CC se activan por separado y están desactivadas por defecto. No se
+expone ningún otro control. Consulta
+[cómo activarlas y sus límites](docs/user-guide.es.md#controles-experimentales-de-ca-y-cc).
 
 ¹ Gold cubre el firmware 0.2 en las rutas observadas de adaptador local y proxy
 activo; atestiguado por el operador, con exclusión del control del cargador de
 coche. Otros firmwares y rutas no quedan cualificados automáticamente.
 
 ² Requiere descubrimiento Bluetooth y superar la validación activa del protocolo.
+
+³ Solo es elegible AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` de la
+sesión Bluetooth actual. Este alcance experimental no tiene cualificación física
+con la versión actual.
+
+⁴ Usa notificaciones espontáneas de estado tras suscribirse a FFF1; la
+integración no envía solicitudes de estado para este modelo. Se necesita una
+trama de estado compatible para la telemetría y la elegibilidad de controles.
+
+⁵ Basado en observaciones de un contributor sobre una unidad (etiqueta
+AP-SS-007 / S700 V2.0), firmware desconocido y ruta de adaptador local. El proxy
+no está verificado. Enviar un comando no demuestra su efecto físico.
+
+⁶ Este proyecto no ha verificado ningún AP S300 físico. El alta sigue dependiendo
+de la comprobación del protocolo y las pruebas usan tramas simuladas. V2.0 y
+V3.0 son nombres de catálogo, no unidades probadas. Comentarios opcionales:
+[#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
 
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles
@@ -60,13 +94,25 @@ para conocer el alcance exacto, las funciones disponibles y las limitaciones.
 **¿No aparece tu modelo?**
 
 Prueba a añadir tu estación desde Home Assistant. Los dispositivos experimentales
-compatibles permiten monitorizar sin modificar la integración; los controles
-de salidas y ajustes permanecen desactivados.
+compatibles permiten monitorizar sin modificar la integración. El alcance exacto
+de R1500 y S700 V2.0 indicados arriba pueden exponer CA y CC tras opt-in y
+aceptación de riesgos; los demás controles experimentales permanecen desactivados.
 
 **Ayúdanos a ampliar la compatibilidad**
 
 Si tu estación tiene soporte limitado o experimental, ayúdanos a habilitar más
 funciones [aportando resultados de pruebas de hardware](docs/hil-contributor-quickstart.md).
+Si ya usas un control experimental de CA/CC habilitado, puedes compartir
+observaciones de uso normal; no se requiere una campaña HIL formal. Si la
+telemetría deja de llegar, un comando parece no surtir efecto o el estado
+observado contradice la solicitud, deja de enviar comandos de salida y no lo
+reintentes a ciegas. Puedes informar de forma sanitizada el modelo/revisión,
+la ruta, las versiones de la integración/HA y las observaciones en
+[#248](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/248)
+para R1500 LITE o [#608](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/608)
+para S700 V2.0. Los comentarios son voluntarios y no cualifican el hardware ni
+habilitan controles adicionales. La [lista opcional de observaciones](docs/user-guide.es.md#lista-opcional-de-observaciones)
+incluye los pasos, cuándo parar y una plantilla de informe.
 
 ## Requisitos e instalación
 
@@ -122,8 +168,11 @@ de configuración.
 > cargas críticas desatendidas. Una llamada de servicio completada significa
 > que el comando se envió por BLE, no que se haya confirmado físicamente.
 
-- Los controles requieren capacidades verificadas y datos recientes de la
-  sesión Bluetooth actual.
+- Los controles requieren capacidades verificadas o un alcance experimental
+  exacto y revisado, con identidad y revisiones recientes de la sesión Bluetooth actual.
+- Una automatización puede llamar a los interruptores experimentales de CA/CC.
+  Una llamada correcta puede indicar solo que se envió el comando; desactivarlo
+  no puede revertir un comando ya enviado.
 - Los estados de las entidades proceden de la telemetría del dispositivo, que
   puede quedar obsoleta o no estar disponible.
 - Espera a que el estado del dispositivo coincida con el solicitado antes de
@@ -157,6 +206,12 @@ Para desarrolladores:
 - [Documentación de desarrollo](docs/development.md)
 - [Arquitectura del sistema](docs/architecture/README.md)
 - [Documentación del protocolo BLE](docs/protocol.md)
+
+Los mantenedores preparan las actualizaciones de la versión base de Home Assistant
+mediante el flujo de Actions. Su campo opcional de supersesión crea una propuesta
+separada con una rama versionada y conserva la PR anterior con sus commits. Revisa
+y traslada manualmente los cambios humanos pertinentes antes de fusionarla; consulta
+la [guía de desarrollo](docs/development.md).
 
 ## Licencia
 

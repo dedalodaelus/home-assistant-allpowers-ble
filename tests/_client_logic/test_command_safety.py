@@ -9,6 +9,10 @@ from time import monotonic
 import pytest
 
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.model_support import (
+    ModelFeatureCapability,
+    PhysicalPresence,
+)
 from custom_components.allpowers_ble.protocol import WorkMode
 from tests.ha_stubs import FakeBleakError
 from tests._client_logic.support import (
@@ -248,6 +252,75 @@ async def test_car_charger_enabled_option() -> None:
 
 
 @pytest.mark.asyncio
+async def test_queued_car_charger_rechecks_live_option_under_operation_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(enable_car_charger=True)
+    client, fake = _connected_client(options)
+    client._settings = _settings()
+    client._settings_monotonic = asyncio.get_running_loop().time()
+    before = client._settings
+    queued = asyncio.Event()
+    send = client.async_set_car_charger
+
+    async def signal_queued(enabled: bool) -> None:
+        queued.set()
+        await send(enabled)
+
+    monkeypatch.setattr(client, "async_set_car_charger", signal_queued)
+    await client._operation_lock.acquire()
+    command = asyncio.create_task(client.async_set_car_charger(True))
+    prepared = False
+    try:
+        await asyncio.wait_for(queued.wait(), timeout=1)
+        await client.async_apply_options(ConnectionOptions(enable_car_charger=False))
+        prepared = True
+    finally:
+        if not prepared and not command.done():
+            command.cancel()
+            await asyncio.gather(command, return_exceptions=True)
+        client._operation_lock.release()
+
+    with pytest.raises(client_module.StateUnavailableError, match="disabled"):
+        await asyncio.wait_for(command, timeout=1)
+
+    assert fake.writes == []
+    assert client._settings is before
+    assert client._pending_settings_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_car_charger_disabled_request_is_rejected_before_waiting_for_lock() -> (
+    None
+):
+    client, fake = _connected_client()
+    client._settings = _settings()
+    client._settings_monotonic = asyncio.get_running_loop().time()
+    before = client._settings
+    await client._operation_lock.acquire()
+    command = asyncio.create_task(client.async_set_car_charger(True))
+    admission_error: BaseException | None = None
+    try:
+        try:
+            await asyncio.wait_for(asyncio.shield(command), timeout=1)
+        except client_module.StateUnavailableError as ex:
+            admission_error = ex
+        except TimeoutError:
+            pass
+        await client.async_apply_options(ConnectionOptions(enable_car_charger=True))
+    finally:
+        client._operation_lock.release()
+
+    if not command.done():
+        await asyncio.wait_for(command, timeout=1)
+
+    assert isinstance(admission_error, client_module.StateUnavailableError)
+    assert fake.writes == []
+    assert client._settings is before
+    assert client._pending_settings_transaction is None
+
+
+@pytest.mark.asyncio
 async def test_write_commands_are_rejected_for_read_only_profiles() -> None:
     client, fake = _connected_client()
     now = asyncio.get_running_loop().time()
@@ -311,12 +384,174 @@ async def test_runtime_profile_downgrade_blocks_subsequent_writes() -> None:
 @pytest.mark.asyncio
 async def test_settings_keepalive_reuses_raw_snapshot() -> None:
     client, fake = _connected_client()
+    assert not client.options.settings_keepalive
     client._settings = _settings(raw_flags=0xE4, eco_timeout_hours=6)
     client._settings_monotonic = asyncio.get_running_loop().time()
 
     await client.async_send_settings_keepalive()
 
     assert fake.writes[-1][7:9] == bytes((0xE4, 6))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings", "keepalive"])
+async def test_authorized_runtime_profile_without_semantic_contract_blocks_gatt_tx(
+    group: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble.device_client import model_support
+    from custom_components.allpowers_ble.protocol import semantics
+
+    profile = "controlled-profile-without-contract"
+    monkeypatch.setitem(model_support._VERIFIED_R600_REVISIONS, ("0.3", 0x03), profile)
+    client, fake = _connected_client()
+    now = asyncio.get_running_loop().time()
+    client._session_hardware_revision = ("0.3", 0x03)
+    client._status = _status()
+    client._status_monotonic = now
+    client._settings = _settings()
+    client._settings_monotonic = now
+    if group != "keepalive":
+        client._model_feature_capability = lambda _support, feature: (
+            ModelFeatureCapability(
+                feature=feature,
+                physical_presence=PhysicalPresence.PRESENT,
+                production_authorized=True,
+            )
+        )
+    monkeypatch.setattr(semantics, "_OUTPUT_WRITE_CONTRACTS", {})
+    monkeypatch.setattr(semantics, "_SETTINGS_WRITE_CONTRACTS", {})
+
+    command = {
+        "output": lambda: client.async_set_ac(True),
+        "settings": lambda: client.async_set_eco(True),
+        "keepalive": client.async_send_settings_keepalive,
+    }[group]
+    with pytest.raises(
+        client_module.StateUnavailableError,
+        match=f"no semantic contract is defined for active model profile {profile}",
+    ):
+        await command()
+
+    assert fake.writes == []
+    assert _pending_output_transaction(client) is None
+    assert _pending_settings_transaction(client) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings", "keepalive"])
+async def test_registered_runtime_contract_allows_its_write_group(
+    group: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble.device_client import model_support
+    from custom_components.allpowers_ble.protocol import semantics
+
+    profile = "controlled-profile-with-contract"
+    monkeypatch.setitem(model_support._VERIFIED_R600_REVISIONS, ("0.3", 0x03), profile)
+    client, fake = _connected_client()
+    now = asyncio.get_running_loop().time()
+    client._session_hardware_revision = ("0.3", 0x03)
+    client._status = _status()
+    client._status_monotonic = now
+    client._settings = _settings()
+    client._settings_monotonic = now
+    if group != "keepalive":
+        client._model_feature_capability = lambda _support, feature: (
+            ModelFeatureCapability(
+                feature=feature,
+                physical_presence=PhysicalPresence.PRESENT,
+                production_authorized=True,
+            )
+        )
+    monkeypatch.setattr(
+        semantics,
+        "_OUTPUT_WRITE_CONTRACTS",
+        {profile: lambda _status: ()} if group == "output" else {},
+    )
+    monkeypatch.setattr(
+        semantics,
+        "_SETTINGS_WRITE_CONTRACTS",
+        {profile: lambda _settings: ()} if group != "output" else {},
+    )
+
+    command = {
+        "output": lambda: client.async_set_ac(True),
+        "settings": lambda: client.async_set_eco(True),
+        "keepalive": client.async_send_settings_keepalive,
+    }[group]
+    await command()
+
+    assert fake.writes == [
+        {
+            "output": bytes.fromhex("A5 65 00 B1 01 01 00 22 53"),
+            "settings": bytes.fromhex("A5 65 00 B1 01 02 02 A1 02 D3"),
+            "keepalive": bytes.fromhex("A5 65 00 B1 01 02 02 A0 02 D2"),
+        }[group]
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("registered_group", "blocked_group"),
+    [("output", "settings"), ("settings", "output")],
+)
+async def test_contract_for_one_group_does_not_authorize_another(
+    registered_group: str,
+    blocked_group: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble.device_client import model_support
+    from custom_components.allpowers_ble.protocol import semantics
+
+    profile = "controlled-profile-with-one-contract"
+    monkeypatch.setitem(model_support._VERIFIED_R600_REVISIONS, ("0.3", 0x03), profile)
+    client, fake = _connected_client()
+    now = asyncio.get_running_loop().time()
+    client._session_hardware_revision = ("0.3", 0x03)
+    client._status = _status()
+    client._status_monotonic = now
+    client._settings = _settings()
+    client._settings_monotonic = now
+    client._model_feature_capability = lambda _support, feature: ModelFeatureCapability(
+        feature=feature,
+        physical_presence=PhysicalPresence.PRESENT,
+        production_authorized=True,
+    )
+    monkeypatch.setattr(
+        semantics,
+        "_OUTPUT_WRITE_CONTRACTS",
+        {profile: lambda _status: ()} if registered_group == "output" else {},
+    )
+    monkeypatch.setattr(
+        semantics,
+        "_SETTINGS_WRITE_CONTRACTS",
+        {profile: lambda _settings: ()} if registered_group == "settings" else {},
+    )
+
+    allowed = (
+        client.async_set_ac(True)
+        if registered_group == "output"
+        else client.async_set_eco(True)
+    )
+    await allowed
+    client._pending_output_transaction = None
+    client._pending_settings_transaction = None
+    client._status = _status(ac_enabled=True)
+    client._status_monotonic = asyncio.get_running_loop().time()
+    client._settings = _settings(eco_enabled=True)
+    client._settings_monotonic = asyncio.get_running_loop().time()
+    blocked = (
+        client.async_set_eco(False)
+        if blocked_group == "settings"
+        else client.async_set_ac(False)
+    )
+    with pytest.raises(
+        client_module.StateUnavailableError,
+        match="no semantic contract is defined",
+    ):
+        await blocked
+    assert len(fake.writes) == 1
 
 
 @pytest.mark.asyncio

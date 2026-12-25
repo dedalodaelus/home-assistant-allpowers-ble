@@ -8,6 +8,11 @@ from typing import Any, cast
 
 import pytest
 from scripts.hil import api, cli, discovery, storage
+from scripts.hil.revision import parse_capability_version
+from custom_components.allpowers_ble.protocol.codec import (
+    format_version,
+    observed_version,
+)
 
 
 def test_scenario_control_eligibility_requires_fresh_authoritative_capabilities() -> (
@@ -493,8 +498,34 @@ def test_car_charger_exclusion_blocks_changed_runtime_identity(
     assert fake.writes == []
 
 
+@pytest.mark.parametrize(
+    ("revision", "raw", "connected", "fresh", "expected"),
+    [
+        ("0.2", 0x02, True, True, ("0.2", 0x02)),
+        ("0xF1", 0xF1, True, True, ("0xF1", 0xF1)),
+        (None, 0xF1, True, True, (None, None)),
+        ("0.0", 0, True, True, (None, None)),
+        (None, None, True, True, (None, None)),
+        ("0xF1", 0xF1, False, True, (None, None)),
+        ("0xF1", 0xF1, True, False, (None, None)),
+        ("0xF1", 0xF2, True, True, None),
+        ("2.1", 21, True, True, None),
+        ("0x01", 0x01, True, True, None),
+        ("0.1", True, True, True, None),
+        ("0.1", 1.0, True, True, None),
+        ("0.1", 256, True, True, None),
+        ("0.1", None, True, True, None),
+        ("0xf1", 0xF1, True, True, None),
+        ("192.168.1.25", 0xF1, True, True, None),
+    ],
+)
 def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(
     monkeypatch: pytest.MonkeyPatch,
+    revision: str | None,
+    raw: object,
+    connected: bool,
+    fresh: bool,
+    expected: tuple[str | None, int | None] | None,
 ) -> None:
     """Normalize the admin-only reply without retaining IDs or unknown fields."""
     client = api.HAClient("http://127.0.0.1:8123", "token")
@@ -507,8 +538,8 @@ def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(
         "identity_conflicted": False,
         "hardware_revision": "0.3",
         "raw_hardware_revision": 3,
-        "firmware_revision": "0.2",
-        "raw_firmware_revision": 2,
+        "firmware_revision": revision,
+        "raw_firmware_revision": raw,
         "capabilities": {
             "read_telemetry": True,
             "write_output_controls": True,
@@ -516,9 +547,9 @@ def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(
             "write_settings_keepalive": True,
             "car_charger_enabled": False,
         },
-        "connected": True,
+        "connected": connected,
         "status_fresh": True,
-        "settings_fresh": True,
+        "settings_fresh": fresh,
         "session_generation": 4,
         "observed_route": "active_proxy",
         "status_notification_count": 12,
@@ -534,6 +565,10 @@ def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(
 
     monkeypatch.setattr(client, "websocket", websocket)
 
+    if expected is None:
+        with pytest.raises(api.HAAPIError, match="Malformed HIL version metadata"):
+            client.hil_capabilities("entry-123")
+        return
     normalized = client.hil_capabilities("entry-123")
 
     assert calls == [
@@ -543,8 +578,22 @@ def test_capability_snapshot_is_strict_and_discards_unrecognized_fields(
     assert normalized["session_generation"] == 4
     assert normalized["observed_route"] == "active_proxy"
     assert normalized["status_notification_count"] == 12
+    assert (
+        normalized["firmware_revision"],
+        normalized["raw_firmware_revision"],
+    ) == expected
     assert "entry_id" not in normalized
     assert "raw_address" not in normalized
+
+
+def test_standalone_live_version_contract_matches_codec_for_every_byte() -> None:
+    for raw in range(256):
+        canonical = format_version(raw)
+        observed = observed_version(canonical, raw)
+        assert observed == (canonical if raw else None)
+        assert parse_capability_version(canonical, raw) == (observed, raw or None)
+        with pytest.raises(api.HAAPIError, match="Malformed HIL version metadata"):
+            parse_capability_version(format_version((raw + 1) % 256), raw)
 
 
 def test_capability_snapshot_rejects_unsafe_model_and_flags(

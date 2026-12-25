@@ -9,7 +9,6 @@ import subprocess
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 from scripts.hil._qualification import context as qualification_context
@@ -469,7 +468,8 @@ def test_public_archive_metadata_only_route_mismatch_is_not_reviewable(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The public ZIP verifier accepts it, but review cannot use the mismatched trace."""
+    """Review also rejects contradictory evidence imported by an older verifier."""
+    from scripts.hil import importer
     from scripts.hil.review_wizard import interactive_review
 
     source_archive = _guided_setting_review_archive(tmp_path / "metadata-source")
@@ -508,27 +508,33 @@ def test_public_archive_metadata_only_route_mismatch_is_not_reviewable(
             ).encode()
         },
     )
-    _manifest, public_members, _archive_digest = verify_public_archive(
-        metadata_only_archive, include_contents=True
-    )
-    public_run = json.loads(cast(Any, public_members)["tier-artifacts.json"])
-    assert {
-        item["content"]["observed_route"]
-        for item in public_run["artifacts"]
-        if item["content"].get("kind") == "gatt_trace_metadata"
-    } == {"active_proxy"}
+    with pytest.raises(HAAPIError, match="route contradicts its route observations"):
+        verify_public_archive(metadata_only_archive)
 
+    # Recreate an earlier import while exercising the real review checks below.
+    with zipfile.ZipFile(metadata_only_archive) as archive:
+        members = {
+            name.removeprefix("public/"): archive.read(name)
+            for name in archive.namelist()
+        }
+    legacy_archive = (
+        json.loads(members["manifest.json"]),
+        members,
+        hashlib.sha256(metadata_only_archive.read_bytes()).hexdigest(),
+    )
     repo_root = tmp_path / "metadata-only-repo"
     matrix_path = _matrix(repo_root)
-    assert (
-        import_archive(
-            metadata_only_archive,
-            matrix_path=matrix_path,
-            apply=True,
-            repo_root=repo_root,
+    with monkeypatch.context() as legacy_verifier:
+        legacy_verifier.setattr(importer, "_load_archive", lambda _path: legacy_archive)
+        assert (
+            import_archive(
+                metadata_only_archive,
+                matrix_path=matrix_path,
+                apply=True,
+                repo_root=repo_root,
+            )
+            == 0
         )
-        == 0
-    )
     imported_matrix = matrix_path.read_bytes()
     imported_run = json.loads(imported_matrix)["revisions"][0]["runs"][0]
     assert imported_run["route"] == "local_adapter"

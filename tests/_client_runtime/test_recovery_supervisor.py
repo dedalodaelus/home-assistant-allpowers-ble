@@ -33,6 +33,7 @@ from tests._client_runtime.support import (
     _runtime_owns_transport,
     connect_fake,
     make_client,
+    _set_client_transport,
 )
 
 
@@ -423,15 +424,35 @@ async def test_wait_ready_apply_options_reconnect_and_wrappers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client = make_client()
+    connect_fake(client)
+    client._status_monotonic = monotonic()
     client._ready_event.set()
     await client.async_wait_ready(0.1)
     failed = make_client()
     failed._set_terminal_runtime_failure("injected terminal failure")
-    with pytest.raises(RuntimeTaskFailureError, match="stopped before initial"):
+    with pytest.raises(RuntimeTaskFailureError, match="current session readiness"):
         await failed.async_wait_ready(0.1)
+    stopped = make_client()
+    stopped._stop_event.set()
+    with pytest.raises(RuntimeTaskFailureError, match="Runtime stopped"):
+        await stopped.async_wait_ready(0.1)
     timed_out = make_client()
     with pytest.raises(TimeoutError):
         await timed_out.async_wait_ready(0.001)
+    stale_event = make_client()
+    stale_event._ready_event.set()
+    with pytest.raises(TimeoutError):
+        await stale_event.async_wait_ready(0.001)
+
+    cancelled = make_client()
+    existing_tasks = asyncio.all_tasks()
+    cancelled_wait = asyncio.create_task(cancelled.async_wait_ready(0.1))
+    await asyncio.sleep(0)
+    cancelled_wait.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled_wait
+    await asyncio.sleep(0)
+    assert asyncio.all_tasks() <= existing_tasks
 
     enabled = ConnectionOptions(settings_keepalive=True)
     await client.async_apply_options(enabled)
@@ -466,3 +487,142 @@ async def test_wait_ready_apply_options_reconnect_and_wrappers(
     await client.async_set_light(False)
     await client.async_set_eco_timeout(6)
     assert len(fake.writes) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_session_ready", [False, True])
+async def test_wait_ready_revalidates_after_waiter_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+    new_session_ready: bool,
+) -> None:
+    """A ready event cleared during cleanup cannot satisfy the wait."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    connect_fake(client)
+    generation = client._active_session_generation
+
+    cleanup_started = asyncio.Event()
+    first_wait_started = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    second_wait_started = asyncio.Event()
+    original_gather = asyncio.gather
+    original_wait = asyncio.wait
+    cleanup_batches: list[tuple[asyncio.Future[Any], ...]] = []
+    wait_calls = 0
+
+    async def gated_gather(
+        *tasks: asyncio.Future[Any], return_exceptions: bool = False
+    ) -> list[Any]:
+        if not cleanup_batches:
+            cleanup_started.set()
+            await release_cleanup.wait()
+        cleanup_batches.append(tuple(tasks))
+        return await original_gather(*tasks, return_exceptions=return_exceptions)
+
+    async def observed_wait(*args: Any, **kwargs: Any) -> Any:
+        nonlocal wait_calls
+        wait_calls += 1
+        if wait_calls == 1:
+            first_wait_started.set()
+        if wait_calls == 2:
+            second_wait_started.set()
+        return await original_wait(*args, **kwargs)
+
+    monkeypatch.setattr(supervision.asyncio, "gather", gated_gather)
+    monkeypatch.setattr(supervision.asyncio, "wait", observed_wait)
+    wait_task = asyncio.create_task(client.async_wait_ready(0.2))
+    try:
+        await asyncio.wait_for(first_wait_started.wait(), timeout=0.2)
+        client._status = status()
+        client._status_monotonic = monotonic()
+        client._ready_event.set()
+        client._readiness_changed_event.set()
+        await asyncio.wait_for(cleanup_started.wait(), timeout=0.2)
+        client._invalidate_runtime_session()
+        release_cleanup.set()
+        await asyncio.wait_for(second_wait_started.wait(), timeout=0.2)
+        assert not wait_task.done()
+        assert client._active_session_generation is None
+        assert not client._ready_event.is_set()
+
+        if new_session_ready:
+            generation = client._activate_session_generation()
+            client._disconnect_event.clear()
+            _set_client_transport(client, FakeClient())
+            client._connected = True
+            client._status = status()
+            client._status_monotonic = monotonic()
+            client._ready_event.set()
+            client._readiness_changed_event.set()
+            await asyncio.wait_for(wait_task, timeout=0.2)
+            assert client._active_session_generation == generation
+        else:
+            with pytest.raises(TimeoutError):
+                await wait_task
+        assert all(task.done() for batch in cleanup_batches for task in batch)
+    finally:
+        release_cleanup.set()
+        if not wait_task.done():
+            wait_task.cancel()
+            await original_gather(wait_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_wait_ready_accepts_transition_during_readiness_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session becoming ready while the signal resets is observed inline."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    connect_fake(client)
+    original_check = supervision.has_current_session_readiness
+    checks = 0
+
+    def become_ready_during_recheck(owner: AllpowersBLEClient) -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            owner._status_monotonic = monotonic()
+            owner._ready_event.set()
+        return original_check(owner)
+
+    monkeypatch.setattr(
+        supervision, "has_current_session_readiness", become_ready_during_recheck
+    )
+    await client.async_wait_ready(0.1)
+
+    assert checks == 2
+
+
+@pytest.mark.asyncio
+async def test_wait_ready_rechecks_stop_after_resetting_readiness_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop arriving at the reset boundary exits without creating waiters."""
+    import custom_components.allpowers_ble.device_client.supervision as supervision
+
+    client = make_client()
+    original_check = supervision.has_current_session_readiness
+    checks = 0
+
+    def stop_during_recheck(owner: AllpowersBLEClient) -> bool:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            owner._stop_event.set()
+        return original_check(owner)
+
+    async def unexpected_wait(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise AssertionError("stop at the reset boundary must not create waiters")
+
+    monkeypatch.setattr(
+        supervision, "has_current_session_readiness", stop_during_recheck
+    )
+    monkeypatch.setattr(supervision.asyncio, "wait", unexpected_wait)
+    with pytest.raises(RuntimeTaskFailureError, match="Runtime stopped"):
+        await client.async_wait_ready(0.1)
+
+    assert checks == 2

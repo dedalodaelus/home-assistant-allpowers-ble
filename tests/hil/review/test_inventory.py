@@ -14,6 +14,7 @@ from scripts.hil.importer import import_archive
 
 from tests.hil.support.archives import _captured_archive, _matrix
 from tests.hil.support.import_review_fixtures import _tty
+from tests.hil.support.tier_plans import complete_plan_steps
 
 
 def test_inventory_preflight_survives_public_archive_and_import(
@@ -257,30 +258,32 @@ def test_reviewed_physical_absence_applies_across_equivalent_model_aliases(
         private = run_root / "private"
         session_path = private / "session.json"
         session = json.loads(session_path.read_text(encoding="utf-8"))
-        session["test_plan"] = {
-            "schema_version": 1,
-            "requested_tier": "silver",
-            "attained_tier": None,
-            "review_state": "pending",
-            "device": {
-                "model": plan_model,
-                "hardware_revision": "0.3",
-                "firmware_revision": "1.1",
-                "verified_route": "local_adapter",
-            },
-            "operator_actions_estimate": 1,
-            "steps": [
-                {
-                    "id": "light_output_cycle",
-                    "feature": "light_output",
-                    "eligibility": "not_applicable",
-                    "physical_presence": "absent",
-                    "outcome": "pending",
-                    "reasons": ["runtime profile substantiates physical absence"],
-                    "human_review": "pending",
-                }
-            ],
-        }
+        session["test_plan"] = complete_plan_steps(
+            {
+                "schema_version": 1,
+                "requested_tier": "silver",
+                "attained_tier": None,
+                "review_state": "pending",
+                "device": {
+                    "model": plan_model,
+                    "hardware_revision": "0.3",
+                    "firmware_revision": "1.1",
+                    "verified_route": "local_adapter",
+                },
+                "operator_actions_estimate": 1,
+                "steps": [
+                    {
+                        "id": "light_output_cycle",
+                        "feature": "light_output",
+                        "eligibility": "not_applicable",
+                        "physical_presence": "absent",
+                        "outcome": "pending",
+                        "reasons": ["runtime profile substantiates physical absence"],
+                        "human_review": "pending",
+                    }
+                ],
+            }
+        )
         session_path.write_text(json.dumps(session), encoding="utf-8")
         (private / "tier-execution.json").write_text(
             json.dumps(

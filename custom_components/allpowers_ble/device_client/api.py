@@ -3,10 +3,22 @@
 from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
-from .models import AllpowersSnapshot
+from .decisions.session import freshness_state
+from .models import (
+    AllpowersSnapshot,
+    ConnectedRoute,
+    DiagnosticReading,
+    DiagnosticRecovery,
+    DiagnosticRoute,
+    DiagnosticSession,
+    DiagnosticSummary,
+    DiagnosticTelemetry,
+)
 from .options import ConnectionOptions
-from ..protocol import encode_status_request
+from ..protocol import StateUnavailableError, encode_status_request
 from .models import NotConnectedError
+from .reconnect import observe_retry_route
+from . import acquisition
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -25,14 +37,22 @@ def active_session_generation(owner: AllpowersDeviceClient) -> int | None:
 
 def observed_route(owner: AllpowersDeviceClient) -> str:
     """Return the route verified for the currently active GATT session."""
+    route = _current_connected_route(owner, transport_connected=owner.is_connected)
+    return route.observed_route if route is not None else "unverified"
+
+
+def _current_connected_route(
+    owner: AllpowersDeviceClient, *, transport_connected: bool
+) -> ConnectedRoute | None:
     route = owner._connected_route
     if (
-        not owner.is_connected
+        not transport_connected
+        or owner._active_session_generation is None
         or route is None
         or route[0] != owner._active_session_generation
     ):
-        return "unverified"
-    return route[1].observed_route
+        return None
+    return route[1]
 
 
 def session_status_notification_count(owner: AllpowersDeviceClient) -> int | None:
@@ -49,6 +69,16 @@ def is_connected(owner: AllpowersDeviceClient) -> bool:
         and not owner._disconnect_event.is_set()
         and owner._client is not None
         and owner._client.is_connected
+    )
+
+
+def has_current_session_readiness(owner: AllpowersDeviceClient) -> bool:
+    """Return whether the live session has authoritative status telemetry."""
+    return bool(
+        is_connected(owner)
+        and owner._active_session_generation is not None
+        and owner._ready_event.is_set()
+        and owner._status_monotonic is not None
     )
 
 
@@ -90,7 +120,11 @@ def set_update_callback(
 def update_advertisement(owner: AllpowersDeviceClient, service_info: Any) -> None:
     """Consume a Home Assistant Bluetooth advertisement callback."""
     owner._advertisement_generation += 1
-    owner._advertisement_event.set()
+    observe_retry_route(
+        owner,
+        owner._fresh_ble_device(),
+        allow_early_retry=True,
+    )
 
     changed = False
     observed_name = str(service_info.name or "").strip()
@@ -156,6 +190,85 @@ def snapshot(owner: AllpowersDeviceClient) -> AllpowersSnapshot:
             else None
         ),
         identity_conflicted=owner._identity_conflicted,
+        connection_failure=owner._connection_failure,
+    )
+
+
+def diagnostic_summary(owner: AllpowersDeviceClient) -> DiagnosticSummary:
+    """Sample diagnostics synchronously without expiring or advancing runtime state."""
+    now = owner._loop_time()
+    generation = owner.active_session_generation
+    transport_connected = owner.is_connected
+    active = transport_connected and generation is not None
+    route = _current_connected_route(owner, transport_connected=transport_connected)
+    status_fresh, settings_fresh = freshness_state(
+        connected=active,
+        status_monotonic=owner._status_monotonic,
+        settings_monotonic=owner._settings_monotonic,
+        now=now,
+        stale_timeout=owner.options.stale_timeout,
+        settings_stale_timeout=owner.options.settings_stale_timeout,
+    )
+    return DiagnosticSummary(
+        sampled_monotonic=now,
+        session=DiagnosticSession(
+            generation,
+            owner._connected,
+            transport_connected,
+            owner.session_status_notification_count,
+        ),
+        route=_diagnostic_route(route, transport_connected=transport_connected),
+        telemetry=DiagnosticTelemetry(
+            status=_diagnostic_reading(
+                owner._status is not None,
+                owner._status_monotonic,
+                active,
+                status_fresh,
+                now,
+            ),
+            settings=_diagnostic_reading(
+                owner._settings is not None,
+                owner._settings_monotonic,
+                active,
+                settings_fresh,
+                now,
+            ),
+        ),
+        pending_operation=owner.has_pending_transaction,
+        recovery=DiagnosticRecovery(
+            runtime_recovery_in_progress=owner._runtime_recovery_in_progress,
+            terminal_failure=owner.runtime_failure_reason is not None,
+            functional_recovery_count=owner.functional_recovery_count,
+            functionally_healthy_this_session=(
+                active and owner._functional_health_generation == generation
+            ),
+        ),
+    )
+
+
+def _diagnostic_route(
+    route: ConnectedRoute | None, *, transport_connected: bool
+) -> DiagnosticRoute:
+    if route is None:
+        return DiagnosticRoute(state="unverified" if transport_connected else "none")
+    return DiagnosticRoute(
+        state="unverified" if route.observed_route == "unverified" else "verified",
+        observed_route=route.observed_route,
+        backend_kind=route.backend_kind,
+        evidence=route.evidence,
+    )
+
+
+def _diagnostic_reading(
+    present: bool, timestamp: float | None, active: bool, fresh: bool, now: float
+) -> DiagnosticReading:
+    if not present:
+        return DiagnosticReading()
+    age_s = None if timestamp is None else round(max(0.0, now - timestamp), 1)
+    if not active or timestamp is None:
+        return DiagnosticReading("historical", age_s)
+    return DiagnosticReading(
+        "current_session_fresh" if fresh else "current_session_stale", age_s
     )
 
 
@@ -167,6 +280,10 @@ async def async_request_status(
 ) -> None:
     """Request a fresh status notification."""
     async with owner._operation_lock:
+        if acquisition.uses_passive_status(owner):
+            raise StateUnavailableError(
+                "Unsupported status request for passive telemetry profile"
+            )
         if expected_session_generation is not None and (
             not owner._connected
             or owner._active_session_generation != expected_session_generation
@@ -210,7 +327,7 @@ async def async_reconnect(
                     "settings_recovery"
                 ),
             }.get(reason, "manual")
-        owner._request_disconnect(owner._advertisement_generation)
+        owner._request_disconnect(owner._retry_route_generation)
         owner._wake_maintenance_loop()
         await owner._disconnect_client()
     else:
@@ -273,6 +390,9 @@ class DeviceClientPublicAPI:
 
     def snapshot(self: Any) -> AllpowersSnapshot:
         return snapshot(self)
+
+    def diagnostic_summary(self: Any) -> DiagnosticSummary:
+        return diagnostic_summary(self)
 
     async def async_request_status(
         self: Any,

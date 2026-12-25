@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from scripts.hil.qualification_validation import STATUS_REQUEST
+from scripts.hil.ha_version import minimum_ha_version
 
 from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
@@ -88,7 +89,7 @@ class SyntheticHILHA:
 
     def config(self) -> dict[str, str]:
         self.calls.append(("read", "config"))
-        return {"version": "2026.11.3", "time_zone": "UTC"}
+        return {"version": minimum_ha_version(), "time_zone": "UTC"}
 
     def discovery(
         self,

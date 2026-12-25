@@ -7,6 +7,8 @@ from typing import Any, cast
 import pytest
 
 from custom_components.allpowers_ble.const import (
+    CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE,
+    CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE,
     CONF_ENABLE_CAR_CHARGER,
     CONF_RECONNECT_MAX_DELAY,
     CONF_SETTINGS_KEEPALIVE,
@@ -24,6 +26,25 @@ def test_defaults_are_valid_and_serializable() -> None:
 
     assert options == ConnectionOptions()
     assert ConnectionOptions.from_mapping(options.as_dict()) == options
+
+
+def test_experimental_scope_consent_round_trips_and_malformed_values_disable() -> None:
+    scope = "ap-r1500-lite/hw-0.1/fw-0.6/v1"
+    options = ConnectionOptions.from_mapping(
+        {
+            CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE: scope,
+            CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE: " ",
+        }
+    )
+    assert options.experimental_ac_output_scope == scope
+    assert options.experimental_dc_output_scope is None
+    assert ConnectionOptions.from_mapping(options.as_dict()) == options
+    assert (
+        ConnectionOptions.from_mapping(
+            {CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE: 1}
+        ).experimental_ac_output_scope
+        is None
+    )
 
 
 def test_custom_mapping() -> None:
@@ -50,6 +71,9 @@ def test_custom_mapping() -> None:
             else value
         )
         for key, value in values.items()
+    } | {
+        CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE: None,
+        CONF_EXPERIMENTAL_DC_OUTPUT_SCOPE: None,
     }
 
 

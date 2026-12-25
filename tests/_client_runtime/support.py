@@ -201,6 +201,10 @@ def _keepalive_retry_deadline_is_clear(client: AllpowersBLEClient) -> bool:
     return client._settings_keepalive_retry_not_before_monotonic is None
 
 
+def _status_poll_retry_deadline_is_clear(client: AllpowersBLEClient) -> bool:
+    return client._status_poll_retry_not_before_monotonic is None
+
+
 def _session_notification_count(client: AllpowersBLEClient) -> int | None:
     return client.session_status_notification_count
 
@@ -286,14 +290,17 @@ class AutoStatusClient(FakeClient):
         status_frame: bytes,
         *,
         fail_maintenance_requests: int = 0,
+        maintenance_failure: type[Exception] = RuntimeError,
         disconnect_failures: int = 0,
     ) -> None:
         super().__init__()
         self.services = Services()
         self.status_frame = status_frame
         self.fail_maintenance_requests = fail_maintenance_requests
+        self.maintenance_failure = maintenance_failure
         self.disconnect_failures = disconnect_failures
         self.status_requests = 0
+        self.write_attempts: list[bytes] = []
         self.notify_started = asyncio.Event()
         self.maintenance_failed = asyncio.Event()
         self.maintenance_status_received = asyncio.Event()
@@ -313,6 +320,7 @@ class AutoStatusClient(FakeClient):
         *,
         response: bool,
     ) -> None:
+        self.write_attempts.append(bytes(data))
         await super().write_gatt_char(
             characteristic,
             data,
@@ -324,7 +332,7 @@ class AutoStatusClient(FakeClient):
         if self.status_requests >= 2 and self.fail_maintenance_requests:
             self.fail_maintenance_requests -= 1
             self.maintenance_failed.set()
-            raise RuntimeError("injected maintenance transport failure")
+            raise self.maintenance_failure("injected maintenance transport failure")
         if self.status_requests >= 2:
             self.maintenance_status_received.set()
         assert self.notification_callback is not None

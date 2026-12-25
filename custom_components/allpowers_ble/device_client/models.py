@@ -30,6 +30,14 @@ class ConnectionStatistics:
 
 
 @dataclass(frozen=True, slots=True)
+class ConnectionFailureOutcome:
+    """A completed runtime connection failure, with identity local to its client."""
+
+    generation: int
+    reason: Literal["no_route", "other"]
+
+
+@dataclass(frozen=True, slots=True)
 class AllpowersSnapshot:
     """Immutable state snapshot returned by the standalone device client."""
 
@@ -50,6 +58,7 @@ class AllpowersSnapshot:
     session_hardware_version: str | None = None
     session_raw_hardware_version: int | None = None
     identity_conflicted: bool = False
+    connection_failure: ConnectionFailureOutcome | None = None
 
 
 Route = Literal["local_adapter", "active_proxy", "unverified"]
@@ -78,6 +87,70 @@ class ConnectedRoute:
     evidence: RouteEvidence = "missing_tracking"
     adapter_id: str | None = None
     proxy_id: str | None = None
+
+
+DiagnosticRouteState = Literal["verified", "unverified", "none"]
+DiagnosticTelemetryState = Literal[
+    "current_session_fresh", "current_session_stale", "historical", "absent"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticSession:
+    """Logical and transport state of the sampled session."""
+
+    generation: int | None = None
+    logical_connected: bool = False
+    transport_connected: bool = False
+    status_notifications_in_session: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticRoute:
+    """Effective route categories without transport identifiers."""
+
+    state: DiagnosticRouteState = "none"
+    observed_route: Route | None = None
+    backend_kind: BackendKind | None = None
+    evidence: RouteEvidence | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticReading:
+    """Presence, session freshness and age in seconds of one cached reading."""
+
+    state: DiagnosticTelemetryState = "absent"
+    age_s: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticTelemetry:
+    """Freshness of both telemetry streams at the same sample time."""
+
+    status: DiagnosticReading = DiagnosticReading()
+    settings: DiagnosticReading = DiagnosticReading()
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticRecovery:
+    """Bounded recovery facts for the client and the current session."""
+
+    runtime_recovery_in_progress: bool = False
+    terminal_failure: bool = False
+    functional_recovery_count: int = 0
+    functionally_healthy_this_session: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticSummary:
+    """One read-only sample. A pending operation grants no readiness or reservation."""
+
+    sampled_monotonic: float
+    session: DiagnosticSession = DiagnosticSession()
+    route: DiagnosticRoute = DiagnosticRoute()
+    telemetry: DiagnosticTelemetry = DiagnosticTelemetry()
+    pending_operation: bool = False
+    recovery: DiagnosticRecovery = DiagnosticRecovery()
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +186,8 @@ class ProbeConnectionTimeoutError(AllpowersClientError, TimeoutError):
 class ProbeStatusTimeoutError(AllpowersClientError, TimeoutError):
     """Raised when probe status telemetry is not received before its deadline."""
 
+    failure_reason = "timeout"
+
 
 class ProbeGattValidationError(AllpowersClientError):
     """Raised when probe GATT validation fails for a connectable device."""
@@ -120,6 +195,18 @@ class ProbeGattValidationError(AllpowersClientError):
 
 class ProbeNotificationSetupError(AllpowersClientError):
     """Raised when probe notification subscription cannot be established."""
+
+
+class ProbeTransportOwnershipError(AllpowersClientError):
+    """Raised when a temporary probe transport could not be released safely."""
+
+    failure_reason = "transport_cleanup_failed"
+
+
+class ProbeTransportBusyError(ProbeTransportOwnershipError):
+    """Raised when another same-address operation currently owns acquisition."""
+
+    failure_reason = "cannot_connect"
 
 
 class NotConnectedError(AllpowersClientError):

@@ -5,9 +5,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ._api.types import HAAPIError
+from .discovery import safe_version
+from .revision import parse_capability_version
+from .tier_contract import (
+    MINIMUM_OUTPUT_FEATURE,
+    MINIMUM_OUTPUT_STEP_ID,
+    OUTPUT_FEATURES,
+    TIER_PLAN_STEPS,
+    TIER_REQUIRED_STEP_IDS,
+)
 
-_OUTPUTS = ("ac_output", "dc_output", "light_output")
-_SETTINGS = ("eco_mode", "work_mode", "eco_timeout", "car_charger")
 _CONTROL = {"light_output": "light"}
 
 
@@ -216,6 +224,25 @@ def capability_identity_matches_session(
     plan_device = plan.get("device") if isinstance(plan, dict) else None
     if not isinstance(session_device, dict) or not isinstance(plan_device, dict):
         return False
+    # Public historical snapshots use the archive's string policy. Saved
+    # live replies must substantiate both revisions with raw bytes.
+    has_raw_versions = {
+        "raw_hardware_revision",
+        "raw_firmware_revision",
+    } & capabilities.keys()
+    try:
+        for field in ("hardware_revision", "firmware_revision"):
+            value = capabilities.get(field)
+            if has_raw_versions:
+                version, _ = parse_capability_version(
+                    value, capabilities.get("raw_" + field)
+                )
+            else:
+                version = safe_version(value)
+            if version is None or version != value:
+                return False
+    except HAAPIError:
+        return False
     values = {
         "model": ("model", "model"),
         "hardware_revision": ("hardware_version", "hardware_revision"),
@@ -259,7 +286,7 @@ def build_tier_plan(
     accepted as observed route evidence, and candidate eligibility is never a
     substitute for the per-action backend grant.
     """
-    if tier not in {"bronze", "silver", "gold"}:
+    if tier not in TIER_PLAN_STEPS:
         raise ValueError("tier must be bronze, silver, or gold")
     snapshot = capabilities if isinstance(capabilities, dict) else {}
     feature_map = snapshot.get("features", {})
@@ -291,60 +318,16 @@ def build_tier_plan(
             )
         )
 
-    add(
-        "read_only_probe",
-        "telemetry",
-        "read_only",
-        ["fresh telemetry", "physical plausibility"],
-    )
-    add(
-        "physical_plausibility_observation",
-        "telemetry",
-        "manual",
-        ["separate operator observation", "fresh telemetry context"],
-    )
-    if tier in {"silver", "gold"}:
-        for feature in _OUTPUTS:
-            add(
-                f"{feature}_cycle",
-                feature,
-                "write",
-                [
-                    "per-action consent",
-                    "same-session GATT transaction",
-                    "readback",
-                    "physical observation",
-                    "separate restore consent",
-                ],
-            )
+    for declared in TIER_PLAN_STEPS[tier]:
         add(
-            "basic_reconnect",
-            "telemetry",
-            "manual",
-            ["fresh telemetry", "verified route", "physical confirmation"],
+            declared.step_id,
+            declared.feature,
+            declared.action,
+            list(declared.required_evidence),
         )
-    if tier == "gold":
-        for feature in _SETTINGS:
-            add(
-                f"{feature}_reversal",
-                feature,
-                "write",
-                [
-                    "per-action consent",
-                    "same-session GATT transaction",
-                    "readback",
-                    "restore consent",
-                ],
-            )
-        add(
-            "guarded_recovery",
-            "telemetry",
-            "manual",
-            ["checkpoint", "verified route", "physical confirmation"],
-        )
-    if tier in {"silver", "gold"}:
+    if MINIMUM_OUTPUT_STEP_ID in TIER_REQUIRED_STEP_IDS[tier]:
         output_facts: list[dict[str, Any]] = []
-        for feature in _OUTPUTS:
+        for feature in OUTPUT_FEATURES:
             facts = feature_map.get(feature)
             output_facts.append(facts if isinstance(facts, dict) else {})
         output_presence = [
@@ -370,8 +353,8 @@ def build_tier_plan(
         )
         steps.append(
             {
-                "id": "minimum_output_requirement",
-                "feature": "output",
+                "id": MINIMUM_OUTPUT_STEP_ID,
+                "feature": MINIMUM_OUTPUT_FEATURE,
                 "action": "requirement",
                 "original_state": None,
                 "target_state": None,

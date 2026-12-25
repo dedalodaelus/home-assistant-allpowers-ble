@@ -16,15 +16,16 @@ pytest-homeassistant[bluetooth]==2026.11.3
 serialx==1.15.1
 # END HA TEST STACK
 
+-r requirements_coverage.txt
+
 # Test and static-analysis tools independent of the selected HA release.
 pytest>=9.0.3,<10
 pytest-asyncio>=1.4.0,<2
 pytest-cov>=7.1.0,<8
 pytest-xdist==3.8.0
-coverage[toml]>=7.16.2,<8
-ruff==0.17.6
+ruff==0.17.7
 mypy==2.4.1
-pylint==4.1.5
+pylint==4.2.0
 radon==6.0.1
 vulture==2.16
 PyYAML>=6.0.3,<7

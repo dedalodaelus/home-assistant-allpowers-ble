@@ -22,6 +22,7 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._active_session_generation = None
     owner._connected_route = None
     owner._ready_event.clear()
+    owner._readiness_changed_event.set()
     owner._hil_status_event.set()
     owner._connected = False
     owner._connected_monotonic = None
@@ -29,6 +30,7 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._settings_monotonic = None
     owner._last_packet_monotonic = None
     owner._last_status_request_monotonic = None
+    owner._status_poll_retry_not_before_monotonic = None
     owner._last_settings_keepalive_attempt_monotonic = None
     owner._settings_keepalive_retry_not_before_monotonic = None
     owner._write_characteristic = None
@@ -38,7 +40,7 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._settings_blocked_until_version = None
     owner._reported_freshness = (False, False)
     owner._clear_runtime_status_poll()
-    owner._request_disconnect(owner._advertisement_generation)
+    owner._request_disconnect(owner._retry_route_generation)
     owner._wake_maintenance_loop()
 
 

@@ -15,6 +15,7 @@ from .entity import (
     raise_command_error,
     runtime_model_support,
 )
+from .device_client.model_support import identify_model
 
 
 async def async_setup_entry(
@@ -64,7 +65,10 @@ class AllpowersRefreshButton(AllpowersEntity, ButtonEntity):
     @property
     def available(self) -> bool:
         """Return whether a request can be written."""
-        return self.coordinator.connected
+        return self.coordinator.connected and not (
+            runtime_model_support(self.coordinator).passive_telemetry
+            or identify_model(self.coordinator.data.model_identity).passive_telemetry
+        )
 
     async def async_press(self) -> None:
         """Request status now."""

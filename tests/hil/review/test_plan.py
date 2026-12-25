@@ -83,6 +83,82 @@ def test_tier_review_audit_is_bound_to_feature_phase_and_archive(
         _tier_review_file(path, run, "gold")
 
 
+def _work_mode_review(now: datetime, run: dict[str, Any]) -> dict[str, Any]:
+    def reference(index: int, state: int) -> dict[str, Any]:
+        return {
+            "trace_sha256": ("b" if index == 0 else "c") * 64,
+            "frame_sha256": ("d" if index == 0 else "e") * 64,
+            "transaction_sha256": ("f" if index == 0 else "a") * 64,
+            "frame_seq": index + 1,
+            "session_generation": 4,
+            "source_action_index": index,
+            "action_stage": "transition" if index == 0 else "restoration",
+            "source_step_id": "work_mode_reversal",
+            "requested_state": state,
+        }
+
+    return {
+        "schema_version": 1,
+        "tier": "gold",
+        "archive_sha256": run["archive_sha256"],
+        "run_id": run["run_id"],
+        "reviewed_by": "reviewer one",
+        "reviewed_at": now.isoformat(),
+        "reviewer_independent_from_operator": True,
+        "transitions": [
+            {
+                "step_id": "work_mode_reversal",
+                "initial_state": 0,
+                "target_state": 2,
+                "change_frame_evidence": reference(0, 2),
+                "restore_frame_evidence": reference(1, 0),
+                "final_restore_frame_evidence": reference(1, 0),
+                "change_trace_sha256": ["b" * 64],
+                "restore_trace_sha256": ["c" * 64],
+                "final_restore_trace_sha256": ["c" * 64],
+                "final_restore_state": 0,
+                "physical_change_confirmed": True,
+                "physical_restoration_confirmed": True,
+                "final_restoration_confirmed": True,
+                "production_authorization_confirmed": True,
+            }
+        ],
+        "scenarios": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("initial_state", 0.0),
+        ("initial_state", False),
+        ("target_state", 2.0),
+        ("target_state", 3),
+        ("final_restore_state", False),
+        ("final_restore_state", 0.0),
+    ],
+)
+def test_tier_review_rejects_integer_setting_state_lookalikes(
+    tmp_path: Path, field: str, value: Any
+) -> None:
+    from scripts.hil.review import _tier_review_file
+
+    now = datetime.now(UTC)
+    run = {
+        "run_id": "archive-sample",
+        "archive_sha256": "a" * 64,
+        "captured_at": (now - timedelta(seconds=1)).isoformat(),
+    }
+    payload = _work_mode_review(now, run)
+    path = tmp_path / "tier-review.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert _tier_review_file(path, run, "gold")[0] == "reviewer one"
+    payload["transitions"][0][field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(HAAPIError, match="Tier review transition is malformed"):
+        _tier_review_file(path, run, "gold")
+
+
 @pytest.mark.parametrize(
     ("tier", "blocker"),
     [

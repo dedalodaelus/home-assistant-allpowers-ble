@@ -326,6 +326,41 @@ def installed_version(distribution: str) -> str:
     return installed.version
 
 
+def validate_installed_stack(requirements_text: str) -> str:
+    """Require every applicable managed distribution to satisfy its declaration."""
+    lines = requirements_text.splitlines()
+    start, end = _block_bounds(lines)
+    selected_ha = selected_ha_version_from_requirements(requirements_text)
+    ensure_legacy_fixture_absent()
+    errors: list[str] = []
+    for raw in lines[start + 1 : end]:
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        requirement = Requirement(raw.strip())
+        if requirement.marker and not any(
+            requirement.marker.evaluate({"extra": extra})
+            for extra in ("", *requirement.extras)
+        ):
+            continue
+        try:
+            actual = installed_version(requirement.name)
+        except MissingDistributionError:
+            errors.append(
+                f"{requirement.name}: expected {requirement}, observed missing"
+            )
+            continue
+        except SyncError as err:
+            errors.append(f"{requirement.name}: expected {requirement}; {err}")
+            continue
+        if requirement.specifier and not requirement.specifier.contains(actual):
+            errors.append(
+                f"{requirement.name}: expected {requirement}, observed {actual}"
+            )
+    if errors:
+        raise SyncError("; ".join(errors))
+    return selected_ha
+
+
 def selected_ha_version_from_requirements(text: str) -> str:
     """Read and validate the matching exact HA and official fixture pins."""
     lines = text.splitlines()
@@ -407,6 +442,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     mode.add_argument(
         "--check", action="store_true", help="check pins without modifying files"
     )
+    mode.add_argument(
+        "--support-only",
+        action="store_true",
+        help="check managed support declarations without installed HA packages",
+    )
     parser.add_argument(
         "--ha-version",
         help="explicit HA release selected for --sync",
@@ -425,7 +465,29 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         parser.error("--sync requires --ha-version")
     if args.check and args.ha_version is not None:
         parser.error("--check reads the HA version from the requirements file")
+    if args.support_only and args.ha_version is not None:
+        parser.error("--support-only reads the HA version from the requirements file")
     return args
+
+
+def _check_support_only(requirements: Path) -> int:
+    """Validate managed support declarations without installed HA packages."""
+    from scripts.repository.ha_upgrade.support_baseline import (
+        read_support_texts,
+        validate_support_texts,
+    )
+
+    text = requirements.read_text(encoding="utf-8")
+    selected_ha = selected_ha_version_from_requirements(text)
+    errors = validate_support_texts(
+        read_support_texts(requirements.resolve().parent), selected_ha
+    )
+    if errors:
+        for error in errors:
+            print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(f"HA {selected_ha} support declarations are synchronized")
+    return 0
 
 
 def _validate_installed_selection(selected_ha: str) -> None:
@@ -467,27 +529,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.sync:
             selected_ha = _validated_version(args.ha_version, label="Home Assistant")
             _validate_installed_selection(selected_ha)
+        elif args.support_only:
+            return _check_support_only(args.requirements)
         else:
             text = args.requirements.read_text(encoding="utf-8")
             try:
-                selected_ha = selected_ha_version_from_requirements(text)
+                selected_ha = validate_installed_stack(text)
             except SyncError as err:
                 raise SyncError(f"{args.requirements}: {err}") from err
-            ensure_legacy_fixture_absent()
-            try:
-                installed_ha = installed_version(HA_DISTRIBUTION)
-                installed_fixture = installed_version(FIXTURE_DISTRIBUTION)
-            except MissingDistributionError as err:
-                raise SyncError(
-                    f"selected HA {selected_ha} and its official fixture must be "
-                    f"installed before checking: {err}"
-                ) from err
-            if installed_ha != selected_ha or installed_fixture != selected_ha:
-                raise SyncError(
-                    "installed Home Assistant/pytest-homeassistant versions do not match "
-                    f"{args.requirements} (both {selected_ha}; "
-                    f"installed HA {installed_ha}, fixture {installed_fixture})"
-                )
         expected = expected_stack(
             components_root_for_ha(),
             ha_version=selected_ha,

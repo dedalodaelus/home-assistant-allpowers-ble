@@ -96,7 +96,7 @@ Assistant entities remain unchanged. See
 
 - `onboard`: starts the interactive Bronze, Silver, or Gold contributor flow from any checkout state. It asks for the HA origin when `HA_HIL_URL` is unset, obtains a missing token with hidden input, and selects an integration-owned station. The operator explicitly consents to each state change and restoration under the existing server-side HIL grant. The wizard validates the completed run before export; failures stop with diagnostics. A passing run requires explicit ZIP export and import confirmations. Before tracked evidence is written, the checkout must be a clean topic branch; otherwise the ZIP stays intact and the CLI prints import dry-run/apply and offline review commands. Review can be operator-attested or handed to a different independent reviewer. Interrupted review stays inconclusive and prints an offline resume command. The report remains the pre-review snapshot. After review, the CLI prints the tier, assurance, exact scope, and unmet requirements and generates a scoped PR body. The wizard does not change Home Assistant or BLE configuration, and neither assurance route changes runtime write authorization. Platinum is rejected before HIL starts because the public contract cannot verify a continuous 24-hour soak.
 - `run --tier silver|gold`: run the standard guided acquisition plan without the integrated `onboard` export/import/review handoff. After the read-only connected preflight, an unknown physical inventory stays blocked until the operator inspects the exact model/revision and types `PRESENT` for an individually production-authorized, available feature. This inventory response is recorded as an operator inspection gate; it does not alter model permissions, authorize a write, or qualify physical presence. A profile-declared absence, an unverified identity, an unavailable control, or noninteractive execution cannot be overridden. Each production action and its restoration still needs separate consent and the existing runtime safeguards. Export the resulting run for physical review with explicit `operator_attested` or `independently_reviewed` assurance.
-- `doctor`: authenticate, verify HA Core version, read the integration manifest and registries, and independently check each selected station's integration-entry state, BLE-connected diagnostic state and (if enabled) status telemetry freshness. No filesystem output. Readiness is **ready**, **incomplete** (observed disconnection/staleness or unloaded entry) or **inconclusive** (missing/disabled/unreadable diagnostic). Only all three `ready` checks yield exit 0; incomplete/inconclusive yield exit 2 without claiming the physical hardware is faulty. `binary_sensor.telemetry_available` is disabled by default; enable this diagnostic entity in HA if you need a conclusive freshness check. Registry discovery and `run` remain available even if optional entry-state or sensor data are missing.
+- `doctor`: authenticate, reject Home Assistant versions below the `hacs.json` minimum (exit 2, before discovery; no override), read the integration manifest and registries, and independently check each selected station's integration-entry state, BLE-connected diagnostic state and (if enabled) status telemetry freshness. No filesystem output. Readiness is **ready**, **incomplete** (observed disconnection/staleness or unloaded entry) or **inconclusive** (missing/disabled/unreadable diagnostic). Only all three `ready` checks yield exit 0; incomplete/inconclusive yield exit 2 without claiming the physical hardware is faulty. `binary_sensor.telemetry_available` is disabled by default; enable this diagnostic entity in HA if you need a conclusive freshness check. Registry discovery and `run` remain available even if optional entry-state or sensor data are missing.
 - `review --interactive`: offline review accepts an explicit `operator_attested` or `independently_reviewed` assurance for Bronze, Silver, or Gold. Both require inspected real-device evidence and each applicable physical confirmation. The independent path records an explicit reviewer/operator distinction declaration; names alone never imply independence. Historical schema-v1 Bronze reviews remain readable for compatibility, but their assurance is unknown and they cannot qualify until explicitly re-attested with schema v2.
 - `run`: do the same and read existing battery, power, remaining time, hardware/firmware and connectivity entities where available. No service calls, commands, BLE writes, host reconfiguration or HA reloads.
 - `--device 1`: select an indexed device (or a model name if unambiguous). If there is one device, selection is automatic. In non-interactive mode, multiple devices require an explicit selection.
@@ -118,6 +118,19 @@ The private environment and session sources use schema version 1, UTC timestamps
 ## What can and cannot be verified
 
 The CLI reads `/api/config`, `config/entity_registry/list`, `config/device_registry/list`, `manifest/get` and optionally `config_entries/get`, plus selected `/api/states/<entity_id>` GETs. Registry `model`, hardware and firmware are **last recorded metadata**, not proof of live BLE freshness. The `binary_sensor.connected` state reflects the integration's coordinator-reported connection; `binary_sensor.telemetry_available`, when enabled, reflects its fresh-status check, *not independent hardware causality*. Unavailable states are not replaced with guessed values, and translated entity names are never used to infer functionality.
+
+Live HIL capabilities report each observed revision with its raw settings byte.
+Decimal nibbles are shown with a dot (`0x34` is `3.4`). Other nonzero bytes use
+uppercase hexadecimal digits (`0xF1`). Zero and missing readings are unknown.
+The hardware observation belongs to the active GATT session, and firmware
+requires fresh settings from that session. Guided identity compares these values
+exactly with the registry, saved session and plan. A matching observation carries
+no additional write permission or physical qualification.
+
+Use an updated CLI with an integration that reports hexadecimal live revisions.
+An older CLI rejects those live replies, while the updated CLI treats an older
+integration's hex byte without a formatted value as unknown. Public archives
+still store revision strings and retain their historical schema and scope.
 
 ## Build and attach a privacy-safe report (#231)
 
@@ -193,6 +206,17 @@ timestamps and packaging. Conflicting existing evidence is rejected.
 Archives without verified model or hardware metadata are kept under an
 unattributed revision identifier. Missing capture timestamps or firmware remain
 unknown and cannot satisfy strict qualification.
+
+The verifier computes the ZIP SHA-256 and reads its members from the same
+size-bounded byte snapshot. Within each guided step, it checks nested trace
+counters, completeness, sequence and route evidence, the links to sibling
+event and frame artifacts, and the trace and transaction facts cited by actions.
+Consistent incomplete, mixed, and unverified traces can still be imported for
+review. ZIP and member hashes establish byte integrity. Contributor and device
+authenticity and physical behavior require separate evidence. The public
+format has no binding from a nested trace to a top-level capture or from the
+nested evidence to the enclosing run's scenario, requested route, or build.
+Operators and reviewers establish those claims during qualification.
 
 For physical evidence review, inspect the imported `tier-execution.json` and its
 referenced artifacts in `tier-artifacts.json`. Record only physically reviewed
@@ -344,17 +368,17 @@ Home Assistant 2026.10.4 registers the **admin-only** WebSocket command `bluetoo
 
 `scanner_type=remote` means a candidate **remote scanner**, not necessarily an ESPHome active proxy or a proven connection route. The API cannot establish the ALLPOWERS station's active GATT source, proxy firmware, local adapter chipset or BlueZ version. Accordingly `doctor` / `run` leave `esphome_active_proxy` and the actual route **unknown/unverified**; passing `--route active_proxy` does not change that. The separate administrator-only `trace` command uses connected-backend evidence in schema v2 to report the observed GATT route when verifiable, without establishing RF or physical-output proof. The scanner command is not part of the unprivileged registry API: it needs an HA administrator account. **Do not make admin access a prerequisite** for ordinary `doctor`/`run`. A separate authorized HA host collector is still needed for host metadata unavailable through HA's API.
 
-`manifest/get` reports the installed integration version. The admin-only `allpowers_ble/hil/build` WebSocket command also hashes the installed integration files; the CLI computes the same sorted relative-path and file-byte SHA-256 over its checkout, excluding `__pycache__` and `.pyc`. The scan is bounded and fails closed if the file set changes while it runs. `verified` means the fingerprints match, the tracked integration subtree is clean, and Git supplies a valid commit SHA. `mismatch` means the file fingerprints differ (a matching manifest version does not change this). `unverified` means the endpoint is unavailable/unsupported, scanning failed, the checkout is dirty, or its Git commit cannot be established; the reason is recorded. Older HA installations remain usable with an unverified result.
+`manifest/get` reports the installed integration version. The admin-only `allpowers_ble/hil/build` WebSocket command also hashes the installed integration files; the CLI computes the same sorted relative-path and file-byte SHA-256 over its checkout, excluding `__pycache__` and `.pyc`. The checkout fingerprint includes the authoritative root `LICENSE` and `THIRD_PARTY_NOTICES.md` under those names, matching their paths in the HACS package. The scan is bounded and fails closed if the file set changes while it runs. `verified` means the fingerprints match, the tracked integration subtree and both root notices are clean, and Git supplies a valid commit SHA. `mismatch` means the file fingerprints differ (a matching manifest version does not change this). `unverified` means the endpoint is unavailable/unsupported, scanning failed, the checkout is dirty, or its Git commit cannot be established; the reason is recorded. Older HA installations remain usable with an unverified result.
 
-Install the development build from the exact clean checkout used by the CLI into HA's `custom_components/allpowers_ble`, then restart Home Assistant. Run `allpowers-ble-hil doctor` (or `run`/`trace`) and confirm `Installed integration build: verified` plus the reported installed commit SHA. Matching files on disk does not prove which Python modules are already loaded in memory; restart (or an explicitly performed integration reload where supported) after deployment before HIL execution. The toolkit never copies files or restarts/reloads HA automatically.
+Build the candidate from the exact clean checkout used by the CLI with `python scripts/build_release.py --clean`, then deploy every member of `dist/allpowers_ble.zip` into HA's `custom_components/allpowers_ble`, including `LICENSE` and `THIRD_PARTY_NOTICES.md`, and restart Home Assistant. A manual source-directory copy must copy those two authoritative root notices into the installed integration directory as well. Older/source-only installations that omit either notice will not match the complete checkout fingerprint until redeployed and restarted. Run `allpowers-ble-hil doctor` (or `run`/`trace`) and confirm `Installed integration build: verified` plus the reported installed commit SHA. Matching files on disk does not prove which Python modules are already loaded in memory; restart (or an explicitly performed integration reload where supported) after deployment before HIL execution. The toolkit never copies files or restarts/reloads HA automatically.
 
-The CLI currently requires Home Assistant Core **2026.8 or later** for the registry contract. Its scanner response contract has been checked against the **2026.10.4 Home Assistant source and upstream tests**, and is covered by local mock-based regression tests.
+Every live HIL command enforces the minimum in its checkout's `hacs.json` before discovery. The scanner response contract has been checked against the **2026.10.4 Home Assistant source and upstream tests**, and is covered by local mock-based regression tests; that historical source check is not a compatibility claim for current HIL runs.
 
 Operator-run tests recorded in PR #236 used Home Assistant Core **2026.10.4 in a Container** with an R600 (hardware 0.3, firmware 0.2), from test checkout `a4f2887782ad10b322772d81d4cf76c184c9fb9d`. The initial config-flow `probe-trace` succeeded over both local BlueZ and an ESPHome active proxy: each report records 16 events, one status-request TX, one RX, and zero dropped events or frames. Runtime route tracing was also exercised on both transports (26 GATT frames on local BlueZ; 27 on the active proxy, including 26 RX and one TX). These are operator-run hardware observations, separate from automated simulated GATT E2E tests; they do not establish that the current PR head was physically retested.
 
 The installed full integration build SHA remains **unverified**. A reported matching `hil_probe.py` file hash identifies only that file, not the complete installed build. The manual scanner-inventory preflight has not been demonstrated on a live instance, including its non-admin behavior. Do not mark #228 physically qualified from these tests: they provide no independent RF or physical-output evidence.
 
-### Live read-only pilot checklist (on a volunteer's HA 2026.10.4 machine)
+### Live read-only pilot checklist
 
 1. Install the *exact PR head* in a checkout with the isolated HIL requirements. Verify `doctor` can enumerate the ALLPOWERS R600 model/revisions without showing MACs, entity IDs or tokens. Use a dedicated HA test account; a normal (non-admin) account must still work for the core discovery APIs when permitted.
 2. Run `doctor --device 1`. Observe the separate integration/BLE/telemetry verdicts. If the `telemetry_available` diagnostic is disabled, record `inconclusive` and optionally enable **only that diagnostic entity** through HA's UI; do not change BLE routes or power outputs.
@@ -493,10 +517,10 @@ an SSH disconnect or producing a report does not itself imply HIL PASS.
 
 ## Verification
 
-## Guided scenario runner (#230)
+## Guided scenario runner (230)
 
-The scenario interface is being introduced incrementally. List declarations and
-inspect a side-effect-free plan with:
+The scenario interface is being introduced incrementally under issue #230.
+List declarations and inspect a side-effect-free plan with:
 
 ```bash
 python -m scripts.hil run --list-suites

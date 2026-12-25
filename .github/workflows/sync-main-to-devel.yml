@@ -40,6 +40,8 @@ jobs:
           MAIN_SHA: ${{ steps.sync.outputs['main-sha'] }}
           DEVEL_SHA: ${{ steps.sync.outputs['devel-sha'] }}
         run: |
-          echo "Reviewed main-to-devel sync PR: ${PR_URL}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Observed main ref: ${MAIN_SHA}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Observed devel ref: ${DEVEL_SHA}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Reviewed main-to-devel sync PR: ${PR_URL}"
+            echo "Observed main ref: ${MAIN_SHA}"
+            echo "Observed devel ref: ${DEVEL_SHA}"
+          } >> "$GITHUB_STEP_SUMMARY"

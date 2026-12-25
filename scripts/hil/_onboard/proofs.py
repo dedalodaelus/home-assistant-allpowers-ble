@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from ..tier_contract import REQUESTED_ROUTES
 from .contracts import VERIFIED_ROUTES
 
 
@@ -208,7 +209,7 @@ def _valid_bronze_capture(
         not isinstance(probe, dict)
         or probe.get("outcome") != "pass"
         or probe.get("route") not in routes
-        or requested_route not in {"auto", *VERIFIED_ROUTES}
+        or requested_route not in REQUESTED_ROUTES
         or (requested_route != "auto" and probe.get("route") != requested_route)
         or type(probe.get("session_generation")) is not int
         or probe["session_generation"] < 1

@@ -68,7 +68,7 @@ custom_components/allpowers_ble/
 │   ├── api.py, commands.py
 │   ├── connection.py, gatt.py, notifications.py, probe.py
 │   ├── identity.py, maintenance.py, session.py, supervision.py, transactions.py
-│   ├── constants.py, model_support.py, models.py, observer.py, options.py
+│   ├── constants.py, model_profiles.py, model_support.py, models.py, observer.py, options.py
 │   ├── setup.py, utils.py
 │   └── decisions/
 │       ├── __init__.py              # intentionally minimal
@@ -100,15 +100,16 @@ subpackage.
 | `client.py` | Home Assistant adapter. Resolves fresh `BLEDevice` instances and connected routes, supplies connector and lifecycle callbacks, provides the HIL candidate-policy lookup, and revokes entry-scoped HIL grants. It owns no BLE session state. |
 | `device_client/core.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. Injected callbacks provide device discovery, route attribution, connector behavior, candidate policy, and grant cleanup. |
 | `device_client/api.py`, `device_client/commands.py` | Public runtime operations and serialized output, settings, and keepalive commands operating on the single core owner. |
-| `device_client/connection.py`, `device_client/notifications.py`, `device_client/maintenance.py`, `device_client/supervision.py`, `device_client/transactions.py`, `device_client/session.py`, `device_client/identity.py` | Runtime connection, notification, maintenance, supervision, transaction, session, and identity operations. Each receives the core owner explicitly; none creates a second transport or lock. |
+| `device_client/connection.py`, `device_client/notifications.py`, `device_client/maintenance.py`, `device_client/supervision.py`, `device_client/reconnect.py`, `device_client/transactions.py`, `device_client/session.py`, `device_client/identity.py` | Runtime connection, notification, maintenance, supervision, route-triggered retry, transaction, session, and identity operations. Each receives the core owner explicitly; none creates a second transport or lock. |
 | `device_client/probe.py`, `device_client/gatt.py` | Read-only device probe and GATT topology validation using injected device, route, connector, and observer functions. |
-| `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model capabilities, and runtime constants. |
+| `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/model_profiles.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model policy and profile data, and runtime constants. |
 | `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
 | `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
 | `hil/core.py`, `hil/client.py` | Home Assistant-independent bounded capture state, TX classification, and value-only observer formatting. These modules depend only on the standard library and the protocol/device-client value APIs. |
 | `hil/capabilities.py`, `hil/probe.py`, `hil/trace.py`, `hil/write.py` | Home Assistant HIL capability endpoint, config-flow probe capture, WebSocket trace lifecycle, and experimental-write grants. The single BLE session owner remains in `device_client/core.py`. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
-| `config_flow.py` | Discovery, candidate filtering, active protocol probe, duplicate prevention, reconfigure flow for mutable entry data, and options flow. |
+| `config_flow.py` | Bluetooth setup, active protocol probe, duplicate prevention, and options flow. |
+| `_config_flow/discovery.py`, `_config_flow/reconfigure.py` | Discovery matching/display helpers and the reconfiguration flow. |
 | `entity.py` | Device metadata and freshness-based availability classes. |
 | Platform modules | Home Assistant entities and service error translation. |
 | `diagnostics.py` | Redacted entry/device diagnostics. |
@@ -164,7 +165,8 @@ selects whether to retain state, persist the current identity, or adopt the
 pending candidate. The
 client applies adoption, clears conflict state, and invokes persistence
 callbacks; the helper owns none of those effects. The helper uses only
-`device_client/model_support.py` and the Python standard library, so both
+`device_client/model_support.py` and the Python standard library. The policy
+module re-exports profile values from `device_client/model_profiles.py`; both
 modules remain importable without the Home Assistant package.
 
 ```mermaid
@@ -216,10 +218,11 @@ The enforced contracts are:
   sibling pure decisions and `device_client/model_support.py`. It does not
   import the live client, runtime orchestration, GATT, HIL, or Home Assistant.
   The type-only `SettingsData` protocol reference is permitted.
-- The shared device-client value modules `constants.py`, `model_support.py`,
-  `models.py`, and `observer.py` have their own small dependency contracts.
-  In particular, `model_support.py` remains standard-library-only, and model
-  and observer APIs cannot acquire live client or GATT dependencies transitively.
+- The shared device-client value modules `constants.py`, `model_profiles.py`,
+  `model_support.py`, `models.py`, and `observer.py` have small dependency
+  contracts. `model_profiles.py` is dependency-free; `model_support.py` imports
+  it and remains standard-library-only. Model and observer APIs cannot acquire
+  live client or GATT dependencies transitively.
 - `hil/core.py` and `hil/client.py` use standard-library code,
   `protocol/`, and the device-client `constants`, `models`, `observer`,
   and pure `model_support` APIs. They do not import the live client, GATT,
@@ -363,6 +366,17 @@ Before each connection attempt the client asks Home Assistant for a fresh
 connectable `BLEDevice`. This permits failover between local adapters and Bluetooth
 proxies. Exponential backoff is capped by the configured maximum delay and adds
 bounded jitter to reduce synchronized reconnect spikes across multiple devices.
+Retry waits can end early when the selected connectable route becomes available or
+changes. Across consecutive failed connection setups, the client enforces a
+one-second minimum spacing between attempt starts. Route changes observed before
+that floor are coalesced; once the floor is met, a newly observed route can trigger
+an early retry. Without a route change, the complete jittered exponential fallback
+is preserved, and an attempt starts only after both its fallback deadline and the
+minimum floor have elapsed. Repeated advertisements selecting the same route do not
+bypass this wait. A successful connection resets the failure backoff and the
+unsuccessful-setup spacing floor; a healthy session's ordinary disconnect recovery
+retains its separate short retry delay. This bounds integration-owned retries during
+repeated route changes without imposing a physical BLE connection deadline.
 
 ## Runtime initialization deadlines and ownership
 
@@ -405,9 +419,11 @@ the current GATT generation. The normal write helper bounds the initial status
 request at 10 seconds. On an already-loaded client, the connected-state watchdog
 initiates recovery after the configured `watchdog_timeout` (45 seconds by
 default) if no valid status or packet arrives. These are separate readiness and
-recovery contracts, not extensions of the GATT setup deadline. A startup wait
-that expires after the initial status request was sent records the
-`first_telemetry` stage through the connection trace and a sanitized debug log.
+recovery contracts, not extensions of the GATT setup deadline. A readiness
+timeout records `first_telemetry` only when the runtime is still connected, an
+initial status-request timestamp exists, and the active session has accepted no
+status notifications. A timeout after status telemetry was accepted does not by
+itself establish a first-telemetry failure.
 
 Failed-setup cleanup and normal disconnect each use the existing 10-second
 write/disconnect bound. Cancellation is propagated to Bleak or the proxy
@@ -415,11 +431,21 @@ backend. The integration only clears transport ownership after disconnect is
 confirmed; if cleanup fails, it retains the client and stops automatic recovery.
 A timeout or backend cancellation alone does not prove that a radio or proxy
 slot was physically released. Backend behavior before `establish_connection()`
-returns remains owned by the connector and selected backend.
+returns remains owned by the connector and selected backend. Since #596 was
+closed by [PR #600](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/600),
+the HA adapter reserves the normalized address synchronously before runtime
+acquisition and retains that reservation while acquisition or cleanup remains
+unresolved. Runtime and temporary-probe callers therefore cannot concurrently
+claim that address through this adapter. The deterministic fake-GATT lifecycle
+coverage is in [`test_probe_runtime_ownership.py`](../../tests/homeassistant/test_probe_runtime_ownership.py);
+it proves integration behavior, not physical single-link enforcement or radio
+slot release.
 
 ## Runtime traffic contract and IoT class
 
-The integration is classified as `local_polling` because normal runtime behavior
+AP S700 V2.0 uses passive status notifications; its runtime suppresses status
+polls, refresh requests, and keepalive. It confirms identity from valid
+same-session status. The integration is classified as `local_polling` because normal runtime behavior
 combines periodic local status requests with asynchronous BLE notifications.
 
 - Polling traffic: status requests are scheduled by `status_interval`.
@@ -495,11 +521,18 @@ mask, and sends the complete value. Unknown bits are preserved. Settings writes
 use the same pending-transaction model as output writes.
 
 Before any write frame is built, the client enforces revision-aware model
-capabilities at the transport boundary under the operation lock:
+capabilities and an explicit semantic contract for the runtime profile at the
+transport boundary under the operation lock:
 
 - output writes require `write_output_controls`;
 - settings updates require `write_settings_controls`;
 - settings keepalive requires `write_settings_keepalive`.
+
+Output commands require an output contract; settings updates and keepalive
+require a settings contract. Semantic validators check snapshot values, while
+contract presence authorizes the validator to be used for production writes.
+HIL candidates continue to use their candidate policy's own mandatory semantic
+validator and do not pass through these production gates.
 
 Entity availability remains a UI guard only. Runtime profile downgrades are
 therefore enforced even for direct internal client calls.
@@ -584,6 +617,12 @@ The integration currently persists config entries at schema version `1.2`.
   - `address` (`str`, normalized uppercase Bluetooth MAC address)
   - `device_name` (`str`, mutable display label)
   - `device_identity` (`str`, model family established by the setup probe)
+  - `device_identity_conflict` (`bool`, fail-closed identity state)
+  - `registry_id` (`str`, current registry namespace)
+  - `previous_registry_id` and `replace_device` (temporary registry-transition
+    markers, consumed after runtime readiness and successful registry transition,
+    before platform forwarding completes)
+  - `entity_id_prefix` (optional replacement entity namespace)
 - `entry.options`
   - `status_interval` (`float`)
   - `stale_timeout` (`float`)
@@ -604,3 +643,22 @@ partially initializing.
 
 Migration does not perform network I/O, does not mutate unique IDs, and is
 idempotent once an entry reaches the latest schema.
+
+The address-change transition fields are not schema-version migration state:
+they are written by the reconfigure flow. After runtime readiness, setup applies
+the registry transition and consumes the markers before forwarding platforms;
+a later platform-forwarding failure does not restore the markers or roll back
+registry changes. Same-device migration preserves registry records and existing
+user-facing entity IDs/customizations while changing internal unique IDs and
+device identifiers to the new namespace. Replacement creates a new namespace,
+sets the optional entity-ID prefix, and retires the prior registry records.
+Entries without `registry_id` use the Bluetooth address fallback for entity and
+device identifiers. See the owning
+[`const.py`](../../custom_components/allpowers_ble/const.py),
+[`reconfigure.py`](../../custom_components/allpowers_ble/_config_flow/reconfigure.py),
+[`registry.py`](../../custom_components/allpowers_ble/registry.py),
+[`entity.py`](../../custom_components/allpowers_ble/entity.py), and setup
+ordering in [`__init__.py`](../../custom_components/allpowers_ble/__init__.py).
+
+
+Experimental output authority is separate from production profile permissions. The reviewed per-profile policy defines a versioned scope, options persist consent independently for AC and DC, and the serialized BLE write boundary rechecks current-session HW/FW evidence, consent, fresh state, and the output semantic contract immediately before submission.

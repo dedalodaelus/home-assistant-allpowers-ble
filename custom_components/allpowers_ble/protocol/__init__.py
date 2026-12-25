@@ -29,7 +29,11 @@ from .models import (
     WorkMode,
 )
 from .semantics import (
+    has_output_write_contract,
+    has_settings_write_contract,
+    preserved_output_flags,
     settings_write_validation_errors,
+    status_satisfies_output_contract,
     status_write_validation_errors,
 )
 
@@ -54,8 +58,12 @@ __all__ = [
     "encode_settings_control",
     "encode_status_request",
     "format_version",
+    "has_output_write_contract",
+    "has_settings_write_contract",
+    "preserved_output_flags",
     "updated_settings",
     "xor_checksum",
     "settings_write_validation_errors",
     "status_write_validation_errors",
+    "status_satisfies_output_contract",
 ]

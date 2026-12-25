@@ -15,6 +15,7 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.reconnect import observe_retry_route
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 
 from tests.ha_stubs import (
@@ -100,8 +101,11 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
     def loop_time() -> float:
         return now
 
-    async def send_keepalive(*, expected_session_generation: int | None = None) -> None:
+    async def send_keepalive(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         assert expected_session_generation == 1
+        assert automatic
         calls.append("keepalive")
         client._last_settings_keepalive_monotonic = now
 
@@ -128,6 +132,81 @@ async def test_maintenance_keepalive_is_not_starved_by_due_status_request(
     await client._maintenance_loop()
 
     assert calls == ["keepalive", "status"]
+
+
+@pytest.mark.asyncio
+async def test_due_keepalive_runs_while_status_poll_retry_is_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=60,
+        stale_timeout=120,
+        watchdog_timeout=300,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+        settings_stale_timeout=120,
+    )
+    options.validate()
+    client = make_client(options)
+    client._connected = True
+    client._active_session_generation = 1
+    for field in (
+        "_connected_monotonic",
+        "_status_monotonic",
+        "_last_packet_monotonic",
+        "_settings_monotonic",
+    ):
+        setattr(client, field, 100.0)
+    client._settings = settings()
+    client._last_status_request_monotonic = 40.0
+    client._last_settings_keepalive_monotonic = 40.0
+    client._initial_settings_keepalive_pending = False
+    client._status_poll_retry_not_before_monotonic = 130.0
+    now = [100.0]
+    calls: list[str] = []
+    waits: list[float | None] = []
+
+    def loop_time() -> float:
+        return now[0]
+
+    async def send_keepalive(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
+        assert expected_session_generation == 1
+        assert automatic
+        calls.append("keepalive")
+        client._last_settings_keepalive_monotonic = now[0]
+
+    async def request_status(
+        *,
+        expected_session_generation: int | None = None,
+        _maintenance_poll_id: int | None = None,
+    ) -> None:
+        assert expected_session_generation == 1
+        assert _maintenance_poll_id is not None
+        calls.append("status")
+        client._last_status_request_monotonic = now[0]
+
+    async def wait_for_wakeup(timeout: float | None) -> None:
+        waits.append(timeout)
+        if len(waits) == 1:
+            now[0] = 101.0
+        elif len(waits) == 2:
+            now[0] = 130.0
+        elif len(waits) == 3:
+            client._stop_event.set()
+        else:
+            raise AssertionError("maintenance loop waited more than three times")
+
+    client._loop_time = loop_time  # type: ignore[method-assign]
+    monkeypatch.setattr(client, "async_send_settings_keepalive", send_keepalive)
+    monkeypatch.setattr(client, "async_request_status", request_status)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", wait_for_wakeup)
+    await client._maintenance_loop()
+
+    assert calls == ["keepalive", "status"]
+    assert waits == [pytest.approx(30.0), pytest.approx(29.0), pytest.approx(30.0)]
+    assert client._status_poll_retry_not_before_monotonic is None
 
 
 def test_next_maintenance_deadline_prefers_earliest_deadline() -> None:
@@ -510,9 +589,12 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
     client._stop_event = IterationStop()  # type: ignore[assignment]
     sends = 0
 
-    async def send(*, expected_session_generation: int | None = None) -> None:
+    async def send(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         nonlocal sends
         assert expected_session_generation == 1
+        assert automatic
         sends += 1
         client._initial_settings_keepalive_pending = False
         client._last_settings_keepalive_monotonic = monotonic()
@@ -535,8 +617,11 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
         monotonic() - options.settings_keepalive_interval - 1
     )
 
-    async def fail_send(*, expected_session_generation: int | None = None) -> None:
+    async def fail_send(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
         assert expected_session_generation == 1
+        assert automatic
         raise StateUnavailableError("stale")
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", fail_send)
@@ -548,7 +633,8 @@ async def test_maintenance_initial_and_periodic_settings_keepalive(
     )
     client._last_settings_keepalive_attempt_monotonic = None
 
-    async def fail_direct_send() -> None:
+    async def fail_direct_send(*, automatic: bool = False) -> None:
+        assert automatic
         raise NotConnectedError("offline")
 
     monkeypatch.setattr(client, "async_send_settings_keepalive", fail_direct_send)
@@ -613,9 +699,19 @@ async def test_sleep_fresh_device_and_freshness_notifications(
 
 
 @pytest.mark.asyncio
-async def test_retry_wait_is_woken_by_a_fresh_advertisement() -> None:
+async def test_retry_wait_is_woken_when_a_route_reappears_or_changes() -> None:
     client = make_client()
-    generation = client._advertisement_generation
+    route = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-a"},
+    )
+    selected_route: list[Any | None] = [route]
+    client._device_provider = lambda address: selected_route[0]
+    info = SimpleNamespace(name=client.advertised_name, rssi=-50)
+    client.update_advertisement(info)
+    generation = client._retry_route_generation
+    client._advertisement_event.clear()
+
     wait = asyncio.create_task(
         client._wait_for_retry_trigger(
             after_generation=generation,
@@ -624,15 +720,65 @@ async def test_retry_wait_is_woken_by_a_fresh_advertisement() -> None:
     )
     await asyncio.sleep(0)
 
-    client.update_advertisement(SimpleNamespace(name=client.advertised_name, rssi=None))
+    for rssi in (-51, -52, -53):
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=rssi)
+        )
+    assert client._retry_route_generation == generation
+    assert not client._advertisement_event.is_set()
+
+    selected_route[0] = None
+    for rssi in (-54, -55, -56):
+        client.update_advertisement(
+            SimpleNamespace(name=client.advertised_name, rssi=rssi)
+        )
+    assert client._retry_route_generation == generation
+    selected_route[0] = route
+    client.update_advertisement(info)
 
     assert await wait is True
+    assert client._retry_route_generation == generation + 1
+
+    selected_route[0] = SimpleNamespace(
+        address=client.address,
+        details={"source": "proxy-b"},
+    )
+    client.update_advertisement(info)
+    assert client._retry_route_generation == generation + 2
+
+
+def test_retry_route_identity_handles_adapter_paths_and_address_fallback() -> None:
+    client = make_client()
+    address_device: Any = SimpleNamespace(address=client.address, details={})
+
+    assert not observe_retry_route(
+        client,
+        address_device,
+        allow_early_retry=False,
+    )
+    assert client._retry_route_key == ("address", client.address)
+    assert client._retry_route_generation == 0
+
+    path_device: Any = SimpleNamespace(
+        address=client.address,
+        details={
+            "path": "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+            "source": "proxy-a",
+        },
+    )
+    assert observe_retry_route(client, path_device, allow_early_retry=True)
+    assert client._retry_route_key == (
+        "path",
+        "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+    )
+    assert not observe_retry_route(client, path_device, allow_early_retry=True)
+    assert client._retry_route_generation == 1
 
 
 @pytest.mark.asyncio
 async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> None:
     client = make_client()
-    client._advertisement_generation = 2
+    client._retry_route_generation = 2
     assert await client._wait_for_retry_trigger(
         after_generation=1,
         timeout=1,
@@ -663,7 +809,7 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
 
     class AdvertisementOnClear:
         def clear(self) -> None:
-            raced._advertisement_generation += 1
+            raced._retry_route_generation += 1
 
         async def wait(self) -> None:
             raise AssertionError("the generation check should avoid waiting")
@@ -676,3 +822,85 @@ async def test_retry_wait_handles_immediate_timeout_stop_and_clear_race() -> Non
         after_generation=0,
         timeout=1,
     )
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_enforces_route_floor_after_jitter_expires() -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + 0.04
+
+    class RouteAppearsDuringClear:
+        appeared = False
+
+        def clear(self) -> None:
+            if not self.appeared:
+                self.appeared = True
+                client._retry_route_generation += 1
+
+        async def wait(self) -> None:
+            await asyncio.Event().wait()
+
+        def set(self) -> None:
+            return None
+
+    client._advertisement_event = RouteAppearsDuringClear()  # type: ignore[assignment]
+
+    started = monotonic()
+    assert await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=0.005,
+    )
+
+    assert monotonic() - started >= 0.035
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("floor_delay", "fallback_delay", "minimum_elapsed"),
+    [
+        (0.02, 0.06, 0.05),
+        (-0.01, 0.03, 0.025),
+        (0.06, 0.01, 0.055),
+    ],
+    ids=["floor-before-fallback", "floor-already-elapsed", "fallback-before-floor"],
+)
+async def test_retry_wait_without_route_preserves_fallback_deadline(
+    floor_delay: float,
+    fallback_delay: float,
+    minimum_elapsed: float,
+) -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + floor_delay
+
+    started = monotonic()
+    assert not await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=fallback_delay,
+    )
+    elapsed = monotonic() - started
+
+    assert elapsed >= minimum_elapsed
+    assert elapsed < max(floor_delay, fallback_delay, 0.0) + 0.2
+
+
+@pytest.mark.asyncio
+async def test_retry_wait_allows_route_change_at_floor_before_long_fallback() -> None:
+    client = make_client()
+    client._retry_not_before_monotonic = monotonic() + 0.04
+
+    async def change_route() -> None:
+        await asyncio.sleep(0.005)
+        client._retry_route_generation += 1
+        client._advertisement_event.set()
+
+    started = monotonic()
+    route_change = asyncio.create_task(change_route())
+    assert await client._wait_for_retry_trigger(
+        after_generation=0,
+        timeout=0.2,
+    )
+    elapsed = monotonic() - started
+    await route_change
+
+    assert elapsed >= 0.035
+    assert elapsed < 0.15

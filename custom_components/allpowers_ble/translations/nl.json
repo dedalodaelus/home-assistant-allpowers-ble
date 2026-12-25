@@ -1,0 +1,260 @@
+{
+  "config": {
+    "abort": {
+      "no_devices_found": "Geen compatibel ALLPOWERS-apparaat gevonden waarmee verbinding kan worden gemaakt. Controleer of het apparaat is ingeschakeld en zichtbaar is voor een Bluetooth-proxy of lokale adapter.",
+      "not_connectable": "De ontdekkingsbron kan geen actieve Bluetooth-verbindingen maken. Gebruik een ESPHome Bluetooth-proxy waarmee verbinding kan worden gemaakt of een ondersteunde lokale adapter.",
+      "not_supported": "Dit ALLPOWERS-model gebruikt een niet-ondersteunde protocolversie.",
+      "reconfigure_changed": "Deze invoer is gewijzigd terwijl de herconfiguratie werd gestart. Open de herconfiguratie opnieuw om de huidige instellingen te gebruiken.",
+      "reconfigure_entry_removed": "Deze invoer is verwijderd terwijl de herconfiguratie werd gestart."
+    },
+    "error": {
+      "already_configured": "Dit Bluetooth-adres is al geconfigureerd in een andere ALLPOWERS BLE-invoer.",
+      "reconfigure_changed": "Deze invoer is gewijzigd of verwijderd terwijl de herconfiguratie het apparaat controleerde. Controleer de huidige instellingen en probeer het opnieuw.",
+      "device_change_required": "Geef bij het wijzigen van het Bluetooth-adres aan of dit hetzelfde fysieke apparaat of een vervangend apparaat is.",
+      "registry_conflict": "De doelidentiteit in het register is al in gebruik. Er zijn geen configuratie- of registergegevens gewijzigd.",
+      "failed_unload": "De integratie kon niet worden ontladen. Start Home Assistant opnieuw voordat je opnieuw configureert; opnieuw laden kan deze toestand niet herstellen. Er zijn geen wijzigingen toegepast.",
+      "unload_in_progress": "De integratie wordt ontladen. Wacht tot dit is voltooid voordat je opnieuw configureert. Als het ontladen mislukt, start Home Assistant opnieuw. Er zijn geen wijzigingen toegepast.",
+      "cannot_connect": "Verbinding maken via een beschikbare Bluetooth-adapter of proxy is niet mogelijk.",
+      "connect_timeout": "Het instellen van de verbinding duurde langer dan de time-out van de verbindingstest voordat een BLE-sessie tot stand kon worden gebracht.",
+      "gatt_unavailable": "Het apparaat is verbonden, maar de vereiste ALLPOWERS GATT-service of kenmerken waren niet beschikbaar.",
+      "not_supported": "Het geselecteerde apparaat is niet compatibel met deze integratie.",
+      "notify_failed": "Het apparaat is verbonden, maar het instellen van meldingen is mislukt voordat de telemetrie kon worden gevalideerd.",
+      "timeout": "Het apparaat is verbonden, maar heeft vóór de time-out geen geldig statusframe geretourneerd.",
+      "transport_cleanup_failed": "Een eerdere Bluetooth-verbindingstest kon niet bevestigen dat de verbinding was vrijgegeven. Start Home Assistant opnieuw voordat je het opnieuw probeert.",
+      "unknown": "Onverwachte fout bij het valideren van het apparaat. Bekijk de logboeken voor meer informatie."
+    },
+    "step": {
+      "confirm": {
+        "description": "Verbinden met {name}, de FFF0/FFF1/FFF2-GATT-interface controleren en een statusframe met geldige controlesom vereisen voordat de invoer wordt gemaakt?",
+        "title": "ALLPOWERS-energiestation toevoegen"
+      },
+      "user": {
+        "data": {
+          "address": "Apparaat"
+        },
+        "description": "Selecteer een compatibel apparaat dat momenteel zichtbaar is voor een Bluetooth-adapter waarmee verbinding kan worden gemaakt of een ESPHome Bluetooth-proxy.",
+        "title": "ALLPOWERS-apparaat selecteren"
+      },
+      "reconfigure": {
+        "data": {
+          "address": "Bluetooth-adres",
+          "device_change": "Relatie met fysiek apparaat (vereist bij wijziging van het adres)",
+          "device_name": "Weergavenaam"
+        },
+        "description": "Hetzelfde fysieke apparaat behoudt entiteits-ID’s en aanpassingen. Een vervangend apparaat verwijdert oude records en gebruikt nieuwe standaard-entiteits-ID’s; werk automatiseringen en dashboards zelf bij. Kies bij een overgang die nog niet is voltooid een van beide opties voor het huidige adres om het opnieuw te proberen of te vervangen. Keer terug naar het geregistreerde oorspronkelijke adres en kies Hetzelfde fysieke apparaat om een onvoltooide vervanging te annuleren. De integratie kan de fysieke identiteit niet verifiëren.",
+        "title": "ALLPOWERS BLE opnieuw configureren"
+      }
+    }
+  },
+  "selector": {
+    "device_change": {
+      "options": {
+        "same_device": "Hetzelfde fysieke apparaat: registeridentiteiten behouden",
+        "replacement": "Vervangend apparaat: oude records verwijderen en nieuwe identiteiten maken"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "ac_output": {
+        "name": "AC-uitgang"
+      },
+      "charging": {
+        "name": "Invoer actief"
+      },
+      "connected": {
+        "name": "Verbonden"
+      },
+      "dc_output": {
+        "name": "DC-uitgang"
+      },
+      "discharging": {
+        "name": "Uitvoer actief"
+      },
+      "light_output": {
+        "name": "Lichtuitgang"
+      },
+      "settings_available": {
+        "name": "Instellingen beschikbaar"
+      },
+      "telemetry_available": {
+        "name": "Telemetrie beschikbaar"
+      }
+    },
+    "button": {
+      "reconnect": {
+        "name": "Opnieuw verbinden"
+      },
+      "refresh": {
+        "name": "Status vernieuwen"
+      },
+      "settings_keepalive": {
+        "name": "Keepalive voor instellingen verzenden"
+      }
+    },
+    "number": {
+      "settings_keepalive_interval": {
+        "name": "Keepalive-interval voor instellingen"
+      },
+      "status_interval": {
+        "name": "Statusaanvraaginterval"
+      }
+    },
+    "select": {
+      "eco_timeout": {
+        "name": "ECO-uitschakeltijd",
+        "state": {
+          "four_hours": "4 uur",
+          "one_hour": "1 uur",
+          "six_hours": "6 uur",
+          "two_hours": "2 uur"
+        }
+      },
+      "work_mode": {
+        "name": "Werkmodus",
+        "state": {
+          "fast": "Snel",
+          "mute": "Stil",
+          "standard": "Standaard"
+        }
+      }
+    },
+    "sensor": {
+      "battery": {
+        "name": "Batterij"
+      },
+      "firmware_version": {
+        "name": "Firmwareversie"
+      },
+      "hardware_version": {
+        "name": "Hardwareversie"
+      },
+      "input_power": {
+        "name": "Ingangsvermogen"
+      },
+      "output_power": {
+        "name": "Uitgangsvermogen"
+      },
+      "protocol_errors": {
+        "name": "Protocolfouten"
+      },
+      "parser_discards": {
+        "name": "Door parser verworpen gegevens"
+      },
+      "reconnects": {
+        "name": "Herverbindingen"
+      },
+      "remaining_time": {
+        "name": "Resterende tijd"
+      },
+      "rssi": {
+        "name": "Signaalsterkte"
+      },
+      "watchdog_resets": {
+        "name": "Watchdog-resets"
+      }
+    },
+    "switch": {
+      "ac_output": {
+        "name": "AC-uitgang"
+      },
+      "car_charger": {
+        "name": "Autolader"
+      },
+      "dc_output": {
+        "name": "DC-uitgang"
+      },
+      "eco_mode": {
+        "name": "ECO-modus"
+      },
+      "light": {
+        "name": "Licht"
+      }
+    }
+  },
+  "options": {
+    "error": {
+      "invalid_boolean": "Voer true of false in.",
+      "invalid_number": "Voer een geldig getal in.",
+      "out_of_range": "De waarde valt buiten het toegestane bereik.",
+      "settings_stale_timeout_must_exceed_keepalive_interval": "Als keepalive is ingeschakeld, moet de time-out voor verouderde instellingen langer zijn dan het keepalive-interval.",
+      "stale_timeout_must_exceed_status_interval": "De time-out voor verouderde telemetrie moet langer zijn dan het statusaanvraaginterval.",
+      "watchdog_timeout_must_exceed_stale_timeout": "De time-out van de protocolwatchdog moet langer zijn dan de time-out voor verouderde telemetrie."
+    },
+    "step": {
+      "init": {
+        "title": "ALLPOWERS BLE-opties",
+        "sections": {
+          "connection_health": {
+            "name": "Verbindingsstatus",
+            "data": {
+              "status_interval": "Statusaanvraaginterval (seconden)",
+              "stale_timeout": "Time-out voor verouderde telemetrie (seconden)",
+              "watchdog_timeout": "Time-out van protocolwatchdog (seconden)"
+            }
+          },
+          "advanced_timing": {
+            "name": "Geavanceerde timing",
+            "data": {
+              "reconnect_max_delay": "Maximale vertraging voor opnieuw verbinden (seconden)",
+              "settings_stale_timeout": "Time-out voor verouderde instellingen (seconden)",
+              "settings_keepalive": "Keepalive voor instellingen inschakelen",
+              "settings_keepalive_interval": "Keepalive-interval voor instellingen (seconden)"
+            }
+          },
+          "experimental_controls": {
+            "data": {
+              "enable_car_charger": "Experimentele bediening van de autolader inschakelen"
+            },
+            "data_description": {
+              "enable_car_charger": "Experimenteel schrijfpad. Laat dit uitgeschakeld tenzij ondersteuning voor jouw model en revisie is geverifieerd."
+            }
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "command_disconnected": {
+      "message": "Het apparaat is momenteel niet verbonden. Wacht tot de Bluetooth-verbinding is hersteld en probeer het opnieuw."
+    },
+    "command_timeout": {
+      "message": "De opdracht is verlopen voordat het apparaat deze bevestigde. Probeer het over enkele seconden opnieuw."
+    },
+    "command_stale_state": {
+      "message": "Voordat deze opdracht kan worden verzonden, is een actuele momentopname van het apparaat vereist. Wacht tot de telemetrie is bijgewerkt en probeer het opnieuw."
+    },
+    "command_unsupported": {
+      "message": "Deze opdracht wordt niet ondersteund door het huidige model of de huidige protocolstatus."
+    },
+    "command_transport": {
+      "message": "De Bluetooth-transportverbinding is mislukt tijdens het verzenden van de opdracht. Controleer de verbinding en probeer het opnieuw."
+    },
+    "command_unconfirmed": {
+      "message": "Het apparaat heeft de vorige opdracht nog niet bevestigd. Wacht op een nieuwe update en probeer het opnieuw."
+    }
+  },
+  "issues": {
+    "failed_unload": {
+      "description": "Home Assistant kon {entry_title} niet ontladen, waardoor deze invoer in de niet-herstelbare toestand FAILED_UNLOAD achterbleef. Opnieuw laden of configureren kan deze toestand niet herstellen. Start Home Assistant opnieuw; verwijder de invoer niet en maak deze niet opnieuw. Opgeslagen opties blijven in behandeling tot de herstart. Als de fout terugkeert, download je de diagnostiek en bekijk je de ontlaadfout in de logboeken. Deze waarschuwing verdwijnt na een geslaagde nieuwe installatie.",
+      "title": "Herstart vereist na ontlaadfout voor {entry_title}"
+    },
+    "invalid_migrated_options": {
+      "description": "De gemigreerde opties voor {entry_title} zijn ongeldig en deze invoer kan niet veilig worden geladen. Configureer de integratie-invoer opnieuw en behoud de standaardrelaties tussen opties (`status_interval` < `stale_timeout` < `watchdog_timeout`).",
+      "title": "Ongeldige gemigreerde opties in {entry_title}"
+    },
+    "persistent_no_route": {
+      "description": "Drie opeenvolgende verbindingspogingen voor {entry_title} zijn mislukt omdat Home Assistant geen Bluetooth-route vond waarmee verbinding kon worden gemaakt. Controleer de verbinding met de Bluetooth-proxy en de beschikbaarheid van de adapter; zorg ervoor dat geen andere app het station verbonden houdt.",
+      "title": "Geen Bluetooth-route beschikbaar voor {entry_title}"
+    },
+    "repeated_watchdog_resets": {
+      "description": "De integratie moest herhaaldelijk opnieuw verbinding maken met {entry_title} vanwege resets van de telemetrie- of transportwatchdog. Verbeter de BLE-signaalkwaliteit, vermijd agressieve timingwaarden en controleer of slechts één actieve BLE-client het station bedient.",
+      "title": "Herhaald opnieuw verbinden door watchdog voor {entry_title}"
+    },
+    "unexpected_runtime_task_failure": {
+      "description": "Een vereiste verbindings- of onderhoudstaak voor {entry_title} is herhaaldelijk mislukt, of de BLE-verbinding kon niet veilig worden vrijgegeven. Automatisch herstel is gestopt en schrijven is uitgeschakeld. Laad de integratie-invoer opnieuw om het opnieuw te proberen. Als Home Assistant de invoer niet kan ontladen of het probleem terugkeert, start Home Assistant opnieuw en bekijk de opgeschoonde integratiediagnostiek en logboeken. Deze waarschuwing verdwijnt pas nadat een volledige cyclus van statuspolling en onderhoud is geslaagd of nadat de invoer is verwijderd.",
+      "title": "Automatisch herstel gestopt voor {entry_title}"
+    }
+  },
+  "title": "ALLPOWERS BLE"
+}

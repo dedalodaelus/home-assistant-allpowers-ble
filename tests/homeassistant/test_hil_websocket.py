@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
+from zipfile import ZipFile
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -253,6 +256,72 @@ async def test_installed_build_fingerprint_is_admin_only(
     assert failed["success"] is False
     assert failed["error"]["code"] == "scan_failed"
     assert failed["error"]["message"] == "Integration fingerprint unavailable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_notice", ["LICENSE", "THIRD_PARTY_NOTICES.md"])
+async def test_installed_build_fingerprint_matches_extracted_archive(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    missing_notice: str,
+) -> None:
+    """The installed digest requires both notices and tracks ordinary files."""
+    from custom_components import allpowers_ble
+    from scripts.hil import environment
+    from scripts.repository.release.build_release import build_release
+
+    archive = tmp_path / "allpowers_ble.zip"
+    build_release(archive, clean=False)
+    config_dir = tmp_path / "config"
+    package_dir = config_dir / "custom_components" / "allpowers_ble"
+    package_dir.mkdir(parents=True)
+    with ZipFile(archive) as source:
+        source.extractall(package_dir)
+    monkeypatch.setattr(allpowers_ble, "__file__", str(package_dir / "__init__.py"))
+
+    runner_fingerprint = environment.local_integration_fingerprint()
+    assert runner_fingerprint is not None
+
+    await async_register(hass)
+    ws = await hass_ws_client()
+    await ws.send_json_auto_id({"type": "allpowers_ble/hil/build"})
+    result = await ws.receive_json()
+    assert result["success"] is True
+    assert result["result"]["fingerprint"] == runner_fingerprint
+
+    notice_path = package_dir / missing_notice
+    original_notice = notice_path.read_bytes()
+    notice_path.unlink()
+    assert environment.local_integration_fingerprint() == runner_fingerprint
+
+    await ws.send_json_auto_id({"type": "allpowers_ble/hil/build"})
+    missing_result = await ws.receive_json()
+    assert missing_result["success"] is True
+    installed_fingerprint = missing_result["result"]["fingerprint"]
+    assert installed_fingerprint != runner_fingerprint
+
+    mismatch = environment.integration_build(
+        json.loads((package_dir / "manifest.json").read_text(encoding="utf-8")),
+        installed_fingerprint,
+    )
+    assert mismatch["build_match"] == "mismatch"
+    assert mismatch["installed_commit"]["value"] is None
+    assert mismatch["installed_commit"]["verified"] is False
+
+    notice_path.write_bytes(original_notice)
+    await ws.send_json_auto_id({"type": "allpowers_ble/hil/build"})
+    restored_result = await ws.receive_json()
+    assert restored_result["success"] is True
+    assert restored_result["result"]["fingerprint"] == runner_fingerprint
+
+    manifest = package_dir / "manifest.json"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    await ws.send_json_auto_id({"type": "allpowers_ble/hil/build"})
+    changed_result = await ws.receive_json()
+    assert changed_result["success"] is True
+    assert changed_result["result"]["fingerprint"] != runner_fingerprint
 
 
 @pytest.mark.asyncio

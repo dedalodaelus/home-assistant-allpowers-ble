@@ -256,6 +256,79 @@ async def test_hil_candidate_semantic_denial_has_zero_gatt_tx(
 
 
 @pytest.mark.asyncio
+async def test_hil_candidate_rejects_validator_that_differs_from_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble.hil import write as hil_write
+    from custom_components.allpowers_ble.const import (
+        NOTIFY_UUID,
+        SERVICE_UUID,
+        WRITE_UUID,
+    )
+    from custom_components.allpowers_ble.device_client.model_support import (
+        ModelFeature,
+        PhysicalPresence,
+    )
+    from custom_components.allpowers_ble.route_attribution import ConnectedRoute
+
+    client, fake = _connected_client()
+    client._status = _status()
+    client._status_monotonic = monotonic()
+    client._session_hardware_revision = ("test-hw", 1)
+    client._connected_route = (
+        1,
+        ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
+    )
+    support = SimpleNamespace(model="SYNTHETIC TEST MODEL", profile="synthetic-v1")
+    _set_runtime_model_support(client, support)
+    client._settings = _settings(firmware_version="1.1")
+    client._settings_monotonic = monotonic()
+
+    def policy_validator(_profile: str, _status: object) -> bool:
+        return True
+
+    def supplied_validator(_profile: str, _status: object) -> bool:
+        return True
+
+    policy = hil_write.CandidatePolicy(
+        support.model,
+        "test-hw",
+        "1.1",
+        support.profile,
+        ModelFeature.DC_OUTPUT,
+        (SERVICE_UUID, WRITE_UUID, NOTIFY_UUID),
+        PhysicalPresence.PRESENT,
+        policy_validator,
+    )
+    monkeypatch.setattr(
+        hil_write,
+        "CANDIDATE_POLICIES",
+        {(support.model, "test-hw", "1.1", ModelFeature.DC_OUTPUT): policy},
+    )
+    monkeypatch.setattr(
+        client_module,
+        "model_feature_capability",
+        lambda _support, _feature: SimpleNamespace(
+            hil_candidate_eligible=True,
+            physical_presence=PhysicalPresence.PRESENT,
+        ),
+    )
+
+    with pytest.raises(client_module.StateUnavailableError):
+        await client.async_hil_set_output(
+            ModelFeature.DC_OUTPUT,
+            True,
+            expected_generation=1,
+            semantic_validator=supplied_validator,
+            expected_model=support.model,
+            expected_hardware="test-hw",
+            expected_firmware="1.1",
+        )
+
+    assert fake.writes == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "failure",
     [
