@@ -15,6 +15,16 @@ The candidate is the fetched `origin/devel` head on December 25, 2026. Commits `
 
 The #437 handoff is documented in [issue #437](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/437) and its discussion. Its original `issue-437-evidence/` directory, including raw node IDs, exact historical mutation diffs, full runner/results logs, profiler output, typing inventories, dependency-resolution logs, CPU/memory snapshots, baseline JUnit, and the exact 67-test/4-test focused selections, was not available in the checked workspace. Historical figures below are therefore attributed to the handoff, not represented as independently reproduced raw artifacts. Current raw audit, test, timing and mutation artifacts were kept under `/tmp/bright-dragonfly-391-followup/` during this analysis and are not part of this documentation change.
 
+| Historical evidence item | What was available and regenerated here | What remains unavailable |
+| --- | --- | --- |
+| Raw node-ID inventories | Both revisions and both pytest modes were recollected; exact counts, lost IDs, parameter mappings and canonical hashes are in this report. | Original `issue-437-evidence` inventory files were absent. |
+| Mutation source/results | All selected mutations were reconstructed from their stated behavior and rerun on both trees; the exact source edits and node IDs are recorded below. | Original mutation runner and `results.json` could not be recovered. The rerun does not establish that its edits byte-for-byte match the lost historical mutations. |
+| Profile output | New pytest `--durations=0` call-time measurements were collected for the controlled suite comparison. | Historical `profile.json` and focused-profile raw logs are unavailable; call-time sums are not a replacement for a profiler trace. |
+| Typing inventories | Candidate `mypy custom_components/allpowers_ble` was rerun on 61 files. | Historical `typing.json` and separate scripts/tests inventories are unavailable and were not regenerated; the reported 294/2,307 counts remain handoff-only. |
+| Dependencies | Baseline environment was reconstructed from `requirements_test.txt` at the handoff cutoff; candidate HA/fixture synchronization and package versions were checked. | Original `dependencies.log` is unavailable. |
+| Machine evidence | Current CPU, OS, memory, container and Dev Container indicators were measured/recorded. | Historical CPU/memory records from #437 are absent. |
+| JUnit and focused timing selections | Current unit-shard JUnit artifacts were downloaded/reconciled; HA counts were checked against job logs and local IDs. | No baseline JUnit is available; current HA JUnit is generated but not retained as a downloadable artifact; exact old 67/4 test selections cannot be reconstructed. |
+
 The environment was Linux 7.0.14-12-pve, glibc 2.36, Intel Core i7-6700 at 3.40 GHz (8 logical CPUs); the memory snapshot reported 32,613,548 kB total and 17,372,240 kB available. Container detection was confirmed independently by `/.dockerenv`; Dev Container metadata was also confirmed independently (`REMOTE_CONTAINERS=true` and `REMOTE_CONTAINERS_IPC` present). Both checkouts used Python 3.14.10. The baseline venv used uv 0.13.5, Home Assistant 2026.10.4, pytest 9.0.3, pytest-cov 7.1.0, coverage 7.16.2, mypy 2.4.1, Radon 6.0.1, Vulture 2.16, Pylint 4.1.4 and Ruff 0.17.6. The candidate used uv 0.13.6, Home Assistant 2026.11.3, pytest 9.0.3, pytest-cov 7.1.0, coverage 7.18.0, mypy 2.4.1, Radon 6.0.1, Vulture 2.16, Pylint 4.2.0 and Ruff 0.17.7. `scripts.sync_ha_test_deps --check` passed for the candidate and confirmed its Home Assistant and fixture selections are synchronized. The baseline environment was installed from `requirements_test.txt` with the historical cutoff `2026-12-02T13:28:31Z`; the separately named `pytest-homeassistant-custom-component` distribution was not reported by candidate importlib metadata, so no candidate package version is asserted for it.
 
 ## Test inventory and coverage
@@ -26,7 +36,7 @@ Collections were regenerated with Python 3.14.10 and pytest 9.0.3. Unit/simulati
 | Unit and simulation | 1,909 | 3,244 | 1,880 | 29 | 1,364 |
 | Real Home Assistant harness | 106 | 311 | 102 | 4 | 209 |
 
-The baseline had 1,187 test-function definitions; current `devel` has 1,891. Twenty-two baseline test functions no longer have a same-name counterpart after path normalization (18 unit/simulation and 4 Home Assistant). Of the 29 baseline-only unit IDs, 21 came from those 18 functions (two had parametrized IDs); the other eight are old parameter IDs from four retained functions whose cases were renamed or expanded. This distinction matters: a changed parameter ID is not by itself evidence that its behavior was dropped.
+The baseline had 1,187 test-function definitions; current `devel` has 1,891. Twenty-two baseline test functions no longer have a same-name counterpart after path normalization (18 unit/simulation and 4 Home Assistant). Of the 29 baseline-only unit IDs, 21 came from those 18 functions (two had parametrized IDs); the other eight are old parameter IDs from four retained functions whose cases were renamed or expanded. This distinction matters: a changed parameter ID is not by itself evidence that its behavior was dropped. The collection arithmetic reconciles exactly: 1,880 + 29 = 1,909; 1,880 + 1,364 = 3,244; 102 + 4 = 106; and 102 + 209 = 311.
 
 The 22 removed function names and the associated changes in history are:
 
@@ -45,9 +55,18 @@ The 22 removed function names and the associated changes in history are:
 | [#644](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/644) (`4ddbd70`) | `test_compatibility_version_is_explicit` | Replaced by HACS minimum-version accept, reject and malformed-value cases. |
 | [#652](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/652) (`54e1810`) | `test_s500_and_s700_are_rejected` | S700 v2 became passive/opt-in; current tests reject S500 and other S700 revisions and cover the passive/opt-in routes. |
 
-The four retained functions with old parameter IDs are `test_capability_snapshot_is_strict_and_discards_unrecognized_fields` (formerly unparameterized, now 16 cases), `test_failed_connect_has_terminal_typed_event` (validation-stage label changed and more failure paths added), `test_loader_rejects_unsafe_or_unbounded_declarations` (error labels added to four IDs), and `test_onboard_dispatches_candidate_through_separate_grant_consents` (final boolean added to IDs and an inconclusive case added). The exact eight old IDs are: the unparameterized capability test; `test_failed_connect_has_terminal_typed_event[bad_services-gatt_setup-UnsupportedDeviceError]`; `test_loader_rejects_unsafe_or_unbounded_declarations[change0]` through `[change3]`; and `test_onboard_dispatches_candidate_through_separate-grant-consents[answers0-expected_writes0-pass]`, `[answers1-expected_writes1-pass]`, and `[answers2-expected_writes2-skipped]`. Current IDs retain the capability prefix with 16 explicit parameter suffixes, use `gatt_validation` and five additional connect-failure cases, include loader error labels, and include a final result boolean plus an inconclusive onboarding case. The path moves were normalized using the #516/#530 history, `tests/hil/nodeid-map-issue-336.txt`, and earlier git rename/name history; parametrization suffixes and multiplicity were preserved.
+The eight baseline-only IDs from four retained functions are listed with their exact candidate cases below. This corrects the old-ID interpretation: baseline onboarding had two IDs, not three, and `bad_services` is the one connect case whose stage label changed (the other five IDs are unchanged). The capability test changed from one unparameterized ID to 16 explicit cases; the loader retained all four `changeN` cases with explanatory IDs; onboarding retained its two cases and added an inconclusive one.
 
-The four baseline-only real-Home-Assistant IDs are `test_device_registry_metadata_refreshes_when_settings_arrive`, `test_failed_shared_replacement_can_roll_back_without_device_update`, `test_shared_identity_change_is_rejected_without_config_mutation`, and `test_shared_owner_acquired_after_preflight_blocks_registry_migration`. These are tied to the shared-device compatibility paths removed in #455 (`3088dc5e`). Three of those historical cases were skipped in the baseline run; all three skip reasons were exactly `This Home Assistant version stores one device per config entry` (two at helper line 1518 and one at line 1784). The fourth was collected and passed. There are no skipped IDs among the 102 common HA identities.
+| Function | Baseline-only ID(s) | Current candidate ID(s) |
+| --- | --- | --- |
+| `test_capability_snapshot_is_strict_and_discards_unrecognized_fields` | `tests/test_hil_cli.py::test_capability_snapshot_is_strict_and_discards_unrecognized_fields` | Prefix `tests/hil/cli/test_capabilities.py::test_capability_snapshot_is_strict_and_discards_unrecognized_fields` with suffixes `[0.2-2-True-True-expected0]`, `[0xF1-241-True-True-expected1]`, `[None-241-True-True-expected2]`, `[0.0-0-True-True-expected3]`, `[None-None-True-True-expected4]`, `[0xF1-241-False-True-expected5]`, `[0xF1-241-True-False-expected6]`, `[0xF1-242-True-True-None]`, `[2.1-21-True-True-None]`, `[0x01-1-True-True-None]`, `[0.1-True-True-True-None]`, `[0.1-1.0-True-True-None]`, `[0.1-256-True-True-None]`, `[0.1-None-True-True-None]`, `[0xf1-241-True-True-None]`, `[192.168.1.25-241-True-True-None]`.
+| `test_failed_connect_has_terminal_typed_event` | `tests/test_hil_capture.py::test_failed_connect_has_terminal_typed_event[bad_services-gatt_setup-UnsupportedDeviceError]` | `tests/hil/capture/test_client_trace.py::test_failed_connect_has_terminal_typed_event[bad_services-gatt_validation-UnsupportedDeviceError]`. The other five suffixes, unchanged, are `missing-device_selection-DeviceNotFoundError`, `unsupported-model_support-UnsupportedDeviceError`, `bleak-gatt_connection-FakeBleakError`, `timeout-gatt_connection-TimeoutError`, and `cancel-gatt_connection-CancelledError`.
+| `test_loader_rejects_unsafe_or_unbounded_declarations` | `tests/test_hil_scenarios.py::test_loader_rejects_unsafe_or_unbounded_declarations[change0]`; `[change1]`; `[change2]`; `[change3]` | Prefix `tests/hil/scenarios/test_planning.py::test_loader_rejects_unsafe_or_unbounded_declarations` with suffixes `[change0-Unsupported scenario schema version]`, `[change1-Invalid scenario suite or mode]`, `[change2-Scenario timeout must be bounded to 1-86400 seconds]`, `[change3-Unsupported scenario action]`.
+| `test_onboard_dispatches_candidate_through_separate_grant_consents` | `tests/test_hil_cli.py::test_onboard_dispatches_candidate_through_separate_grant_consents[answers0-expected_writes0-pass]`; `[answers1-expected_writes1-skipped]` | Prefix `tests/hil/scenarios/test_output_safety.py::test_onboard_dispatches_candidate_through_separate_grant_consents` with suffixes `[answers0-expected_writes0-pass-False]`, `[answers1-expected_writes1-skipped-False]`, `[answers2-expected_writes2-inconclusive-True]`.
+
+The path moves were normalized using the #516/#530 history, `tests/hil/nodeid-map-issue-336.txt`, and earlier git rename/name history; parametrization suffixes and multiplicity were preserved.
+
+The four baseline-only real-Home-Assistant IDs are `test_device_registry_metadata_refreshes_when_settings_arrive`, `test_failed_shared_replacement_can_roll_back_without_device_update`, `test_shared_identity_change_is_rejected_without_config_mutation`, and `test_shared_owner_acquired_after_preflight_blocks_registry_migration`. The three shared-device compatibility tests were removed with #455 (`3088dc5e`); the metadata-refresh case is tied to #612 (`bf4c212`). In the baseline HA rerun, the three #455 cases each skipped under the one-device-per-entry constraint: the two tests that call `_setup_cross_entry_device` skipped at helper line 1518 and `test_shared_owner_acquired_after_preflight_blocks_registry_migration` skipped at line 1784. The metadata-refresh ID passed. All three skip messages were exactly `This Home Assistant version stores one device per config entry`. There are no skipped IDs among the 102 common HA identities.
 
 Current canonical sorted node-ID inventories have SHA-256 values:
 
@@ -58,7 +77,7 @@ Current canonical sorted node-ID inventories have SHA-256 values:
 | Baseline Home Assistant, 106 IDs | `ab0b3249cd4b496d733e6e6f8ae8cbeef1f885df3c4cef056ff97e29d98f723e` |
 | Current Home Assistant, 311 IDs | `9d01eda1aff1dcefa8599775ebeced1e68c5979c0b883589d02cf7d8ce60ddbc` |
 
-Current local full-suite runs passed: 3,244 unit/simulation tests in 256.47 seconds and 311 Home Assistant harness tests in 54.73 seconds. Both showed five dependency deprecation warnings (Home Assistant's `HomeAssistantApplication` inheritance and `backoff` use of `asyncio.iscoroutinefunction`); neither had failures or skips. For the exact-head CI reconciliation, the current hosted run's 3,171 remaining-unit and 73 HIL-review JUnit identities were compared with local collection as `(classname, name)` pairs: the union has exactly 3,244 unique identities, and local current collection has zero missing and zero extra identities. The repository's shard-uniqueness validator passed. The baseline has no available JUnit artifact for this reconciliation.
+Current local full-suite runs passed: 3,244 unit/simulation tests in 256.47 seconds and 311 Home Assistant harness tests in 54.73 seconds. Both showed five dependency deprecation warnings (Home Assistant's `HomeAssistantApplication` inheritance and `backoff` use of `asyncio.iscoroutinefunction`); neither had failures or skips. The baseline HA suite was rerun to identify the skip IDs: 106 collected, 103 passed, 3 skipped in 62.04 seconds. This supplemental run is outside the three-run timing sample. For the exact-head CI reconciliation, the current hosted run's 3,171 remaining-unit and 73 HIL-review JUnit identities were compared with local collection as `(classname, name)` pairs: the union has exactly 3,244 unique identities, and local current collection has zero missing and zero extra identities. The repository's shard-uniqueness validator passed. The real-HA CI job collected 311 and reported 311 passed in 45.08 seconds. It wrote `junit-real-ha.xml` during the job, but the run exposes no HA JUnit artifact; downloadable artifacts are the two unit shards and coverage. Therefore its run count was reconciled with the 311 locally collected IDs, while exact remote HA IDs could not be compared. The baseline has no JUnit artifact either.
 
 Hosted CI run [51705542315](https://github.com/dedalodaelus/home-assistant-allpowers-ble/actions/runs/51705542315) completed successfully for exact SHA `ec7b5729a2a66777a00fb91ec73b0f917e41333b`. Quality checks, Release validation, Short validation checks, the real Home Assistant lifecycle harness, both unit/simulation shards and the aggregate Python/tests/release job all succeeded. The two JUnit shards contain 3,171 and 73 cases; the repository shard validator accepted their union of 3,244 unique `(classname, name)` identities with no duplicates. The exact-head coverage artifact reports 6,173/6,173 statements and 1,718/1,718 branches (100%). This confirms coverage for the measured repository suite, not completeness of every conceivable behavior or physical BLE behavior.
 
@@ -77,24 +96,117 @@ The unit/simulation common-ID call median is about 32% higher at the candidate; 
 
 The #437 handoff separately reports three runs of an exact 67-test codec/stream/synthetic-Gold selection at 12.00/11.96/12.12 seconds and four HA lifecycle/service cases at 9.13/9.19/9.33 seconds. It gives Gold call time 3.99–4.22 seconds, HA fixture setup 0.16–0.17 and call 0.17–0.18 seconds, and a focused HA probe call of 25.14 and 25.07 seconds. Logs describe waiting for first valid status and a readiness timeout, but exact selection evidence and raw artifacts were unavailable, so these numbers remain historical context, not part of this comparison. The handoff also labels its full run cold-cache; that sample is outside the repeated timing set.
 
+Hosted timings are context, not part of the comparable local sample. The #437 handoff reports that [PR #443 checks](https://github.com/dedalodaelus/home-assistant-allpowers-ble/pull/443/checks) passed on merge revision `e04837ba893499b5967974ff7673b2b4958d2e36`, whose tree matched the audit; the resulting `devel` SHA had no check runs of its own. The #437 tree workflow ran its parallel test/lint steps within one job, while current `devel` uses separate unit-shard jobs (`pytest -n 4 --dist=loadfile`) and a dedicated real-HA job. Current hosted job times therefore include different runner scheduling and parallelism. The current HA job time above is reported for traceability, not compared as a speed claim against the historical local 69.63-second process time or the single earlier PR #435 CI lane durations (63.93 seconds unit, 60.69 seconds HA).
+
 ## Selected mutation evidence
 
 The mutations below were applied separately to baseline and current candidate source, only for the selected test invocation. Each selected test passed before mutation, detected the mutant where indicated, and passed after source restoration. The runner compiled each modified Python file, used per-invocation pytest basetemp/cache paths and confirmed a clean restoration. All 16 revision/mutation cases completed without timeout or incidental import/syntax failure. This was a targeted audit sample, not a general mutation score; the tests are synthetic and say nothing about physical R600 behavior.
 
 | Mutation | Selected behavioral check | Baseline | Current candidate | What the test asserts |
 | --- | --- | --- | --- | --- |
-| M1: remove frame checksum rejection | `test_reject_checksum`; `test_invalid_checksum_is_discarded_and_next_frame_recovers` | Killed | Killed | Invalid packets must be rejected while decoding continues to a later valid frame. |
-| M2: truncate settings flags to the low nibble | Existing flag-preservation cases; candidate also runs `test_settings_updates_exhaustively_preserve_untouched_bits` | Killed (2 checks) | Killed (3 checks) | Untouched/unknown flag bits survive settings changes; the candidate's exhaustive assertion detected expected values 160 and 16 becoming zero. |
-| M3a: remove generation equality, retain client identity | `test_callback_factories_ignore_stale_generation_and_client_mismatch` | Killed | Killed | A stale callback from an earlier generation on the same client must not alter current notification state. |
-| M3b: remove both generation and identity checks | Same selected callback test | Killed | Killed | Status/count assertions reject callbacks from a stale session. |
-| M4: poll status before the snapshot/write guard | `test_noop_cannot_bypass_snapshot_guards[semantic-output]` | Killed | Killed | A semantic no-op must not trigger an extra GATT write; the mutant produced one where zero was expected. |
-| M5: force final restoration to confirmed | `test_output_review_without_final_restoration_confirmation_stays_unqualified` | Killed | Killed | Without final restoration evidence, the synthetic result cannot be qualified as Silver. |
-| M6: remove trace-metadata route comparison | Baseline: `test_higher_tier_review_rejects_trace_from_another_route`; candidate: `test_review_trace_operation_requires_matching_metadata_and_event_routes[metadata-only]`, `test_public_archive_metadata_only_route_mismatch_is_not_reviewable`, plus event-only and positive cases | **Survived** the baseline selected test, reproducing the historical #437 gap | Killed by both metadata-only checks; event-only and positive controls passed | Review requires metadata and event routes to match the selected route. |
-| M7: remove evidence-digest comparison | `test_physical_review_binds_every_evidence_file` | Killed | Killed | A review cannot be reused after a bound evidence file changes. |
+| M1: remove frame checksum rejection | Base: `tests/test_protocol_codec.py::test_reject_checksum`; `tests/test_stream_decoder.py::test_invalid_checksum_is_discarded_and_next_frame_recovers`. Candidate: `tests/protocol/test_protocol_codec.py::test_reject_checksum`; `tests/protocol/test_stream_decoder.py::test_invalid_checksum_is_discarded_and_next_frame_recovers`. | Killed | Killed | Invalid packets must be rejected while decoding continues to a later valid frame. |
+| M2: truncate settings flags to the low nibble | Base: `tests/test_protocol_codec.py::test_settings_update_preserves_unknown_bits`; `tests/test_client_logic.py::test_sequential_settings_commands_preserve_unknown_bits`. Candidate: `tests/protocol/test_protocol_codec.py::test_settings_update_preserves_unknown_bits`; `tests/protocol/test_protocol_codec.py::test_settings_updates_exhaustively_preserve_untouched_bits`; `tests/_client_logic/test_command_safety.py::test_sequential_settings_commands_preserve_unknown_bits`. | Killed (2 checks) | Killed (3 checks) | Untouched/unknown flag bits survive settings changes; candidate exhaustive assertions detect expected values 160 and 16 becoming zero. |
+| M3a: remove generation equality, retain client identity | Base: `tests/test_client_logic.py::test_callback_factories_ignore_stale_generation_and_client_mismatch`; candidate: `tests/_client_logic/test_notifications.py::test_callback_factories_ignore_stale_generation_and_client_mismatch`. | Killed | Killed | A stale callback from an earlier generation on the same client must not alter current notification state. |
+| M3b: remove both generation and identity checks | Same exact test IDs as M3a above. | Killed | Killed | Status/count assertions reject callbacks from a stale session. |
+| M4: poll status before the snapshot/write guard | Base: `tests/test_client_logic.py::test_noop_cannot_bypass_snapshot_guards[semantic-output]`; candidate: `tests/_client_logic/test_transactions.py::test_noop_cannot_bypass_snapshot_guards[semantic-output]`. | Killed | Killed | A semantic no-op must not trigger an extra GATT write; the mutant produced one where zero was expected. |
+| M5: force final restoration to confirmed | Base: `tests/test_hil_import.py::test_output_review_without_final_restoration_confirmation_stays_unqualified`; candidate: `tests/hil/review/test_provenance.py::test_output_review_without_final_restoration_confirmation_stays_unqualified`. | Killed | Killed | Without final restoration evidence, the synthetic result cannot be qualified as Silver. |
+| M6: remove trace-metadata route comparison | Base selected ID: `tests/test_hil_import.py::test_higher_tier_review_rejects_trace_from_another_route`. Candidate mutant IDs: `tests/hil/qualification/routes/test_trace_route_binding.py::test_review_trace_operation_requires_matching_metadata_and_event_routes[metadata-only]` and `tests/hil/review/test_provenance.py::test_public_archive_metadata_only_route_mismatch_is_not_reviewable`; event-only control `tests/hil/qualification/routes/test_trace_route_binding.py::test_review_trace_operation_requires_matching_metadata_and_event_routes[events-only]` and positive control `tests/hil/qualification/routes/test_trace_route_binding.py::test_review_trace_operation_requires_matching_metadata_and_event_routes[positive]` were run separately. | **Survived** the baseline selected test, reproducing the historical #437 gap | Killed by both metadata-only checks; event-only and positive controls passed | Review requires metadata and event routes to match the selected route. |
+| M7: remove evidence-digest comparison | Base: `tests/test_hil_qualification_validator.py::test_physical_review_binds_every_evidence_file`; candidate: `tests/hil/qualification/validation/test_review.py::test_physical_review_binds_every_evidence_file`. | Killed | Killed | A review cannot be reused after a bound evidence file changes. |
 
 The #437 handoff reported six of its seven selected mutations detected and one route-metadata mutation survived. This rerun reproduces that baseline survivor and shows that current candidate tests detect it. The original prediction that a generation-only mutation might survive was not borne out: the callback test advances to generation three, then invokes a generation-two callback using the same client and checks that the current notification count remains zero.
 
-Mutation edits were exact, one-at-a-time source changes. M1 deleted `if xor_checksum(frame) != 0: raise InvalidChecksumError("Notification XOR checksum is invalid")`. M2 changed `flags = current.raw_flags` to `flags = current.raw_flags & 0x0F`. M3a removed only the `generation != self._active_session_generation` return guard; M3b also removed the client identity guard (candidate callback predicate changed from `generation == client.active_session_generation and client._client is expected_client` to `True`). M4 inserted `await self.async_request_status()` before the output guard in baseline `client.py`, or `await owner.async_request_status()` before candidate AC/DC policy and snapshot checks in `device_client/commands.py`. M5 replaced the input-derived final restoration confirmation with `final_confirmed = True` (candidate replaced `_wizard._confirm(...)` with `True`). M6 deleted `or trace.get("observed_route") != route` in the baseline `scripts/hil/review_wizard.py` and candidate `scripts/hil/_review/wizard/core.py`. M7 deleted the `evidence_sha256` versus `digest_manifest` mismatch clause in baseline `scripts/validate_hil_qualification.py` and candidate `scripts/hil/_qualification/validation/review_core.py`.
+The following source diffs record the exact mutation forms applied independently in the baseline and candidate trees. For M3a/b and M4–M7, the paths differ by revision as stated in the labels; no diff was committed.
+
+M1 (both revisions, `custom_components/allpowers_ble/protocol/codec.py`):
+```diff
+-    if xor_checksum(frame) != 0:
+-        raise InvalidChecksumError("Notification XOR checksum is invalid")
+```
+
+M2 (both revisions, same file):
+```diff
+-    flags = current.raw_flags
++    flags = current.raw_flags & 0x0F
+```
+
+M3a, baseline (`custom_components/allpowers_ble/client.py`):
+```diff
+-            if generation != self._active_session_generation:
+-                return
+```
+
+M3a, candidate (`custom_components/allpowers_ble/device_client/decisions/session.py`):
+```diff
+-    return (
+-        generation == client.active_session_generation
+-        and client._client is expected_client
+-    )
++    return client._client is expected_client
+```
+
+M3b, baseline (`custom_components/allpowers_ble/client.py`), also removes the client identity guard:
+```diff
+-            if self._client is not expected_client:
+-                return
+```
+
+M3b, candidate (`custom_components/allpowers_ble/device_client/decisions/session.py`):
+```diff
+-    return (
+-        generation == client.active_session_generation
+-        and client._client is expected_client
+-    )
++    return True
+```
+
+M4 (baseline `custom_components/allpowers_ble/client.py`; candidate `custom_components/allpowers_ble/device_client/commands.py`):
+```diff
++        await self.async_request_status()
+         async with self._operation_lock:
+```
+
+```diff
++    await owner.async_request_status()
+     if feature in {ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}:
+```
+
+M5, baseline (`scripts/hil/review_wizard.py`):
+```diff
+-            final_confirmed = (
+-                input(
+-                    "  Did you physically confirm the unit returned "
+-                    "to its original safe state after this final action? "
+-                    "[no/yes] (default no): "
+-                )
+-                .strip()
+-                .lower()
+-                == "yes"
+-            )
++            final_confirmed = True
+```
+
+M5, candidate (`scripts/hil/_review/wizard/tier.py`):
+```diff
+-        final_confirmed = _wizard._confirm(
+-            "  Did you physically confirm the unit returned "
+-            "to its original safe state after this final action? "
+-            "[no/yes] (default no): "
+-        )
++        final_confirmed = True
+```
+
+M6 (baseline `scripts/hil/review_wizard.py`; candidate `scripts/hil/_review/wizard/core.py`):
+```diff
+-            or trace.get("observed_route") != route
+```
+
+M7 (baseline `scripts/validate_hil_qualification.py`; candidate `scripts/hil/_qualification/validation/review_core.py`):
+```diff
+-        or (
+-            "evidence_sha256" in review
+-            and review.get("evidence_sha256") != digest_manifest
+-        )
+```
 
 M6's baseline survivor does not show that the incorrect route was qualified: its original fixture also mismatches the event route, so the remaining event-route guard refuses qualification and leaves the matrix unchanged. Candidate metadata-only and event-only checks isolate the two route bindings. M7 was initially aimed at a digest guard outside the selected execution path; investigation showed the test uses `scripts/validate_hil_qualification.py`. That first attempt was restored and excluded; the corrected M7 above was run against the actual validator path and detected on both revisions. The final 16-case campaign used the corrected target and had no timeout.
 
@@ -109,6 +221,13 @@ Applying today's size/span checker retroactively to the baseline is only a compa
 Static analyzer counts are advisory and do not have a target of zero. Radon C-or-higher blocks changed 184→436 (409 added, 157 removed by stable path/name/rank); Vulture candidates changed 121→108 (78 added, 91 removed); Pylint structural findings changed 320→629 (628 added, 319 removed). The Pylint integration/scripts subset changed 87→0, tests 36→49, and duplicate-code findings 197→580. Splitting cohesive responsibilities into packages increased discoverable blocks and can expose duplicated test patterns; dynamic Home Assistant/pytest registration also creates false positives. These counts do not establish that total complexity or maintainability improved. Candidate integration typing separately passed `mypy custom_components/allpowers_ble` across 61 source files with no diagnostics.
 
 For the partial issue mapping: current source-size and span checks correct the baseline's retroactively measured over-budget modules/functions (candidate has no overages, and the exception table remains empty); current Pylint integration/scripts structural findings are zero versus 87 at baseline. The analyzer increases in Radon, test Pylint and duplicate-code findings remain advisory maintainability observations, not failures under a zero threshold. They merit human review, especially because test registration is dynamic and the candidate divides responsibilities across packages. The historical #437 handoff separately attributes 294 diagnostics to scripts (21 files) and 2,307 to tests (54 files) in distinct typing runs, with imported diagnostics excluded; exact per-run historical logs were not available, and this report does not regenerate those two inventories. Candidate integration mypy is a separate, current pass, not evidence that the historical scripts/tests findings are resolved.
+
+| Finding | Classification and evidence | Follow-up status |
+| --- | --- | --- |
+| Baseline modules/functions above current size/span defaults | Corrected in the measured candidate: no overages, empty exception table; this is a current-policy comparison, not a retroactive baseline failure. | No exception requested. |
+| Pylint integration/scripts structural findings (87 to 0) | Corrected in the current audited source under the same analyzer policy. | Current integration typing also passes; this does not cover scripts/tests typing. |
+| Higher Radon complexity counts and Pylint test/duplicate-code findings | Accepted as advisory observations, with package boundaries and dynamic pytest/HA registration noted as context; no zero-count policy exists and these are not proof of quality regression. | Human review remains appropriate; no numeric target is imposed. |
+| Historical scripts/tests typing counts | Unverified historical diagnostics, not claimed fixed by the integration-only MyPy pass. Issues [#438](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/438) and [#439](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/439) are closed; this report does not reopen or re-audit them. | Historical inventories were unavailable and not regenerated. |
 
 The candidate evidence is pinned to `ec7b572`; it does not requalify later or future changes. Open BLE/runtime issues #414 (background task termination), #415 (GATT initialization/recovery), #564 (maintenance retries) and #565 (reconnect retries) remain outside this audit and may affect a future candidate. Issue #571 is closed and is outside this report's scope.
 
@@ -138,7 +257,24 @@ python -m mypy custom_components/allpowers_ble
 python -m scripts.sync_ha_test_deps --check
 ```
 
-The inventory comparison sorts the raw collected node IDs, applies the recorded path-move map, preserves parametrization suffixes/multiplicity, then hashes the canonical newline-delimited lists. For each mutation, run the selected fully qualified node IDs listed in the matrix (their revision-specific paths are recorded in the raw campaign logs), first unchanged, then with only that mutation, then unchanged again, always setting `USE_REAL_HOMEASSISTANT=0` and unique `--basetemp="$RUN_DIR/tmp" -o "cache_dir=$RUN_DIR/cache"`. Each modified file was compiled with `python -m py_compile` before the mutant test invocation. Each invocation had a 120-second limit; source was restored in a `finally` path and git status verified clean after each case. Timing used the full-suite commands above plus `--durations=0 --durations-min=0`; each repetition had a new basetemp/cache, one discarded warm-up, then three measured runs per suite/revision in alternating order.
+The inventory comparison sorts raw collected node IDs, applies the path-move map, preserves parametrization suffixes/multiplicity, then hashes the canonical newline-delimited lists. For each mutation, the runner first ran the selected unchanged IDs, applied only that mutation, compiled the changed module, ran the same IDs with a 120-second process timeout, restored the source in a `finally` path, and reran the unchanged IDs. Unique `--basetemp` and cache directories were used for every invocation; clean `git status` was checked after restoration. The selected, revision-specific node IDs are in the mutation table above.
+
+Example exact M1 commands (replace `RUN_DIR` with a fresh directory on every invocation; apply or restore only the M1 source diff shown above between the before/mutant/after calls):
+
+```sh
+RUN_DIR="$(mktemp -d)"
+USE_REAL_HOMEASSISTANT=0 pytest -q \
+  tests/test_protocol_codec.py::test_reject_checksum \
+  tests/test_stream_decoder.py::test_invalid_checksum_is_discarded_and_next_frame_recovers \
+  --basetemp="$RUN_DIR/tmp" -o "cache_dir=$RUN_DIR/cache"
+RUN_DIR="$(mktemp -d)"
+USE_REAL_HOMEASSISTANT=0 pytest -q \
+  tests/protocol/test_protocol_codec.py::test_reject_checksum \
+  tests/protocol/test_stream_decoder.py::test_invalid_checksum_is_discarded_and_next_frame_recovers \
+  --basetemp="$RUN_DIR/tmp" -o "cache_dir=$RUN_DIR/cache"
+```
+
+Timing repetitions used the full unit/HA commands above with `--durations=0 --durations-min=0`; each complete invocation had a new basetemp/cache. One warm-up was discarded, then three measured runs per revision and suite were alternated in serial order. Common-ID call totals were calculated from those duration reports after path normalization.
 
 ## Historical #437 context and limits
 
