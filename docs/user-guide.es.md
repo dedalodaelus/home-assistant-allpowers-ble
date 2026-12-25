@@ -667,8 +667,8 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
-| Keepalive de ajustes | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
-| Intervalo de keepalive | 540 s | 60–540 s; no aparece en el formulario de opciones para modelos `AP S*` de solo telemetría. Su entidad numérica, desactivada por defecto, no tiene efecto. |
+| Keepalive de ajustes | Desactivado | Escritura de ajustes opcional; puede aparecer en estaciones no compatibles y no enviar nada. Consulta [Keepalive de ajustes](#keepalive-de-ajustes). |
+| Intervalo de keepalive | 540 s | 60–540 s; debe ser menor que el tiempo de validez de ajustes mientras el keepalive esté activado |
 | Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |
 | Control experimental de salida CA | Desactivado | Solo aparece con una [estación elegible](#controles-experimentales-de-ca-y-cc); exige aceptar los riesgos |
 | Control experimental de salida CC | Desactivado | Mismas condiciones, independiente de CA |
@@ -680,6 +680,42 @@ rango temporal se aplica también cuando el keepalive está desactivado.
 
 Los cambios de opciones se aplican en caliente, incluso durante la inicialización,
 sin reiniciar el cliente Bluetooth ni recargar la integración.
+
+### Keepalive de ajustes
+
+Hay tres tipos de tráfico que es fácil confundir:
+
+| Tráfico | Qué envía | Cuándo |
+|---|---|---|
+| Consulta de estado | Una solicitud de estado; no cambia los ajustes | En cada intervalo de solicitud de estado, en estaciones que usan polling. La opción de keepalive no le afecta. |
+| Keepalive automático de ajustes | Una escritura que repite los ajustes actuales de la estación | Solo con la opción activada: una vez al recibir ajustes recientes y después cuando pasa el intervalo sin ninguna escritura de ajustes |
+| Botón **Enviar keepalive de ajustes** | La misma escritura, una sola vez | Solo al pulsarlo, aunque la opción automática esté desactivada. La entidad del botón está desactivada por defecto. |
+
+Ambas escrituras de keepalive requieren un perfil compatible (R600 o VOLIX P1800,
+hardware `0.3`) y ajustes recientes de la sesión Bluetooth actual. Se bloquean
+mientras otro cambio de ajustes espera confirmación. La opción también puede aparecer
+en otras estaciones, como AP R1500 LITE o AP S700 V2.0, pero en ellas no envía nada.
+
+Plantéate la opción automática solo si los controles de ECO, modo de trabajo o tiempo
+de apagado ECO dejan de estar disponibles porque los ajustes caducan. Puede ayudar a
+mantener esos datos recientes, pero no está garantizado.
+
+> **Antes de activarlo:** según el modelo, el firmware y las condiciones, la estación
+> puede emitir pitidos, permanecer encendida o cambiar su apagado automático, y
+> consumir más batería. Son efectos posibles, no confirmados en todas las estaciones.
+> Activar el keepalive no garantiza evitar el apagado, y desactivarlo no garantiza
+> silencio, reposo ni menor consumo.
+
+Para activarlo o desactivarlo:
+
+1. Abre **Ajustes → Dispositivos y servicios → ALLPOWERS BLE** y selecciona
+   **Configurar** en tu estación.
+2. Despliega **Temporización avanzada**.
+3. Marca o desmarca **Activar keepalive de ajustes** y envía el formulario.
+
+El cambio se aplica sin reiniciar. Al desactivarlo se detienen las escrituras
+automáticas aún no enviadas; no se puede deshacer una ya enviada. Los avisos de
+Repairs por pérdida de conexión funcionan igual con el keepalive activado o no.
 
 ## Reconfiguración de la entrada
 

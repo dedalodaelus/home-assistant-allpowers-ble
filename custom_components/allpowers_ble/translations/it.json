@@ -200,10 +200,6 @@
               "settings_stale_timeout": "Timeout dati impostazioni non aggiornati (secondi)",
               "settings_keepalive": "Attiva keepalive delle impostazioni",
               "settings_keepalive_interval": "Intervallo keepalive delle impostazioni (secondi)"
-            },
-            "data_description": {
-              "settings_keepalive": "Usalo solo se i dati delle impostazioni smettono di aggiornarsi regolarmente nel tuo ambiente BLE.",
-              "settings_keepalive_interval": "Valori più bassi aumentano il traffico BLE. Mantieni questo intervallo ben al di sotto del timeout dei dati delle impostazioni non aggiornati."
             }
           },
           "experimental_controls": {

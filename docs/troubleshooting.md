@@ -110,7 +110,9 @@ session has supplied state.
 
 Settings controls require a fresh settings notification, which may be less frequent
 than status. Keepalive is off by default. Use the disabled-by-default **Send settings
-keepalive** button only after a valid settings snapshot exists.
+keepalive** button only after a valid settings snapshot exists. The button sends a
+settings write; read [Settings keepalive](user-guide.md#settings-keepalive) before
+using it or enabling the automatic option.
 
 ## Car charger switch is unavailable
 

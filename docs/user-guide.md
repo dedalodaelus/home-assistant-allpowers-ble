@@ -654,8 +654,8 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
-| Settings keepalive | Off | Experimental; disabled unless explicitly enabled and not offered for telemetry-only `AP S*` models |
-| Settings keepalive interval | 540 s | 60–540 s; not in the options form for telemetry-only `AP S*` models. Their disabled-by-default number entity has no effect. |
+| Settings keepalive | Off | Optional settings write; may appear on unsupported stations and send nothing. See [Settings keepalive](#settings-keepalive). |
+| Settings keepalive interval | 540 s | 60–540 s; must be less than the settings stale timeout while keepalive is enabled |
 | Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |
 | Experimental AC output control | Off | Shown only for an [eligible station](#experimental-ac-and-dc-controls); requires accepting the risks |
 | Experimental DC output control | Off | Same conditions, independent of AC |
@@ -667,6 +667,42 @@ disabled.
 
 Options are applied live, including changes saved during initialization, without
 restarting the Bluetooth client. A full integration reload is not required.
+
+### Settings keepalive
+
+Three kinds of traffic are easy to confuse:
+
+| Traffic | What it sends | When |
+|---|---|---|
+| Status polling | A status request; it does not change settings | Every status request interval, on stations that use polling. Not affected by the keepalive option. |
+| Automatic settings keepalive | A settings write that repeats the station's current settings | Only while the option is on: once after fresh settings arrive, then whenever the interval passes without a settings write |
+| **Send settings keepalive** button | The same write, once | Only when you press it, even if the automatic option is off. The button entity is disabled by default. |
+
+Both keepalive writes require a supported profile (R600 or VOLIX P1800, hardware
+`0.3`) and fresh settings from the current Bluetooth session. They are blocked while
+another settings change is awaiting confirmation. The option may also appear for
+other stations, such as AP R1500 LITE or AP S700 V2.0, but it sends nothing there.
+
+Consider the automatic option only if ECO, work mode, or ECO shutdown time controls
+become unavailable because settings data goes stale. It may help keep that data
+fresh, but this is not guaranteed.
+
+> **Before you enable it:** depending on model, firmware, and conditions, the station
+> may beep, stay awake or change its auto-off behavior, and use more battery. These
+> effects are possible, not confirmed for every station. Enabling keepalive is not
+> guaranteed to prevent shutdown, and disabling it does not guarantee silence,
+> standby, or lower battery use.
+
+To turn it on or off:
+
+1. Open **Settings → Devices & services → ALLPOWERS BLE** and select **Configure**
+   for your station.
+2. Expand **Advanced timing**.
+3. Select or clear **Enable settings keepalive** and submit.
+
+The change applies without a restart. Turning it off stops automatic writes that have
+not been sent yet; it cannot undo one already sent. Connection-loss Repairs work the
+same way whether keepalive is on or off.
 
 ## Reconfigure entry data
 

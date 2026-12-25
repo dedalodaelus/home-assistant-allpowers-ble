@@ -203,8 +203,8 @@
               "settings_keepalive_interval": "Intervalo de keepalive de ajustes (segundos)"
             },
             "data_description": {
-              "settings_keepalive": "Úsala solo cuando los ajustes dejen de actualizarse de forma consistente en tu entorno BLE.",
-              "settings_keepalive_interval": "Valores bajos incrementan el tráfico BLE. Mantén este valor claramente por debajo del tiempo de validez de ajustes."
+              "settings_keepalive": "Opcional y desactivado por defecto. Reenvía periódicamente los ajustes actuales de la estación. Es una escritura de ajustes, independiente de la consulta normal de estado. Puede ayudar si los controles de ECO o modo de trabajo dejan de estar disponibles porque los ajustes caducan. Según el modelo, el firmware y las condiciones, la estación puede emitir pitidos, permanecer encendida o cambiar su apagado automático, y consumir más batería. No garantiza evitar el apagado. Desactiva esta opción para detener los envíos automáticos.",
+              "settings_keepalive_interval": "De 60 a 540 segundos. Con el keepalive activado, debe ser menor que el tiempo de validez de los ajustes. Los valores bajos envían escrituras de ajustes con más frecuencia y aumentan el tráfico BLE."
             }
           },
           "experimental_controls": {

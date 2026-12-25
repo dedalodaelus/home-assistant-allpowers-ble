@@ -200,10 +200,6 @@
               "settings_stale_timeout": "Limit nieaktualności ustawień (sekundy)",
               "settings_keepalive": "Włącz podtrzymanie ustawień",
               "settings_keepalive_interval": "Interwał podtrzymania ustawień (sekundy)"
-            },
-            "data_description": {
-              "settings_keepalive": "Używaj tylko wtedy, gdy dane ustawień przestają być regularnie aktualizowane w Twoim środowisku BLE.",
-              "settings_keepalive_interval": "Niższe wartości zwiększają ruch BLE. Ustaw tę wartość wyraźnie poniżej limitu nieaktualności ustawień."
             }
           },
           "experimental_controls": {
