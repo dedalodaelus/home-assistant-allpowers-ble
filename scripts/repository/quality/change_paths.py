@@ -29,6 +29,9 @@ REQUIRED_DOCUMENT_PATHS = {
     "docs/user-guide.md",
     "docs/user-guide.es.md",
 }
+DOCUMENTATION_ASSET_SUFFIXES = frozenset(
+    {".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"}
+)
 AUTOMATION_TESTS = {
     ".github/PULL_REQUEST_TEMPLATE.md": (
         "tests/repository/automation/test_pr_body.py",
@@ -163,7 +166,7 @@ def classify_path(path: str) -> str:
         return "RESOURCE"
     if normalized.startswith("tests/hil/fixtures/") and normalized.endswith(".md"):
         return "HIL"
-    if _is_ordinary_markdown(normalized):
+    if _is_ordinary_markdown(normalized) or _is_documentation_asset(normalized):
         return "DOCS"
     if normalized.startswith(".github/workflows/") and normalized.endswith(
         (".yml", ".yaml")
@@ -250,6 +253,15 @@ def _is_ordinary_markdown(path: str) -> bool:
     return path.endswith(".md") and (
         path.count("/") == 0
         or path.startswith(("docs/", ".github/", "branding/", "tests/fixtures/"))
+    )
+
+
+def _is_documentation_asset(path: str) -> bool:
+    """Allow reviewed image formats, ignoring extension case, outside branding."""
+    return (
+        path.startswith("docs/assets/")
+        and not path.startswith("docs/assets/branding/")
+        and Path(path).suffix.lower() in DOCUMENTATION_ASSET_SUFFIXES
     )
 
 

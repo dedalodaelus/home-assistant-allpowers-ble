@@ -85,6 +85,58 @@ def test_reviewed_consumer_exceptions_select_their_profiles() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "docs/assets/home-assistant/experimental-ac-dc-options.png",
+        "docs/assets/diagram.jpg",
+        "docs/assets/diagram.jpeg",
+        "docs/assets/diagram.gif",
+        "docs/assets/diagram.svg",
+        "docs/assets/diagram.webp",
+        "docs/assets/home-assistant/OPTIONS.PNG",
+        "docs/assets/photo.JpEg",
+        "docs/assets/branding-notes/example.png",
+    ),
+)
+def test_documentation_assets_select_docs_profile(path: str) -> None:
+    assert changes.classify_path(path) == "DOCS"
+
+
+@pytest.mark.parametrize(
+    ("name", "profile"),
+    (
+        ("new.png", "RESOURCE"),
+        ("nested/new.png", "RESOURCE"),
+        ("new.PNG", "FULL"),
+        ("new.jpg", "FULL"),
+        ("new.jpeg", "FULL"),
+        ("new.gif", "FULL"),
+        ("new.svg", "FULL"),
+        ("new.webp", "FULL"),
+    ),
+)
+def test_branding_assets_keep_their_classification(name: str, profile: str) -> None:
+    assert changes.classify_path(f"docs/assets/branding/{name}") == profile
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "docs/assets/manual.pdf",
+        "docs/assets/clip.mp4",
+        "docs/assets/image",
+        "docs/assets/image.png.txt",
+        "docs/image.png",
+        "docs/images/example.png",
+        "assets/example.png",
+        "Docs/Assets/example.png",
+    ),
+)
+def test_unreviewed_asset_formats_and_locations_stay_full(path: str) -> None:
+    assert changes.classify_path(path) == "FULL"
+
+
 @pytest.mark.parametrize("name", ["en.json", "de.json", "pt-BR.json", "zh-Hans.json"])
 def test_top_level_locale_files_select_translation_profile(name: str) -> None:
     path = f"custom_components/allpowers_ble/translations/{name}"

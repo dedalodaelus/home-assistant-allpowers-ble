@@ -5,7 +5,12 @@ from __future__ import annotations
 import re
 import argparse
 import subprocess
+from collections.abc import Iterator
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
+
+from scripts.repository.quality.change_paths import DOCUMENTATION_ASSET_SUFFIXES
 
 ROOT = Path(__file__).resolve().parents[3]
 REQUIRED_MARKDOWN_HEADINGS = {
@@ -42,7 +47,10 @@ REQUIRED_MARKDOWN_HEADINGS = {
         "## Repairs de Home Assistant",
     },
 }
-MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+MARKDOWN_LINK = re.compile(r"\]\(([^)]+)\)")
+LINK_TITLE = re.compile(r"""^(\S+)\s+["'].*$""", re.DOTALL)
+HTML_IMAGE = re.compile(r"""<img\b(?:"[^"]*"|'[^']*'|[^'">])*>""", re.IGNORECASE)
+EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "data:", "//")
 MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 QUALITY_CONTRACT_HEADING = "## 1.0 readiness contract"
 QUALITY_CADENCE_HEADING = "## Stable release review cadence"
@@ -78,12 +86,42 @@ def heading_set(markdown: str) -> set[str]:
     return anchors
 
 
+class _ImageSourceParser(HTMLParser):
+    """Collect src values from HTML image tags."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "img":
+            self.sources.extend(
+                value for name, value in attrs if name == "src" and value
+            )
+
+
+def local_references(markdown: str) -> Iterator[str]:
+    """Yield local targets of links, images, and HTML image tags."""
+    targets = [match.group(1).strip() for match in MARKDOWN_LINK.finditer(markdown)]
+    targets = [
+        target[1:].partition(">")[0]
+        if target.startswith("<")
+        else LINK_TITLE.sub(r"\1", target)
+        for target in targets
+    ]
+    parser = _ImageSourceParser()
+    for tag in HTML_IMAGE.finditer(markdown):
+        parser.feed(tag.group())
+    targets.extend(source.strip() for source in parser.sources)
+    for target in targets:
+        if target and not target.lower().startswith(EXTERNAL_PREFIXES):
+            yield target
+
+
 def split_link_target(target: str) -> tuple[str, str]:
-    """Split markdown link target into path and optional fragment."""
-    if "#" not in target:
-        return target, ""
-    link_path, fragment = target.split("#", 1)
-    return link_path, fragment
+    """Split a local target into its decoded file path and optional fragment."""
+    link_path, _, fragment = target.partition("#")
+    return unquote(link_path.partition("?")[0]), fragment
 
 
 def _validate_required_headings(errors: list[str]) -> None:
@@ -122,15 +160,7 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
             continue
 
         source_anchors = heading_set(source_text)
-        for match in MARKDOWN_LINK.finditer(source_text):
-            target = match.group(1).strip()
-            if (
-                not target
-                or target.startswith(("http://", "https://", "mailto:"))
-                or target.startswith("<")
-            ):
-                continue
-
+        for target in local_references(source_text):
             link_path, fragment = split_link_target(target)
             if link_path.startswith("#"):
                 fragment = link_path[1:] + (f"-{fragment}" if fragment else "")
@@ -145,7 +175,7 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
                 )
                 continue
 
-            if fragment:
+            if fragment and resolved.suffix.lower() not in DOCUMENTATION_ASSET_SUFFIXES:
                 if resolved not in checked_files:
                     try:
                         checked_files[resolved] = heading_set(
@@ -168,9 +198,14 @@ def validate_markdown_links_and_headings(errors: list[str]) -> None:
 
 
 def validate_changed_markdown(
-    paths: list[str], removed_paths: list[str] | None = None
+    paths: list[str],
+    removed_paths: list[str] | None = None,
+    asset_paths: list[str] | None = None,
 ) -> list[str]:
-    """Check changed document links and repository-wide incoming references."""
+    """Check changed document links and repository-wide incoming references.
+
+    Assets are only targets of incoming references; their content is never read.
+    """
     errors: list[str] = []
     for relative in paths:
         path = (ROOT / relative).resolve()
@@ -184,10 +219,7 @@ def validate_changed_markdown(
         for heading in REQUIRED_MARKDOWN_HEADINGS.get(relative, set()):
             if heading not in set(markdown.splitlines()):
                 errors.append(f"{relative} missing required heading: {heading}")
-        for match in MARKDOWN_LINK.finditer(markdown):
-            target = match.group(1).strip()
-            if not target or target.startswith(("http://", "https://", "mailto:", "<")):
-                continue
+        for target in local_references(markdown):
             link_path, fragment = split_link_target(target)
             if link_path.startswith("#"):
                 fragment = link_path[1:] + (f"-{fragment}" if fragment else "")
@@ -196,7 +228,7 @@ def validate_changed_markdown(
             if not resolved.is_file():
                 errors.append(f"broken local markdown link in {relative}: {target}")
                 continue
-            if fragment:
+            if fragment and resolved.suffix.lower() not in DOCUMENTATION_ASSET_SUFFIXES:
                 try:
                     linked = (
                         anchors
@@ -209,7 +241,9 @@ def validate_changed_markdown(
                 if normalize_markdown_anchor(fragment) not in linked:
                     errors.append(f"broken markdown fragment in {relative}: {target}")
     validate_markdown_links_and_headings(errors)
-    _validate_incoming_changed_markdown_links([*paths, *(removed_paths or [])], errors)
+    _validate_incoming_changed_markdown_links(
+        [*paths, *(asset_paths or []), *(removed_paths or [])], errors
+    )
     return errors
 
 
@@ -253,10 +287,7 @@ def _validate_incoming_changed_markdown_links(
                 f"failed reading Markdown source {source.relative_to(ROOT)}: {error}"
             )
             continue
-        for match in MARKDOWN_LINK.finditer(source_text):
-            target = match.group(1).strip()
-            if not target or target.startswith(("http://", "https://", "mailto:", "<")):
-                continue
+        for target in local_references(source_text):
             link_path, fragment = split_link_target(target)
             if link_path.startswith("#"):
                 continue
@@ -271,7 +302,7 @@ def _validate_incoming_changed_markdown_links(
                     f"broken incoming markdown link in {source.relative_to(ROOT)}: {target}"
                 )
                 continue
-            if fragment:
+            if fragment and resolved.suffix.lower() not in DOCUMENTATION_ASSET_SUFFIXES:
                 try:
                     anchors = heading_set(resolved.read_text(encoding="utf-8"))
                 except (OSError, UnicodeDecodeError) as error:
@@ -292,6 +323,7 @@ def main(arguments: list[str] | None = None) -> int:
     scope.add_argument("--readiness", action="store_true")
     scope.add_argument("--files", nargs="*", default=[])
     parser.add_argument("--removed-files", nargs="*", default=[])
+    parser.add_argument("--asset-files", nargs="*", default=[])
     parser.add_argument("--root", type=Path, default=ROOT)
     options = parser.parse_args(arguments)
     ROOT = options.root.resolve()
@@ -301,13 +333,16 @@ def main(arguments: list[str] | None = None) -> int:
         for error in errors:
             print(error)
         return int(bool(errors))
-    errors = validate_changed_markdown(options.files, options.removed_files)
+    errors = validate_changed_markdown(
+        options.files, options.removed_files, options.asset_files
+    )
     if errors:
         print("Markdown validation failed:")
         for error in errors:
             print(f"- {error}")
         return 1
-    print(f"Markdown validation passed for {len(options.files)} changed file(s)")
+    changed_count = len(options.files) + len(options.asset_files)
+    print(f"Markdown validation passed for {changed_count} changed file(s)")
     return 0
 
 

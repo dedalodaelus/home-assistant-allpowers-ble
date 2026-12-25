@@ -363,6 +363,11 @@ Every change under `scripts/` selects FULL, including additions, modifications,
 deletions, and both sides of renames. This covers release tools, repository
 automation, and HIL helpers.
 
+Images under `docs/assets/` (`.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp`,
+in any letter case) also select DOCS and check incoming references from Markdown
+files, so deleting or renaming a referenced image fails. Branding images keep
+their existing resource or FULL checks; other formats and locations select FULL.
+
 Only actual `test_*.py` modules select a test-only profile; shared helpers,
 fixtures, global `conftest.py`, package initializers, and ambiguous test paths
 select FULL. Reviewed local fixtures use their demonstrated consumer suites.
