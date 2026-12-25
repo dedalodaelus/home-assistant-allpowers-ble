@@ -49,36 +49,41 @@ abre una pull request (consulta [Contribuir](CONTRIBUTING.md#translations)).
 |---|:---:|:---:|---|
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Evidencia de campo limitada; sin cualificación HIL |
-| AP R1500 LITE | ✅² | CA/CC con opt-in³ | Experimental |
+| AP R1500 LITE | ✅² | 🟡³ | Experimental |
 | AP S300 | ✅² | ❌ | Experimental⁶ |
-| AP S700 V2.0 | ✅⁴ | Opt-in CA/CC⁵ | Experimental |
+| AP S700 V2.0 | ✅⁴ | 🟡⁵ | Experimental |
 | Otros modelos / revisiones candidatos | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | No compatible |
 | Otras revisiones AP S700 | ❌ | ❌ | No compatible |
+
+✅ Disponible · 🟡 Parcial: solo CA y CC, experimental · ❌ No disponible
+
+🟡 CA y CC se activan por separado y están desactivadas por defecto. No se
+expone ningún otro control. Consulta
+[cómo activarlas y sus límites](docs/user-guide.es.md#controles-experimentales-de-ca-y-cc).
 
 ¹ Gold cubre el firmware 0.2 en las rutas observadas de adaptador local y proxy
 activo; atestiguado por el operador, con exclusión del control del cargador de
 coche. Otros firmwares y rutas no quedan cualificados automáticamente.
 
 ² Requiere descubrimiento Bluetooth y superar la validación activa del protocolo.
+
 ³ Solo es elegible AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` de la
-sesión Bluetooth actual. CA y CC requieren opt-ins independientes, desactivados
-por defecto; este alcance experimental no tiene cualificación física con la
-versión actual.
+sesión Bluetooth actual. Este alcance experimental no tiene cualificación física
+con la versión actual.
+
 ⁴ Usa notificaciones espontáneas de estado tras suscribirse a FFF1; la
 integración no envía solicitudes de estado para este modelo. Se necesita una
 trama de estado compatible para la telemetría y la elegibilidad de controles.
+
 ⁵ Basado en observaciones de un contributor sobre una unidad (etiqueta
 AP-SS-007 / S700 V2.0), firmware desconocido y ruta de adaptador local. El proxy
-no está verificado. CA y CC son opt-ins independientes y desactivados por
-defecto; no se exponen controles de luz, frecuencia ni ajustes. Enviar un
-comando no demuestra su efecto físico.
+no está verificado. Enviar un comando no demuestra su efecto físico.
+
 ⁶ Este proyecto no ha verificado ningún AP S300 físico. El alta sigue dependiendo
 de la comprobación del protocolo y las pruebas usan tramas simuladas. V2.0 y
 V3.0 son nombres de catálogo, no unidades probadas. Comentarios opcionales:
 [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
-
-Consulta [cómo activar estos controles y sus límites](docs/user-guide.es.md#controles-experimentales-de-ca-y-cc).
 
 Los controles dependen del perfil de hardware reconocido y las comprobaciones
 de seguridad en tiempo de ejecución, no del nivel de cualificación. Estos niveles

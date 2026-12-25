@@ -47,29 +47,37 @@ pull request (see [Contributing](CONTRIBUTING.md#translations)).
 |---|:---:|:---:|---|
 | R600 (HW 0.3) | ✅ | ✅ | 🥇 Gold¹ |
 | VOLIX P1800 (HW 0.3) | ✅ | ✅ | Limited field evidence; not HIL-qualified |
-| AP R1500 LITE | ✅² | AC/DC opt-in³ | Experimental |
+| AP R1500 LITE | ✅² | 🟡³ | Experimental |
 | AP S300 | ✅² | ❌ | Experimental⁶ |
-| AP S700 V2.0 | ✅⁴ | AC/DC opt-in⁵ | Experimental |
+| AP S700 V2.0 | ✅⁴ | 🟡⁵ | Experimental |
 | Other candidate models / revisions | ✅² | ❌ | Experimental |
 | AP S500 | ❌ | ❌ | Unsupported |
 | Other AP S700 revisions | ❌ | ❌ | Unsupported |
+
+✅ Available · 🟡 Partial: experimental AC and DC only · ❌ Not available
+
+🟡 AC and DC are enabled separately and are off by default. No other controls
+are exposed. See
+[how to enable them and their limits](docs/user-guide.md#experimental-ac-and-dc-controls).
 
 ¹ Gold covers firmware 0.2 on the observed local-adapter and active-proxy
 routes; operator-attested, excluding car-charger control. Other firmware and
 routes are not automatically qualified.
 
 ² Requires Bluetooth discovery and successful active protocol validation.
+
 ³ Only AP R1500 LITE HW 0.1/raw `0x01`, FW 0.6/raw `0x06` from the current
-Bluetooth session is eligible. AC and DC are independent, default-off opt-ins;
-this experimental scope has no current-build physical qualification. See
-[how to enable them and their limits](docs/user-guide.md#experimental-ac-and-dc-controls).
+Bluetooth session is eligible. This experimental scope has no current-build
+physical qualification.
+
 ⁴ Uses spontaneous status notifications after FFF1 subscription; the integration
 does not send status requests for this model. A compatible status frame is needed
 for telemetry and control eligibility.
+
 ⁵ Based on one contributor-reported unit (label AP-SS-007 / S700 V2.0), unknown
-firmware and local-adapter observations. Proxy behavior is unverified. AC and DC
-are independently opt-in and off by default; no light, frequency or settings
-controls are exposed. A submitted command does not prove its physical effect.
+firmware and local-adapter observations. Proxy behavior is unverified. A
+submitted command does not prove its physical effect.
+
 ⁶ No physical AP S300 has been verified by this project. Setup still depends on
 the protocol check, and tests use simulated frames. V2.0 and V3.0 are catalog
 names, not tested units. Optional feedback: [#609](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/609).
