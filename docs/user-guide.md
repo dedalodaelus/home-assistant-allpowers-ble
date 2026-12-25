@@ -488,14 +488,60 @@ you attach it.
 Use automations that fail safe when telemetry is stale or unavailable, and avoid
 autonomous control of critical loads.
 
-Example 1: notify when telemetry drops instead of forcing output writes.
+### Before you copy an example
+
+The examples use placeholder entity IDs that contain `replace_me`. Home Assistant
+creates the real IDs from the station name, the language, and earlier entries in its
+registry, so they differ between installations and between stations.
+
+1. Open **Settings → Devices & services → ALLPOWERS BLE** and select your station.
+2. Find **Telemetry available** among the diagnostic entities. It is disabled by
+   default: open its settings, enable it, and wait for Home Assistant to reload the
+   integration.
+3. Open the settings of each entity in the table, copy its entity ID, and replace the
+   placeholder everywhere in the example. Repeat this for each station.
+
+| Placeholder | Entity | Enabled by default | Example |
+|---|---|---|---|
+| `binary_sensor.replace_me_telemetry_available` | Telemetry available | No | 1 and 2 |
+| `sensor.replace_me_battery` | Battery | Yes | 2 |
+| `switch.replace_me_ac_output` | AC output (the switch, not the binary sensor) | Yes, if your model offers this control | 2 |
+| `input_button.replace_me_ac_request` | A button helper that you create | Not applicable | 2 |
+
+If an entity ID is wrong or its entity is disabled, Home Assistant can still load the
+automation without an error, but example 1 never notifies and example 2 never sends a
+command. On experimental models, the AC switch appears only after you
+[enable the control](#experimental-ac-and-dc-controls).
+
+### What each state tells you
+
+| What you see | What it means | What it does not mean |
+|---|---|---|
+| **Connected** is on | The Bluetooth connection is open. | That the station has sent valid data. |
+| **Telemetry available** is on | A recent status message arrived in this connection. | That commands are allowed. |
+| The AC switch is available | Telemetry is recent and the integration allows this control for your station. | That the next command will be accepted. |
+| The action finishes without an error | Home Assistant finished processing the action. | That a command was sent, or that the output changed. |
+| The AC switch changes to on | The station reported AC as on. | That there is power at the socket. |
+
+No entity says that a command will be accepted. The integration checks the station
+identity, the allowed controls, how recent the data is, unknown status flags, and
+earlier unconfirmed commands each time, and it can still reject the command. Home
+Assistant skips a switch that is unavailable, and the integration sends nothing if the
+output already has the requested state.
+
+Do not retry automatically after an error or when the state does not change. Check the
+station and wait for current telemetry first. See [Safety model](#safety-model).
+
+### Example 1: notify when telemetry stops
+
+This example only creates a notification. It never sends a command to the station.
 
 ```yaml
 automation:
   - alias: allpowers_telemetry_unavailable
     triggers:
       - trigger: state
-        entity_id: binary_sensor.allpowers_telemetry_available
+        entity_id: binary_sensor.replace_me_telemetry_available
         to: "off"
         for: "00:01:00"
     actions:
@@ -505,27 +551,50 @@ automation:
           message: Check BLE route, proxy availability, and station power state.
 ```
 
-Example 2: gate a non-critical AC enable action behind explicit conditions.
+It notifies after **Telemetry available** has been off for one minute. If telemetry
+returns sooner, there is no notification. It also does not notify when the entity itself
+is `unavailable`, for example because the integration is not loaded, or when the entity
+is disabled.
+
+### Example 2: turn on AC when you press a button
+
+This example sends a command only after someone presses a button. A station that
+reconnects does not turn on AC. Use it only with a non-critical load that is safe to
+energize, and make sure that only people who may do so can press the button.
+
+First create the button: open **Settings → Devices & services → Helpers**, select
+**Create helper → Button**, and copy its entity ID.
 
 ```yaml
 automation:
-  - alias: allpowers_enable_ac_non_critical
+  - alias: allpowers_enable_ac_on_request
     triggers:
-      - trigger: state
-        entity_id: binary_sensor.allpowers_connected
-        to: "on"
+      - trigger: button.pressed
+        target:
+          entity_id: input_button.replace_me_ac_request
     conditions:
       - condition: state
-        entity_id: binary_sensor.allpowers_telemetry_available
+        entity_id: binary_sensor.replace_me_telemetry_available
         state: "on"
       - condition: numeric_state
-        entity_id: sensor.allpowers_battery
+        entity_id: sensor.replace_me_battery
         above: 40
+      - condition: state
+        entity_id: switch.replace_me_ac_output
+        state: "off"
     actions:
       - action: switch.turn_on
         target:
-          entity_id: switch.allpowers_ac_output
+          entity_id: switch.replace_me_ac_output
 ```
+
+Each press is checked once. If telemetry is not available, the battery is at 40% or
+less, or the AC switch is not off, the press is discarded. It is not saved for later, so
+AC does not turn on when telemetry returns. After a press, wait for the AC switch to
+report the new state and check the load itself.
+
+Any automation or script that can press the button can also start this example. Do not
+press it from a trigger that reacts to the station connecting.
 
 Always test automations manually with non-critical loads before enabling them.
 
