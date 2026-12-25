@@ -55,6 +55,17 @@ both PR templates run their actual consumer tests. HIL fixture reports and
 matrix-referenced notes use HIL metadata/provenance checks rather than the
 ordinary prose profile. `CHANGELOG.md` remains release-managed and selects FULL.
 
+Images under `docs/assets/` with a `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, or
+`.webp` extension, matched without regard to case, also select DOCS. Added,
+modified, deleted, and renamed images run the link check against incoming
+references from Markdown files; the image itself is never parsed as Markdown.
+The check covers Markdown links, Markdown images with or without alternative
+text, and local HTML `img` sources. Deleting or renaming an image that is still
+referenced fails, while deleting an unreferenced image stays in DOCS.
+`docs/assets/branding/` keeps its own rules: `.png` selects the resource profile
+and other image formats select FULL. Unsupported formats and images in other
+unreviewed locations also select FULL.
+
 Workflow YAML runs changed-file hooks, pinned Actionlint, workflow contracts,
 and mapped behavior tests. Every change under `scripts/` selects FULL,
 including additions, modifications, deletions, and both sides of renames;

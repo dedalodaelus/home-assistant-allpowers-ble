@@ -288,13 +288,18 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
         return Check(check.name, (*check.command, *workflow_paths), check.reason)
     if name == "markdown":
         markdown_paths = tuple(path for path in existing if path.endswith(".md"))
+        asset_paths = tuple(
+            path
+            for path in existing
+            if classify_path(path) == "DOCS" and not path.endswith(".md")
+        )
         removed_targets = tuple(
             path
             for path in paths
             if not (root / path).is_file()
             and classify_path(path) in {"DOCS", "RESOURCE"}
         )
-        if not markdown_paths and not removed_targets:
+        if not (markdown_paths or asset_paths or removed_targets):
             return None
         return Check(
             check.name,
@@ -304,6 +309,8 @@ def _specialize_check(name: str, paths: tuple[str, ...], *, root: Path) -> Check
                 *markdown_paths,
                 "--removed-files",
                 *removed_targets,
+                "--asset-files",
+                *asset_paths,
                 "--root",
                 str(root),
             ),
