@@ -499,16 +499,63 @@ Revisa cada archivo, captura y foto antes de adjuntarlos.
 ## Ejemplos de automatización conservadora
 
 Usa automatizaciones que fallen de forma segura cuando la telemetría esté obsoleta
-o no disponible, y evita control autónomo de cargas críticas.
+o no disponible, y evita el control autónomo de cargas críticas.
 
-Ejemplo 1: notificar cuando cae la telemetría en lugar de forzar escrituras.
+### Antes de copiar un ejemplo
+
+Los ejemplos usan identificadores de entidad ficticios que contienen `replace_me`. Home
+Assistant crea los reales a partir del nombre de la estación, el idioma y las entradas
+anteriores de su registro, así que cambian entre instalaciones y entre estaciones.
+
+1. Abre **Ajustes → Dispositivos y servicios → ALLPOWERS BLE** y selecciona tu estación.
+2. Busca **Telemetría disponible** entre las entidades de diagnóstico. Está desactivada
+   por defecto: abre su configuración, actívala y espera a que Home Assistant recargue la
+   integración.
+3. Abre la configuración de cada entidad de la tabla, copia su identificador y sustituye
+   el ficticio en todo el ejemplo. Repítelo para cada estación.
+
+| Identificador ficticio | Entidad | Activada por defecto | Ejemplo |
+|---|---|---|---|
+| `binary_sensor.replace_me_telemetry_available` | Telemetría disponible | No | 1 y 2 |
+| `sensor.replace_me_battery` | Batería | Sí | 2 |
+| `switch.replace_me_ac_output` | Salida CA (el interruptor, no el sensor binario) | Sí, si tu modelo ofrece este control | 2 |
+| `input_button.replace_me_ac_request` | Un ayudante de tipo botón que creas tú | No aplicable | 2 |
+
+Si un identificador es incorrecto o su entidad está desactivada, Home Assistant puede
+cargar la automatización sin mostrar un error, pero el ejemplo 1 nunca notifica y el
+ejemplo 2 nunca envía un comando. En los modelos experimentales, el interruptor de CA
+solo aparece después de [activar el control](#controles-experimentales-de-ca-y-cc).
+
+### Qué indica cada estado
+
+| Qué ves | Qué significa | Qué no significa |
+|---|---|---|
+| **Conectado** está encendido | La conexión Bluetooth está abierta. | Que la estación haya enviado datos válidos. |
+| **Telemetría disponible** está encendida | Ha llegado un mensaje de estado reciente en esta conexión. | Que se permitan comandos. |
+| El interruptor de CA está disponible | La telemetría es reciente y la integración permite este control en tu estación. | Que el siguiente comando se vaya a aceptar. |
+| La acción termina sin error | Home Assistant ha terminado de procesar la acción. | Que se haya enviado un comando ni que la salida haya cambiado. |
+| El interruptor de CA pasa a encendido | La estación ha comunicado que CA está encendida. | Que haya tensión en la toma. |
+
+Ninguna entidad indica que un comando se vaya a aceptar. La integración comprueba cada
+vez la identidad de la estación, los controles permitidos, la antigüedad de los datos,
+los indicadores de estado desconocidos y los comandos anteriores sin confirmar, y aun
+así puede rechazar el comando. Home Assistant omite un interruptor no disponible, y la
+integración no envía nada si la salida ya tiene el estado solicitado.
+
+No reintentes automáticamente tras un error ni cuando el estado no cambie. Revisa antes
+la estación y espera a tener telemetría actual. Consulta
+[Seguridad de las escrituras](#seguridad-de-las-escrituras).
+
+### Ejemplo 1: notificar cuando se detiene la telemetría
+
+Este ejemplo solo crea una notificación. Nunca envía un comando a la estación.
 
 ```yaml
 automation:
   - alias: allpowers_telemetry_unavailable
     triggers:
       - trigger: state
-        entity_id: binary_sensor.allpowers_telemetry_available
+        entity_id: binary_sensor.replace_me_telemetry_available
         to: "off"
         for: "00:01:00"
     actions:
@@ -518,27 +565,50 @@ automation:
           message: Revisa ruta BLE, disponibilidad del proxy y estado de la estación.
 ```
 
-Ejemplo 2: condicionar una activación no crítica de salida CA.
+Notifica cuando **Telemetría disponible** lleva un minuto apagada. Si la telemetría vuelve
+antes, no hay notificación. Tampoco notifica cuando la propia entidad está en
+`unavailable`, por ejemplo porque la integración no está cargada, ni cuando la entidad
+está desactivada.
+
+### Ejemplo 2: encender CA al pulsar un botón
+
+Este ejemplo solo envía un comando después de que alguien pulse un botón. Una estación
+que se reconecta no enciende CA. Úsalo solo con una carga no crítica que sea seguro
+alimentar, y asegúrate de que solo puedan pulsar el botón las personas autorizadas.
+
+Crea primero el botón: abre **Ajustes → Dispositivos y servicios → Ayudantes**, selecciona
+**Crear ayudante → Botón** y copia su identificador de entidad.
 
 ```yaml
 automation:
-  - alias: allpowers_enable_ac_non_critical
+  - alias: allpowers_enable_ac_on_request
     triggers:
-      - trigger: state
-        entity_id: binary_sensor.allpowers_connected
-        to: "on"
+      - trigger: button.pressed
+        target:
+          entity_id: input_button.replace_me_ac_request
     conditions:
       - condition: state
-        entity_id: binary_sensor.allpowers_telemetry_available
+        entity_id: binary_sensor.replace_me_telemetry_available
         state: "on"
       - condition: numeric_state
-        entity_id: sensor.allpowers_battery
+        entity_id: sensor.replace_me_battery
         above: 40
+      - condition: state
+        entity_id: switch.replace_me_ac_output
+        state: "off"
     actions:
       - action: switch.turn_on
         target:
-          entity_id: switch.allpowers_ac_output
+          entity_id: switch.replace_me_ac_output
 ```
+
+Cada pulsación se comprueba una sola vez. Si la telemetría no está disponible, la batería
+está al 40 % o menos, o el interruptor de CA no está apagado, la pulsación se descarta. No
+se guarda para después, así que CA no se enciende cuando vuelve la telemetría. Tras pulsar,
+espera a que el interruptor de CA comunique el nuevo estado y comprueba la propia carga.
+
+Cualquier automatización o script que pueda pulsar el botón también puede iniciar este
+ejemplo. No lo pulses desde un disparador que reaccione a la conexión de la estación.
 
 Prueba siempre estas automatizaciones manualmente con cargas no críticas antes de activarlas.
 
