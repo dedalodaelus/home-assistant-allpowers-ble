@@ -704,8 +704,8 @@ opción automática no controla solo escrituras de ajustes.
 Si una escritura de keepalive en un R600 no va seguida de una notificación nueva de
 ajustes, la integración renueva la sesión Bluetooth al siguiente intervalo de
 keepalive. La nueva sesión debe aportar ajustes recientes antes de otra escritura.
-El envío inicial de keepalive se realiza una vez tras recibir ajustes recientes en
-cada conexión Bluetooth.
+En un perfil compatible, la escritura inicial de keepalive se realiza una vez tras
+recibir ajustes recientes en cada conexión Bluetooth.
 
 Plantéate la opción automática solo si los controles de ECO, modo de trabajo o tiempo
 de apagado ECO dejan de estar disponibles porque los ajustes caducan. Puede ayudar a

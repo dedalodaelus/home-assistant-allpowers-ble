@@ -690,8 +690,9 @@ traffic.
 
 If an R600 keepalive write is not followed by a fresh settings notification, the
 integration renews the Bluetooth session at the next keepalive interval. The next
-session must provide fresh settings before another write. The initial keepalive is
-sent once after fresh settings arrive on each Bluetooth connection.
+session must provide fresh settings before another write. On a supported profile, the
+initial keepalive write is sent once after fresh settings arrive on each Bluetooth
+connection.
 
 Consider the automatic option only if ECO, work mode, or ECO shutdown time controls
 become unavailable because settings data goes stale. It may help keep that data
