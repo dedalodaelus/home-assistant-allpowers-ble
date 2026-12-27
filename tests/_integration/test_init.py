@@ -52,6 +52,8 @@ class SetupCoordinator:
         self.client = client
         self.started = False
         self.shutdown_calls = 0
+        self.write_authority_revoke_calls = 0
+        self.lifecycle_events: list[str] = []
         self.applied: list[ConnectionOptions] = []
         self.repairs = None
         SetupCoordinator.instances.append(self)
@@ -66,6 +68,10 @@ class SetupCoordinator:
 
     async def async_shutdown(self) -> None:
         self.shutdown_calls += 1
+
+    def revoke_write_authority(self) -> None:
+        self.write_authority_revoke_calls += 1
+        self.lifecycle_events.append("revoke")
 
     async def async_apply_options(self, options: ConnectionOptions) -> None:
         self.applied.append(options)
@@ -561,18 +567,36 @@ async def test_update_listener_schedules_one_reload(
 
 
 @pytest.mark.asyncio
-async def test_unload_entry_shuts_down_only_after_platform_unload() -> None:
+async def test_unload_entry_shuts_down_only_after_platform_unload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     hass = _fake_hass()
     entry = make_entry()
     coordinator = SetupCoordinator(hass, entry, None)
     entry.runtime_data = SimpleNamespace(coordinator=coordinator)
+    original_unload = hass.config_entries.async_unload_platforms
+
+    async def record_unload(*args: Any) -> bool:
+        coordinator.lifecycle_events.append("platforms")
+        return await original_unload(*args)
+
+    monkeypatch.setattr(hass.config_entries, "async_unload_platforms", record_unload)
 
     assert await _call_unload_entry(hass, entry)
+    assert coordinator.lifecycle_events == ["revoke", "platforms"]
+    assert coordinator.write_authority_revoke_calls == 1
     assert coordinator.shutdown_calls == 1
 
     hass.config_entries.unload_result = False
     entry.runtime_data.reload_pending = True
     assert not await _call_unload_entry(hass, entry)
+    assert coordinator.lifecycle_events == [
+        "revoke",
+        "platforms",
+        "revoke",
+        "platforms",
+    ]
+    assert coordinator.write_authority_revoke_calls == 2
     assert coordinator.shutdown_calls == 1
     assert entry.runtime_data.reload_pending
 
@@ -635,6 +659,7 @@ async def test_unload_exception_is_reported_and_propagated(
         monkeypatch.setattr(coordinator, "async_shutdown", fail)
     with pytest.raises(RuntimeError, match="Injected unload exception"):
         await _call_unload_entry(hass, entry)
+    assert coordinator.write_authority_revoke_calls == 1
     assert entry.runtime_data.reload_pending
     assert (
         cast(Any, ir.async_get)(hass).async_get_issue(
@@ -718,6 +743,7 @@ async def test_unsuccessful_setup_always_releases_coordinator(
     with pytest.raises(expected):
         await _call_setup_entry(hass, entry)
     assert SetupCoordinator.instances[0].shutdown_calls == 1
+    assert SetupCoordinator.instances[0].write_authority_revoke_calls == 1
     assert callbacks == []
     assert not hasattr(entry, "runtime_data")
     assert (

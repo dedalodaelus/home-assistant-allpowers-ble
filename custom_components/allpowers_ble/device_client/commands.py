@@ -420,6 +420,8 @@ async def async_send_settings_keepalive(
             raise NotConnectedError("BLE session changed before keepalive")
         if automatic and not owner._options.settings_keepalive:
             return
+        if automatic and owner.write_authority_revoked:
+            return
         owner._require_settings_keepalive_capability_unlocked()
         current = owner._safe_settings_snapshot(control_kind="keepalive")
         frame = owner._encode_settings_control(current)

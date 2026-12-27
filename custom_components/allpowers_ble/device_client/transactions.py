@@ -195,6 +195,9 @@ async def _write_transaction_unlocked(
     transaction: PendingOutputTransaction | PendingSettingsTransaction,
 ) -> None:
     """Publish before yielding; failed submissions require a new snapshot."""
+    if owner.write_authority_revoked:
+        owner._observe_rejection("write_authority", "revoked")
+        raise StateUnavailableError("Write authority was revoked for this runtime")
     if owner._observer is not None:
         transaction = replace(
             transaction,

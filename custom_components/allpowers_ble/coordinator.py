@@ -88,6 +88,10 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
         self.client.set_update_callback(None)
         await self.client.async_stop()
 
+    def revoke_write_authority(self) -> None:
+        """Permanently revoke the current runtime's ability to write."""
+        self.client.revoke_write_authority()
+
     def set_repairs_manager(self, manager: AllpowersRepairsManager) -> None:
         """Attach entry-scoped Repairs manager."""
         self._repairs_manager = manager
@@ -208,12 +212,12 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
     @property
     def controls_available(self) -> bool:
         """Return whether output writes are currently safe."""
-        return self.status_is_fresh
+        return self.status_is_fresh and not self.client.write_authority_revoked
 
     @property
     def settings_controls_available(self) -> bool:
         """Return whether settings writes are currently safe."""
-        return self.settings_are_fresh
+        return self.settings_are_fresh and not self.client.write_authority_revoked
 
 
 def _is_fresh(timestamp: float | None, timeout: float) -> bool:

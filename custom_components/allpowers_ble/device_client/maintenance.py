@@ -363,6 +363,8 @@ def _next_maintenance_deadline(
 def _settings_keepalive_deadline(
     owner: AllpowersDeviceClient, now: float
 ) -> float | None:
+    if owner.write_authority_revoked:
+        return None
     if not owner._options.settings_keepalive:
         return None
     support = owner._runtime_model_support()

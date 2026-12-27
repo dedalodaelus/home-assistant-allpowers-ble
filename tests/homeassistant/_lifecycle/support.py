@@ -62,6 +62,7 @@ class StatefulFakeClient:
         self.stopped = False
         self.runtime_failure_reason: str | None = None
         self.functional_recovery_count = 0
+        self.write_authority_revoked = False
         self._snapshot = replace(
             StatefulFakeClient.default_state,
             advertised_name=advertised_name,
@@ -71,6 +72,13 @@ class StatefulFakeClient:
 
     def set_update_callback(self, callback: Callable[[], None] | None) -> None:
         self.callback = callback
+
+    def revoke_write_authority(self) -> None:
+        if self.write_authority_revoked:
+            return
+        self.write_authority_revoked = True
+        if self.callback is not None:
+            self.callback()
 
     def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot

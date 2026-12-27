@@ -66,10 +66,18 @@ class RepairFakeClient:
         self.callback: Callable[[], None] | None = None
         self.runtime_failure_reason: str | None = None
         self.functional_recovery_count = 0
+        self.write_authority_revoked = False
         RepairFakeClient.instances.append(self)
 
     def set_update_callback(self, callback: Callable[[], None] | None) -> None:
         self.callback = callback
+
+    def revoke_write_authority(self) -> None:
+        if self.write_authority_revoked:
+            return
+        self.write_authority_revoked = True
+        if self.callback is not None:
+            self.callback()
 
     def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot

@@ -75,6 +75,10 @@ successful unload; the final-state observer reports that failure in Repairs too.
 - Until restart, the integration suppresses update-triggered reloads, does not
   apply options to the partially unloaded runtime, and rejects reconfiguration
   without changing the entry. Options saved during this state remain pending.
+- Write authority is revoked as soon as unloading starts. Output controls,
+  settings changes, manual and automatic keepalive writes, and HIL writes stop
+  for that runtime even if Core retains its entities. Status polling and
+  telemetry may continue; saved options take effect after restart.
 - These protections also apply while `UNLOAD_IN_PROGRESS`: concurrent configuration
   and options updates remain pending without touching the unloading client or
   scheduling an additional reload. Reconfiguration is rejected until unloading
