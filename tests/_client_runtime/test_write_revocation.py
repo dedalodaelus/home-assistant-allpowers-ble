@@ -50,6 +50,18 @@ def _connected_r600(
     return client, transport
 
 
+def test_write_authority_revocation_is_idempotent() -> None:
+    client = make_client()
+    updates: list[None] = []
+    client.set_update_callback(lambda: updates.append(None))
+
+    client.revoke_write_authority()
+    client.revoke_write_authority()
+
+    assert client.write_authority_revoked
+    assert updates == [None]
+
+
 @pytest.mark.asyncio
 async def test_hil_candidate_is_blocked_at_shared_write_boundary() -> None:
     """An otherwise eligible HIL command cannot pass a revoked runtime."""
