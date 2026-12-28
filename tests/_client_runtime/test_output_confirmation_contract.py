@@ -18,6 +18,7 @@ from custom_components.allpowers_ble.protocol import (
     StateUnavailableError,
     StatusData,
     encode_status_request,
+    has_output_write_contract,
 )
 from tests._client_runtime.support import (
     _pending_output_transaction_is_clear,
@@ -326,3 +327,30 @@ async def test_candidate_transaction_needs_its_own_validator(
     station.push_status(AC_ON)
 
     assert _pending_output_transaction_is_clear(client) is accepted
+
+
+@pytest.mark.asyncio
+async def test_matching_status_needs_the_issuing_profile_when_both_have_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A different registered profile cannot confirm an R600 transaction."""
+    client, station, capture, _ = await _connected_r600(monkeypatch)
+    issuing_support = client._runtime_model_support
+    alternate_profile = "ap-r1500-lite-hw-0.1-evidence"
+    assert has_output_write_contract(alternate_profile)
+
+    await client.async_set_ac(True)
+    monkeypatch.setattr(
+        client,
+        "_runtime_model_support",
+        lambda: SimpleNamespace(profile=alternate_profile),
+    )
+    station.push_status(AC_ON)
+
+    assert _convergence(capture) == []
+    assert not _pending_output_transaction_is_clear(client)
+
+    monkeypatch.setattr(client, "_runtime_model_support", issuing_support)
+    station.push_status(AC_ON)
+    assert _convergence(capture) == ["transaction_confirmed"]
+    assert _pending_output_transaction_is_clear(client)
