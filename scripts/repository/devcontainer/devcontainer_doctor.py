@@ -38,11 +38,19 @@ def _check(label: str, ok: bool, detail: str) -> bool:
 def _version(command: str) -> str | None:
     """Return only a semantic version, never arbitrary command output."""
     result = _run((command, "--version"))
-    match = re.search(
-        r"(?<![A-Za-z0-9])v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?![A-Za-z0-9])",
-        result.stdout or "",
-    )
-    return match.group(1) if result.returncode == 0 and match else None
+    if result.returncode != 0:
+        return None
+    if command == "jq":
+        match = re.search(
+            r"(?<![A-Za-z0-9])jq-(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.-]+)?)(?![A-Za-z0-9])",
+            result.stdout or "",
+        )
+    else:
+        match = re.search(
+            r"(?<![A-Za-z0-9])v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?![A-Za-z0-9])",
+            result.stdout or "",
+        )
+    return match.group(1) if match else None
 
 
 def _repo_slug() -> str | None:
@@ -458,6 +466,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Codex CLI",
             codex_version is not None,
             f"version {codex_version}" if codex_version else "install Codex CLI",
+        )
+    )
+    rg_version = _version("rg")
+    base.append(
+        _check(
+            "ripgrep",
+            rg_version is not None,
+            f"version {rg_version}" if rg_version else "install ripgrep",
+        )
+    )
+    jq_version = _version("jq")
+    base.append(
+        _check(
+            "jq",
+            jq_version is not None,
+            f"version {jq_version}" if jq_version else "install jq",
+        )
+    )
+    yq_version = _version("yq")
+    base.append(
+        _check(
+            "yq",
+            yq_version is not None,
+            f"version {yq_version}" if yq_version else "install yq",
         )
     )
     branch = _run(("git", "branch", "--show-current"))

@@ -28,7 +28,7 @@ def test_doctor_base_mode_does_not_run_optional_credential_checks() -> None:
     ):
         assert doctor.main([]) == 0
 
-    assert check.call_count == 12
+    assert check.call_count == 15
     agent_checks.assert_not_called()
 
 
@@ -55,7 +55,7 @@ def test_doctor_agent_mode_fails_when_a_credential_prerequisite_is_missing() -> 
     ):
         assert doctor.main(["--agent"]) == 1
 
-    assert len(checks) == 12
+    assert len(checks) == 15
 
 
 def test_doctor_uses_installed_stack_metadata_when_uv_check_passes(
@@ -188,6 +188,59 @@ def test_version_parser_accepts_codex_cli_output(
     assert doctor._version("codex") == "0.172.0"
 
 
+@pytest.mark.parametrize(
+    ("command", "output", "expected"),
+    (
+        ("jq", "jq-1.6\n", "1.6"),
+        ("jq", "jq-1.7.1\n", "1.7.1"),
+        ("rg", "ripgrep 13.0.0\n", "13.0.0"),
+        ("yq", "yq (https://github.com/mikefarah/yq/) version v4.55.1\n", "4.55.1"),
+    ),
+)
+def test_version_parser_accepts_real_tool_output(
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    output: str,
+    expected: str,
+) -> None:
+    """Extract versions from the exact output formats of supported tools."""
+    monkeypatch.setattr(
+        doctor,
+        "_run",
+        lambda _arguments: doctor.subprocess.CompletedProcess([], 0, output, ""),
+    )
+
+    assert doctor._version(command) == expected
+
+
+@pytest.mark.parametrize("output", ("", "jq version unknown\n"))
+def test_version_parser_rejects_missing_jq_version(
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+) -> None:
+    """Do not report jq as present when its output has no usable version."""
+    monkeypatch.setattr(
+        doctor,
+        "_run",
+        lambda _arguments: doctor.subprocess.CompletedProcess([], 0, output, ""),
+    )
+
+    assert doctor._version("jq") is None
+
+
+def test_version_parser_rejects_failed_jq_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-zero jq command must remain missing even with version-like output."""
+    monkeypatch.setattr(
+        doctor,
+        "_run",
+        lambda _arguments: doctor.subprocess.CompletedProcess([], 1, "jq-1.6\n", ""),
+    )
+
+    assert doctor._version("jq") is None
+
+
 def _completed(
     arguments: Sequence[str], code: int = 0, stdout: str = ""
 ) -> subprocess.CompletedProcess[str]:
@@ -237,6 +290,14 @@ def test_git_credential_readiness_requires_effective_gh_helper_and_exact_token(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Audit real Git config chains and resolve only the trusted gh executable."""
+    for name in (
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "VSCODE_GIT_ASKPASS_NODE",
+        "VSCODE_GIT_ASKPASS_MAIN",
+        "VSCODE_GIT_ASKPASS_EXTRA_ARGS",
+    ):
+        monkeypatch.delenv(name, raising=False)
     git = doctor.shutil.which("git")
     assert git is not None
     token = "test-token"
@@ -413,6 +474,14 @@ def test_agent_checks_pass_with_real_predicates_and_valid_prerequisites(
     monkeypatch.setattr(Path, "is_socket", lambda _path: True)
     monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/test-agent.sock")
     monkeypatch.setenv("GH_TOKEN", "test-token")
+    for name in (
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "VSCODE_GIT_ASKPASS_NODE",
+        "VSCODE_GIT_ASKPASS_MAIN",
+        "VSCODE_GIT_ASKPASS_EXTRA_ARGS",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(
         doctor.shutil,
         "which",
