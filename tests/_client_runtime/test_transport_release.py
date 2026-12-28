@@ -487,15 +487,15 @@ async def test_alternate_proxy_waits_for_original_transport_release(
         client._request_disconnect(client._advertisement_generation)
         await asyncio.wait_for(first_release_entered.wait(), timeout=1)
         await asyncio.sleep(0.02)
-        assert established_devices == [proxy_a]
-        assert client._session_generation_counter == 1
-        assert client._client is first
+        _assert_equal(established_devices, [proxy_a])
+        _assert_equal(client._session_generation_counter, 1)
+        _assert_client_owned(client, first)
 
         allow_first_release.set()
         await asyncio.wait_for(replacement.notify_started.wait(), timeout=2)
         await asyncio.wait_for(client._ready_event.wait(), timeout=1)
-        assert established_devices == [proxy_a, proxy_b]
-        assert client.active_session_generation == 2
+        _assert_equal(established_devices, [proxy_a, proxy_b])
+        _assert_equal(client.active_session_generation, 2)
     finally:
         allow_first_release.set()
         await client.async_stop()
@@ -568,18 +568,23 @@ async def test_reconnect_cannot_drop_lease_after_pending_setup_release_fails(
         allow_release.set()
         await asyncio.wait_for(reconnect, timeout=1)
 
-        with pytest.raises(client_module.ProbeTransportOwnershipError):
-            client_module._reserve_probe_transport(client._hass, client._address)
-        reservation = client._runtime_transport_reservation
-        assert reservation is not None
-        assert reservation.client is fake
-        assert reservation.release_confirmed is False
+        _assert_retained_runtime_lease(client, fake)
     finally:
         try:
             await client.async_stop()
         except BleakError:
             pass
 
+    _assert_retained_runtime_lease(client, fake)
+
+
+def _assert_retained_runtime_lease(
+    client: AllpowersBLEClient, expected: FakeClient
+) -> None:
+    reservation = client._runtime_transport_reservation
+    assert reservation is not None
+    _assert_reservation_client(reservation, expected)
+    _assert_equal(reservation.release_confirmed, False)
     with pytest.raises(client_module.ProbeTransportOwnershipError):
         client_module._reserve_probe_transport(client._hass, client._address)
 
@@ -621,10 +626,12 @@ async def test_maintenance_recovery_handles_client_assigned_during_release_wait(
                 break
             await asyncio.sleep(0.005)
 
-        assert client._runtime_failure_reason is None
-        assert client.diagnostic_summary().recovery.transport_release_pending
-        assert client._client is fake
-        assert calls >= 3
+        _assert_equal(client._runtime_failure_reason, None)
+        _assert_equal(
+            client.diagnostic_summary().recovery.transport_release_pending, True
+        )
+        _assert_client_owned(client, fake)
+        _assert_equal(calls >= 3, True)
         await asyncio.gather(reconnect, return_exceptions=True)
         recovery.cancel()
         await asyncio.gather(recovery, return_exceptions=True)
