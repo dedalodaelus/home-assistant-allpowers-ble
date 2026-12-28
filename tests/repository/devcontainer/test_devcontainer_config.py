@@ -114,16 +114,20 @@ def test_default_image_has_agent_tools_but_no_credentials_or_socket() -> None:
         in dockerfile
     )
     assert 'pip install --no-cache-dir "${uv_requirement}"' in dockerfile
-    assert (REPOSITORY_ROOT / ".devcontainer" / "Dockerfile.dockerignore").read_text(
+    assert (REPOSITORY_ROOT / ".dockerignore").read_text(
         encoding="utf-8"
     ).splitlines() == [
         "**",
-        "!.devcontainer/",
         "!.devcontainer/uv_requirement.py",
         "!pyproject.toml",
     ]
     assert dockerfile.count("ARG CODEX_VERSION=") == 1
     assert "releases/download/rust-v${CODEX_VERSION}/" in dockerfile
+    assert dockerfile.index(
+        'install -m 0755 "/tmp/codex-${codex_target}" /usr/local/bin/codex;'
+    ) < dockerfile.index(
+        "COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/"
+    )
     assert dockerfile.count("ARG ACTIONLINT_VERSION=") == 1
     assert dockerfile.count("ARG ACTIONLINT_AMD64_SHA256=") == 1
     assert dockerfile.count("ARG ACTIONLINT_ARM64_SHA256=") == 1

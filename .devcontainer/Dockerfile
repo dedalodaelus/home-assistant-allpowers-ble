@@ -54,12 +54,6 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     rm -f "/tmp/${gh_archive}"
 
-COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/
-RUN python -m venv /opt/uv \
-    && uv_requirement="$(python /tmp/uv-build/uv_requirement.py /tmp/uv-build/pyproject.toml)" \
-    && /opt/uv/bin/python -m pip install --no-cache-dir "${uv_requirement}" \
-    && rm -rf /tmp/uv-build
-
 RUN set -eu; \
     case "$TARGETARCH" in \
         amd64) codex_target=x86_64-unknown-linux-musl; codex_sha256="${CODEX_AMD64_SHA256}" ;; \
@@ -74,6 +68,12 @@ RUN set -eu; \
     tar -xzf "/tmp/${codex_archive}" -C /tmp; \
     install -m 0755 "/tmp/codex-${codex_target}" /usr/local/bin/codex; \
     rm -f "/tmp/${codex_archive}" "/tmp/codex-${codex_target}"
+
+COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/
+RUN python -m venv /opt/uv \
+    && uv_requirement="$(python /tmp/uv-build/uv_requirement.py /tmp/uv-build/pyproject.toml)" \
+    && /opt/uv/bin/python -m pip install --no-cache-dir "${uv_requirement}" \
+    && rm -rf /tmp/uv-build
 
 RUN groupadd --gid 1000 vscode \
     && useradd --uid 1000 --gid vscode --create-home --shell /bin/bash vscode \
