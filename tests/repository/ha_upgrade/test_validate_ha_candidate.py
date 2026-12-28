@@ -97,11 +97,12 @@ def test_upgrade_workflow_uses_a_pinned_repo_scoped_app_token_after_validation()
         encoding="utf-8"
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    workflow = re.sub(
+    workflow, replacements = re.subn(
         r"actions/create-github-app-token@[0-9a-f]{40}",
         "actions/create-github-app-token@v3",
         workflow,
     )
+    assert replacements == 1
 
     errors = validate_upgrade_workflow(workflow, ci)
 
