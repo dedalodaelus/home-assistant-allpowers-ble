@@ -22,10 +22,12 @@ class CaptureHA:
         self,
         fail_phase: str | None = None,
         stop_failure: str | None = None,
+        fetch_failure: bool = False,
         ambiguous_output: bool = False,
     ):
         self.fail_phase = fail_phase
         self.stop_failure = stop_failure
+        self.fetch_failure = fetch_failure
         self.ambiguous_output = ambiguous_output
         self.state = "off"
         self.active: str | None = None
@@ -67,9 +69,16 @@ class CaptureHA:
             "settings_fresh": True,
             "session_generation": (
                 8
-                if self.fail_phase == "restoration_state_changed"
-                and self.active is not None
-                and self.started_role[self.active] == "restoration"
+                if (
+                    self.fail_phase == "output_recheck_changed"
+                    and self.active is not None
+                    and self.started_role[self.active] == "output"
+                )
+                or (
+                    self.fail_phase == "restoration_state_changed"
+                    and self.active is not None
+                    and self.started_role[self.active] == "restoration"
+                )
                 else 7
             ),
             "capabilities": {"write_output_controls": True},
@@ -127,6 +136,8 @@ class CaptureHA:
             self.active = None
             return [self._trace(capture_id, True)]
         if command_type == "fetch":
+            if self.fetch_failure:
+                raise cli.HAAPIError("synthetic fetch failure")
             return [self._trace(capture_id, self.active != capture_id)]
         raise AssertionError(f"unexpected websocket command: {command_type}")
 
@@ -148,12 +159,13 @@ def _run(
     *,
     fail_phase: str | None = None,
     stop_failure: str | None = None,
+    fetch_failure: bool = False,
     answers: tuple[str, ...] = ("1", "3", "1", "3"),
     fail_checkpoint: bool = False,
     ambiguous_output: bool = False,
     fail_restoration_checkpoint: bool = False,
 ) -> tuple[CaptureHA, int, dict[str, Any]]:
-    api = CaptureHA(fail_phase, stop_failure, ambiguous_output)
+    api = CaptureHA(fail_phase, stop_failure, fetch_failure, ambiguous_output)
     output_dir = tmp_path / "run"
     output_dir.mkdir(mode=0o700)
     device = discovery.Device(
@@ -237,7 +249,7 @@ def _run(
 @pytest.mark.parametrize(
     ("fail_phase", "expected_reason"),
     [
-        ("output_recheck_interrupt", "live pre-write recheck"),
+        ("output_recheck_interrupt", "operation interrupted or evidence incomplete"),
         ("output_recheck", "live pre-write recheck unavailable"),
     ],
 )
@@ -255,8 +267,39 @@ def test_output_recheck_always_stops_without_writing(
     assert api.writes == []
     assert [event[0] for event in api.events].count("start") == 1
     assert [event[0] for event in api.events].count("stop") == 1
-    if fail_phase == "output_recheck":
-        assert checkpoint["steps"][0]["reason"].startswith(expected_reason)
+    assert checkpoint["steps"][0]["reason"].startswith(expected_reason)
+
+
+@pytest.mark.parametrize(
+    ("fail_phase", "expected_reason"),
+    [
+        ("output_recheck", "live pre-write recheck unavailable after authorization"),
+        ("output_recheck_changed", "live pre-write recheck failed after authorization"),
+    ],
+)
+def test_blocked_recheck_stop_failure_preserves_reason_without_fetch_or_write(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    fail_phase: str,
+    expected_reason: str,
+) -> None:
+    api, result, checkpoint = _run(
+        monkeypatch,
+        tmp_path,
+        fail_phase=fail_phase,
+        stop_failure="output",
+        fetch_failure=True,
+        answers=("1",),
+    )
+
+    assert result == 2
+    assert api.writes == []
+    row = checkpoint["steps"][0]
+    assert row["reason"] == expected_reason
+    assert row["trace_stop_failed"] is True
+    assert [event[0] for event in api.events].count("start") == 1
+    assert [event[0] for event in api.events].count("stop") == 1
+    assert [event[0] for event in api.events].count("fetch") == 0
 
 
 @pytest.mark.parametrize(

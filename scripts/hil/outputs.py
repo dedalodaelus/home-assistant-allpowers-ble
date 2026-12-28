@@ -187,6 +187,14 @@ def _execute_started_output_capture(
             )
     finally:
         trace = stop_output_capture(api, entry_id, capture_id, row, "trace_stop_failed")
+    if blocked:
+        checkpoint()
+        present(
+            "Step stopped: live pre-write evidence unavailable"
+            if row["reason"].endswith("unavailable after authorization")
+            else "Step stopped: live pre-write state changed"
+        )
+        return None
     if trace is None:
         trace = api.websocket(
             [
@@ -197,14 +205,6 @@ def _execute_started_output_capture(
                 }
             ]
         )[0]
-    if blocked:
-        checkpoint()
-        present(
-            "Step stopped: live pre-write evidence unavailable"
-            if row["reason"].endswith("unavailable after authorization")
-            else "Step stopped: live pre-write state changed"
-        )
-        return None
     return action_submitted, observed_caps, post, trace
 
 
