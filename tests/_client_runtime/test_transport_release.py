@@ -488,13 +488,12 @@ async def test_alternate_proxy_waits_for_original_transport_release(
     class ProxyClient(AutoStatusClient):
         async def disconnect(self) -> None:
             self.disconnect_calls += 1
-            if self.disconnect_calls == 1:
-                first_release_entered.set()
-                await allow_first_release.wait()
+            first_release_entered.set()
+            if not allow_first_release.is_set():
                 self.is_connected = False
                 if disconnect_errors:
                     raise BleakError("proxy A release is uncertain")
-                return
+                await asyncio.Event().wait()
             self.is_connected = False
 
     first = ProxyClient(status_frame)
@@ -517,6 +516,7 @@ async def test_alternate_proxy_waits_for_original_transport_release(
     monkeypatch.setattr(client_module, "establish_connection", establish)
     monkeypatch.setattr(client, "_fresh_ble_device", lambda: selected_device)
     monkeypatch.setattr(client, "_wait_for_retry_trigger", immediate_retry_wait)
+    monkeypatch.setattr(client, "_write_timeout", lambda: 0.01)
     try:
         await client.async_start()
         await asyncio.wait_for(first.notify_started.wait(), timeout=1)
@@ -529,6 +529,22 @@ async def test_alternate_proxy_waits_for_original_transport_release(
         _assert_equal(established_devices, [proxy_a])
         _assert_equal(client._session_generation_counter, 1)
         _assert_client_owned(client, first)
+
+        for _ in range(100):
+            if (
+                first.disconnect_calls >= 2
+                and client.diagnostic_summary().recovery.transport_release_pending
+            ):
+                break
+            await asyncio.sleep(0.005)
+
+        _assert_equal(first.disconnect_calls >= 2, True)
+        _assert_equal(
+            client.diagnostic_summary().recovery.transport_release_pending, True
+        )
+        _assert_equal(client._runtime_failure_reason, None)
+        _assert_equal(established_devices, [proxy_a])
+        _assert_equal(client._session_generation_counter, 1)
 
         allow_first_release.set()
         await asyncio.wait_for(replacement.notify_started.wait(), timeout=2)
