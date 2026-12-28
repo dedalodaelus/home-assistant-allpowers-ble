@@ -643,7 +643,7 @@ repository contract accepts equivalent Python major/minor spellings and fails
 when a Python Docker or static-analysis projection becomes stale.
 
 Use the Dev Container for a matching local uv. Outside it, install the pinned
-version with the installer used on that machine; `uv self update 0.13.5`
+version with the installer used on that machine; `uv self update 0.13.6`
 works for uv installed by the standalone installation script, while
 package-managed installations must be updated through their package manager.
 

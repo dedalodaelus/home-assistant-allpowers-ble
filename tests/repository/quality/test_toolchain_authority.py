@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import tomllib
 from pathlib import Path
 
 from scripts.repository.quality.validate_toolchain_authority import (
@@ -98,12 +99,20 @@ def test_uv_authority_change_does_not_require_a_docker_projection(
 ) -> None:
     root = _copy_contract(ROOT, tmp_path)
     project = root / "pyproject.toml"
-    project.write_text(
-        project.read_text(encoding="utf-8").replace(
-            'required-version = "==0.13.5"', 'required-version = "==0.14.0"'
-        ),
-        encoding="utf-8",
+    project_text = project.read_text(encoding="utf-8")
+    required_version = tomllib.loads(project_text)["tool"]["uv"]["required-version"]
+    assert isinstance(required_version, str) and required_version.startswith("==")
+    version_parts = required_version.removeprefix("==").split(".")
+    assert len(version_parts) == 3
+    major, minor, patch = version_parts
+    changed_version = f"=={int(major)}.{int(minor)}.{int(patch) + 1}"
+    updated_project_text = project_text.replace(
+        f'required-version = "{required_version}"',
+        f'required-version = "{changed_version}"',
+        1,
     )
+    assert updated_project_text != project_text
+    project.write_text(updated_project_text, encoding="utf-8")
 
     assert _errors(root) == []
 
