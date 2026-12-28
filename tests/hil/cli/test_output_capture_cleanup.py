@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import builtins
+import argparse
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -217,7 +217,7 @@ def _run(
     monkeypatch.setattr(cli, "write_scenario_progress", checkpoint)
     result = cli._execute_output_suite(
         cast(Any, api),
-        SimpleNamespace(
+        argparse.Namespace(
             non_interactive=False,
             route="auto",
             scenario_id="output_ac_cycle",
