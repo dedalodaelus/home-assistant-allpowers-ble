@@ -11,6 +11,9 @@ from typing import Any
 import pytest
 
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.maintenance import (
+    _handle_due_settings_keepalive,
+)
 from custom_components.allpowers_ble.device_client.model_support import (
     ModelFeature,
     PhysicalPresence,
@@ -250,6 +253,12 @@ async def test_revocation_stops_keepalive_recovery_but_preserves_status_polling(
     client.revoke_write_authority()
 
     assert client._settings_keepalive_deadline(monotonic()) is None
+    action_taken, maintenance_poll_id = await _handle_due_settings_keepalive(
+        client, monotonic()
+    )
+    assert not action_taken
+    assert maintenance_poll_id is None
+    assert transport.writes == []
     await client.async_request_status()
 
     from custom_components.allpowers_ble.client import encode_status_request

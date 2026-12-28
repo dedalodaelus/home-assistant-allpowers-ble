@@ -77,6 +77,7 @@ def test_coordinator_revokes_client_write_authority() -> None:
 
     assert client.write_authority_revoked
     assert not coordinator.controls_available
+    assert not coordinator.settings_controls_available
 
 
 @pytest.mark.asyncio
@@ -387,6 +388,7 @@ def test_coordinator_rejects_cached_or_stale_state() -> None:
     assert not coordinator.status_is_fresh
     assert not coordinator.settings_are_fresh
     assert not coordinator.controls_available
+    assert not coordinator.settings_controls_available
 
     stale = replace(
         snapshot(),
