@@ -1,5 +1,6 @@
 """Tests for the advisory-only Home Assistant version proposal guard."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -96,9 +97,10 @@ def test_upgrade_workflow_uses_a_pinned_repo_scoped_app_token_after_validation()
         encoding="utf-8"
     )
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    workflow = workflow.replace(
-        "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+    workflow = re.sub(
+        r"actions/create-github-app-token@[0-9a-f]{40}",
         "actions/create-github-app-token@v3",
+        workflow,
     )
 
     errors = validate_upgrade_workflow(workflow, ci)
