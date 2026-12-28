@@ -16,6 +16,10 @@ from scripts.repository.automation.merge_gate import (
     GateError,
     run_gate,
 )
+from scripts.repository.ha_upgrade.stack_requirements import (
+    fixture_xdist_requirement,
+    installed_fixture_requirements,
+)
 from tests._merge_gate.support import (
     BASE_SHA,
     HEAD_SHA,
@@ -558,9 +562,9 @@ def _assert_ci_workflow_contract() -> None:
     for dependency in aggregate_job["needs"]:
         assert f"{dependency}=${{{{ needs.{dependency}.result }}}}" in aggregate["run"]
     assert "CI_LAYOUT" not in ci_source
-    assert "pytest-xdist==3.8.0" in Path("requirements_test.txt").read_text(
-        encoding="utf-8"
-    )
+    xdist_pin = fixture_xdist_requirement(installed_fixture_requirements())
+    requirements = Path("requirements_test.txt").read_text(encoding="utf-8")
+    assert requirements.splitlines().count(xdist_pin) == 1
     short_job = jobs["short_validation"]
     assert short_job["name"] == "Short validation checks"
     assert "needs" not in short_job
