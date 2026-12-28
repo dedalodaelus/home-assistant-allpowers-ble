@@ -252,6 +252,45 @@ async def test_runtime_reservation_retains_client_after_release_error(
 
 
 @pytest.mark.asyncio
+async def test_successful_pending_cleanup_confirms_runtime_release() -> None:
+    client = make_client()
+    fake = FakeClient()
+    fake.is_connected = False
+    reservation = client_module._ProbeTransportLease(
+        owner_kind="runtime", client=cast(BleakClient, fake)
+    )
+    client._runtime_transport_reservation = reservation
+    client_module._probe_transport_leases(client._hass, create=True)[
+        client._address
+    ] = reservation
+    transport_release.state_for(client, cast(BleakClient, fake))
+    cleanup_entered = asyncio.Event()
+    allow_cleanup = asyncio.Event()
+
+    async def successful_cleanup() -> None:
+        cleanup_entered.set()
+        await allow_cleanup.wait()
+
+    cleanup_task = asyncio.create_task(successful_cleanup())
+    client._track_runtime_cleanup_task(reservation, cleanup_task)
+    disconnect_task = asyncio.create_task(client._disconnect_client())
+    await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+    allow_cleanup.set()
+    await asyncio.wait_for(disconnect_task, timeout=1)
+    for _ in range(10):
+        if _runtime_reservation_is_clear(client):
+            break
+        await asyncio.sleep(0)
+
+    _assert_equal(_runtime_reservation_is_clear(client), True)
+    _assert_equal(client_module._PROBE_TRANSPORT_LEASES_KEY in client._hass.data, False)
+
+
+def _runtime_reservation_is_clear(client: AllpowersBLEClient) -> bool:
+    return client._runtime_transport_reservation is None
+
+
+@pytest.mark.asyncio
 async def test_runtime_reservation_error_preserves_other_published_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
