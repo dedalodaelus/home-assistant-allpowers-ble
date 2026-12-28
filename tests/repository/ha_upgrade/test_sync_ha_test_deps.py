@@ -14,17 +14,23 @@ import zipfile
 import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from scripts.repository.ha_upgrade import stack_requirements
 from scripts.repository.ha_upgrade import sync_ha_test_deps as sync
 from scripts.repository.ha_upgrade import support_baseline as baseline
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ha_test_deps"
 UNMANAGED_REQUIREMENTS = "pytest>=9,<10\nruff==0.17.4\n"
+FIXTURE_XDIST_REQUIREMENTS = {
+    "old": ("pytest-xdist==3.8.0",),
+    "new": ("pytest-xdist==3.8.0",),
+}
 
 
 def _expected(release: str, *, ha_version: str) -> dict[str, str]:
     return sync.expected_stack(
         FIXTURES / release / "components",
         ha_version=ha_version,
+        fixture_requirements=FIXTURE_XDIST_REQUIREMENTS[release],
     )
 
 
@@ -90,12 +96,29 @@ def test_manifest_pins_are_read_from_selected_components() -> None:
     assert expected["pytest-homeassistant"] == (
         "pytest-homeassistant[bluetooth]==2026.10.4"
     )
+    assert expected["pytest-xdist"] == "pytest-xdist==3.8.0"
     assert expected["bleak"] == "bleak==3.0.2"
     assert expected["bleak-esphome"] == "bleak-esphome==4.0.0"
     assert expected["aioesphomeapi"] == "aioesphomeapi==46.6.0"
     assert expected["aiousbwatcher"] == "aiousbwatcher==1.1.2"
     assert expected["serialx"] == "serialx==1.11.0"
-    assert len(expected) == 14
+    assert len(expected) == 15
+
+
+def test_fixture_xdist_pin_is_generated_and_must_be_exact() -> None:
+    expected = sync.expected_stack(
+        FIXTURES / "new" / "components",
+        ha_version="2026.11.3",
+        fixture_requirements=("pytest-xdist==3.9.0",),
+    )
+
+    assert expected["pytest-xdist"] == "pytest-xdist==3.9.0"
+    with pytest.raises(sync.SyncError, match="one exact == pin"):
+        sync.expected_stack(
+            FIXTURES / "new" / "components",
+            ha_version="2026.11.3",
+            fixture_requirements=("pytest-xdist>=3.8.0",),
+        )
 
 
 def test_selected_manifest_version_changes_generated_pins() -> None:
@@ -736,7 +759,7 @@ def test_requirements_reject_the_legacy_fixture_distribution() -> None:
 
 
 def test_manifest_conflicts_across_components_are_rejected(tmp_path: Path) -> None:
-    for component in sync.COMPONENTS:
+    for component in stack_requirements.COMPONENTS:
         path = tmp_path / component / "manifest.json"
         path.parent.mkdir(parents=True)
         path.write_text(

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections.abc import Sequence
 from importlib import metadata
@@ -15,11 +14,20 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
+from scripts.repository.ha_upgrade.stack_requirements import (
+    FIXTURE_DISTRIBUTION,
+    FIXTURE_EXTRA,
+    XDIST_DISTRIBUTION,
+    SyncError,
+    _requirement_map,
+    fixture_xdist_requirement,
+    installed_fixture_requirements,
+    read_manifest_requirements,
+)
 from scripts.repository.ha_upgrade.version import is_ha_version
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_REQUIREMENTS = ROOT / "requirements_test.txt"
-COMPONENTS = ("bluetooth", "esphome", "usb")
 START_MARKER = "# BEGIN HA TEST STACK (managed by scripts/sync_ha_test_deps.py)"
 END_MARKER = "# END HA TEST STACK"
 STACK_HEADER = (
@@ -27,13 +35,7 @@ STACK_HEADER = (
     "official pytest fixture."
 )
 HA_DISTRIBUTION = "homeassistant"
-FIXTURE_DISTRIBUTION = "pytest-homeassistant"
-FIXTURE_EXTRA = "bluetooth"
 LEGACY_FIXTURE_DISTRIBUTION = "pytest-homeassistant-custom-component"
-
-
-class SyncError(ValueError):
-    """Raised when the selected HA environment and test requirements disagree."""
 
 
 class MissingDistributionError(SyncError):
@@ -49,61 +51,12 @@ def _validated_version(value: str, *, label: str) -> str:
         raise SyncError(f"invalid {label} version {value!r}") from err
 
 
-def _requirement_map(requirements: Sequence[str], *, source: str) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for raw in requirements:
-        try:
-            requirement = Requirement(raw)
-        except InvalidRequirement as err:
-            raise SyncError(f"invalid requirement in {source}: {raw!r}") from err
-        name = canonicalize_name(requirement.name)
-        normalized = str(requirement)
-        previous = result.get(name)
-        if previous is not None and previous != normalized:
-            raise SyncError(
-                f"conflicting requirements for {requirement.name} in {source}: "
-                f"{previous!r} and {normalized!r}"
-            )
-        result[name] = normalized
-    return result
-
-
-def read_manifest_requirements(components_root: Path) -> dict[str, str]:
-    """Read direct requirements from the selected HA component manifests."""
-    requirements: dict[str, str] = {}
-    for component in COMPONENTS:
-        manifest_path = components_root / component / "manifest.json"
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as err:
-            raise SyncError(f"cannot read HA {component} manifest: {err}") from err
-        if not isinstance(manifest, dict):
-            raise SyncError(f"HA {component} manifest root must be an object")
-        if manifest.get("domain") != component:
-            raise SyncError(
-                f"HA {component} manifest has unexpected domain "
-                f"{manifest.get('domain')!r}"
-            )
-        raw_requirements = manifest.get("requirements", [])
-        if not isinstance(raw_requirements, list) or not all(
-            isinstance(item, str) for item in raw_requirements
-        ):
-            raise SyncError(f"HA {component} manifest requirements must be strings")
-        component_requirements = _requirement_map(
-            raw_requirements, source=f"HA {component} manifest"
-        )
-        for name, requirement in component_requirements.items():
-            previous = requirements.get(name)
-            if previous is not None and previous != requirement:
-                raise SyncError(
-                    f"HA component manifests disagree on {name}: "
-                    f"{previous!r} and {requirement!r}"
-                )
-            requirements[name] = requirement
-    return requirements
-
-
-def expected_stack(components_root: Path, *, ha_version: str) -> dict[str, str]:
+def expected_stack(
+    components_root: Path,
+    *,
+    ha_version: str,
+    fixture_requirements: Sequence[str] | None = None,
+) -> dict[str, str]:
     """Return the complete generated requirement set for one HA test stack."""
     ha_version = _validated_version(ha_version, label="Home Assistant")
     result = read_manifest_requirements(components_root)
@@ -120,6 +73,19 @@ def expected_stack(components_root: Path, *, ha_version: str) -> dict[str, str]:
             result[name] = f"{distribution}[{FIXTURE_EXTRA}]=={version}"
         else:
             result[name] = f"{distribution}=={version}"
+    xdist_name = canonicalize_name(XDIST_DISTRIBUTION)
+    xdist_requirement = fixture_xdist_requirement(
+        fixture_requirements
+        if fixture_requirements is not None
+        else installed_fixture_requirements()
+    )
+    previous = result.get(xdist_name)
+    if previous is not None and previous != xdist_requirement:
+        raise SyncError(
+            f"Home Assistant manifests and pytest-homeassistant disagree on "
+            f"{XDIST_DISTRIBUTION}: {previous!r} and {xdist_requirement!r}"
+        )
+    result[xdist_name] = xdist_requirement
     return dict(sorted(result.items()))
 
 
