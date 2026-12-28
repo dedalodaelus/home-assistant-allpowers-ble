@@ -140,6 +140,9 @@ def test_actual_check_cli_validates_component_distribution_metadata(
             metadata={
                 "Requires-Python": "<3" if normalized in incompatible_python else ">=3"
             },
+            requires=(expected["pytest-xdist"],)
+            if normalized == canonicalize_name(sync.FIXTURE_DISTRIBUTION)
+            else (),
         )
 
     def missing_legacy_fixture(name: str) -> None:

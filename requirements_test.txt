@@ -13,6 +13,7 @@ esphome-dashboard-api==1.4.0
 habluetooth==7.1.2
 homeassistant==2026.11.3
 pytest-homeassistant[bluetooth]==2026.11.3
+pytest-xdist==3.8.0
 serialx==1.15.1
 # END HA TEST STACK
 
@@ -22,7 +23,6 @@ serialx==1.15.1
 pytest>=9.0.3,<10
 pytest-asyncio>=1.4.0,<2
 pytest-cov>=7.1.0,<8
-pytest-xdist==3.8.0
 ruff==0.17.7
 mypy==2.4.1
 pylint==4.2.0

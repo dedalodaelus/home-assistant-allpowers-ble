@@ -34,6 +34,7 @@ updates:
       - dependency-name: "habluetooth"
       - dependency-name: "homeassistant"
       - dependency-name: "pytest-homeassistant"
+      - dependency-name: "pytest-xdist"
       - dependency-name: "serialx"
     schedule:
       interval: weekly
