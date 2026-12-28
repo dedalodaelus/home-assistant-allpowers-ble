@@ -274,7 +274,7 @@ def test_output_capture_stops_once_after_observation_or_checkpoint_failure(
         tmp_path,
         fail_phase=failure,
         stop_failure=stop_failure,
-        answers=("1", "1", "3"),
+        answers=("1", "1", "1"),
         fail_checkpoint=failure is None,
     )
 
@@ -283,6 +283,7 @@ def test_output_capture_stops_once_after_observation_or_checkpoint_failure(
     assert [event[0] for event in api.events].count("stop") == 2
     assert [event[0] for event in api.events].count("start") == 2
     assert checkpoint["steps"][-1]["outcome"] == "inconclusive"
+    assert checkpoint["steps"][-1]["cleanup_outcome"] == "pass"
 
 
 @pytest.mark.parametrize(
