@@ -1,6 +1,7 @@
 """Tests for the default credential boundary in the development container."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -141,6 +142,35 @@ def test_default_image_has_agent_tools_but_no_credentials_or_socket() -> None:
     assert dockerfile.count("ARG CODEX_ARM64_SHA256=") == 1
     assert 'codex_sha256="${CODEX_AMD64_SHA256}"' in dockerfile
     assert 'codex_sha256="${CODEX_ARM64_SHA256}"' in dockerfile
+    assert dockerfile.count("ARG YQ_VERSION=") == 1
+    assert dockerfile.count("ARG YQ_AMD64_SHA256=") == 1
+    assert dockerfile.count("ARG YQ_ARM64_SHA256=") == 1
+    for architecture in ("AMD64", "ARM64"):
+        argument = f"ARG YQ_{architecture}_SHA256="
+        line = next(
+            line.strip()
+            for line in dockerfile.splitlines()
+            if line.startswith(argument)
+        )
+        checksum = line.removeprefix(argument)
+        assert re.fullmatch(r"[0-9a-f]{64}", checksum)
+    assert 'amd64) yq_sha256="${YQ_AMD64_SHA256}" ;;' in dockerfile
+    assert 'arm64) yq_sha256="${YQ_ARM64_SHA256}" ;;' in dockerfile
+    assert (
+        '*) echo "Unsupported yq architecture: $TARGETARCH" >&2; exit 1 ;;'
+        in dockerfile
+    )
+    assert "        jq " in dockerfile
+    assert "        ripgrep " in dockerfile
+    assert "yq_linux_${TARGETARCH}.tar.gz" in dockerfile
+    assert "mikefarah/yq/releases/download/v${YQ_VERSION}" in dockerfile
+    assert (
+        'echo "${yq_sha256}  /tmp/${yq_archive}" | sha256sum --check --status;'
+        in dockerfile
+    )
+    assert 'yq_binary="yq_linux_${TARGETARCH}"' in dockerfile
+    assert 'tar -xzf "/tmp/${yq_archive}" -C /tmp "./${yq_binary}"' in dockerfile
+    assert 'install -m 0755 "/tmp/${yq_binary}" /usr/local/bin/yq;' in dockerfile
     assert "openssh-client \\" in dockerfile
     assert "node:" not in dockerfile
     assert "npm install" not in dockerfile

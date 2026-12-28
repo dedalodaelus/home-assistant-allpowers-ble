@@ -12,14 +12,19 @@ ARG GITHUB_CLI_ARM64_SHA256=8951c515bd53f48b5b98803441d88673651beac96cebbc07a04c
 ARG CODEX_VERSION=0.172.0
 ARG CODEX_AMD64_SHA256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
 ARG CODEX_ARM64_SHA256=0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e
+ARG YQ_VERSION=4.55.1
+ARG YQ_AMD64_SHA256=9712220c831772cd6f82598900dafb30542ba525d0345d8b0b7eda5fe7bd12ee
+ARG YQ_ARM64_SHA256=8c6ab9c3986a59dc25ae18ae26218e06f8195539879057cc1455acaaf197e9c0
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
         ca-certificates \
         curl \
         git \
+        jq \
         make \
         openssh-client \
+        ripgrep \
         unzip \
     && rm -rf /var/lib/apt/lists/*
 
@@ -68,6 +73,22 @@ RUN set -eu; \
     tar -xzf "/tmp/${codex_archive}" -C /tmp; \
     install -m 0755 "/tmp/codex-${codex_target}" /usr/local/bin/codex; \
     rm -f "/tmp/${codex_archive}" "/tmp/codex-${codex_target}"
+
+RUN set -eu; \
+    case "$TARGETARCH" in \
+        amd64) yq_sha256="${YQ_AMD64_SHA256}" ;; \
+        arm64) yq_sha256="${YQ_ARM64_SHA256}" ;; \
+        *) echo "Unsupported yq architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    yq_archive="yq_linux_${TARGETARCH}.tar.gz"; \
+    curl --fail --silent --show-error --location \
+        "https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/${yq_archive}" \
+        --output "/tmp/${yq_archive}"; \
+    echo "${yq_sha256}  /tmp/${yq_archive}" | sha256sum --check --status; \
+    yq_binary="yq_linux_${TARGETARCH}"; \
+    tar -xzf "/tmp/${yq_archive}" -C /tmp "./${yq_binary}"; \
+    install -m 0755 "/tmp/${yq_binary}" /usr/local/bin/yq; \
+    rm -f "/tmp/${yq_archive}" "/tmp/${yq_binary}"
 
 COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/
 RUN python -m venv /opt/uv \

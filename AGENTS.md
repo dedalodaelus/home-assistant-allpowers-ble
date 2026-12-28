@@ -8,6 +8,9 @@ These instructions apply to AI coding agents. Human contributors follow
 - Read the assigned issue, including discussion and acceptance criteria,
   `CONTRIBUTING.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and relevant project
   documentation before working.
+- The checked-in Dev Container provides `rg`, `jq`, and Mike Farah `yq` (pinned
+  in `.devcontainer/Dockerfile`) on `PATH` for the `vscode` user. This availability
+  is container-specific and must not be assumed on the host or other environments.
 - Use English for repository-facing content, including documentation, commits,
   pull requests, and review discussions.
 - Follow existing architecture and safety requirements. Keep changes focused
