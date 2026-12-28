@@ -173,13 +173,40 @@ def _clear_failed_transaction(
             owner._settings_blocked_until_version = owner._settings_version + 1
 
 
+def output_contract_accepts(owner: AllpowersDeviceClient, status: StatusData) -> bool:
+    """Require a registered output contract; a missing validator is not evidence."""
+    profile = owner._runtime_model_support().profile
+    return has_output_write_contract(profile) and not owner._status_validator(
+        profile, status
+    )
+
+
+def issuing_contract_accepts(
+    owner: AllpowersDeviceClient,
+    transaction: PendingOutputTransaction,
+    status: StatusData | None,
+) -> bool:
+    """Accept telemetry only under the contract that issued the command."""
+    profile = owner._runtime_model_support().profile
+    if status is None or profile != transaction.issuing_profile:
+        return False
+    if transaction.candidate_validator is None:
+        return output_contract_accepts(owner, status)
+    return transaction.candidate_validator(
+        profile, status
+    ) is True and not owner._status_validator(profile, status)
+
+
 def _submitted_transaction(
     owner: AllpowersDeviceClient,
     transaction: PendingOutputTransaction | PendingSettingsTransaction | None,
 ) -> PendingOutputTransaction | PendingSettingsTransaction | None:
     if transaction is None:
         return None
-    if transaction.phase is TransactionPhase.CONFIRMED:
+    if transaction.phase is TransactionPhase.CONFIRMED and (
+        not isinstance(transaction, PendingOutputTransaction)
+        or issuing_contract_accepts(owner, transaction, owner._status)
+    ):
         owner._observe_transaction(
             "transaction_confirmed",
             transaction,

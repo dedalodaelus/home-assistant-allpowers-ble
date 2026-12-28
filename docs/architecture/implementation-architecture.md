@@ -508,7 +508,7 @@ tracks monotonic timestamps for status, settings, and the last valid packet.
 AC, DC, and light share one command byte. A command is built from the latest safe
 snapshot, changing only the requested field. Each write opens a pending output
 transaction tied to the active session generation, the source status version,
-and a confirmation deadline.
+the runtime profile that authorized it, and a confirmation deadline.
 
 This preserves the documented output state mapping for the verified profile. It
 does not claim safe preservation of undocumented output-command semantics.
@@ -559,6 +559,16 @@ return retires that provisional transaction. Otherwise it enters
 clears the transaction and leaves an unknown group blocked until a newer snapshot;
 cached pre-error telemetry cannot recover it. Timeout likewise requires a new
 snapshot. Disconnect clears session-scoped state.
+
+Output telemetry confirms a command only while the active runtime profile is the
+one that issued it and that profile's output contract accepts the status. A
+profile without a contract is missing evidence, not a match. If an identity
+conflict or hardware revision change removes the contract, including between a
+provisional match and the GATT return, the group stays pending until valid
+convergence or its existing deadline. After expiry, failure, or cancellation,
+only a status accepted by the active output contract lifts the output block. HIL
+candidates use their policy's own validator for confirmation. Telemetry parsing
+for read-only profiles is unchanged.
 
 Service completion represents submission, not physical confirmation. Versions and
 generation reject old state/session callbacks, but the protocol has no transaction

@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Literal
 from typing import Any, Generic, Self, TypeVar, overload
 
 if TYPE_CHECKING:
-    from ...protocol import SettingsData
+    from collections.abc import Callable
+
+    from ...protocol import SettingsData, StatusData
 
 
 class TransactionPhase(Enum):
@@ -39,6 +41,9 @@ class PendingOutputTransaction:
     phase: TransactionPhase = TransactionPhase.AWAITING_CONFIRMATION
     observation_id: str | None = None
     target_preserved_flags: int = 0
+    # Without an issuing profile no telemetry can confirm the command.
+    issuing_profile: str | None = None
+    candidate_validator: Callable[[str, StatusData], bool] | None = None
 
     def with_phase(self, phase: TransactionPhase) -> Self:
         """Return this transaction with a new pure decision phase."""
