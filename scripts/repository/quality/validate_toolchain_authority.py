@@ -245,10 +245,15 @@ def validate_toolchain_authority(errors: list[str], *, root: Path) -> None:
         if isinstance(required, str)
         else None
     )
-    docker_uv = re.search(r"^ARG UV_VERSION=(\S+)$", docker, re.MULTILINE)
     if exact_uv is None:
         errors.append("[tool.uv].required-version must be one exact == version pin")
-    if docker_uv is None or exact_uv is None or docker_uv[1] != exact_uv[1]:
-        errors.append("Dev Container UV_VERSION must match [tool.uv].required-version")
+    if (
+        "COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/"
+        not in docker
+        or "python /tmp/uv-build/uv_requirement.py /tmp/uv-build/pyproject.toml"
+        not in docker
+        or re.search(r"^ARG UV_VERSION(?:=|$)", docker, re.MULTILINE)
+    ):
+        errors.append("Dev Container must read its uv requirement from pyproject.toml")
 
     _validate_workflow_inputs(root, errors)
