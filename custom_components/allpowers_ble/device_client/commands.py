@@ -11,6 +11,7 @@ from .decisions.transactions import (
     TransactionPhase,
 )
 from .model_support import ModelFeature, PhysicalPresence
+from . import transactions as _transactions
 from ..protocol import (
     StateUnavailableError,
     StatusData,
@@ -420,6 +421,8 @@ async def async_send_settings_keepalive(
             raise NotConnectedError("BLE session changed before keepalive")
         if automatic and not owner._options.settings_keepalive:
             return
+        if automatic and owner.write_authority_revoked:
+            return
         owner._require_settings_keepalive_capability_unlocked()
         current = owner._safe_settings_snapshot(control_kind="keepalive")
         frame = owner._encode_settings_control(current)
@@ -436,6 +439,8 @@ async def async_send_settings_keepalive(
             confirm_deadline_monotonic=now + owner._options.settings_stale_timeout,
             phase=TransactionPhase.SENDING,
         )
-        await owner._write_transaction_unlocked(frame, transaction)
+        await _transactions._write_transaction_unlocked(
+            owner, frame, transaction, control_kind="keepalive"
+        )
         owner._record_settings_write_activity(now)
     owner._schedule_status_refresh()

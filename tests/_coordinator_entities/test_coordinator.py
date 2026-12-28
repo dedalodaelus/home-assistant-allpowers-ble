@@ -70,6 +70,16 @@ async def test_coordinator_lifecycle_and_push_updates() -> None:
     assert entry.runtime_data.coordinator is coordinator
 
 
+def test_coordinator_revokes_client_write_authority() -> None:
+    _, client, coordinator, _ = configured_entry()
+
+    coordinator.revoke_write_authority()
+
+    assert client.write_authority_revoked
+    assert not coordinator.controls_available
+    assert not coordinator.settings_controls_available
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stop_error", [False, True])
 async def test_coordinator_shutdown_attempts_client_stop_after_repair_clear_failure(

@@ -340,6 +340,20 @@ async def async_reconnect(
 class DeviceClientPublicAPI:
     """Expose the device client operations and snapshots to its consumer."""
 
+    _write_authority_revoked = False
+
+    @property
+    def write_authority_revoked(self: Any) -> bool:
+        """Return whether this runtime has permanently lost write authority."""
+        return self._write_authority_revoked
+
+    def revoke_write_authority(self: Any) -> None:
+        """Permanently revoke writes for this runtime and publish availability."""
+        if self._write_authority_revoked:
+            return
+        self._write_authority_revoked = True
+        self._emit_update()
+
     @property
     def options(self: Any) -> ConnectionOptions:
         return options(self)

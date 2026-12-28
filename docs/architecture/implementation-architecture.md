@@ -541,6 +541,16 @@ Confirmed snapshots and requested targets are separate. Pending targets cannot
 authorize another combined output/settings write or a keepalive. Commands in a
 pending group fail closed with `command_unconfirmed`, without automatic queuing.
 
+Each client runtime also owns a one-way write-authority latch. Integration unload
+and failed-setup cleanup set it before asking Core to remove platforms. The
+serialized transaction boundary checks it under the operation lock before
+publishing any output, settings, keepalive, or HIL transaction, so commands
+already waiting for that lock are rejected too. Revocation makes write controls
+unavailable and removes automatic keepalive deadlines; status requests and
+telemetry continue. The latch cannot be cleared by applying options. A new
+runtime after a successful reload or Home Assistant restart starts with its own
+write authority.
+
 A transaction is visible in `SENDING` before yielding to GATT. Matching, newer,
 semantically safe same-session telemetry marks observed `CONFIRMED` convergence
 during that await; contradictory telemetry revokes it. Only successful transport

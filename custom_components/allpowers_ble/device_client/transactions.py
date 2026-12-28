@@ -193,8 +193,18 @@ async def _write_transaction_unlocked(
     owner: AllpowersDeviceClient,
     frame: bytes,
     transaction: PendingOutputTransaction | PendingSettingsTransaction,
+    *,
+    control_kind: Literal["output", "settings", "keepalive"] | None = None,
 ) -> None:
     """Publish before yielding; failed submissions require a new snapshot."""
+    if owner.write_authority_revoked:
+        kind = control_kind or (
+            "output"
+            if isinstance(transaction, PendingOutputTransaction)
+            else "settings"
+        )
+        owner._observe_rejection(kind, "revoked")
+        raise StateUnavailableError("Write authority was revoked for this runtime")
     if owner._observer is not None:
         transaction = replace(
             transaction,

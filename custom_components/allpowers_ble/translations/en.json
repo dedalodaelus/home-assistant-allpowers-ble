@@ -239,6 +239,9 @@
     "command_stale_state": {
       "message": "A fresh device snapshot is required before this command can be sent. Wait for telemetry to refresh and retry."
     },
+    "command_runtime_revoked": {
+      "message": "This integration runtime no longer accepts commands. Restart Home Assistant before trying again."
+    },
     "command_unsupported": {
       "message": "This command is not supported by the current model or protocol state."
     },

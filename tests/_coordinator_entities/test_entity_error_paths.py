@@ -69,3 +69,12 @@ def test_raise_command_error_branches_for_cancelled_and_transport_base() -> None
         entity.raise_command_error(client_module.AllpowersClientError("ble failure"))
     assert getattr(error_info.value, "translation_key", None) == "command_transport"
     assert isinstance(error_info.value.__cause__, client_module.AllpowersClientError)
+
+    with pytest.raises(HomeAssistantError) as error_info:
+        entity.raise_command_error(
+            StateUnavailableError("Write authority was revoked for this runtime")
+        )
+    assert getattr(error_info.value, "translation_key", None) == (
+        "command_runtime_revoked"
+    )
+    assert isinstance(error_info.value.__cause__, StateUnavailableError)

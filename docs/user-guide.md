@@ -752,6 +752,8 @@ entry until Home Assistant restarts; an integration reload is not sufficient.
 - Reconfigure performs an active probe before applying changes.
 - If Core reports `FAILED_UNLOAD`, restart Home Assistant rather than reloading.
   Reconfiguration is blocked and saved options remain pending until restart.
+  Output and settings writes, including keepalive, stop when unloading starts;
+  status polling and telemetry may continue until restart.
   Repairs and diagnostics expose the requirement; registry identities are kept.
   During `UNLOAD_IN_PROGRESS`, updates also stay pending and reconfiguration is
   blocked. Core cleanup failures are reported even after listeners are removed;
