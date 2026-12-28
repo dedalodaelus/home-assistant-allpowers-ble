@@ -70,6 +70,7 @@ custom_components/allpowers_ble/
 │   ├── identity.py, maintenance.py, session.py, supervision.py, transactions.py
 │   ├── constants.py, model_profiles.py, model_support.py, models.py, observer.py, options.py
 │   ├── setup.py, utils.py
+│   ├── transport_release.py         # exclusive cleanup decisions and retry state
 │   └── decisions/
 │       ├── __init__.py              # intentionally minimal
 │       ├── identity.py, maintenance.py, session.py, transactions.py
@@ -105,6 +106,7 @@ subpackage.
 | `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/model_profiles.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model policy and profile data, and runtime constants. |
 | `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
 | `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
+| `device_client/transport_release.py` | Frozen first-attempt link evidence, pure release decisions, and serialized retries while an uncertain transport remains exclusively reserved. |
 | `hil/core.py`, `hil/client.py` | Home Assistant-independent bounded capture state, TX classification, and value-only observer formatting. These modules depend only on the standard library and the protocol/device-client value APIs. |
 | `hil/capabilities.py`, `hil/probe.py`, `hil/trace.py`, `hil/write.py` | Home Assistant HIL capability endpoint, config-flow probe capture, WebSocket trace lifecycle, and experimental-write grants. The single BLE session owner remains in `device_client/core.py`. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
@@ -146,6 +148,14 @@ emits observer events, and maps rejected states to HA-facing errors. They do
 not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
+
+An uncertain BLE release retains its client and transport reservation. The
+runtime retries cleanup with bounded exponential backoff and does not open a
+replacement transport until cleanup succeeds or a `BleakError` is backed by a
+link that was already down before the first release attempt. A later local
+`is_connected` transition does not replace that frozen evidence. Timeouts and
+other errors remain uncertain even when the flag is down; a transport still
+reported connected is terminal. Shutdown keeps a single final cleanup attempt.
 
 Session identity and freshness decisions follow the same boundary. The core
 continues to own the current generation, transport reference, connection state,
@@ -427,8 +437,14 @@ itself establish a first-telemetry failure.
 
 Failed-setup cleanup and normal disconnect each use the existing 10-second
 write/disconnect bound. Cancellation is propagated to Bleak or the proxy
-backend. The integration only clears transport ownership after disconnect is
-confirmed; if cleanup fails, it retains the client and stops automatic recovery.
+backend. The integration clears transport ownership only after disconnect is
+confirmed. A locally down client after an uncertain error remains reserved
+while cleanup is retried with bounded exponential backoff. The link state is
+sampled only before the first attempt; a later flag change cannot authorize
+another transport. A `BleakError` confirms release only when the link was
+already down at that first
+sample. Timeouts and other errors remain uncertain, and a client still reported
+connected remains terminal. Shutdown makes one final attempt.
 A timeout or backend cancellation alone does not prove that a radio or proxy
 slot was physically released. Backend behavior before `establish_connection()`
 returns remains owned by the connector and selected backend. Since #596 was

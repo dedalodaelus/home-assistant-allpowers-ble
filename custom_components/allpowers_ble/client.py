@@ -25,6 +25,7 @@ from .const import (
     WRITE_UUID,
 )
 from .device_client.core import AllpowersDeviceClient
+from .device_client import connection as _connection
 from .device_client.decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
@@ -443,8 +444,18 @@ class AllpowersBLEClient(AllpowersDeviceClient):
 
         async def disconnect_runtime_owner() -> None:
             await base_disconnect(**kwargs)
-            for pending in pending_cleanup_tasks:
-                await asyncio.shield(pending)
+            if pending_cleanup_tasks:
+                cleanup_results = await asyncio.gather(
+                    *pending_cleanup_tasks, return_exceptions=True
+                )
+                unreleased = reservation.client
+                if (
+                    unreleased is not None
+                    and id(unreleased) in self._transport_release_states
+                ):
+                    for result in cleanup_results:
+                        if isinstance(result, BaseException):
+                            raise result
             if pending_cleanup_tasks:
                 return
             if (
@@ -459,14 +470,18 @@ class AllpowersBLEClient(AllpowersDeviceClient):
                 client_before_disconnect is not runtime_client
                 or self._client is runtime_client
             ):
-                async with asyncio.timeout(self._write_timeout()):
-                    await runtime_client.disconnect()
-                if runtime_client.is_connected:
-                    raise RuntimeError(
-                        "Runtime BLE client remained connected after cleanup"
-                    )
+                cancelled, disconnect_error = await _connection._disconnect_transport(
+                    self, runtime_client, self._write_timeout()
+                )
+                if disconnect_error is not None:
+                    if self._client is None:
+                        self._client = runtime_client
+                    raise disconnect_error
+                self._transport_release_states.pop(id(runtime_client), None)
                 if reservation.client is runtime_client:
                     reservation.client = None
+                if cancelled:
+                    raise asyncio.CancelledError
 
         cleanup_task = asyncio.create_task(disconnect_runtime_owner())
         self._track_runtime_cleanup_task(reservation, cleanup_task)

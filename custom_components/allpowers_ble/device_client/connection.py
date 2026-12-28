@@ -22,6 +22,7 @@ from .models import (
 from .reconnect import observe_retry_route
 from .utils import _utcnow
 from . import acquisition
+from . import transport_release
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -92,6 +93,8 @@ async def _discard_invalidated_connection(
     try:
         cleanup_task.result()
     except BaseException:
+        if owner._client is None:
+            owner._client = client
         if cancelled is None:
             raise
     if cancelled is not None:
@@ -261,10 +264,14 @@ async def _connect_once(owner: AllpowersDeviceClient) -> None:
                 "GATT cleanup failed after connection setup failure "
                 f"({type(cleanup_error).__name__})"
             )
-            owner._set_terminal_runtime_failure(
-                "GATT cleanup failed after connection setup failure "
-                f"({type(cleanup_error).__name__})"
-            )
+            if transport_release.uncertain_release_is_retryable(owner):
+                owner._last_error = "BLE transport release is pending"
+                owner._emit_update()
+            else:
+                owner._set_terminal_runtime_failure(
+                    "GATT cleanup failed after connection setup failure "
+                    f"({type(cleanup_error).__name__})"
+                )
         if (
             isinstance(ex, Exception)
             and (current_attempt or expired)
@@ -295,17 +302,21 @@ async def _cleanup_failed_connection(
         else:
             # Await backend teardown even when it already reports disconnected.
             cancelled, disconnect_error = await _disconnect_transport(
-                client, WRITE_TIMEOUT
+                owner, client, WRITE_TIMEOUT
             )
             if disconnect_error is not None:
                 raise disconnect_error
+            owner._transport_release_states.pop(id(client), None)
             if cancelled:
                 raise asyncio.CancelledError
 
 
 async def _disconnect_transport(
-    client: BleakClient, timeout: float
+    owner: AllpowersDeviceClient, client: BleakClient, timeout: float
 ) -> tuple[bool, BaseException | None]:
+    state = transport_release.state_for(owner, client)
+    if state.connected_before_first_attempt is None:
+        state.connected_before_first_attempt = client.is_connected
     cancelled = False
     disconnect_error: BaseException | None = None
 
@@ -326,7 +337,13 @@ async def _disconnect_transport(
         disconnect_task.result()
     except (Exception, asyncio.CancelledError) as ex:
         disconnect_error = ex
-    if disconnect_error is None and client.is_connected:
+    if transport_release.release_is_confirmed(
+        disconnect_error,
+        connected_before_first_attempt=state.connected_before_first_attempt,
+        connected_after_attempt=client.is_connected,
+    ):
+        disconnect_error = None
+    elif disconnect_error is None and client.is_connected:
         disconnect_error = RuntimeError(
             "BLE client remained connected after disconnect returned"
         )
@@ -399,10 +416,18 @@ async def _disconnect_client(
         if client is not None:
             # Await backend teardown even if it already reports disconnected.
             cancelled, disconnect_error = await _disconnect_transport(
-                client, owner._write_timeout()
+                owner, client, owner._write_timeout()
             )
         if disconnect_error is not None:
-            _LOGGER.error(
+            state = (
+                owner._transport_release_states.get(id(client))
+                if client is not None
+                else None
+            )
+            log_failure = (
+                _LOGGER.debug if state is not None and state.retrying else _LOGGER.error
+            )
+            log_failure(
                 "BLE disconnect failed; retaining transport ownership (%s)",
                 type(disconnect_error).__name__,
             )
@@ -411,6 +436,8 @@ async def _disconnect_client(
             raise disconnect_error
         if owner._client is client:
             owner._client = None
+        if client is not None:
+            owner._transport_release_states.pop(id(client), None)
         if was_connected:
             owner._emit_update()
     owner._wake_maintenance_loop()

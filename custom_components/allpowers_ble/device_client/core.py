@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from random import Random
 from typing import Any, Literal
@@ -39,7 +39,6 @@ from ..protocol import (
     status_write_validation_errors,
 )
 from .models import CandidatePolicy, ConnectedRoute
-from collections.abc import Awaitable
 from .api import DeviceClientPublicAPI
 from . import commands as _commands
 from . import transactions as _transactions
@@ -50,6 +49,7 @@ from . import notifications as _notifications
 from . import maintenance as _maintenance
 from . import acquisition as _acquisition
 from . import session as _session
+from .transport_release import TransportReleaseState
 
 
 def _unverified_route(_client: object) -> ConnectedRoute:
@@ -156,6 +156,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self._refresh_task: asyncio.Task[None] | None = None
         self._runtime_failure_reason: str | None = None
         self._runtime_failure_count = 0
+        self._transport_release_states: dict[int, TransportReleaseState] = {}
         self._runtime_terminal_event = asyncio.Event()
         self._runtime_recovery_in_progress = False
         self._runtime_recovery_done = asyncio.Event()
