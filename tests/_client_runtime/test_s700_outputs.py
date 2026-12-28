@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any, Literal
 
 import pytest
@@ -212,3 +213,33 @@ async def test_s700_control_does_not_require_settings_notifications(
     await client.async_set_ac(True)
 
     assert station.writes == [bytes.fromhex("a56500b10101001263")]
+
+
+@pytest.mark.asyncio
+async def test_s700_confirmation_requires_the_issuing_profile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An identity conflict cannot confirm or drop the preserved S700 flags."""
+    client, station, _ = await _connected_s700(
+        monkeypatch, flags=0x0C, apply_outputs=False
+    )
+
+    await client.async_set_ac(True)
+    client.update_advertisement(SimpleNamespace(name="ALLPOWERS R600", rssi=-60))
+    station.emit_status(0x0E)
+    assert client._pending_output_transaction is not None
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_dc(True)
+
+    client.update_advertisement(SimpleNamespace(name="AP S700 V2.0", rssi=-60))
+    for contradictory_flags in (0x0A, 0x2E):
+        station.emit_status(contradictory_flags)
+        assert client._pending_output_transaction is not None
+    station.emit_status(0x0E)
+    assert client._pending_output_transaction is None
+
+    await client.async_set_dc(True)
+    assert station.writes == [
+        bytes.fromhex("a56500b10101001a6b"),
+        bytes.fromhex("a56500b10101001b6a"),
+    ]
