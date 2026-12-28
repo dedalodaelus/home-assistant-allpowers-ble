@@ -428,6 +428,79 @@ async def test_proven_proxy_loss_reconnects_with_a_fresh_generation(
         await client.async_stop()
 
 
+@pytest.mark.parametrize("disconnect_errors", [False, True])
+@pytest.mark.asyncio
+async def test_alternate_proxy_waits_for_original_transport_release(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    disconnect_errors: bool,
+) -> None:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=20,
+            stale_timeout=60,
+            watchdog_timeout=300,
+            reconnect_max_delay=0.01,
+        )
+    )
+    first_release_entered = asyncio.Event()
+    allow_first_release = asyncio.Event()
+
+    class ProxyClient(AutoStatusClient):
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            if self.disconnect_calls == 1:
+                first_release_entered.set()
+                await allow_first_release.wait()
+                self.is_connected = False
+                if disconnect_errors:
+                    raise BleakError("proxy A release is uncertain")
+                return
+            self.is_connected = False
+
+    first = ProxyClient(status_frame)
+    replacement = AutoStatusClient(status_frame)
+    proxy_a = FakeDevice()
+    proxy_b = FakeDevice()
+    selected_device = proxy_a
+    established_devices: list[object] = []
+    clients = iter((first, replacement))
+
+    async def establish(*args: object, **kwargs: object) -> AutoStatusClient:
+        del kwargs
+        established_devices.append(args[1])
+        return next(clients)
+
+    async def immediate_retry_wait(*, after_generation: int, timeout: float) -> bool:
+        del after_generation, timeout
+        return False
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: selected_device)
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", immediate_retry_wait)
+    try:
+        await client.async_start()
+        await asyncio.wait_for(first.notify_started.wait(), timeout=1)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+
+        selected_device = proxy_b
+        client._request_disconnect(client._advertisement_generation)
+        await asyncio.wait_for(first_release_entered.wait(), timeout=1)
+        await asyncio.sleep(0.02)
+        assert established_devices == [proxy_a]
+        assert client._session_generation_counter == 1
+        assert client._client is first
+
+        allow_first_release.set()
+        await asyncio.wait_for(replacement.notify_started.wait(), timeout=2)
+        await asyncio.wait_for(client._ready_event.wait(), timeout=1)
+        assert established_devices == [proxy_a, proxy_b]
+        assert client.active_session_generation == 2
+    finally:
+        allow_first_release.set()
+        await client.async_stop()
+
+
 @pytest.mark.parametrize("proven_loss", [False, True])
 @pytest.mark.asyncio
 async def test_setup_cleanup_distinguishes_proven_and_uncertain_loss(
@@ -461,6 +534,106 @@ async def test_setup_cleanup_distinguishes_proven_and_uncertain_loss(
     else:
         _assert_client_owned(client, fake)
         _assert_client_release_retryable(client)
+
+
+@pytest.mark.asyncio
+async def test_reconnect_cannot_drop_lease_after_pending_setup_release_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    fake = FakeClient()
+    fake.services = Services(characteristics=False)
+    release_entered = asyncio.Event()
+    allow_release = asyncio.Event()
+
+    async def fail_release() -> None:
+        release_entered.set()
+        await allow_release.wait()
+        fake.is_connected = False
+        raise BleakError("proxy release remains uncertain")
+
+    fake.disconnect = fail_release  # type: ignore[method-assign]
+
+    async def establish(*args: object, **kwargs: object) -> FakeClient:
+        del args, kwargs
+        return fake
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    await client.async_start()
+    try:
+        await asyncio.wait_for(release_entered.wait(), timeout=1)
+        reconnect = asyncio.create_task(client.async_reconnect("manual"))
+        await asyncio.sleep(0)
+        allow_release.set()
+        await asyncio.wait_for(reconnect, timeout=1)
+
+        with pytest.raises(client_module.ProbeTransportOwnershipError):
+            client_module._reserve_probe_transport(client._hass, client._address)
+        reservation = client._runtime_transport_reservation
+        assert reservation is not None
+        assert reservation.client is fake
+        assert reservation.release_confirmed is False
+    finally:
+        try:
+            await client.async_stop()
+        except BleakError:
+            pass
+
+    with pytest.raises(client_module.ProbeTransportOwnershipError):
+        client_module._reserve_probe_transport(client._hass, client._address)
+
+
+@pytest.mark.asyncio
+async def test_maintenance_recovery_handles_client_assigned_during_release_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(ConnectionOptions(reconnect_max_delay=1))
+    fake = FakeClient()
+    release_entered = asyncio.Event()
+    allow_release = asyncio.Event()
+    calls = 0
+
+    async def fail_release(**kwargs: object) -> None:
+        nonlocal calls
+        del kwargs
+        calls += 1
+        if calls == 1:
+            release_entered.set()
+        await allow_release.wait()
+        client._client = cast(BleakClient, fake)
+        fake.is_connected = False
+        raise BleakError("proxy release remains uncertain")
+
+    monkeypatch.setattr(client, "_disconnect_client", fail_release)
+    await client.async_start()
+    try:
+        reconnect = asyncio.create_task(client.async_reconnect("manual"))
+        await asyncio.wait_for(release_entered.wait(), timeout=1)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        recovery = asyncio.create_task(
+            client._recover_unexpected_task_failure("maintenance", RuntimeError())
+        )
+        allow_release.set()
+        for _ in range(100):
+            if client.diagnostic_summary().recovery.transport_release_pending:
+                break
+            await asyncio.sleep(0.005)
+
+        assert client._runtime_failure_reason is None
+        assert client.diagnostic_summary().recovery.transport_release_pending
+        assert client._client is fake
+        assert calls >= 3
+        await asyncio.gather(reconnect, return_exceptions=True)
+        recovery.cancel()
+        await asyncio.gather(recovery, return_exceptions=True)
+    finally:
+        client._stop_event.set()
+        try:
+            await client.async_stop()
+        except BleakError:
+            pass
 
 
 @pytest.mark.asyncio

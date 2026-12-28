@@ -445,7 +445,17 @@ class AllpowersBLEClient(AllpowersDeviceClient):
         async def disconnect_runtime_owner() -> None:
             await base_disconnect(**kwargs)
             if pending_cleanup_tasks:
-                await asyncio.gather(*pending_cleanup_tasks, return_exceptions=True)
+                cleanup_results = await asyncio.gather(
+                    *pending_cleanup_tasks, return_exceptions=True
+                )
+                unreleased = reservation.client
+                if (
+                    unreleased is not None
+                    and id(unreleased) in self._transport_release_states
+                ):
+                    for result in cleanup_results:
+                        if isinstance(result, BaseException):
+                            raise result
             if pending_cleanup_tasks:
                 return
             if (

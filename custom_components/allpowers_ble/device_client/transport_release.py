@@ -97,7 +97,10 @@ async def release_with_retries(owner: _ReleaseOwner) -> None:
                         raise
                     if not retrying:
                         retrying = True
-                        assert state is not None
+                        if state is None:
+                            client = owner._client
+                            assert client is not None
+                            state = state_for(owner, client)
                         state.retrying = True
                         owner._last_error = "BLE transport release is pending"
                         owner._emit_update()
