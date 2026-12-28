@@ -247,6 +247,7 @@ async def test_native_downloads_during_session_recovery(
             "runtime_recovery_in_progress": False,
             "terminal_failure": False,
             "functional_recovery_count": 1,
+            "transport_release_pending": False,
             "functionally_healthy_this_session": True,
         }
 
@@ -260,6 +261,7 @@ async def test_native_downloads_during_session_recovery(
             "runtime_recovery_in_progress": False,
             "terminal_failure": True,
             "functional_recovery_count": 1,
+            "transport_release_pending": False,
             "functionally_healthy_this_session": False,
         }
         assert terminal["runtime"]["route"]["state"] == "none"

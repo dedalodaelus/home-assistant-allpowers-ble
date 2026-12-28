@@ -18,6 +18,7 @@ from .models import (
 )
 from .api import has_current_session_readiness
 from . import acquisition
+from . import transport_release
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -200,7 +201,7 @@ async def _connection_loop(owner: AllpowersDeviceClient) -> None:
             )
             raise
         finally:
-            await owner._disconnect_client()
+            await transport_release.release_with_retries(owner)
             owner._emit_update()
 
         if owner._stop_event.is_set():
@@ -299,7 +300,7 @@ async def _recover_unexpected_task_failure(
         owner._emit_update()
 
         recovery_stage = "BLE cleanup"
-        await owner._disconnect_client()
+        await transport_release.release_with_retries(owner)
         if owner._client is not None and owner._client.is_connected:
             raise RuntimeError("BLE client remains connected after cleanup")
         if owner._stop_event.is_set():
