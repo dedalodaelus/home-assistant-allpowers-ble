@@ -239,6 +239,9 @@
     "command_stale_state": {
       "message": "Se necesita un estado reciente del dispositivo antes de enviar este comando. Espera a que se actualice la telemetría y vuelve a intentarlo."
     },
+    "command_runtime_revoked": {
+      "message": "Este runtime de la integración ya no acepta comandos. Reinicia Home Assistant antes de volver a intentarlo."
+    },
     "command_unsupported": {
       "message": "Este comando no es compatible con el modelo actual o con el estado del protocolo."
     },

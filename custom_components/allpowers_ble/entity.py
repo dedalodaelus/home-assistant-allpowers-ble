@@ -42,6 +42,8 @@ def _translated_command_error(key: str) -> HomeAssistantError:
 def _state_error_key(error: StateUnavailableError) -> str:
     """Map state-guard failures to a stable user-facing translation key."""
     message = str(error).lower()
+    if "write authority was revoked" in message:
+        return "command_runtime_revoked"
     if (
         "confirmation timed out" in message
         or "confirmation is pending" in message

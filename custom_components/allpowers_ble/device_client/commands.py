@@ -11,6 +11,7 @@ from .decisions.transactions import (
     TransactionPhase,
 )
 from .model_support import ModelFeature, PhysicalPresence
+from . import transactions as _transactions
 from ..protocol import (
     StateUnavailableError,
     StatusData,
@@ -438,6 +439,8 @@ async def async_send_settings_keepalive(
             confirm_deadline_monotonic=now + owner._options.settings_stale_timeout,
             phase=TransactionPhase.SENDING,
         )
-        await owner._write_transaction_unlocked(frame, transaction)
+        await _transactions._write_transaction_unlocked(
+            owner, frame, transaction, control_kind="keepalive"
+        )
         owner._record_settings_write_activity(now)
     owner._schedule_status_refresh()

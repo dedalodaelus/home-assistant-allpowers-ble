@@ -436,6 +436,9 @@ async def test_gatt_setup_first_write_failure_preserves_original_generation(
         ("output", "unsupported", "unsupported_capability"),
         ("settings", "unsupported", "unsupported_capability"),
         ("keepalive", "unsupported", "unsupported_capability"),
+        ("output", "revoked", "revoked"),
+        ("settings", "revoked", "revoked"),
+        ("keepalive", "revoked", "revoked"),
         ("output", "stale", "stale_telemetry"),
         ("settings", "stale", "stale_telemetry"),
         ("keepalive", "stale", "stale_telemetry"),
@@ -475,7 +478,9 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
     client._session_hardware_revision = ("0.3", 3)
     capture = new_capture()
     _attach_capture(client, capture)
-    if case == "unsupported":
+    if case == "revoked":
+        client.revoke_write_authority()
+    elif case == "unsupported":
         client._identity_conflicted = True
     elif case == "stale":
         if kind == "output":

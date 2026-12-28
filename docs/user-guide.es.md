@@ -764,7 +764,10 @@ reiniciar Home Assistant; no basta con recargar la integracion.
 - La reconfiguracion ejecuta un probe activo antes de aplicar cambios.
 - Si Core indica `FAILED_UNLOAD`, reinicia Home Assistant en vez de recargar.
   Se bloquea la reconfiguracion y las opciones guardadas quedan pendientes hasta
-  el reinicio. Repairs y diagnosticos indican el requisito sin perder identidades.
+  el reinicio. Las escrituras de salida y de ajustes, incluido el keepalive, se
+  detienen al comenzar la descarga; el sondeo de estado y la telemetría pueden
+  continuar hasta reiniciar Home Assistant. Repairs y diagnosticos indican el
+  requisito sin perder identidades.
   Durante `UNLOAD_IN_PROGRESS` tambien se bloquea la reconfiguracion y los cambios
   quedan pendientes. Se detectan los fallos de limpieza posteriores de Core; borrar
   la entrada elimina su Repair persistente de descarga.

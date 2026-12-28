@@ -854,9 +854,9 @@ The trace emits `control_rejected` for pre-GATT safety guards with only a
 control kind (`output`, `settings`, `keepalive`) and a finite safe reason
 (`unsupported_capability`, `disconnected`, `stale_telemetry`,
 `semantic_validation`, `ambiguous_state`, `confirmation_pending` or
-`confirmation_timed_out`). Existing transaction-specific rejection events
-may additionally identify the pending transaction, but no false GATT TX row
-is created. Hardware status and addresses never appear in the guard reason.
+`confirmation_timed_out` or `revoked`). Existing transaction-specific rejection
+events may additionally identify the pending transaction, but no false GATT TX
+row is created. Hardware status and addresses never appear in the guard reason.
 
 For every frame with a matching event, the CLI requires exact agreement
 on schema version, sequence, UTC timestamp, elapsed time, run/scenario,

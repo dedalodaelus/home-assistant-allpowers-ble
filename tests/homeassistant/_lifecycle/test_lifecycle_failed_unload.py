@@ -98,54 +98,63 @@ async def test_failed_unload_and_ac_withdrawal_block_surviving_switch(
     client = entry.runtime_data.client
     await client._operation_lock.acquire()
     queued_command = asyncio.create_task(client.async_set_ac(True))
-    await asyncio.sleep(0)
-    assert not queued_command.done()
+    try:
+        await asyncio.sleep(0)
+        assert not queued_command.done()
 
-    async def fail_platform_unload(entry_to_unload: Any, platforms: Any) -> bool:
-        del entry_to_unload, platforms
-        return False
+        async def fail_platform_unload(entry_to_unload: Any, platforms: Any) -> bool:
+            del entry_to_unload, platforms
+            return False
 
-    monkeypatch.setattr(
-        hass.config_entries, "async_unload_platforms", fail_platform_unload
-    )
-    assert not await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    coordinator = entry.runtime_data.coordinator
-    assert client.write_authority_revoked
-    assert coordinator.status_is_fresh
-    assert not coordinator.controls_available
+        monkeypatch.setattr(
+            hass.config_entries, "async_unload_platforms", fail_platform_unload
+        )
+        assert not await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = entry.runtime_data.coordinator
+        assert client.write_authority_revoked
+        assert coordinator.status_is_fresh
+        assert not coordinator.controls_available
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], _payload(ac=False)
-    )
-    assert result["type"] == "create_entry"
-    await hass.async_block_till_done()
-    assert entry.options["experimental_ac_output_scope"] is None
-    client._operation_lock.release()
-    with pytest.raises(StateUnavailableError, match="Write authority was revoked"):
-        await queued_command
-    await _assert_ac_write_refused(client)
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], _payload(ac=False)
+        )
+        assert result["type"] == "create_entry"
+        await hass.async_block_till_done()
+        assert entry.options["experimental_ac_output_scope"] is None
+        client._operation_lock.release()
+        with pytest.raises(StateUnavailableError, match="Write authority was revoked"):
+            await queued_command
+        await _assert_ac_write_refused(client)
 
-    await hass.services.async_call(
-        "switch", "turn_on", {"entity_id": entity_id}, blocking=True
-    )
+        await hass.services.async_call(
+            "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+        )
 
-    assert station.writes == []
-    entity_state = hass.states.get(entity_id)
-    assert entity_state is not None and entity_state.state == "unavailable"
-    assert (
-        ir.async_get(hass).async_get_issue(DOMAIN, f"{entry.entry_id}_failed_unload")
-        is not None
-    )
+        assert station.writes == []
+        entity_state = hass.states.get(entity_id)
+        assert entity_state is not None and entity_state.state == "unavailable"
+        assert (
+            ir.async_get(hass).async_get_issue(
+                DOMAIN, f"{entry.entry_id}_failed_unload"
+            )
+            is not None
+        )
 
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], _payload(ac=True)
-    )
-    assert result["type"] == "create_entry"
-    await hass.async_block_till_done()
-    assert entry.options["experimental_ac_output_scope"] == SCOPE
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], _payload(ac=True)
+        )
+        assert result["type"] == "create_entry"
+        await hass.async_block_till_done()
+        assert entry.options["experimental_ac_output_scope"] == SCOPE
+    finally:
+        if not queued_command.done():
+            queued_command.cancel()
+        await asyncio.gather(queued_command, return_exceptions=True)
+        if client._operation_lock.locked():
+            client._operation_lock.release()
 
 
 @pytest.mark.asyncio
@@ -192,15 +201,19 @@ async def test_shutdown_failure_after_platform_removal_keeps_writes_revoked(
         raise RuntimeError("injected BLE shutdown failure")
 
     monkeypatch.setattr(coordinator, "async_shutdown", fail_shutdown)
-    assert not await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
+    try:
+        assert not await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
 
-    assert client.write_authority_revoked
-    await _assert_ac_write_refused(client)
-    assert station.writes == []
-    assert (
-        ir.async_get(hass).async_get_issue(DOMAIN, f"{entry.entry_id}_failed_unload")
-        is not None
-    )
-    monkeypatch.setattr(coordinator, "async_shutdown", original_shutdown)
-    await original_shutdown()
+        assert client.write_authority_revoked
+        await _assert_ac_write_refused(client)
+        assert station.writes == []
+        assert (
+            ir.async_get(hass).async_get_issue(
+                DOMAIN, f"{entry.entry_id}_failed_unload"
+            )
+            is not None
+        )
+    finally:
+        monkeypatch.setattr(coordinator, "async_shutdown", original_shutdown)
+        await original_shutdown()
