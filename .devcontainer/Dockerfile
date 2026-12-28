@@ -9,7 +9,6 @@ ARG ACTIONLINT_ARM64_SHA256=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7
 ARG GITHUB_CLI_VERSION=2.106.0
 ARG GITHUB_CLI_AMD64_SHA256=d76d387b8fe7619b9b7bfdf40883fa2b38f6e80cf773a3f4b1fcd5e8070ab346
 ARG GITHUB_CLI_ARM64_SHA256=8951c515bd53f48b5b98803441d88673651beac96cebbc07a04c3311867148e5
-ARG UV_VERSION=0.13.5
 ARG CODEX_VERSION=0.172.0
 ARG CODEX_AMD64_SHA256=a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392
 ARG CODEX_ARM64_SHA256=0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e
@@ -55,8 +54,11 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     rm -f "/tmp/${gh_archive}"
 
+COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/
 RUN python -m venv /opt/uv \
-    && /opt/uv/bin/python -m pip install --no-cache-dir "uv==${UV_VERSION}"
+    && uv_requirement="$(python /tmp/uv-build/uv_requirement.py /tmp/uv-build/pyproject.toml)" \
+    && /opt/uv/bin/python -m pip install --no-cache-dir "${uv_requirement}" \
+    && rm -rf /tmp/uv-build
 
 RUN set -eu; \
     case "$TARGETARCH" in \

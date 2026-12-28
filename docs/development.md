@@ -633,10 +633,11 @@ its validator constant alongside the development authority.
 authority for setup-uv in CI, release builds, benchmark, quality-audit, and
 HA upgrade preparation. The setup action reads that field through its `version-file`
 input; uv itself enforces the required version when invoked. The Dev Container
-`UV_VERSION` build argument is a checked projection. These Python and uv
+reads the same pin during image construction. Rebuild the container after changing
+the pin. These Python and uv
 authorities are independent: changing one does not change the other. The
 repository contract accepts equivalent Python major/minor spellings and fails
-when a Docker or static-analysis projection becomes stale.
+when a Python Docker or static-analysis projection becomes stale.
 
 Use the Dev Container for a matching local uv. Outside it, install the pinned
 version with the installer used on that machine; `uv self update 0.13.5`

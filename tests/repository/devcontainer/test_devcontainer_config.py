@@ -1,9 +1,56 @@
 """Tests for the default credential boundary in the development container."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
+
 REPOSITORY_ROOT = Path(__file__).parents[3]
+
+
+def test_uv_requirement_comes_from_project_file(tmp_path: Path) -> None:
+    project = tmp_path / "pyproject.toml"
+    script = REPOSITORY_ROOT / ".devcontainer" / "uv_requirement.py"
+    for version in ("0.13.5", "0.13.6"):
+        project.write_text(
+            f'[tool.uv]\nrequired-version = "=={version}"\n', encoding="utf-8"
+        )
+        result = subprocess.run(
+            [sys.executable, str(script), str(project)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout.strip() == f"uv=={version}"
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        '[tool.uv]\nrequired-version = ">=0.13.5"\n',
+        '[tool.uv]\nrequired-version = "==0.13.*"\n',
+        "[tool.uv]\nrequired-version = 123\n",
+        "[tool.uv]\n",
+        "not valid toml",
+    ),
+)
+def test_uv_requirement_rejects_invalid_pins(tmp_path: Path, content: str) -> None:
+    project = tmp_path / "pyproject.toml"
+    project.write_text(content, encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(REPOSITORY_ROOT / ".devcontainer" / "uv_requirement.py"),
+            str(project),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert result.stdout == ""
 
 
 def test_devcontainer_keeps_codex_state_in_a_unique_volume() -> None:
@@ -17,6 +64,7 @@ def test_devcontainer_keeps_codex_state_in_a_unique_volume() -> None:
     assert config["remoteUser"] == "vscode"
     assert config["containerUser"] == "vscode"
     assert config["updateRemoteUserUID"] is True
+    assert config["build"]["context"] == ".."
     assert config["mounts"] == [
         "source=${localWorkspaceFolderBasename}-${devcontainerId}-codex,"
         "target=/home/vscode/.codex,type=volume"
@@ -56,8 +104,24 @@ def test_default_image_has_agent_tools_but_no_credentials_or_socket() -> None:
     assert "GITHUB_CLI_KEYRING" not in dockerfile
     assert "githubcli-archive-keyring" not in dockerfile
     assert "https://cli.github.com/packages" not in dockerfile
-    assert dockerfile.count("ARG UV_VERSION=") == 1
-    assert '"uv==${UV_VERSION}"' in dockerfile
+    assert "ARG UV_VERSION" not in dockerfile
+    assert (
+        "COPY pyproject.toml .devcontainer/uv_requirement.py /tmp/uv-build/"
+        in dockerfile
+    )
+    assert (
+        "python /tmp/uv-build/uv_requirement.py /tmp/uv-build/pyproject.toml"
+        in dockerfile
+    )
+    assert 'pip install --no-cache-dir "${uv_requirement}"' in dockerfile
+    assert (REPOSITORY_ROOT / ".devcontainer" / "Dockerfile.dockerignore").read_text(
+        encoding="utf-8"
+    ).splitlines() == [
+        "**",
+        "!.devcontainer/",
+        "!.devcontainer/uv_requirement.py",
+        "!pyproject.toml",
+    ]
     assert dockerfile.count("ARG CODEX_VERSION=") == 1
     assert "releases/download/rust-v${CODEX_VERSION}/" in dockerfile
     assert dockerfile.count("ARG ACTIONLINT_VERSION=") == 1
