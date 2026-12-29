@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -53,7 +54,12 @@ def release_is_confirmed(
 
 def release_retry_delay(attempt: int, maximum: float) -> float:
     """Return exponential release backoff, capped from the first attempt."""
-    return min(2.0 ** max(0, attempt), maximum)
+    attempt = max(0, attempt)
+    if maximum <= 1.0:
+        return maximum
+    # Stop growing the exponent once the configured cap is reached.
+    maximum_attempt = math.ceil(math.log2(maximum))
+    return min(2.0 ** min(attempt, maximum_attempt), maximum)
 
 
 def state_for(owner: _ReleaseOwner, client: BleakClient) -> TransportReleaseState:
