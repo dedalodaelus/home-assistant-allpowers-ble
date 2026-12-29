@@ -131,6 +131,8 @@ class CaptureHA:
         self.events.append((command_type, capture_id))
         if command_type == "stop":
             role = self.started_role[capture_id]
+            if self.stop_failure == f"{role}_interrupt":
+                raise KeyboardInterrupt
             if self.stop_failure == role:
                 raise cli.HAAPIError("synthetic stop failure")
             self.active = None
@@ -162,6 +164,7 @@ def _run(
     fetch_failure: bool = False,
     answers: tuple[str, ...] = ("1", "3", "1", "3"),
     fail_checkpoint: bool = False,
+    fail_blocked_checkpoint: bool = False,
     ambiguous_output: bool = False,
     fail_restoration_checkpoint: bool = False,
 ) -> tuple[CaptureHA, int, dict[str, Any]]:
@@ -217,6 +220,13 @@ def _run(
         ):
             failed = True
             raise cli.HAAPIError("synthetic checkpoint failure")
+        if (
+            fail_blocked_checkpoint
+            and not failed
+            and str(row.get("reason", "")).startswith("live pre-write recheck")
+        ):
+            failed = True
+            raise cli.HAAPIError("synthetic blocked checkpoint failure")
         if (
             fail_restoration_checkpoint
             and not failed
@@ -303,6 +313,38 @@ def test_blocked_recheck_stop_failure_preserves_reason_without_fetch_or_write(
 
 
 @pytest.mark.parametrize(
+    ("stop_failure", "fail_blocked_checkpoint"),
+    [("output_interrupt", False), (None, True)],
+)
+def test_blocked_recheck_preserves_reason_when_stop_or_checkpoint_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    stop_failure: str | None,
+    fail_blocked_checkpoint: bool,
+) -> None:
+    api, result, checkpoint = _run(
+        monkeypatch,
+        tmp_path,
+        fail_phase="output_recheck",
+        stop_failure=stop_failure,
+        fail_blocked_checkpoint=fail_blocked_checkpoint,
+        answers=("1",),
+    )
+
+    assert result == 2
+    assert api.writes == []
+    row = checkpoint["steps"][0]
+    assert row["reason"] == "live pre-write recheck unavailable after authorization"
+    assert [event[0] for event in api.events].count("start") == 1
+    assert [event[0] for event in api.events].count("stop") == 1
+    assert [event[0] for event in api.events].count("fetch") == 0
+    if stop_failure == "output_interrupt":
+        assert row["trace_stop_failed"] is True
+    else:
+        assert "trace_stop_failed" not in row
+
+
+@pytest.mark.parametrize(
     ("failure", "stop_failure"),
     [("output_observation_interrupt", None), (None, None)],
 )
@@ -348,7 +390,7 @@ def test_restoration_capture_always_stops_and_keeps_original_inconclusive(
         tmp_path,
         fail_phase=fail_phase,
         stop_failure=stop_failure,
-        answers=("1", "1", "1", "3"),
+        answers=("1", "1", "1", "1" if stop_failure == "restoration" else "3"),
         ambiguous_output=True,
     )
 
@@ -360,6 +402,7 @@ def test_restoration_capture_always_stops_and_keeps_original_inconclusive(
     if stop_failure:
         assert cleanup["cleanup_trace_stop_failed"] is True
         assert cleanup.get("cleanup_outcome") != "pass"
+        assert api.writes.count("off") == 1
     elif fail_phase == "restoration_recheck_interrupt":
         assert api.writes.count("off") == 0
     else:
@@ -422,14 +465,15 @@ def test_failed_normal_stop_records_failure_and_busy_restoration_never_writes(
     assert [event[0] for event in api.events].count("start") == 2
 
 
+@pytest.mark.parametrize("stop_failure", ["output", "output_interrupt"])
 def test_observation_interrupt_and_stop_failure_preserve_interrupt_without_fetch(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stop_failure: str
 ) -> None:
     api, result, checkpoint = _run(
         monkeypatch,
         tmp_path,
         fail_phase="output_observation_interrupt",
-        stop_failure="output",
+        stop_failure=stop_failure,
         answers=("1", "1"),
     )
 

@@ -499,9 +499,10 @@ def _execute_output_suite(
             if row["outcome"] != "pass":
                 break
         except HAAPIError, OSError, EOFError, KeyboardInterrupt:
-            row["reason"] = (
-                "operation interrupted or evidence incomplete; no automatic retry"
-            )
+            if not str(row.get("reason", "")).startswith("live pre-write recheck"):
+                row["reason"] = (
+                    "operation interrupted or evidence incomplete; no automatic retry"
+                )
             checkpoint()
             present(
                 "Step inconclusive; inspect the station and restore it manually if needed"
