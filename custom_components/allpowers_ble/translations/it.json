@@ -20,7 +20,7 @@
       "not_supported": "Il dispositivo selezionato non è compatibile con questa integrazione.",
       "notify_failed": "Il dispositivo si è connesso, ma la configurazione delle notifiche non è riuscita prima della convalida della telemetria.",
       "timeout": "Il dispositivo si è connesso, ma non ha restituito un frame di stato valido prima della scadenza del timeout.",
-      "transport_cleanup_failed": "Una precedente verifica Bluetooth non ha potuto confermare il rilascio della connessione. Riavvia Home Assistant prima di riprovare.",
+      "transport_cleanup_failed": "Una precedente verifica Bluetooth non ha potuto confermare il rilascio della connessione. Controlla che l'adattatore o il proxy Bluetooth sia disponibile e riprova. Se l'errore persiste, riavvia Home Assistant.",
       "unknown": "Errore imprevisto durante la convalida del dispositivo. Controlla i log per i dettagli."
     },
     "step": {

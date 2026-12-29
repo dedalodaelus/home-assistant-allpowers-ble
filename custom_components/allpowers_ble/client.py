@@ -180,8 +180,9 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
         return
     if lease.unresolved:
         raise ProbeTransportOwnershipError(
-            "A previous temporary Bluetooth transport is still owned or has pending "
-            "cleanup. Restart Home Assistant before retrying setup."
+            "A previous Bluetooth probe could not confirm that its connection was "
+            "released. Check that the Bluetooth adapter or proxy is available and "
+            "try again. If the error persists, restart Home Assistant."
         )
     raise ProbeTransportBusyError(
         f"A {lease.owner_kind} operation currently owns this Bluetooth address."

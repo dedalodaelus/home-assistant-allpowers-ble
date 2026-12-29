@@ -315,7 +315,8 @@ async def cleanup_probe_client(
         reason_category=reason,
     )
     error = ProbeTransportOwnershipError(
-        "The temporary Bluetooth transport could not be confirmed as released; "
-        "restart Home Assistant before retrying setup."
+        "A previous Bluetooth probe could not confirm that its connection was "
+        "released. Check that the Bluetooth adapter or proxy is available and "
+        "try again. If the error persists, restart Home Assistant."
     )
     return ProbeCleanupOutcome(error=error, pending_tasks=tuple(pending_tasks))
