@@ -5,7 +5,12 @@ from __future__ import annotations
 import asyncio
 import pytest
 
-from tests._client_runtime.support import AutoStatusClient, connect_fake, make_client
+from tests._client_runtime.support import (
+    AutoStatusClient,
+    _runtime_owns_transport,
+    connect_fake,
+    make_client,
+)
 
 
 @pytest.mark.parametrize("visible_state", ["connected", "hardware_revision"])
@@ -46,7 +51,7 @@ async def test_disconnect_publishes_revocation_while_transport_is_retained(
     try:
         await asyncio.wait_for(entered.wait(), timeout=1)
         assert published == [(False, None, None)]
-        assert client._client is transport
+        assert _runtime_owns_transport(client, transport)
         assert client.diagnostic_summary().recovery.transport_retained is True
         assert transport.disconnect_calls == 0
     finally:
@@ -84,7 +89,7 @@ async def test_disconnect_callback_failure_does_not_prevent_transport_release() 
     try:
         await asyncio.wait_for(entered.wait(), timeout=1)
         assert client._active_session_generation is None
-        assert client._client is transport
+        assert _runtime_owns_transport(client, transport)
     finally:
         release.set()
         await asyncio.wait_for(finished.wait(), timeout=1)
@@ -117,7 +122,7 @@ async def test_failed_release_publishes_revocation_and_retains_transport() -> No
         await client._disconnect_client()
 
     assert published == [(False, None)]
-    assert client._client is transport
+    assert _runtime_owns_transport(client, transport)
     assert client.diagnostic_summary().recovery.transport_retained is True
 
     await client._disconnect_client()
