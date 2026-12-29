@@ -283,8 +283,7 @@ async def cleanup_probe_client(
 
     pending_tasks = [task for task in pending_tasks if not task.done()]
     released = release_confirmed and not pending_tasks
-    trace_disconnected = disconnect_error is None and not client.is_connected
-    if trace_disconnected:
+    if released:
         _emit(
             slot,
             "connection",
@@ -295,7 +294,12 @@ async def cleanup_probe_client(
     if released and not pending_tasks:
         return ProbeCleanupOutcome(error=None)
 
-    reason = "cleanup_task_pending" if pending_tasks else "still_connected"
+    if pending_tasks:
+        reason = "cleanup_task_pending"
+    elif client.is_connected:
+        reason = "still_connected"
+    else:
+        reason = "release_unconfirmed"
     _emit(
         slot,
         "probe_record",
