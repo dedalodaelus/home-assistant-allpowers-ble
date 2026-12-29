@@ -86,6 +86,54 @@ def test_release_backoff_is_capped_from_first_attempt() -> None:
 
 
 @pytest.mark.asyncio
+async def test_transport_is_not_reported_retained_while_release_waits_for_operation_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client()
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+    disconnect_requested = asyncio.Event()
+
+    class GatedClient(FakeClient):
+        async def disconnect(self) -> None:
+            release_started.set()
+            await allow_release.wait()
+            await super().disconnect()
+
+    transport = connect_fake(client, GatedClient())
+    disconnect = client._disconnect_client
+
+    async def tracked_disconnect(**kwargs: object) -> None:
+        del kwargs
+        disconnect_requested.set()
+        await disconnect()
+
+    monkeypatch.setattr(client, "_disconnect_client", tracked_disconnect)
+    await client._operation_lock.acquire()
+    operation_lock_held = True
+    task = asyncio.create_task(transport_release.release_with_retries(client))
+    try:
+        await asyncio.wait_for(disconnect_requested.wait(), timeout=1)
+        assert client.active_session_generation == 1
+        assert id(transport) in client._transport_release_states
+        assert client.diagnostic_summary().recovery.transport_retained is False
+
+        client._operation_lock.release()
+        operation_lock_held = False
+        await asyncio.wait_for(release_started.wait(), timeout=1)
+        assert client.active_session_generation is None
+        assert client.diagnostic_summary().recovery.transport_retained is True
+    finally:
+        allow_release.set()
+        if operation_lock_held:
+            client._operation_lock.release()
+        await asyncio.wait_for(task, timeout=1)
+
+    assert client._client is None
+    assert client.diagnostic_summary().recovery.transport_retained is False
+
+
+@pytest.mark.asyncio
 async def test_locally_cleared_flag_never_opens_second_transport(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

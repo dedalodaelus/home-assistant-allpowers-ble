@@ -44,10 +44,17 @@ async def test_real_setup_expiration_revokes_second_session_before_cleanup(
     monkeypatch.setattr(setup_module, "RUNTIME_GATT_SETUP_TIMEOUT", 1.0)
     initial_write_started = asyncio.Event()
     release_initial_write = asyncio.Event()
+    settings_received = asyncio.Event()
+    session_invalidated = asyncio.Event()
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
 
     class StalledSetupClient(AutoStatusClient):
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            await super().start_notify(characteristic, callback)
+            _emit_fake_callback(self, settings_frame)
+            settings_received.set()
+
         async def write_gatt_char(
             self, characteristic: object, data: bytes, *, response: bool
         ) -> None:
@@ -78,6 +85,16 @@ async def test_real_setup_expiration_revokes_second_session_before_cleanup(
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     client = entry.runtime_data.client
+    invalidated_revisions: list[str | None] = []
+    emit_update = client._emit_update
+
+    def observe_session_invalidation() -> None:
+        if settings_received.is_set() and client.active_session_generation is None:
+            invalidated_revisions.append(client.snapshot().session_hardware_version)
+            session_invalidated.set()
+        emit_update()
+
+    monkeypatch.setattr(client, "_emit_update", observe_session_invalidation)
     ws = await hass_ws_client()
     request = {
         "type": "allpowers_ble/hil/capabilities",
@@ -106,10 +123,12 @@ async def test_real_setup_expiration_revokes_second_session_before_cleanup(
         reconnect_task = hass.async_create_task(
             client.async_reconnect("Test setup expiration")
         )
+        await asyncio.wait_for(settings_received.wait(), timeout=3)
         await asyncio.wait_for(initial_write_started.wait(), timeout=3)
+        assert client.snapshot().session_hardware_version == "0.3"
+        await asyncio.wait_for(session_invalidated.wait(), timeout=3)
+        assert invalidated_revisions == [None]
         await asyncio.wait_for(cleanup_started.wait(), timeout=3)
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
         assert client.active_session_generation is None
         assert client.snapshot().session_hardware_version is None
         assert _entity_state(hass, connected_id).state == "off"
