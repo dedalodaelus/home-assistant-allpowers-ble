@@ -127,6 +127,18 @@ def _preserved_flags_for_status(support: Any, status: StatusData | None) -> int:
     return preserved_output_flags(support.profile, status)
 
 
+def _hil_status_matches_target(
+    profile: str, status: StatusData, transaction: PendingOutputTransaction
+) -> bool:
+    """Require output and preserved flags to match the submitted HIL target."""
+    actual = (status.dc_enabled, status.ac_enabled, status.light_enabled)
+    wanted = (transaction.target_dc, transaction.target_ac, transaction.target_light)
+    preserved_matches = (
+        preserved_output_flags(profile, status) == transaction.target_preserved_flags
+    )
+    return actual == wanted and preserved_matches
+
+
 async def async_hil_set_output(
     owner: AllpowersDeviceClient,
     feature: ModelFeature,
@@ -299,13 +311,9 @@ async def async_hil_set_output(
             and observed is not None
             and _transactions.issuing_contract_accepts(owner, transaction, observed)
         ):
-            actual = (
-                observed.dc_enabled,
-                observed.ac_enabled,
-                observed.light_enabled,
-            )
-            wanted = (next_dc, next_ac, next_light)
-            if actual != wanted:
+            if not _hil_status_matches_target(
+                final_support.profile, observed, transaction
+            ):
                 raise StateUnavailableError(
                     "Contradictory telemetry; outcome inconclusive"
                 )

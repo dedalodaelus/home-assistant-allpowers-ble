@@ -384,7 +384,7 @@ async def test_hil_result_waits_for_status_accepted_by_both_contracts(
     firmware = client_settings.firmware_version
 
     def validator(profile: str, current: StatusData) -> bool:
-        return profile == support.profile and not (current.raw_flags & 0x80)
+        return profile == support.profile
 
     policy = CandidatePolicy(
         support.model,
