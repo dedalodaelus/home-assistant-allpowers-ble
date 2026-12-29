@@ -155,7 +155,7 @@ async def test_native_downloads_during_session_recovery(
         )
         _emit_fake_callback(first, settings_frame)
         start = clock
-        clock = start + 1.25
+        clock = start + 1.23
         current_snapshot = client.snapshot()
         tasks = asyncio.all_tasks()
         writes = list(first.writes)
