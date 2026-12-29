@@ -20,7 +20,7 @@
       "not_supported": "Wybrane urządzenie nie jest zgodne z tą integracją.",
       "notify_failed": "Urządzenie połączyło się, ale konfiguracja powiadomień nie powiodła się przed sprawdzeniem telemetrii.",
       "timeout": "Urządzenie połączyło się, ale przed upływem limitu czasu nie zwróciło prawidłowej ramki stanu.",
-      "transport_cleanup_failed": "Poprzedni test połączenia Bluetooth nie mógł potwierdzić zwolnienia połączenia. Uruchom ponownie Home Assistant przed kolejną próbą.",
+      "transport_cleanup_failed": "Poprzedni test połączenia Bluetooth nie mógł potwierdzić zwolnienia połączenia. Sprawdź, czy adapter lub proxy Bluetooth jest dostępne, i spróbuj ponownie. Jeśli błąd będzie się powtarzał, uruchom ponownie Home Assistant.",
       "unknown": "Nieoczekiwany błąd podczas sprawdzania urządzenia. Szczegóły znajdziesz w dziennikach."
     },
     "step": {

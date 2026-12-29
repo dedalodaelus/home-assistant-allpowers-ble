@@ -20,7 +20,7 @@
       "not_supported": "L'appareil sélectionné n'est pas compatible avec cette intégration.",
       "notify_failed": "L'appareil s'est connecté, mais la configuration des notifications a échoué avant la validation de la télémétrie.",
       "timeout": "L'appareil s'est connecté, mais n'a pas renvoyé de trame d'état valide avant l'expiration du délai.",
-      "transport_cleanup_failed": "Un précédent test de connexion Bluetooth n'a pas pu confirmer la fermeture de la connexion. Redémarrez Home Assistant avant de réessayer.",
+      "transport_cleanup_failed": "Un précédent test de connexion Bluetooth n'a pas pu confirmer la fermeture de la connexion. Vérifiez que l'adaptateur ou le proxy Bluetooth est disponible, puis réessayez. Si l'erreur persiste, redémarrez Home Assistant.",
       "unknown": "Erreur inattendue lors de la validation de l'appareil. Consultez les journaux pour plus de détails."
     },
     "step": {

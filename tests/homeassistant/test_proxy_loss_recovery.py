@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble.device_client import connection
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from tests._client_runtime.client_runtime_probe_support import ProbeClient
 from tests._client_runtime.support import AutoStatusClient, make_client
 from tests.helpers import ADDRESS
 from tests.homeassistant._lifecycle.support import _make_entry
@@ -205,3 +206,98 @@ async def test_home_assistant_stop_during_release_retry_waits_for_cleanup(
         if not client._stop_event.is_set():
             await entry.runtime_data.coordinator.async_shutdown()
         await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("link_lost_before_first_release", [False, True])
+@pytest.mark.asyncio
+async def test_real_esphome_probe_release_evidence_controls_reuse(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    link_lost_before_first_release: bool,
+) -> None:
+    """Use the real offline ESPHome disconnect behavior at the probe boundary."""
+    del enable_custom_integrations
+
+    class OfflineReleaseProbe(ProbeClient):
+        def __init__(self) -> None:
+            super().__init__([status_frame])
+            self.offline = _offline_esphome_client()
+            self.remote_owned = True
+
+        async def write_gatt_char(
+            self,
+            characteristic: object,
+            data: bytes,
+            *,
+            response: bool,
+        ) -> None:
+            await super().write_gatt_char(characteristic, data, response=response)
+            if link_lost_before_first_release:
+                self.is_connected = False
+                self.remote_owned = False
+
+        async def disconnect(self) -> None:
+            self.disconnect_calls += 1
+            self.offline._is_connected = True
+            try:
+                await self.offline.disconnect()
+            except BleakError:
+                self.is_connected = self.offline.is_connected
+                raise
+
+    first = OfflineReleaseProbe()
+    replacement = ProbeClient([status_frame])
+    connects = 0
+
+    async def establish(*args: object, **kwargs: object) -> ProbeClient:
+        nonlocal connects
+        del args, kwargs
+        if connects == 0:
+            connects += 1
+            return first
+        assert not first.remote_owned
+        connects += 1
+        return replacement
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda _hass, address, **_kwargs: BLEDevice(address, "ALLPOWERS R600", {}),
+    )
+
+    if link_lost_before_first_release:
+        await client_module.async_probe_device(
+            hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=0.1,
+        )
+        await client_module.async_probe_device(
+            hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            timeout=0.1,
+        )
+        assert connects == 2
+        assert first.disconnect_calls == 1
+    else:
+        with pytest.raises(client_module.ProbeTransportOwnershipError):
+            await client_module.async_probe_device(
+                hass,
+                address=ADDRESS,
+                advertised_name="ALLPOWERS R600",
+                timeout=0.1,
+            )
+        for _ in range(2):
+            with pytest.raises(client_module.ProbeTransportOwnershipError):
+                await client_module.async_probe_device(
+                    hass,
+                    address=ADDRESS,
+                    advertised_name="ALLPOWERS R600",
+                    timeout=0.1,
+                )
+        assert connects == 1
+        assert first.disconnect_calls == 3

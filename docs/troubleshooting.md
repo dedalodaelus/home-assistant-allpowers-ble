@@ -208,6 +208,12 @@ connected to Home Assistant. If the proxy does not return, or its entry is
 reloaded while cleanup remains uncertain, recovery cannot safely move to another
 proxy; a Home Assistant restart may be needed.
 
+If the proxy is lost during device setup or Reconfigure, the probe keeps the
+address reserved until release is confirmed. Restore the proxy and retry the
+flow; the next probe or runtime connection makes one bounded cleanup attempt
+using the original link evidence. If it remains blocked, restart Home Assistant
+to clear the retained lease.
+
 ## Aggressive timing causes proxy instability
 
 Very small status or keepalive intervals can saturate the local adapter or an

@@ -56,6 +56,8 @@ from .device_client.models import (
 )
 from .device_client.observer import ClientObserver
 from .device_client.options import ConnectionOptions
+from .device_client.probe_cleanup import recover_probe_transport
+from .device_client.transport_release import TransportReleaseState
 from .device_client.probe import probe_device
 from .device_client.setup import RuntimeSetupDeadline
 from .device_client.utils import _utcnow
@@ -139,6 +141,7 @@ class _ProbeTransportLease:
     acquisition_pending: bool = False
     unresolved: bool = False
     release_confirmed: bool = False
+    release_state: TransportReleaseState | None = None
 
 
 def _probe_transport_leases(
@@ -177,8 +180,9 @@ def _ensure_probe_transport_available(hass: HomeAssistant, address: str) -> None
         return
     if lease.unresolved:
         raise ProbeTransportOwnershipError(
-            "A previous temporary Bluetooth transport is still owned or has pending "
-            "cleanup. Restart Home Assistant before retrying setup."
+            "A previous Bluetooth probe could not confirm that its connection was "
+            "released. Check that the Bluetooth adapter or proxy is available and "
+            "try again. If the error persists, restart Home Assistant."
         )
     raise ProbeTransportBusyError(
         f"A {lease.owner_kind} operation currently owns this Bluetooth address."
@@ -226,6 +230,15 @@ def _reserve_probe_transport(
     reservation = _ProbeTransportLease(owner_kind=owner_kind)
     _probe_transport_leases(hass, create=True)[normalized_address] = reservation
     return reservation
+
+
+async def _recover_probe_transport_if_possible(
+    hass: HomeAssistant, address: str
+) -> None:
+    """Make one bounded release attempt for an idle unresolved probe lease."""
+    lease = _probe_transport_leases(hass).get(address.upper())
+    if lease is not None:
+        await recover_probe_transport(lease, timeout=WRITE_TIMEOUT)
 
 
 def _release_probe_transport_reservation(
@@ -300,6 +313,7 @@ class AllpowersBLEClient(AllpowersDeviceClient):
         self._runtime_transport_reservation: _ProbeTransportLease | None = None
 
         async def runtime_connector(*args: Any, **kwargs: Any) -> BleakClient:
+            await _recover_probe_transport_if_possible(hass, self._address)
             reservation = _reserve_probe_transport(
                 hass, self._address, owner_kind="runtime"
             )
@@ -499,6 +513,7 @@ async def async_probe_device(
     """Probe a station through HA routing without persisting config-flow state."""
 
     normalized_address = address.upper()
+    await _recover_probe_transport_if_possible(hass, normalized_address)
     reservation = _reserve_probe_transport(hass, normalized_address)
 
     async def probe_connector(*args: Any, **kwargs: Any) -> BleakClient:
@@ -532,6 +547,20 @@ async def async_probe_device(
             register_cleanup_task=lambda client, task: _track_probe_cleanup_task(
                 reservation, client, task
             ),
+            release_state_provider=lambda client: _probe_release_state(
+                reservation, client
+            ),
         )
     finally:
         _release_probe_transport_reservation(hass, normalized_address, reservation)
+
+
+def _probe_release_state(
+    reservation: _ProbeTransportLease, client: BleakClient
+) -> TransportReleaseState:
+    """Keep the client's first-release evidence in its owning lease."""
+    state = reservation.release_state
+    if state is None or state.client is not client:
+        state = TransportReleaseState(client)
+        reservation.release_state = state
+    return state

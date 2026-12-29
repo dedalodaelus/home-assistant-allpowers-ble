@@ -20,7 +20,7 @@
       "not_supported": "Het geselecteerde apparaat is niet compatibel met deze integratie.",
       "notify_failed": "Het apparaat is verbonden, maar het instellen van meldingen is mislukt voordat de telemetrie kon worden gevalideerd.",
       "timeout": "Het apparaat is verbonden, maar heeft vóór de time-out geen geldig statusframe geretourneerd.",
-      "transport_cleanup_failed": "Een eerdere Bluetooth-verbindingstest kon niet bevestigen dat de verbinding was vrijgegeven. Start Home Assistant opnieuw voordat je het opnieuw probeert.",
+      "transport_cleanup_failed": "Een eerdere Bluetooth-verbindingstest kon niet bevestigen dat de verbinding was vrijgegeven. Controleer of de Bluetooth-adapter of proxy beschikbaar is en probeer het opnieuw. Als de fout aanhoudt, start Home Assistant dan opnieuw.",
       "unknown": "Onverwachte fout bij het valideren van het apparaat. Bekijk de logboeken voor meer informatie."
     },
     "step": {

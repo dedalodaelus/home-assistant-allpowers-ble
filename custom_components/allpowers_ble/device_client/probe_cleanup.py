@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -13,12 +13,68 @@ from bleak.backends.characteristic import BleakGATTCharacteristic
 from .constants import _LOGGER
 from .models import ProbeTransportOwnershipError
 from .observer import ObserverSlot
+from .transport_release import TransportReleaseState, release_is_confirmed
+
+
+class _RecoverableProbeLease(Protocol):
+    client: BleakClient | None
+    pending_tasks: tuple[asyncio.Task[Any], ...]
+    owner_kind: str
+    acquisition_pending: bool
+    unresolved: bool
+    release_confirmed: bool
+    release_state: TransportReleaseState | None
 
 
 @dataclass(frozen=True, slots=True)
 class ProbeCleanupOutcome:
     error: BaseException | None
     pending_tasks: tuple[asyncio.Task[Any], ...] = ()
+
+
+async def _await_cleanup_outcome(
+    cleanup_task: asyncio.Task[ProbeCleanupOutcome],
+    *,
+    primary_error: BaseException | None,
+    tracked_tasks: list[asyncio.Task[Any]],
+) -> tuple[ProbeCleanupOutcome, BaseException | None]:
+    """Join shielded cleanup without spinning if its inner task is cancelled."""
+
+    def pending_tasks() -> tuple[asyncio.Task[Any], ...]:
+        return tuple(task for task in tracked_tasks if not task.done())
+
+    outcome: ProbeCleanupOutcome | None = None
+    while outcome is None:
+        try:
+            outcome = await asyncio.shield(cleanup_task)
+        except asyncio.CancelledError as ex:
+            if primary_error is None:
+                primary_error = ex
+            if cleanup_task.done():
+                if cleanup_task.cancelled():
+                    outcome = ProbeCleanupOutcome(
+                        error=ProbeTransportOwnershipError(
+                            "Probe cleanup was cancelled before transport release "
+                            "could be confirmed."
+                        ),
+                        pending_tasks=pending_tasks(),
+                    )
+                else:
+                    try:
+                        outcome = cleanup_task.result()
+                    except BaseException as cleanup_error:
+                        outcome = ProbeCleanupOutcome(
+                            error=cleanup_error,
+                            pending_tasks=pending_tasks(),
+                        )
+        except BaseException:
+            outcome = ProbeCleanupOutcome(
+                error=ProbeTransportOwnershipError(
+                    "Probe cleanup failed before transport release could be confirmed."
+                ),
+                pending_tasks=pending_tasks(),
+            )
+    return outcome, primary_error
 
 
 def _emit(
@@ -70,6 +126,94 @@ async def _bounded_cleanup_call(
     return None, None
 
 
+async def disconnect_probe_client(
+    client: BleakClient,
+    release_state: TransportReleaseState,
+    *,
+    timeout: float,
+    track_task: Callable[[asyncio.Task[Any]], None],
+) -> tuple[BaseException | None, asyncio.Task[Any] | None, bool]:
+    """Try one bounded release using evidence frozen before the first call."""
+    if release_state.client is not client:
+        raise ProbeTransportOwnershipError(
+            "Probe release evidence belongs to a different transport."
+        )
+    if release_state.connected_before_first_attempt is None:
+        release_state.connected_before_first_attempt = client.is_connected
+    disconnect_error, pending = await _bounded_cleanup_call(
+        client.disconnect(), timeout=timeout, track_task=track_task
+    )
+    confirmed = (
+        pending is None
+        and release_state.connected_before_first_attempt is not None
+        and release_is_confirmed(
+            disconnect_error,
+            connected_before_first_attempt=(
+                release_state.connected_before_first_attempt
+            ),
+            connected_after_attempt=client.is_connected,
+        )
+    )
+    return disconnect_error, pending, confirmed
+
+
+async def recover_probe_transport(
+    lease: _RecoverableProbeLease, *, timeout: float
+) -> None:
+    """Try one bounded release for an idle unresolved probe lease."""
+    if (
+        lease.owner_kind != "probe"
+        or not lease.unresolved
+        or lease.release_confirmed
+        or lease.client is None
+        or lease.release_state is None
+        or lease.release_state.client is not lease.client
+        or lease.acquisition_pending
+        or any(not task.done() for task in lease.pending_tasks)
+    ):
+        return
+
+    client = lease.client
+    release_state = lease.release_state
+
+    def track_task(task: asyncio.Task[Any]) -> None:
+        lease.pending_tasks = (*lease.pending_tasks, task)
+
+    async def recover() -> None:
+        try:
+            _error, _pending, confirmed = await disconnect_probe_client(
+                client,
+                release_state,
+                timeout=timeout,
+                track_task=track_task,
+            )
+            if confirmed:
+                lease.release_confirmed = True
+        finally:
+            lease.pending_tasks = tuple(
+                task
+                for task in lease.pending_tasks
+                if task is not asyncio.current_task() and not task.done()
+            )
+
+    task = asyncio.create_task(recover())
+    lease.pending_tasks = (*lease.pending_tasks, task)
+
+    def finish_recovery(completed: asyncio.Task[Any]) -> None:
+        lease.pending_tasks = tuple(
+            pending
+            for pending in lease.pending_tasks
+            if pending is not completed and not pending.done()
+        )
+        try:
+            completed.exception()
+        except asyncio.CancelledError:
+            pass
+
+    task.add_done_callback(finish_recovery)
+    await asyncio.shield(task)
+
+
 async def cleanup_probe_client(
     client: BleakClient,
     *,
@@ -77,6 +221,7 @@ async def cleanup_probe_client(
     generation: int,
     notify_characteristic: BleakGATTCharacteristic | None,
     notify_started: bool,
+    release_state: TransportReleaseState,
     timeout: float,
     track_task: Callable[[asyncio.Task[Any]], None],
 ) -> ProbeCleanupOutcome:
@@ -113,6 +258,7 @@ async def cleanup_probe_client(
                 )
 
     disconnect_error: BaseException | None = None
+    release_confirmed = False
     if not pending_tasks:
         _emit(
             slot,
@@ -121,8 +267,11 @@ async def cleanup_probe_client(
             generation,
             reason_category="probe_cleanup",
         )
-        disconnect_error, pending = await _bounded_cleanup_call(
-            client.disconnect(), timeout=timeout, track_task=track_task
+        disconnect_error, pending, release_confirmed = await disconnect_probe_client(
+            client,
+            release_state,
+            timeout=timeout,
+            track_task=track_task,
         )
         if pending is not None:
             pending_tasks.append(pending)
@@ -132,8 +281,8 @@ async def cleanup_probe_client(
                 type(disconnect_error).__name__,
             )
 
-    released = disconnect_error is None and not client.is_connected
     pending_tasks = [task for task in pending_tasks if not task.done()]
+    released = release_confirmed and not pending_tasks
     if released:
         _emit(
             slot,
@@ -145,7 +294,12 @@ async def cleanup_probe_client(
     if released and not pending_tasks:
         return ProbeCleanupOutcome(error=None)
 
-    reason = "cleanup_task_pending" if pending_tasks else "still_connected"
+    if pending_tasks:
+        reason = "cleanup_task_pending"
+    elif client.is_connected:
+        reason = "still_connected"
+    else:
+        reason = "release_unconfirmed"
     _emit(
         slot,
         "probe_record",
@@ -161,7 +315,8 @@ async def cleanup_probe_client(
         reason_category=reason,
     )
     error = ProbeTransportOwnershipError(
-        "The temporary Bluetooth transport could not be confirmed as released; "
-        "restart Home Assistant before retrying setup."
+        "A previous Bluetooth probe could not confirm that its connection was "
+        "released. Check that the Bluetooth adapter or proxy is available and "
+        "try again. If the error persists, restart Home Assistant."
     )
     return ProbeCleanupOutcome(error=error, pending_tasks=tuple(pending_tasks))
