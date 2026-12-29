@@ -157,6 +157,14 @@ link that was already down before the first release attempt. A later local
 other errors remain uncertain even when the flag is down; a transport still
 reported connected is terminal. Shutdown keeps a single final cleanup attempt.
 
+Temporary probes use the same release decision while keeping their own cleanup
+and lease ownership. Each probe lease retains the client's first-attempt link
+evidence before `disconnect()` can suspend. A pending notification-stop or
+disconnect task blocks both another disconnect and any new transport. Before a
+later probe or runtime acquisition, the adapter may make one bounded release
+attempt using the retained evidence; it does not schedule background probe
+retries.
+
 Session identity and freshness decisions follow the same boundary. The core
 continues to own the current generation, transport reference, connection state,
 notification registration, and timestamps.
@@ -455,7 +463,8 @@ unresolved. Runtime and temporary-probe callers therefore cannot concurrently
 claim that address through this adapter. The deterministic fake-GATT lifecycle
 coverage is in [`test_probe_runtime_ownership.py`](../../tests/homeassistant/test_probe_runtime_ownership.py);
 it proves integration behavior, not physical single-link enforcement or radio
-slot release.
+slot release. Probe-release recovery is covered by the runtime test suites;
+those tests do not prove physical proxy or station behavior.
 
 ## Runtime traffic contract and IoT class
 
