@@ -12,10 +12,9 @@ from .capabilities import feature_write_authorized
 from .discovery import Device
 from .interaction import present
 from .output_capture import stop_output_capture
-from .output_restoration import _restore_output_state
+from .output_completion import _finish_output_suite, finish_interrupted_output_suite
 from .scenarios import Scenario
 from .suite_runtime import SuiteServices
-from .storage import run_root
 
 
 def _output_preflight_is_safe(
@@ -359,12 +358,31 @@ def _execute_output_suite(
     services: SuiteServices,
 ) -> int:
     """Run the bounded AC cycle, requiring separate consent for each write."""
+    steps: list[dict[str, Any]] = []
+    try:
+        return _run_output_steps(
+            api, args, device, environment, output_dir, run_id, services, steps
+        )
+    except (HAAPIError, OSError, EOFError, KeyboardInterrupt) as ex:
+        return finish_interrupted_output_suite(ex, steps)
+
+
+def _run_output_steps(
+    api: HAClient,
+    args: argparse.Namespace,
+    device: Device,
+    environment: dict[str, Any],
+    output_dir: Path,
+    run_id: str,
+    services: SuiteServices,
+    steps: list[dict[str, Any]],
+) -> int:
+    """Run output steps and finish restoration without handling interruptions."""
     requested_scenario = getattr(args, "scenario_id", None) or "output_ac_cycle"
     scenario = _select_output_scenario(services, requested_scenario)
     if scenario is None:
         raise HAAPIError("Unknown output scenario")
     entry_id = device.config_entry_id
-    steps: list[dict[str, Any]] = []
     fingerprint = services.device_fingerprint(run_id, device, api.origin, args.route)
 
     def checkpoint() -> None:
@@ -519,49 +537,4 @@ def _execute_output_suite(
         entry_id,
         services,
         checkpoint,
-    )
-
-
-def _finish_output_suite(
-    api: HAClient,
-    args: argparse.Namespace,
-    device: Device,
-    scenario: Scenario,
-    output_dir: Path,
-    run_id: str,
-    steps: list[dict[str, Any]],
-    entry_id: str,
-    services: SuiteServices,
-    checkpoint: Any,
-) -> int:
-    if (
-        _restore_output_state(
-            api,
-            args,
-            device,
-            scenario,
-            output_dir,
-            run_id,
-            steps,
-            entry_id,
-            services,
-            checkpoint,
-        )
-        == 2
-    ):
-        return 2
-    restoration_passed = bool(steps and steps[-1].get("cleanup_outcome") == "pass")
-    if (len(steps) < len(scenario.steps) and not restoration_passed) or (
-        steps and steps[-1].get("outcome") != "pass"
-    ):
-        if not restoration_passed:
-            present(
-                "Check the output physically and restore its intended state manually if needed."
-            )
-    present("Private scenario results saved to:", run_root(output_dir))
-    return (
-        0
-        if len(steps) == len(scenario.steps)
-        and all(s.get("outcome") == "pass" for s in steps)
-        else 2
     )

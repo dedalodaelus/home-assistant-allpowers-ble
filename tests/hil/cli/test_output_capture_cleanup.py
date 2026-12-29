@@ -164,6 +164,10 @@ def _run(
     fetch_failure: bool = False,
     answers: tuple[str, ...] = ("1", "3", "1", "3"),
     fail_checkpoint: bool = False,
+    fail_checkpoint_persistently: bool = False,
+    interrupt_checkpoint: bool = False,
+    fail_checkpoint_status: str | None = None,
+    fail_restoration_record_checkpoint: bool = False,
     fail_blocked_checkpoint: bool = False,
     ambiguous_output: bool = False,
     fail_restoration_checkpoint: bool = False,
@@ -212,6 +216,25 @@ def _run(
         nonlocal failed
         steps = args[-1]
         row = steps[-1]
+        if (
+            fail_checkpoint_status is not None
+            and row.get("cleanup_status") == fail_checkpoint_status
+        ):
+            raise cli.HAAPIError("synthetic restoration checkpoint failure")
+        if (
+            fail_restoration_record_checkpoint
+            and api.restoration_action_attempted
+            and api.active is None
+        ):
+            raise cli.HAAPIError("synthetic final restoration checkpoint failure")
+        if (
+            fail_checkpoint_persistently
+            and row.get("service_attempted") is True
+            and row.get("cleanup_service_attempted") is not True
+        ):
+            if interrupt_checkpoint:
+                raise KeyboardInterrupt
+            raise cli.HAAPIError("synthetic persistent checkpoint failure")
         if (
             fail_checkpoint
             and not failed
