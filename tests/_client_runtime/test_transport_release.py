@@ -81,6 +81,8 @@ def test_release_backoff_is_capped_from_first_attempt() -> None:
         5,
     ]
     assert transport_release.release_retry_delay(0, 0.25) == 0.25
+    assert transport_release.release_retry_delay(1024, 60) == 60
+    assert transport_release.release_retry_delay(10**100, 60) == 60
 
 
 @pytest.mark.asyncio
