@@ -22,6 +22,9 @@ from custom_components.allpowers_ble.client import (
 from custom_components.allpowers_ble.device_client.decisions.transactions import (
     PendingOutputTransaction,
 )
+from custom_components.allpowers_ble.device_client.commands import (
+    _hil_status_matches_target,
+)
 from custom_components.allpowers_ble.hil.trace import Capture
 from custom_components.allpowers_ble.protocol import (
     StateUnavailableError,
@@ -439,3 +442,33 @@ async def test_hil_result_waits_for_status_accepted_by_both_contracts(
 
     assert not _pending_output_transaction_is_clear(client)
     assert station.commands == [0x02]
+
+
+def test_hil_confirmation_requires_preserved_s700_flags_to_match_target() -> None:
+    """A changed S700 frequency flag cannot confirm the submitted output."""
+    transaction = PendingOutputTransaction(
+        session_generation=1,
+        source_version=1,
+        target_dc=False,
+        target_ac=True,
+        target_light=False,
+        target_preserved_flags=0x10,
+        sent_monotonic=1.0,
+        confirm_deadline_monotonic=2.0,
+        issuing_profile="ap-s700-v2.0-evidence",
+        candidate_validator=lambda *_: True,
+    )
+    observed = StatusData(
+        dc_enabled=False,
+        ac_enabled=True,
+        light_enabled=False,
+        battery_percent=50,
+        input_power_w=0,
+        output_power_w=10,
+        remaining_minutes=30,
+        raw_flags=0x0E,
+    )
+
+    assert not _hil_status_matches_target(
+        "ap-s700-v2.0-evidence", observed, transaction
+    )
