@@ -143,6 +143,7 @@ async def test_locally_cleared_flag_never_opens_second_transport(
         client.diagnostic_summary().recovery.transport_release_pending,
         True,
     )
+    _assert_equal(client.diagnostic_summary().recovery.transport_retained, True)
 
     release_allowed.set()
     await asyncio.wait_for(task, timeout=1)
@@ -152,6 +153,7 @@ async def test_locally_cleared_flag_never_opens_second_transport(
     assert client._client is None
     _assert_equal(client._runtime_failure_reason, None)
     assert client.diagnostic_summary().recovery.transport_release_pending is False
+    assert client.diagnostic_summary().recovery.transport_retained is False
 
 
 @pytest.mark.asyncio

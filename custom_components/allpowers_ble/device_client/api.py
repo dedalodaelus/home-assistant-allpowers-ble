@@ -243,6 +243,8 @@ def diagnostic_summary(owner: AllpowersDeviceClient) -> DiagnosticSummary:
             transport_release_pending=any(
                 state.retrying for state in owner._transport_release_states.values()
             ),
+            transport_retained=bool(owner._transport_release_states)
+            or (owner._client is not None and owner._active_session_generation is None),
             functionally_healthy_this_session=(
                 active and owner._functional_health_generation == generation
             ),

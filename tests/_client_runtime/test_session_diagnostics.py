@@ -32,6 +32,7 @@ async def test_session_diagnostics_track_readings_and_counter_scope(
     monkeypatch.setattr(client, "_route_provider", lambda _transport: route)
     await connect_client_with_fake_transport(client, first, monkeypatch, clock)
     initial = client.diagnostic_summary()
+    assert initial.recovery.transport_retained is False
     assert initial.route.state == "verified"
     assert initial.route.observed_route == "local_adapter"
     assert initial.session.generation == 1
@@ -72,6 +73,7 @@ async def test_session_diagnostics_track_readings_and_counter_scope(
 
     await connect_client_with_fake_transport(client, FakeClient(), monkeypatch, clock)
     replaced = client.diagnostic_summary()
+    assert replaced.recovery.transport_retained is False
     assert replaced.session.generation == 2
     assert replaced.session.status_notifications_in_session == 0
     assert (

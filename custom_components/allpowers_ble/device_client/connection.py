@@ -379,6 +379,9 @@ async def _disconnect_client(
             owner._request_disconnect(owner._retry_route_generation)
         client = owner._client
         was_connected = owner._connected
+        session_was_visible = (
+            was_connected or owner._session_hardware_revision is not None
+        )
         owner._revoke_hil_grants()
         old_generation = owner._active_session_generation
         if old_generation is None and was_connected and client is failed_client:
@@ -412,6 +415,8 @@ async def _disconnect_client(
 
         if was_connected:
             owner._record_disconnected_session(old_generation, cause)
+        if session_was_visible:
+            owner._emit_update()
         disconnect_error: BaseException | None = None
         if client is not None:
             # Await backend teardown even if it already reports disconnected.
@@ -431,15 +436,11 @@ async def _disconnect_client(
                 "BLE disconnect failed; retaining transport ownership (%s)",
                 type(disconnect_error).__name__,
             )
-            if was_connected:
-                owner._emit_update()
             raise disconnect_error
         if owner._client is client:
             owner._client = None
         if client is not None:
             owner._transport_release_states.pop(id(client), None)
-        if was_connected:
-            owner._emit_update()
     owner._wake_maintenance_loop()
     if cancelled:
         raise asyncio.CancelledError
