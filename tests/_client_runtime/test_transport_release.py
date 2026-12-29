@@ -114,23 +114,23 @@ async def test_transport_is_not_reported_retained_while_release_waits_for_operat
     task = asyncio.create_task(transport_release.release_with_retries(client))
     try:
         await asyncio.wait_for(disconnect_requested.wait(), timeout=1)
-        assert client.active_session_generation == 1
+        _assert_equal(client.active_session_generation, 1)
         assert id(transport) in client._transport_release_states
-        assert client.diagnostic_summary().recovery.transport_retained is False
+        _assert_equal(client.diagnostic_summary().recovery.transport_retained, False)
 
         client._operation_lock.release()
         operation_lock_held = False
         await asyncio.wait_for(release_started.wait(), timeout=1)
-        assert client.active_session_generation is None
-        assert client.diagnostic_summary().recovery.transport_retained is True
+        _assert_equal(client.active_session_generation, None)
+        _assert_equal(client.diagnostic_summary().recovery.transport_retained, True)
     finally:
         allow_release.set()
         if operation_lock_held:
             client._operation_lock.release()
         await asyncio.wait_for(task, timeout=1)
 
-    assert client._client is None
-    assert client.diagnostic_summary().recovery.transport_retained is False
+    _assert_equal(client._client, None)
+    _assert_equal(client.diagnostic_summary().recovery.transport_retained, False)
 
 
 @pytest.mark.asyncio
