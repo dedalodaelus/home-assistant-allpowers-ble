@@ -22,8 +22,6 @@ from .setup import RuntimeSetupDeadline
 from .model_support import (
     ModelFeature,
     ModelSupport,
-    canonical_model_identity,
-    identify_model,
     model_feature_capability,
 )
 from .models import ConnectionFailureOutcome, ConnectionStatistics
@@ -67,6 +65,8 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         advertised_name: str,
         device_identity: str | None = None,
         identity_conflicted: bool = False,
+        passive_hint: bool = False,
+        passive_hint_callback: Callable[[bool], None] | None = None,
         model_identity_callback: Callable[[str], None] | None = None,
         identity_conflict_callback: Callable[[bool], None] | None = None,
         options: ConnectionOptions,
@@ -122,15 +122,12 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         )
         self._status_validator = status_validator or status_write_validation_errors
         self._advertised_name = advertised_name
-        canonical_identity = canonical_model_identity(device_identity)
-        if (
-            identity_conflicted
-            and canonical_identity is not None
-            and not identify_model(canonical_identity).supported
-        ):
-            canonical_identity = None
-        self._device_identity = canonical_identity or ""
+        self._device_identity = _identity.canonical_initial_identity(
+            device_identity, identity_conflicted
+        )
         self._identity_conflicted = identity_conflicted
+        self._passive_hint = passive_hint
+        self._passive_hint_callback = passive_hint_callback
         self._pending_model_identity: str | None = None
         self._pending_model_identity_generation: int | None = None
         self._model_identity_callback = model_identity_callback

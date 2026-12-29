@@ -313,6 +313,7 @@ class _FlowBase:
         entry: ConfigEntry[Any],
         *,
         data_updates: Mapping[str, Any] | None = None,
+        data: Mapping[str, Any] | None = None,
         unique_id: str | None = None,
         title: str | None = None,
         reason: str = "reconfigure_successful",
@@ -322,10 +323,10 @@ class _FlowBase:
             updates["unique_id"] = unique_id
         if title is not None:
             updates["title"] = title
-        if data_updates is not None:
-            merged_data = dict(entry.data)
-            merged_data.update(data_updates)
-            updates["data"] = merged_data
+        if data is not None or data_updates is not None:
+            updates["data"] = dict(
+                data if data is not None else entry.data | dict(data_updates or {})
+            )
         self.hass.config_entries.async_update_entry(entry, **updates)
         return self.async_abort(reason=reason)
 
@@ -532,8 +533,7 @@ class _In:
         self.container = container
 
 
-async def _async_request_active_scan(hass: Any) -> None:
-    del hass
+async def _async_request_active_scan(hass: Any) -> None: ...
 
 
 def _async_ble_device_from_address(

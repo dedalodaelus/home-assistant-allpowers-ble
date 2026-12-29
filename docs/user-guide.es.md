@@ -761,7 +761,14 @@ reiniciar Home Assistant; no basta con recargar la integracion.
   sin modificar otras entradas. Las colisiones se rechazan antes de iniciar la
   migracion. Un fallo inesperado durante la actualizacion conserva la transicion
   pendiente para reintentarla; migrar no elimina los registros originales.
-- La reconfiguracion ejecuta un probe activo antes de aplicar cambios.
+- La reconfiguracion valida el candidato por GATT antes de aplicar cambios. Los
+  perfiles activos solicitan estado; las estaciones pasivas conocidas esperan
+  notificaciones push y conservan ese modo tras
+  reiniciar Home Assistant y al reconfigurar la misma direccion.
+- **Mismo dispositivo** traslada la pista pasiva a la nueva direccion;
+  **Dispositivo de sustitucion** no la transfiere a la unidad nueva. La pista solo
+  suprime solicitudes de estado y no establece la identidad del modelo ni permite
+  escrituras.
 - Si Core indica `FAILED_UNLOAD`, reinicia Home Assistant en vez de recargar.
   Se bloquea la reconfiguracion y las opciones guardadas quedan pendientes hasta
   el reinicio. Las escrituras de salida y de ajustes, incluido el keepalive, se

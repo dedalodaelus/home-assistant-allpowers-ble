@@ -53,9 +53,12 @@ class RepairFakeClient:
         options: ConnectionOptions,
         identity_conflicted: bool = False,
         identity_conflict_callback: Callable[[bool], None] | None = None,
+        passive_hint: bool = False,
+        passive_hint_callback: Callable[[bool], None] | None = None,
         config_entry_id: str | None = None,
     ) -> None:
         del hass, config_entry_id
+        del passive_hint, passive_hint_callback
         self.address = address
         self.options = options
         self._snapshot = replace(

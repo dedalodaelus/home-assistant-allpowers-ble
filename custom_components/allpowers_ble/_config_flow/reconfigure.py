@@ -28,20 +28,107 @@ from ..const import (
     CONF_DEVICE_IDENTITY,
     CONF_DEVICE_IDENTITY_CONFLICT,
     CONF_DEVICE_NAME,
+    CONF_PASSIVE_ADDRESS,
     CONF_PREVIOUS_REGISTRY_ID,
     CONF_REGISTRY_ID,
     CONF_REPLACE_DEVICE,
 )
-from ..device_client.model_support import has_specific_model_identity, identify_model
+from ..device_client.model_support import (
+    canonical_model_identity,
+    has_specific_model_identity,
+    identify_model,
+)
 from ..hil.probe import register_flow_candidates, skip_probe
 from ..repairs import async_unload_block_reason
-from .discovery import _display_name, _matches_device
+from .discovery import _candidate_probe_name, _display_name, _matches_device
 from ..registry import (
     async_registry_source_address,
     async_registry_transition_conflicts,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _is_passive_identity(identity: str | None) -> bool:
+    canonical = canonical_model_identity(identity)
+    return bool(canonical and identify_model(canonical).passive_telemetry)
+
+
+def is_reconfigure_rollback(
+    hass: Any,
+    entry: ConfigEntry[Any],
+    *,
+    address: str,
+    pending_transition: bool,
+    user_input: dict[str, Any],
+) -> bool:
+    """Return whether a pending replacement is reverting to its source device."""
+    return (
+        pending_transition
+        and entry.data.get(CONF_REPLACE_DEVICE, False)
+        and user_input.get(CONF_DEVICE_CHANGE) == "same_device"
+        and address == async_registry_source_address(hass, entry)
+    )
+
+
+def candidate_is_known_passive(
+    *,
+    address: str,
+    current_address: str,
+    discovery_name: str | None,
+    was_discovered: bool,
+    stored_identity: str | None,
+    passive_address: str | None,
+    same_device: bool,
+    rollback: bool,
+) -> bool:
+    """Apply ordered live, identity, and address-bound passive evidence."""
+    live_identity = canonical_model_identity(discovery_name) if was_discovered else None
+    live_support = identify_model(live_identity) if live_identity else None
+    if live_support and live_support.passive_telemetry:
+        return True
+    if address == current_address and _is_passive_identity(stored_identity):
+        return True
+    if live_support and live_support.supported:
+        return False
+    current_passive = _is_passive_identity(stored_identity) or bool(
+        passive_address and passive_address.upper() == current_address.upper()
+    )
+    return bool(
+        passive_address
+        and passive_address.upper() == address.upper()
+        or address != current_address
+        and same_device
+        and not rollback
+        and current_passive
+    )
+
+
+def updated_passive_address(
+    *,
+    existing: str | None,
+    current_address: str,
+    candidate_address: str,
+    candidate_passive: bool,
+    current_passive: bool,
+    same_address: bool,
+) -> str | None:
+    """Apply address-scoped passive-hint persistence rules after reconfigure."""
+    if same_address:
+        return (
+            None
+            if not candidate_passive
+            and existing
+            and existing.upper() == candidate_address.upper()
+            else existing
+        )
+    if candidate_passive:
+        return candidate_address.upper()
+    if current_passive:
+        return current_address.upper()
+    if existing and existing.upper() == candidate_address.upper():
+        return None
+    return existing
 
 
 def build_reconfigure_entry_updates(
@@ -55,6 +142,7 @@ def build_reconfigure_entry_updates(
     was_discovered: bool,
     pending_transition: bool,
     user_input: dict[str, Any],
+    candidate_passive: bool,
 ) -> tuple[str, dict[str, Any], str | None]:
     """Build entry and registry updates after a candidate probe succeeds."""
     stored_identity = entry.data.get(CONF_DEVICE_IDENTITY, "")
@@ -70,6 +158,11 @@ def build_reconfigure_entry_updates(
         was_discovered
         and discovery_name is not None
         and has_specific_model_identity(discovery_name)
+        and (
+            address != current_address
+            or not _is_passive_identity(stored_identity)
+            or _is_passive_identity(discovery_name)
+        )
     ):
         model_identity = discovery_name.strip()
 
@@ -80,23 +173,44 @@ def build_reconfigure_entry_updates(
         CONF_DEVICE_NAME: device_name,
         CONF_DEVICE_IDENTITY: model_identity,
     }
+    existing_hint_value = entry.data.get(CONF_PASSIVE_ADDRESS)
+    existing_hint = (
+        existing_hint_value if isinstance(existing_hint_value, str) else None
+    )
+    current_passive = _is_passive_identity(stored_identity) or bool(
+        existing_hint and existing_hint.upper() == current_address.upper()
+    )
+    passive_address = updated_passive_address(
+        existing=existing_hint,
+        current_address=current_address,
+        candidate_address=address,
+        candidate_passive=candidate_passive,
+        current_passive=current_passive,
+        same_address=address == current_address,
+    )
+    next_data = dict(entry.data) | data_updates
+    if passive_address is None:
+        next_data.pop(CONF_PASSIVE_ADDRESS, None)
+    else:
+        next_data[CONF_PASSIVE_ADDRESS] = passive_address.upper()
     if address == current_address and not (
         pending_transition and CONF_DEVICE_CHANGE in user_input
     ):
-        return entry_title, data_updates, None
+        return entry_title, next_data, None
 
-    data_updates[CONF_DEVICE_IDENTITY_CONFLICT] = False
+    next_data[CONF_DEVICE_IDENTITY_CONFLICT] = False
     source = str(
         entry.data.get(
             CONF_PREVIOUS_REGISTRY_ID,
             entry.data.get(CONF_REGISTRY_ID, current_address),
         )
     )
-    rollback = (
-        pending_transition
-        and entry.data.get(CONF_REPLACE_DEVICE, False)
-        and user_input.get(CONF_DEVICE_CHANGE) == "same_device"
-        and address == async_registry_source_address(hass, entry)
+    rollback = is_reconfigure_rollback(
+        hass,
+        entry,
+        address=address,
+        pending_transition=pending_transition,
+        user_input=user_input,
     )
     replace_device = not rollback and (
         user_input[CONF_DEVICE_CHANGE] == "replacement"
@@ -113,16 +227,16 @@ def build_reconfigure_entry_updates(
         hass, entry, registry_id, address
     ):
         _LOGGER.error("Registry identity collision for config entry %s", entry.entry_id)
-        return entry_title, data_updates, "registry_conflict"
+        return entry_title, next_data, "registry_conflict"
 
-    data_updates.update(
+    next_data.update(
         {
             CONF_REGISTRY_ID: registry_id,
             CONF_PREVIOUS_REGISTRY_ID: source,
             CONF_REPLACE_DEVICE: replace_device,
         }
     )
-    return entry_title, data_updates, None
+    return entry_title, next_data, None
 
 
 def schedule_reconfigure_reload(
@@ -142,7 +256,7 @@ class ReconfigureFlow(ConfigFlow):
     _probe_error: str | None
 
     async def _async_probe_candidate(
-        self, *, address: str, advertised_name: str
+        self, *, address: str, advertised_name: str, known_passive: bool = False
     ) -> str | None:
         """Probe a candidate; concrete setup flow provides transport behavior."""
         raise NotImplementedError
@@ -245,6 +359,22 @@ class ReconfigureFlow(ConfigFlow):
                         tx_power=None,
                     )
                 abort_reason: str | None = None
+                known_passive = candidate_is_known_passive(
+                    address=address,
+                    current_address=current_address,
+                    discovery_name=discovery_info.name,
+                    was_discovered=was_discovered,
+                    stored_identity=original_data.get(CONF_DEVICE_IDENTITY),
+                    passive_address=original_data.get(CONF_PASSIVE_ADDRESS),
+                    same_device=user_input.get(CONF_DEVICE_CHANGE) == "same_device",
+                    rollback=is_reconfigure_rollback(
+                        self.hass,
+                        reconfigure_entry,
+                        address=address,
+                        pending_transition=pending_transition,
+                        user_input=user_input,
+                    ),
+                )
                 reuse_active_session = self._can_reuse_active_reconfigure_session(
                     reconfigure_entry,
                     address,
@@ -252,7 +382,17 @@ class ReconfigureFlow(ConfigFlow):
                 if not reuse_active_session:
                     abort_reason = await self._async_probe_candidate(
                         address=address,
-                        advertised_name=discovery_info.name or current_name,
+                        advertised_name=_candidate_probe_name(
+                            discovery_info.name,
+                            address=address,
+                            current_address=current_address,
+                            user_input=user_input,
+                            current_name=current_name,
+                            stored_identity=str(
+                                original_data.get(CONF_DEVICE_IDENTITY, "")
+                            ),
+                        ),
+                        known_passive=known_passive,
                     )
                 else:
                     skip_probe(self.hass, getattr(self, "flow_id", None), address)
@@ -277,14 +417,14 @@ class ReconfigureFlow(ConfigFlow):
                             was_discovered=was_discovered,
                             pending_transition=pending_transition,
                             user_input=user_input,
+                            candidate_passive=known_passive,
                         )
                     )
                     if update_error is not None:
                         errors["base"] = update_error
                     if not errors:
                         changed = (
-                            reconfigure_entry.data
-                            != reconfigure_entry.data | data_updates
+                            reconfigure_entry.data != data_updates
                             or reconfigure_entry.title != entry_title
                             or reconfigure_entry.unique_id != address
                         )
@@ -292,7 +432,7 @@ class ReconfigureFlow(ConfigFlow):
                             reconfigure_entry,
                             unique_id=address,
                             title=entry_title,
-                            data_updates=data_updates,
+                            data=data_updates,
                         )
                         schedule_reconfigure_reload(
                             self.hass, reconfigure_entry, changed

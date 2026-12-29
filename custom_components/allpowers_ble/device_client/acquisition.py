@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 def uses_passive_status(owner: AllpowersDeviceClient) -> bool:
     """Return whether any known model identity requires pushed status."""
-    return any(
+    return owner._passive_hint or any(
         identify_model(identity).passive_telemetry
         for identity in (
             owner._device_identity,
