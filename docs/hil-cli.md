@@ -646,8 +646,9 @@ A restoration does not turn an incomplete run into a pass. Each identified
 capture is stopped even when output execution or restoration is interrupted; a
 failed stop is recorded and may leave the capture busy, preventing restoration.
 If progress cannot be saved after a command may have changed an output, the
-runner sends no further command, reports the cause, and requires the operator
-to check the station and restore its intended state manually.
+runner sends no further output control command, reports the cause, and requires
+the operator to check the station and restore its intended state manually. It
+still stops any capture it already started.
 These scenarios have not been piloted on hardware.
 
 The `settings` suite currently provides ECO-mode, work-mode and ECO-timeout
