@@ -11,6 +11,7 @@ from .decisions.transactions import (
     TransactionPhase,
 )
 from .model_support import ModelFeature, PhysicalPresence
+from . import transactions as _transactions
 from ..protocol import (
     StateUnavailableError,
     StatusData,
@@ -110,6 +111,7 @@ async def _async_set_output(
             target_ac=target_ac,
             target_light=target_light,
             target_preserved_flags=preserved,
+            issuing_profile=support.profile,
             sent_monotonic=now,
             confirm_deadline_monotonic=now + owner._options.stale_timeout,
             phase=TransactionPhase.SENDING,
@@ -123,6 +125,18 @@ def _preserved_flags_for_status(support: Any, status: StatusData | None) -> int:
     if status is None:
         raise StateUnavailableError("Fresh status is required for output control")
     return preserved_output_flags(support.profile, status)
+
+
+def _hil_status_matches_target(
+    profile: str, status: StatusData, transaction: PendingOutputTransaction
+) -> bool:
+    """Require output and preserved flags to match the submitted HIL target."""
+    actual = (status.dc_enabled, status.ac_enabled, status.light_enabled)
+    wanted = (transaction.target_dc, transaction.target_ac, transaction.target_light)
+    preserved_matches = (
+        preserved_output_flags(profile, status) == transaction.target_preserved_flags
+    )
+    return actual == wanted and preserved_matches
 
 
 async def async_hil_set_output(
@@ -235,6 +249,8 @@ async def async_hil_set_output(
             target_ac=next_ac,
             target_light=next_light,
             target_preserved_flags=preserved,
+            issuing_profile=support.profile,
+            candidate_validator=semantic_validator,
             sent_monotonic=now,
             confirm_deadline_monotonic=now + owner._options.stale_timeout,
             phase=TransactionPhase.SENDING,
@@ -293,15 +309,11 @@ async def async_hil_set_output(
         if (
             owner._status_version > status_version
             and observed is not None
-            and semantic_validator(support.profile, observed) is True
+            and _transactions.issuing_contract_accepts(owner, transaction, observed)
         ):
-            actual = (
-                observed.dc_enabled,
-                observed.ac_enabled,
-                observed.light_enabled,
-            )
-            wanted = (next_dc, next_ac, next_light)
-            if actual != wanted:
+            if not _hil_status_matches_target(
+                final_support.profile, observed, transaction
+            ):
                 raise StateUnavailableError(
                     "Contradictory telemetry; outcome inconclusive"
                 )
@@ -420,6 +432,8 @@ async def async_send_settings_keepalive(
             raise NotConnectedError("BLE session changed before keepalive")
         if automatic and not owner._options.settings_keepalive:
             return
+        if automatic and owner.write_authority_revoked:
+            return
         owner._require_settings_keepalive_capability_unlocked()
         current = owner._safe_settings_snapshot(control_kind="keepalive")
         frame = owner._encode_settings_control(current)
@@ -436,6 +450,8 @@ async def async_send_settings_keepalive(
             confirm_deadline_monotonic=now + owner._options.settings_stale_timeout,
             phase=TransactionPhase.SENDING,
         )
-        await owner._write_transaction_unlocked(frame, transaction)
+        await _transactions._write_transaction_unlocked(
+            owner, frame, transaction, control_kind="keepalive"
+        )
         owner._record_settings_write_activity(now)
     owner._schedule_status_refresh()

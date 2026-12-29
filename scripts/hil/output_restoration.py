@@ -11,6 +11,7 @@ from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .discovery import Device
 from .interaction import present
+from .output_capture import stop_output_capture
 from .scenarios import Scenario
 from .suite_runtime import SuiteServices
 
@@ -322,6 +323,32 @@ def _restoration_pre_state(cleanup: dict[str, Any], restore_expected: str) -> st
     return restore_pre_state
 
 
+def _restoration_prewrite_is_safe(
+    caps: Mapping[str, Any],
+    state: Mapping[str, Any],
+    cleanup: dict[str, Any],
+    restore_key: str,
+    restore_pre_state: str,
+    freshness_key: str,
+    capability_key: str,
+) -> bool:
+    return (
+        caps.get("verified") is True
+        and caps.get("identity_conflicted") is False
+        and caps.get("connected") is True
+        and caps.get(freshness_key) is True
+        and caps.get("pending_transaction") is False
+        and caps.get("session_generation") == cleanup.get("session_generation")
+        and feature_write_authorized(caps, restore_key, capability_key)
+        and (
+            restore_key != "car_charger"
+            or caps.get("capabilities", {}).get("car_charger_enabled") is True
+        )
+        and state.get("available") is True
+        and state.get("state") == restore_pre_state
+    )
+
+
 def _attempt_output_restoration(
     api: HAClient,
     args: argparse.Namespace,
@@ -356,24 +383,14 @@ def _attempt_output_restoration(
         try:
             current_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
             current_state = api.control_state(restore_key, restore_entity)
-            if (
-                current_caps.get("verified") is not True
-                or current_caps.get("identity_conflicted") is not False
-                or current_caps.get("connected") is not True
-                or current_caps.get(restore_freshness_key) is not True
-                or current_caps.get("pending_transaction") is not False
-                or current_caps.get("session_generation")
-                != cleanup.get("session_generation")
-                or not feature_write_authorized(
-                    current_caps, restore_key, restore_capability_key
-                )
-                or (
-                    restore_key == "car_charger"
-                    and current_caps.get("capabilities", {}).get("car_charger_enabled")
-                    is not True
-                )
-                or current_state.get("available") is not True
-                or current_state.get("state") != restore_pre_state
+            if not _restoration_prewrite_is_safe(
+                current_caps,
+                current_state,
+                cleanup,
+                restore_key,
+                restore_pre_state,
+                restore_freshness_key,
+                restore_capability_key,
             ):
                 cleanup["cleanup_reason"] = (
                     "fresh same-session telemetry did not prove the "
@@ -408,26 +425,14 @@ def _attempt_output_restoration(
                     try:
                         write_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
                         write_state = api.control_state(restore_key, restore_entity)
-                        if (
-                            write_caps.get("verified") is not True
-                            or write_caps.get("identity_conflicted") is not False
-                            or write_caps.get("connected") is not True
-                            or write_caps.get("pending_transaction") is not False
-                            or write_caps.get(restore_freshness_key) is not True
-                            or write_caps.get("session_generation")
-                            != cleanup.get("session_generation")
-                            or not feature_write_authorized(
-                                write_caps, restore_key, restore_capability_key
-                            )
-                            or (
-                                restore_key == "car_charger"
-                                and write_caps.get("capabilities", {}).get(
-                                    "car_charger_enabled"
-                                )
-                                is not True
-                            )
-                            or write_state.get("available") is not True
-                            or write_state.get("state") != restore_pre_state
+                        if not _restoration_prewrite_is_safe(
+                            write_caps,
+                            write_state,
+                            cleanup,
+                            restore_key,
+                            restore_pre_state,
+                            restore_freshness_key,
+                            restore_capability_key,
                         ):
                             cleanup["cleanup_reason"] = (
                                 "live same-session state changed after the "
@@ -454,26 +459,25 @@ def _attempt_output_restoration(
                         else:
                             raise
                     finally:
-                        restore_caps, restored = _observe_restoration_state(
-                            api,
-                            services,
-                            entry_id,
-                            restore_key,
-                            restore_entity,
-                            restore_expected,
-                            restore_freshness_key,
-                            cleanup,
-                        )
-                        checkpoint()
-                        restore_trace = api.websocket(
-                            [
-                                {
-                                    "type": "allpowers_ble/hil/stop",
-                                    "entry_id": entry_id,
-                                    "capture_id": restore_capture_id,
-                                }
-                            ]
-                        )[0]
+                        try:
+                            restore_caps, restored = _observe_restoration_state(
+                                api,
+                                services,
+                                entry_id,
+                                restore_key,
+                                restore_entity,
+                                restore_expected,
+                                restore_freshness_key,
+                                cleanup,
+                            )
+                            checkpoint()
+                        finally:
+                            stop_field = "cleanup_trace_stop_failed"
+                            restore_trace = stop_output_capture(
+                                api, entry_id, restore_capture_id, cleanup, stop_field
+                            )
+                    if restore_trace is None:
+                        raise HAAPIError("Restoration trace stop failed")
                     _record_restoration_evidence(
                         services,
                         args,

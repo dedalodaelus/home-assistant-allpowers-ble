@@ -642,8 +642,17 @@ session and may perform one traced restoration. After an ambiguous service
 call, one separately authorized, traced restoration may be offered only when
 fresh same-session telemetry shows the known intermediate state and no
 transaction is pending. Otherwise inspect and restore the station manually.
-A restoration does not turn an incomplete run into a pass. These scenarios
-have not been piloted on hardware.
+A restoration does not turn an incomplete run into a pass. Each identified
+capture is stopped even when output execution or restoration is interrupted; a
+failed stop is recorded and may leave the capture busy, preventing restoration.
+If progress cannot be saved after a command may have changed an output, the
+runner sends no output control command while saving keeps failing. If the next
+save succeeds, the separately authorized restoration described above may still
+be offered. A failed save during restoration ends that attempt without a retry.
+Unless restoration is confirmed, check the station and restore its intended
+state manually. The run remains inconclusive, and the runner still stops any
+capture it already started.
+These scenarios have not been piloted on hardware.
 
 The `settings` suite currently provides ECO-mode, work-mode and ECO-timeout
 checks. Before asking for consent, it prints and privately checkpoints the
@@ -854,9 +863,9 @@ The trace emits `control_rejected` for pre-GATT safety guards with only a
 control kind (`output`, `settings`, `keepalive`) and a finite safe reason
 (`unsupported_capability`, `disconnected`, `stale_telemetry`,
 `semantic_validation`, `ambiguous_state`, `confirmation_pending` or
-`confirmation_timed_out`). Existing transaction-specific rejection events
-may additionally identify the pending transaction, but no false GATT TX row
-is created. Hardware status and addresses never appear in the guard reason.
+`confirmation_timed_out` or `revoked`). Existing transaction-specific rejection
+events may additionally identify the pending transaction, but no false GATT TX
+row is created. Hardware status and addresses never appear in the guard reason.
 
 For every frame with a matching event, the CLI requires exact agreement
 on schema version, sequence, UTC timestamp, elapsed time, run/scenario,

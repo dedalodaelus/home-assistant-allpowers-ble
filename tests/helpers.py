@@ -167,9 +167,17 @@ class FakeIntegrationClient:
         self.stopped = False
         self.runtime_failure_reason: str | None = None
         self.functional_recovery_count = 0
+        self.write_authority_revoked = False
 
     def set_update_callback(self, callback: Any) -> None:
         self.callback = callback
+
+    def revoke_write_authority(self) -> None:
+        if self.write_authority_revoked:
+            return
+        self.write_authority_revoked = True
+        if self.callback is not None:
+            self.callback()
 
     def snapshot(self) -> AllpowersSnapshot:
         return self._snapshot

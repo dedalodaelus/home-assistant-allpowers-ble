@@ -75,6 +75,10 @@ successful unload; the final-state observer reports that failure in Repairs too.
 - Until restart, the integration suppresses update-triggered reloads, does not
   apply options to the partially unloaded runtime, and rejects reconfiguration
   without changing the entry. Options saved during this state remain pending.
+- Write authority is revoked as soon as unloading starts. Output controls,
+  settings changes, manual and automatic keepalive writes, and HIL writes stop
+  for that runtime even if Core retains its entities. Status polling and
+  telemetry may continue; saved options take effect after restart.
 - These protections also apply while `UNLOAD_IN_PROGRESS`: concurrent configuration
   and options updates remain pending without touching the unloading client or
   scheduling an additional reload. Reconfiguration is rejected until unloading
@@ -143,7 +147,7 @@ requires fresh settings.
 | `runtime.route` | `verified` for an attributed live connection, `unverified` when the live transport lacks verified current-session evidence, or `none` without a live transport. The observed route, backend and evidence category describe the effective connection when available. Requested or discovered candidates and adapter/proxy identifiers are omitted. |
 | `runtime.telemetry.status` and `runtime.telemetry.settings` | `current_session_fresh` or `current_session_stale` according to the stream's timeout, `historical` for a cached value without a live current-session timestamp, or `absent` when there is no value. `age_s` is measured from the sample time, rounded to one decimal place, or null when the age is unknown. |
 | `runtime.pending_operation` | Whether a control transaction is awaiting an outcome. This observation gives neither a readiness decision nor a reservation. |
-| `runtime.recovery` | Whether bounded recovery is in progress or has stopped with a terminal failure, whether the live session completed its functional health check, and how many functional recoveries this client completed. The count survives reconnects and resets with a new client. |
+| `runtime.recovery` | Whether bounded recovery is in progress or has stopped with a terminal failure, whether transport release is being retried, whether the live session completed its functional health check, and how many functional recoveries this client completed. The count survives reconnects and resets with a new client. |
 
 These are observations at download time. Cached status and settings describe
 reported telemetry and do not establish write authorization or physical success.
@@ -157,8 +161,10 @@ The integration creates low-noise Home Assistant Repairs only for persistent,
 actionable conditions and dismisses them automatically after recovery:
 
 - `unexpected_runtime_task_failure`: created when required connection or
-  maintenance work fails repeatedly, or when a BLE connection cannot be safely
-  released. Writes remain unavailable. Reload the entry to retry; if Home
+  maintenance work fails repeatedly, or a BLE transport remains connected after
+  cleanup. Uncertain release retries keep the original transport reserved, so
+  the integration does not connect through another route until cleanup succeeds.
+  Writes remain unavailable. Reload the entry to retry; if Home
   Assistant cannot unload it, restart Home Assistant. The Repair remains through
   failed setup/reload attempts and clears only after a complete status-poll and
   maintenance cycle succeeds, or after the entry is removed. Repeated failure
@@ -191,6 +197,16 @@ the relevant issue. If a route or watchdog issue is deleted while the fault
 persists, a new completed no-route failure or watchdog reset can recreate it
 once its threshold is met. Advertisements and ordinary state updates alone
 cannot recreate it. Normal transient reconnects do not create Repairs.
+
+## Proxy lost during a connected session
+
+If Home Assistant loses the ESPHome proxy that carries the active session, the
+integration retries an uncertain transport release with bounded exponential
+backoff. It keeps the original address reserved and does not open a second BLE
+transport while release is uncertain. Check that the proxy is online and
+connected to Home Assistant. If the proxy does not return, or its entry is
+reloaded while cleanup remains uncertain, recovery cannot safely move to another
+proxy; a Home Assistant restart may be needed.
 
 ## Aggressive timing causes proxy instability
 

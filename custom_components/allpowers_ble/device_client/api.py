@@ -19,6 +19,7 @@ from ..protocol import StateUnavailableError, encode_status_request
 from .models import NotConnectedError
 from .reconnect import observe_retry_route
 from . import acquisition
+from . import transport_release
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -239,6 +240,9 @@ def diagnostic_summary(owner: AllpowersDeviceClient) -> DiagnosticSummary:
             runtime_recovery_in_progress=owner._runtime_recovery_in_progress,
             terminal_failure=owner.runtime_failure_reason is not None,
             functional_recovery_count=owner.functional_recovery_count,
+            transport_release_pending=any(
+                state.retrying for state in owner._transport_release_states.values()
+            ),
             functionally_healthy_this_session=(
                 active and owner._functional_health_generation == generation
             ),
@@ -329,16 +333,48 @@ async def async_reconnect(
             }.get(reason, "manual")
         owner._request_disconnect(owner._retry_route_generation)
         owner._wake_maintenance_loop()
-        await owner._disconnect_client()
+        try:
+            await owner._disconnect_client()
+        except Exception:
+            connection_task = owner._connection_task
+            if not (
+                connection_task is not None
+                and not connection_task.done()
+                and transport_release.uncertain_release_is_retryable(owner)
+            ):
+                raise
     else:
-        await owner._disconnect_client(
-            expected_session_generation=expected_session_generation,
-            reconnect_reason=reason,
-        )
+        try:
+            await owner._disconnect_client(
+                expected_session_generation=expected_session_generation,
+                reconnect_reason=reason,
+            )
+        except Exception:
+            connection_task = owner._connection_task
+            if not (
+                connection_task is not None
+                and not connection_task.done()
+                and transport_release.uncertain_release_is_retryable(owner)
+            ):
+                raise
 
 
 class DeviceClientPublicAPI:
     """Expose the device client operations and snapshots to its consumer."""
+
+    _write_authority_revoked = False
+
+    @property
+    def write_authority_revoked(self: Any) -> bool:
+        """Return whether this runtime has permanently lost write authority."""
+        return self._write_authority_revoked
+
+    def revoke_write_authority(self: Any) -> None:
+        """Permanently revoke writes for this runtime and publish availability."""
+        if self._write_authority_revoked:
+            return
+        self._write_authority_revoked = True
+        self._emit_update()
 
     @property
     def options(self: Any) -> ConnectionOptions:

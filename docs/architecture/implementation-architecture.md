@@ -70,6 +70,7 @@ custom_components/allpowers_ble/
 │   ├── identity.py, maintenance.py, session.py, supervision.py, transactions.py
 │   ├── constants.py, model_profiles.py, model_support.py, models.py, observer.py, options.py
 │   ├── setup.py, utils.py
+│   ├── transport_release.py         # exclusive cleanup decisions and retry state
 │   └── decisions/
 │       ├── __init__.py              # intentionally minimal
 │       ├── identity.py, maintenance.py, session.py, transactions.py
@@ -105,6 +106,7 @@ subpackage.
 | `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/model_profiles.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model policy and profile data, and runtime constants. |
 | `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
 | `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
+| `device_client/transport_release.py` | Frozen first-attempt link evidence, pure release decisions, and serialized retries while an uncertain transport remains exclusively reserved. |
 | `hil/core.py`, `hil/client.py` | Home Assistant-independent bounded capture state, TX classification, and value-only observer formatting. These modules depend only on the standard library and the protocol/device-client value APIs. |
 | `hil/capabilities.py`, `hil/probe.py`, `hil/trace.py`, `hil/write.py` | Home Assistant HIL capability endpoint, config-flow probe capture, WebSocket trace lifecycle, and experimental-write grants. The single BLE session owner remains in `device_client/core.py`. |
 | `coordinator.py` | Push bridge from the BLE client to CoordinatorEntity consumers. |
@@ -146,6 +148,14 @@ emits observer events, and maps rejected states to HA-facing errors. They do
 not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
+
+An uncertain BLE release retains its client and transport reservation. The
+runtime retries cleanup with bounded exponential backoff and does not open a
+replacement transport until cleanup succeeds or a `BleakError` is backed by a
+link that was already down before the first release attempt. A later local
+`is_connected` transition does not replace that frozen evidence. Timeouts and
+other errors remain uncertain even when the flag is down; a transport still
+reported connected is terminal. Shutdown keeps a single final cleanup attempt.
 
 Session identity and freshness decisions follow the same boundary. The core
 continues to own the current generation, transport reference, connection state,
@@ -427,8 +437,14 @@ itself establish a first-telemetry failure.
 
 Failed-setup cleanup and normal disconnect each use the existing 10-second
 write/disconnect bound. Cancellation is propagated to Bleak or the proxy
-backend. The integration only clears transport ownership after disconnect is
-confirmed; if cleanup fails, it retains the client and stops automatic recovery.
+backend. The integration clears transport ownership only after disconnect is
+confirmed. A locally down client after an uncertain error remains reserved
+while cleanup is retried with bounded exponential backoff. The link state is
+sampled only before the first attempt; a later flag change cannot authorize
+another transport. A `BleakError` confirms release only when the link was
+already down at that first
+sample. Timeouts and other errors remain uncertain, and a client still reported
+connected remains terminal. Shutdown makes one final attempt.
 A timeout or backend cancellation alone does not prove that a radio or proxy
 slot was physically released. Backend behavior before `establish_connection()`
 returns remains owned by the connector and selected backend. Since #596 was
@@ -508,7 +524,7 @@ tracks monotonic timestamps for status, settings, and the last valid packet.
 AC, DC, and light share one command byte. A command is built from the latest safe
 snapshot, changing only the requested field. Each write opens a pending output
 transaction tied to the active session generation, the source status version,
-and a confirmation deadline.
+the runtime profile that authorized it, and a confirmation deadline.
 
 This preserves the documented output state mapping for the verified profile. It
 does not claim safe preservation of undocumented output-command semantics.
@@ -541,6 +557,16 @@ Confirmed snapshots and requested targets are separate. Pending targets cannot
 authorize another combined output/settings write or a keepalive. Commands in a
 pending group fail closed with `command_unconfirmed`, without automatic queuing.
 
+Each client runtime also owns a one-way write-authority latch. Integration unload
+and failed-setup cleanup set it before asking Core to remove platforms. The
+serialized transaction boundary checks it under the operation lock before
+publishing any output, settings, keepalive, or HIL transaction, so commands
+already waiting for that lock are rejected too. Revocation makes write controls
+unavailable and removes automatic keepalive deadlines; status requests and
+telemetry continue. The latch cannot be cleared by applying options. A new
+runtime after a successful reload or Home Assistant restart starts with its own
+write authority.
+
 A transaction is visible in `SENDING` before yielding to GATT. Matching, newer,
 semantically safe same-session telemetry marks observed `CONFIRMED` convergence
 during that await; contradictory telemetry revokes it. Only successful transport
@@ -549,6 +575,16 @@ return retires that provisional transaction. Otherwise it enters
 clears the transaction and leaves an unknown group blocked until a newer snapshot;
 cached pre-error telemetry cannot recover it. Timeout likewise requires a new
 snapshot. Disconnect clears session-scoped state.
+
+Output telemetry confirms a command only while the active runtime profile is the
+one that issued it and that profile's output contract accepts the status. A
+profile without a contract is missing evidence, not a match. If an identity
+conflict or hardware revision change removes the contract, including between a
+provisional match and the GATT return, the group stays pending until valid
+convergence or its existing deadline. After expiry, failure, or cancellation,
+only a status accepted by the active output contract lifts the output block. HIL
+candidates use their policy's own validator for confirmation. Telemetry parsing
+for read-only profiles is unchanged.
 
 Service completion represents submission, not physical confirmation. Versions and
 generation reject old state/session callbacks, but the protocol has no transaction

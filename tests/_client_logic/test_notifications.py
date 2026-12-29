@@ -106,6 +106,7 @@ def test_notification_handler_clears_pending_transactions_on_exact_match(
         target_dc=client._status.dc_enabled,
         target_ac=client._status.ac_enabled,
         target_light=client._status.light_enabled,
+        issuing_profile="r600-hw-0.3",
         sent_monotonic=now,
         confirm_deadline_monotonic=now + 10,
     )

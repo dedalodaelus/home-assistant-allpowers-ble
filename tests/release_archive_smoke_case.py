@@ -56,6 +56,7 @@ class SmokeClient:
         self.stopped = False
         self.runtime_failure_reason = None
         self.functional_recovery_count = 0
+        self.write_authority_revoked = False
         self._snapshot = models.AllpowersSnapshot(
             connected=True,
             status=protocol.StatusData(
@@ -96,6 +97,13 @@ class SmokeClient:
 
     def set_update_callback(self, callback: Any) -> None:
         self.callback = callback
+
+    def revoke_write_authority(self) -> None:
+        if self.write_authority_revoked:
+            return
+        self.write_authority_revoked = True
+        if self.callback is not None:
+            self.callback()
 
     def snapshot(self) -> Any:
         return self._snapshot

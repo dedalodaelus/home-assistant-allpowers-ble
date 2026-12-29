@@ -141,9 +141,10 @@ eligible. Repository validation checks that the ignore list matches the managed
 pins, so adding or removing an HA component dependency requires a reviewed policy
 update too. The block is generated from the selected Home Assistant release's
 `bluetooth`, `esphome`, and `usb` component manifests, plus the official
-`pytest-homeassistant` fixture at the same release version. It contains only
-these components' direct requirements; Home Assistant core and transitive
-dependencies remain resolver-managed.
+`pytest-homeassistant` fixture at the same release version. It also includes
+the exact `pytest-xdist` pin declared by that fixture's package metadata, so
+the test runner remains resolvable. Other Home Assistant transitive dependencies
+remain resolver-managed.
 
 <!-- BEGIN SELECTED HA BASELINE (managed by scripts/sync_ha_test_deps.py) -->
 The selected baseline is Home Assistant `2026.11.3` with
@@ -195,14 +196,16 @@ command does not update support files in the repository checkout on its behalf.
 Review the generated diff against those exact installed manifests, then run the
 ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
 versions: CI installs those pins, then `--check` confirms the installed versions
-and every managed direct requirement match the installed HA manifests before
-running `uv pip check`. The synchronizer derives the fixture pin from the HA
-version, requires its `bluetooth` extra, and rejects mismatched pins or an
-installed legacy fixture. If an HA manifest
+and every managed requirement matches the installed HA manifests and fixture
+metadata before running `uv pip check`. The synchronizer derives the fixture pin
+from the HA version, requires its `bluetooth` extra, derives the exact xdist pin
+from the selected fixture, and rejects mismatched pins or an installed legacy
+fixture. If an HA manifest
 pin cannot support required tests, stop and document a minimal HA-version-specific
 exception with a resolved install and relevant real-HA coverage before changing
 the synchronizer. Other pip dependencies, including independent test and
-static-analysis tools, remain eligible for routine updates.
+static-analysis tools, remain eligible for routine updates; `pytest-xdist` is
+excluded because its version is set by the selected Home Assistant fixture.
 
 ## Proposed Home Assistant releases
 
@@ -633,10 +636,11 @@ its validator constant alongside the development authority.
 authority for setup-uv in CI, release builds, benchmark, quality-audit, and
 HA upgrade preparation. The setup action reads that field through its `version-file`
 input; uv itself enforces the required version when invoked. The Dev Container
-`UV_VERSION` build argument is a checked projection. These Python and uv
+reads the same pin during image construction. Rebuild the container after changing
+the pin. These Python and uv
 authorities are independent: changing one does not change the other. The
 repository contract accepts equivalent Python major/minor spellings and fails
-when a Docker or static-analysis projection becomes stale.
+when a Python Docker or static-analysis projection becomes stale.
 
 Use the Dev Container for a matching local uv. Outside it, install the pinned
 version with the installer used on that machine; `uv self update 0.13.5`

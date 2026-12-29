@@ -19,6 +19,7 @@ from .gatt import _write_with_response
 from .models import NotConnectedError
 from .utils import _utcnow
 from . import acquisition
+from . import transactions as _transactions
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -44,7 +45,11 @@ def _handle_status_packet(
         owner._output_blocked_until_version is not None
         and owner._status_version >= owner._output_blocked_until_version
     ):
-        owner._output_blocked_until_version = None
+        owner._output_blocked_until_version = (
+            None
+            if _transactions.output_contract_accepts(owner, packet)
+            else owner._status_version + 1
+        )
     pending_output = owner._pending_output_transaction
     if pending_output is not None:
         output_decision = decide_confirmation(
@@ -56,8 +61,8 @@ def _handle_status_packet(
                 owner._active_session_generation == pending_output.session_generation
                 and now <= pending_output.confirm_deadline_monotonic
                 and owner._status_version > pending_output.source_version
-                and not owner._status_validator(
-                    owner._runtime_model_support().profile, packet
+                and _transactions.issuing_contract_accepts(
+                    owner, pending_output, packet
                 )
             ),
             target_matches=(

@@ -93,7 +93,9 @@ def test_candidate_audit_files_cannot_change_trusted_tool_selection(
     assert _errors(root) == []
 
 
-def test_uv_authority_change_rejects_stale_docker_projection(tmp_path: Path) -> None:
+def test_uv_authority_change_does_not_require_a_docker_projection(
+    tmp_path: Path,
+) -> None:
     root = _copy_contract(ROOT, tmp_path)
     project = root / "pyproject.toml"
     project.write_text(
@@ -103,4 +105,18 @@ def test_uv_authority_change_rejects_stale_docker_projection(tmp_path: Path) -> 
         encoding="utf-8",
     )
 
-    assert any("UV_VERSION" in error for error in _errors(root))
+    assert _errors(root) == []
+
+
+def test_docker_must_read_uv_authority(tmp_path: Path) -> None:
+    root = _copy_contract(ROOT, tmp_path)
+    docker = root / ".devcontainer/Dockerfile"
+    docker.write_text(
+        docker.read_text(encoding="utf-8").replace(
+            "python /tmp/uv-build/uv_requirement.py /tmp/uv-build/pyproject.toml",
+            "printf uv==0.13.5",
+        ),
+        encoding="utf-8",
+    )
+
+    assert any("Dev Container must read" in error for error in _errors(root))

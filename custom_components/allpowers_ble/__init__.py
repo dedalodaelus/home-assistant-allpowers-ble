@@ -265,6 +265,7 @@ async def _cleanup_failed_setup(
     unsubscribe_advertisement: Callable[[], None],
 ) -> None:
     try:
+        coordinator.revoke_write_authority()
         if forwarding_started and not await hass.config_entries.async_unload_platforms(
             entry, PLATFORMS
         ):
@@ -464,6 +465,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) -
     """Unload an ALLPOWERS BLE config entry and release its connection slot."""
     async_observe_unload_result(hass, entry)
     try:
+        entry.runtime_data.coordinator.revoke_write_authority()
         unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
         if unloaded:
             await entry.runtime_data.coordinator.async_shutdown()

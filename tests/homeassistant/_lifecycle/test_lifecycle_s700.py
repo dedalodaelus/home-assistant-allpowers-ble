@@ -160,6 +160,18 @@ async def test_s700_real_options_and_entity_lifecycle_are_independent(
     await hass.async_block_till_done()
     assert stations[1].writes == []
 
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        _payload(ac=feature == "ac", dc=feature == "dc", acknowledge=True),
+    )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+    assert stations[1].writes == [bytes.fromhex(expected)]
+
 
 @pytest.mark.asyncio
 async def test_s700_canonical_identity_survives_reload_and_late_advertisement(
