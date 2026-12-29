@@ -9,7 +9,16 @@ from typing import Literal
 
 import pytest
 
-from custom_components.allpowers_ble.client import AllpowersBLEClient
+from custom_components.allpowers_ble.client import (
+    AllpowersBLEClient,
+    CandidatePolicy,
+    ConnectedRoute,
+    ModelFeature,
+    NOTIFY_UUID,
+    PhysicalPresence,
+    SERVICE_UUID,
+    WRITE_UUID,
+)
 from custom_components.allpowers_ble.device_client.decisions.transactions import (
     PendingOutputTransaction,
 )
@@ -354,3 +363,79 @@ async def test_matching_status_needs_the_issuing_profile_when_both_have_contract
     station.push_status(AC_ON)
     assert _convergence(capture) == ["transaction_confirmed"]
     assert _pending_output_transaction_is_clear(client)
+
+
+@pytest.mark.asyncio
+async def test_hil_result_waits_for_status_accepted_by_both_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rejected telemetry cannot make HIL report a pending write as confirmed."""
+    client, station, _, clock = await _connected_r600(monkeypatch)
+    generation = client._active_session_generation
+    assert generation is not None
+    support = client._runtime_model_support()
+    feature = ModelFeature.AC_OUTPUT
+    session_revision = client._session_hardware_revision
+    assert session_revision is not None
+    hardware = session_revision[0]
+    assert isinstance(hardware, str)
+    client_settings = client._settings
+    assert client_settings is not None
+    firmware = client_settings.firmware_version
+
+    def validator(profile: str, current: StatusData) -> bool:
+        return profile == support.profile and not (current.raw_flags & 0x80)
+
+    policy = CandidatePolicy(
+        support.model,
+        hardware,
+        firmware,
+        support.profile,
+        feature,
+        (SERVICE_UUID, WRITE_UUID, NOTIFY_UUID),
+        PhysicalPresence.PRESENT,
+        validator,
+    )
+    client._connected_route = (
+        generation,
+        ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
+    )
+    monkeypatch.setattr(
+        client,
+        "_model_feature_capability",
+        lambda *_args: SimpleNamespace(
+            hil_candidate_eligible=True, physical_presence=PhysicalPresence.PRESENT
+        ),
+    )
+    monkeypatch.setattr(
+        client,
+        "_hil_candidate_policy_provider",
+        lambda: {(support.model, hardware, firmware, feature): policy},
+    )
+    client._options = client.options.__class__(
+        **{
+            **{
+                field: getattr(client.options, field)
+                for field in client.options.__dataclass_fields__
+            },
+            "stale_timeout": 0.02,
+        }
+    )
+
+    async def inject_rejected_status() -> None:
+        station.push_status(AC_ON_WITH_UNKNOWN_BIT)
+
+    station.during_command = inject_rejected_status
+    with pytest.raises(TimeoutError, match="confirmation timed out"):
+        await client.async_hil_set_output(
+            feature,
+            True,
+            expected_generation=generation,
+            semantic_validator=validator,
+            expected_model=support.model,
+            expected_hardware=hardware,
+            expected_firmware=firmware,
+        )
+
+    assert not _pending_output_transaction_is_clear(client)
+    assert station.commands == [0x02]

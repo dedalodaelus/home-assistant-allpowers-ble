@@ -297,7 +297,7 @@ async def async_hil_set_output(
         if (
             owner._status_version > status_version
             and observed is not None
-            and semantic_validator(support.profile, observed) is True
+            and _transactions.issuing_contract_accepts(owner, transaction, observed)
         ):
             actual = (
                 observed.dc_enabled,
