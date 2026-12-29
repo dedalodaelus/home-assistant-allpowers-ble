@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -215,7 +216,7 @@ def test_prior_step_service_attempt_keeps_later_checkpoint_failure_inconclusive(
         "present",
         lambda *parts: messages.append(" ".join(map(str, parts))),
     )
-    steps = [
+    steps: list[dict[str, Any]] = [
         {"step_id": "ac_on", "service_attempted": True, "outcome": "pass"},
         {
             "step_id": "ac_off",
