@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 import pytest
 
 from tests._client_runtime.support import (
     AutoStatusClient,
+    _emit_fake_callback,
+    _make_fake_disconnected_callback,
     _runtime_owns_transport,
     connect_fake,
+    connect_client_with_fake_transport,
     make_client,
 )
+
+
+def _session_generation(client: Any) -> int | None:
+    return client.active_session_generation
 
 
 @pytest.mark.parametrize("visible_state", ["connected", "hardware_revision"])
@@ -142,3 +150,60 @@ def test_setup_expiration_invalidation_clears_session_hardware_revision() -> Non
     assert client.active_session_generation is None
     assert client.snapshot().session_hardware_version is None
     assert client._session_hardware_revision is None
+
+
+@pytest.mark.asyncio
+async def test_old_session_callbacks_cannot_change_blocked_or_reconnected_session(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """Saved GATT callbacks stay fenced during release and after generation 2."""
+    release_started = asyncio.Event()
+    release_transport = asyncio.Event()
+    first_released = asyncio.Event()
+
+    class BlockedDisconnect(AutoStatusClient):
+        async def disconnect(self) -> None:
+            release_started.set()
+            await release_transport.wait()
+            await super().disconnect()
+            first_released.set()
+
+    client = make_client()
+    first = BlockedDisconnect(status_frame)
+    second = AutoStatusClient(status_frame)
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, first, monkeypatch, clock)
+    old_notification = first.notification_callback
+    if old_notification is None:
+        raise AssertionError("generation 1 notification callback was not registered")
+    old_disconnect = _make_fake_disconnected_callback(client, 1)
+    release_task = asyncio.create_task(client._disconnect_client())
+    try:
+        await asyncio.wait_for(release_started.wait(), timeout=1)
+        revoked = client.snapshot()
+        _emit_fake_callback(first, settings_frame)
+        old_disconnect(first)
+        assert client.snapshot() == revoked
+        assert client.active_session_generation is None
+
+        release_transport.set()
+        await asyncio.wait_for(first_released.wait(), timeout=1)
+        await release_task
+        await connect_client_with_fake_transport(client, second, monkeypatch, clock)
+        assert _session_generation(client) == 2
+        before_stale = client.snapshot()
+        _emit_fake_callback(first, status_frame)
+        _emit_fake_callback(first, settings_frame)
+        old_disconnect(first)
+        assert client.snapshot() == before_stale
+        assert _session_generation(client) == 2
+
+        _emit_fake_callback(second, status_frame)
+        assert client.snapshot() != before_stale
+        assert _session_generation(client) == 2
+    finally:
+        release_transport.set()
+        if client._client is not None:
+            await client._disconnect_client()
