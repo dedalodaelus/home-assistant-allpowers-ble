@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+
 import pytest
+from bleak.exc import BleakError
+
+from custom_components.allpowers_ble import client as client_module
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client import setup as runtime_setup
 
 from tests._client_runtime.support import (
     AutoStatusClient,
+    Services,
     _emit_fake_callback,
     _make_fake_disconnected_callback,
     _runtime_owns_transport,
@@ -15,6 +22,7 @@ from tests._client_runtime.support import (
     connect_client_with_fake_transport,
     make_client,
 )
+from tests.ha_stubs import FakeDevice
 
 
 def _session_generation(client: Any) -> int | None:
@@ -107,13 +115,18 @@ async def test_disconnect_callback_failure_does_not_prevent_transport_release() 
     assert transport.disconnect_calls == 1
 
 
+@pytest.mark.parametrize("release_error", (RuntimeError, BleakError))
 @pytest.mark.asyncio
-async def test_failed_release_publishes_revocation_and_retains_transport() -> None:
+async def test_failed_release_publishes_revocation_and_retains_transport(
+    release_error: type[Exception],
+) -> None:
     class FailedRelease(AutoStatusClient):
         async def disconnect(self) -> None:
             if self.disconnect_calls == 0:
                 self.disconnect_calls += 1
-                raise RuntimeError("injected release failure")
+                if release_error is BleakError:
+                    self.is_connected = False
+                raise release_error("injected release failure")
             await super().disconnect()
 
     client = make_client()
@@ -126,7 +139,7 @@ async def test_failed_release_publishes_revocation_and_retains_transport() -> No
         )
     )
 
-    with pytest.raises(RuntimeError, match="injected release failure"):
+    with pytest.raises(release_error, match="injected release failure"):
         await client._disconnect_client()
 
     assert published == [(False, None)]
@@ -137,6 +150,301 @@ async def test_failed_release_publishes_revocation_and_retains_transport() -> No
 
     assert published == [(False, None)]
     assert client._client is None
+
+
+@pytest.mark.asyncio
+async def test_manual_reconnect_publishes_before_blocked_transport_release(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    """The public manual reconnect path revokes before its transport gate opens."""
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+    released = asyncio.Event()
+
+    class BlockedDisconnect(AutoStatusClient):
+        async def disconnect(self) -> None:
+            release_started.set()
+            await allow_release.wait()
+            await super().disconnect()
+            released.set()
+
+    client = make_client()
+    transport = BlockedDisconnect(status_frame)
+    await connect_client_with_fake_transport(client, transport, monkeypatch, [100.0])
+    publications: list[tuple[bool, str | None, int | None]] = []
+
+    def publish() -> None:
+        snapshot = client.snapshot()
+        publications.append(
+            (
+                snapshot.connected,
+                snapshot.session_hardware_version,
+                client.active_session_generation,
+            )
+        )
+
+    client.set_update_callback(publish)
+    task = asyncio.create_task(client.async_reconnect("Manual reconnect"))
+    try:
+        await asyncio.wait_for(release_started.wait(), timeout=1)
+        assert publications == [(False, None, None)]
+        assert _runtime_owns_transport(client, transport)
+        assert client.diagnostic_summary().recovery.transport_retained
+        assert not task.done()
+    finally:
+        allow_release.set()
+        await asyncio.wait_for(released.wait(), timeout=1)
+        await task
+
+    assert client._client is None
+    assert not client.diagnostic_summary().recovery.transport_retained
+    assert publications == [(False, None, None)]
+
+
+@pytest.mark.asyncio
+async def test_transport_watchdog_revokes_with_status_still_fresh(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    """A real maintenance watchdog triggers revocation despite fresh status."""
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+    released = asyncio.Event()
+
+    class BlockedDisconnect(AutoStatusClient):
+        async def disconnect(self) -> None:
+            release_started.set()
+            await allow_release.wait()
+            await super().disconnect()
+            released.set()
+
+    options = ConnectionOptions(watchdog_timeout=5)
+    client = make_client(options)
+    transport = BlockedDisconnect(status_frame)
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, transport, monkeypatch, clock)
+    status_received_at = client._status_monotonic
+    assert status_received_at == clock[0]
+    publications: list[tuple[bool, str | None, int | None]] = []
+
+    def publish() -> None:
+        snapshot = client.snapshot()
+        publications.append(
+            (
+                snapshot.connected,
+                snapshot.session_hardware_version,
+                client.active_session_generation,
+            )
+        )
+
+    client.set_update_callback(publish)
+    clock[0] += 1
+    client._last_packet_monotonic = clock[0] - options.watchdog_timeout - 1
+    client._wake_maintenance_loop()
+    task = asyncio.create_task(client._maintenance_loop())
+    try:
+        await asyncio.wait_for(release_started.wait(), timeout=1)
+        assert client._status_monotonic == status_received_at
+        assert clock[0] - client._status_monotonic <= options.watchdog_timeout
+        assert publications == [(False, None, None)]
+        assert _runtime_owns_transport(client, transport)
+        assert client.diagnostic_summary().recovery.transport_retained
+    finally:
+        client._stop_event.set()
+        allow_release.set()
+        await asyncio.wait_for(released.wait(), timeout=1)
+        await task
+
+    assert client._client is None
+    assert not client.diagnostic_summary().recovery.transport_retained
+
+
+@pytest.mark.parametrize("failure_stage", ("start_notify", "initial_write"))
+@pytest.mark.asyncio
+async def test_setup_failures_after_visible_state_revoke_before_blocked_release(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+    failure_stage: str,
+) -> None:
+    """StartNotify and initial-write failures revoke a visible setup session."""
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+    released = asyncio.Event()
+    revision_was_visible = asyncio.Event()
+
+    class FailedSetupClient(AutoStatusClient):
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            await super().start_notify(characteristic, callback)
+            _emit_fake_callback(self, settings_frame)
+            revision_was_visible.set()
+            if failure_stage == "start_notify":
+                raise RuntimeError("injected start_notify failure")
+
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            if (
+                failure_stage == "initial_write"
+                and data == client_module.encode_status_request()
+            ):
+                raise RuntimeError("injected initial write failure")
+            await super().write_gatt_char(characteristic, data, response=response)
+
+        async def disconnect(self) -> None:
+            release_started.set()
+            await allow_release.wait()
+            await super().disconnect()
+            released.set()
+
+    client = make_client()
+    transport = FailedSetupClient(status_frame)
+    transport.services = Services()
+    establish_calls = 0
+
+    async def establish(*args: Any, **kwargs: Any) -> FailedSetupClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return transport
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    publications: list[tuple[bool, str | None, int | None]] = []
+
+    def publish() -> None:
+        snapshot = client.snapshot()
+        publications.append(
+            (
+                snapshot.connected,
+                snapshot.session_hardware_version,
+                client.active_session_generation,
+            )
+        )
+
+    client.set_update_callback(publish)
+    task = asyncio.create_task(client._connect_once())
+    try:
+        await asyncio.wait_for(revision_was_visible.wait(), timeout=1)
+        await asyncio.wait_for(release_started.wait(), timeout=1)
+        assert establish_calls == 1
+        assert _runtime_owns_transport(client, transport)
+        assert client.active_session_generation is None
+        assert client._session_hardware_revision is None
+        assert publications.count((False, None, None)) == 1
+        assert client.diagnostic_summary().recovery.transport_retained
+    finally:
+        allow_release.set()
+        await asyncio.wait_for(released.wait(), timeout=1)
+        result = await asyncio.gather(task, return_exceptions=True)
+
+    assert isinstance(result[0], RuntimeError)
+    assert client._client is None
+    assert not client.diagnostic_summary().recovery.transport_retained
+
+
+@pytest.mark.asyncio
+async def test_setup_expiration_revokes_second_session_before_blocked_release(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """The setup deadline clears generation and revision before cleanup blocks."""
+    monkeypatch.setattr(runtime_setup, "RUNTIME_GATT_SETUP_TIMEOUT", 0.05)
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+    release_started = asyncio.Event()
+    allow_release = asyncio.Event()
+    released = asyncio.Event()
+    revision_was_visible = asyncio.Event()
+    establish_calls = 0
+
+    class StableClient(AutoStatusClient):
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            await super().start_notify(characteristic, callback)
+            _emit_fake_callback(self, settings_frame)
+
+    class ExpiringClient(AutoStatusClient):
+        async def start_notify(self, characteristic: object, callback: Any) -> None:
+            await super().start_notify(characteristic, callback)
+            _emit_fake_callback(self, settings_frame)
+            revision_was_visible.set()
+
+        async def write_gatt_char(
+            self, characteristic: object, data: bytes, *, response: bool
+        ) -> None:
+            await super().write_gatt_char(characteristic, data, response=response)
+            if (
+                data == client_module.encode_status_request()
+                and self.status_requests == 1
+            ):
+                write_started.set()
+                await release_write.wait()
+
+        async def disconnect(self) -> None:
+            release_started.set()
+            await allow_release.wait()
+            await super().disconnect()
+            released.set()
+
+    client = make_client()
+    first = StableClient(status_frame)
+    first.services = Services()
+
+    async def establish_first(*args: Any, **kwargs: Any) -> StableClient:
+        del args, kwargs
+        return first
+
+    monkeypatch.setattr(client_module, "establish_connection", establish_first)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    await client._connect_once()
+    _emit_fake_callback(first, settings_frame)
+    await client.async_reconnect("Prepare second setup session")
+
+    second = ExpiringClient(status_frame)
+    second.services = Services()
+
+    async def establish_second(*args: Any, **kwargs: Any) -> ExpiringClient:
+        nonlocal establish_calls
+        del args, kwargs
+        establish_calls += 1
+        return second
+
+    monkeypatch.setattr(client_module, "establish_connection", establish_second)
+    publications: list[tuple[bool, str | None, int | None]] = []
+
+    def publish() -> None:
+        snapshot = client.snapshot()
+        publications.append(
+            (
+                snapshot.connected,
+                snapshot.session_hardware_version,
+                client.active_session_generation,
+            )
+        )
+
+    client.set_update_callback(publish)
+    task = asyncio.create_task(client._connect_once())
+    try:
+        await asyncio.wait_for(revision_was_visible.wait(), timeout=1)
+        await asyncio.wait_for(write_started.wait(), timeout=1)
+        await asyncio.wait_for(release_started.wait(), timeout=1)
+        assert establish_calls == 1
+        assert client.active_session_generation is None
+        assert client._session_hardware_revision is None
+        assert publications.count((False, None, None)) == 1
+        assert _runtime_owns_transport(client, second)
+        assert client.diagnostic_summary().recovery.transport_retained
+    finally:
+        release_write.set()
+        allow_release.set()
+        await asyncio.wait_for(released.wait(), timeout=1)
+        result = await asyncio.gather(task, return_exceptions=True)
+
+    assert isinstance(result[0], TimeoutError)
+    assert client._client is None
+    assert not client.diagnostic_summary().recovery.transport_retained
 
 
 def test_setup_expiration_invalidation_clears_session_hardware_revision() -> None:

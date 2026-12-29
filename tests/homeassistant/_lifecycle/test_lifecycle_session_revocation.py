@@ -129,6 +129,8 @@ async def test_real_setup_expiration_revokes_second_session_before_cleanup(
             not feature["runtime_ready"] for feature in expired["features"].values()
         )
         summary = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        assert summary["runtime"]["telemetry"]["status"]["state"] == "historical"
+        assert summary["runtime"]["telemetry"]["settings"]["state"] == "historical"
         assert summary["runtime"]["recovery"]["transport_retained"] is True
 
         release_initial_write.set()
@@ -146,6 +148,14 @@ async def test_real_setup_expiration_revokes_second_session_before_cleanup(
         assert restored["session_generation"] == 3
         assert restored["features"]["ac_output"]["runtime_ready"] is True
         summary = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        assert (
+            summary["runtime"]["telemetry"]["status"]["state"]
+            == "current_session_fresh"
+        )
+        assert (
+            summary["runtime"]["telemetry"]["settings"]["state"]
+            == "current_session_fresh"
+        )
         assert summary["runtime"]["recovery"]["transport_retained"] is False
     finally:
         release_initial_write.set()
@@ -183,11 +193,15 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
     first = BlockedCleanupClient(status_frame)
     replacement = AutoStatusClient(status_frame)
     transports = iter((first, replacement))
+    disconnected_callbacks: list[Any] = []
 
     async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
         nonlocal establish_calls
-        del args, kwargs
+        del args
         establish_calls += 1
+        callback = kwargs.get("disconnected_callback")
+        if callback is not None:
+            disconnected_callbacks.append(callback)
         return next(transports)
 
     monkeypatch.setattr(client_module, "establish_connection", establish)
@@ -228,6 +242,19 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
         assert active["connected"] is True
         assert active["session_generation"] == 1
         assert active["features"]["ac_output"]["runtime_ready"] is True
+        active_summary = await diagnostics.async_get_config_entry_diagnostics(
+            hass, entry
+        )
+        assert active_summary["runtime"]["session"]["generation"] == 1
+        assert (
+            active_summary["runtime"]["telemetry"]["status"]["state"]
+            == "current_session_fresh"
+        )
+        assert (
+            active_summary["runtime"]["telemetry"]["settings"]["state"]
+            == "current_session_fresh"
+        )
+        assert active_summary["runtime"]["recovery"]["transport_retained"] is False
         assert AllpowersConfigFlow._can_reuse_active_reconfigure_session(
             cast(AllpowersConfigFlow, None),
             entry,
@@ -237,7 +264,8 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
         if trigger == "unsolicited":
             _emit_fake_callback(first, status_frame)
             first.is_connected = False
-            client._disconnected_callback(first)
+            assert disconnected_callbacks
+            disconnected_callbacks[0](first)
         elif trigger == "manual":
             reconnect_id = entity_registry.async_get_entity_id(
                 "button", DOMAIN, f"{ADDRESS}_reconnect"
@@ -255,16 +283,13 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
             client._wake_maintenance_loop()
 
         await asyncio.wait_for(cleanup_started.wait(), timeout=3)
-        if trigger == "manual":
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
-        else:
+        if trigger != "manual":
             await hass.async_block_till_done()
+        await ws.send_json_auto_id(request)
+        revoked = (await ws.receive_json())["result"]
         assert _entity_state(hass, connected_id).state == "off"
         assert _entity_state(hass, ac_id).state == "unavailable"
         assert _entity_state(hass, eco_id).state == "unavailable"
-        await ws.send_json_auto_id(request)
-        revoked = (await ws.receive_json())["result"]
         assert revoked["connected"] is False
         assert revoked["status_fresh"] is False
         assert revoked["settings_fresh"] is False
@@ -279,6 +304,8 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
             not feature["runtime_ready"] for feature in revoked["features"].values()
         )
         snapshot = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        assert snapshot["runtime"]["telemetry"]["status"]["state"] == "historical"
+        assert snapshot["runtime"]["telemetry"]["settings"]["state"] == "historical"
         assert snapshot["runtime"]["recovery"]["transport_retained"] is True
         assert not AllpowersConfigFlow._can_reuse_active_reconfigure_session(
             cast(AllpowersConfigFlow, None),
@@ -334,6 +361,14 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
         assert recovered["features"]["ac_output"]["runtime_ready"] is True
         snapshot = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         assert snapshot["runtime"]["session"]["generation"] == 2
+        assert (
+            snapshot["runtime"]["telemetry"]["status"]["state"]
+            == "current_session_fresh"
+        )
+        assert (
+            snapshot["runtime"]["telemetry"]["settings"]["state"]
+            == "current_session_fresh"
+        )
         assert snapshot["runtime"]["recovery"]["transport_retained"] is False
     finally:
         release_cleanup.set()
