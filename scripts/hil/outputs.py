@@ -517,6 +517,7 @@ def _run_output_steps(
             if row["outcome"] != "pass":
                 break
         except HAAPIError, OSError, EOFError, KeyboardInterrupt:
+            row["outcome"] = "inconclusive"
             if not str(row.get("reason", "")).startswith("live pre-write recheck"):
                 row["reason"] = (
                     "operation interrupted or evidence incomplete; no automatic retry"
