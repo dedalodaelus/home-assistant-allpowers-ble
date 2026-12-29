@@ -446,10 +446,13 @@ status notifications. A timeout after status telemetry was accepted does not by
 itself establish a first-telemetry failure.
 
 Failed-setup cleanup and normal disconnect each use the existing 10-second
-write/disconnect bound. Cancellation is propagated to Bleak or the proxy
-backend. The integration clears transport ownership only after disconnect is
-confirmed. A locally down client after an uncertain error remains reserved
-while cleanup is retried with bounded exponential backoff. The link state is
+write/disconnect bound. Logical session revocation is published after state is
+cleared and before transport release begins. Cancellation is propagated to
+Bleak or the proxy backend. The integration clears transport ownership only
+after disconnect is confirmed, so a retained transport remains reserved while
+consumers already see the session as ended. A locally down client after an
+uncertain error remains reserved while cleanup is retried with bounded
+exponential backoff. The link state is
 sampled only before the first attempt; a later flag change cannot authorize
 another transport. A `BleakError` confirms release only when the link was
 already down at that first

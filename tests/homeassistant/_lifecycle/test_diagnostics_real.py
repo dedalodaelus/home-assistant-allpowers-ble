@@ -155,7 +155,7 @@ async def test_native_downloads_during_session_recovery(
         )
         _emit_fake_callback(first, settings_frame)
         start = clock
-        clock = start + 1.25
+        clock = start + 1.23
         current_snapshot = client.snapshot()
         tasks = asyncio.all_tasks()
         writes = list(first.writes)
@@ -202,6 +202,7 @@ async def test_native_downloads_during_session_recovery(
         assert recovering["runtime"]["session"]["generation"] is None
         assert recovering["runtime"]["route"]["state"] == "none"
         assert recovering["runtime"]["recovery"]["runtime_recovery_in_progress"] is True
+        assert recovering["runtime"]["recovery"]["transport_retained"] is True
         assert recovering["runtime"]["telemetry"]["status"]["state"] == "historical"
 
         run_clock = True
@@ -248,6 +249,7 @@ async def test_native_downloads_during_session_recovery(
             "terminal_failure": False,
             "functional_recovery_count": 1,
             "transport_release_pending": False,
+            "transport_retained": False,
             "functionally_healthy_this_session": True,
         }
 
@@ -262,6 +264,7 @@ async def test_native_downloads_during_session_recovery(
             "terminal_failure": True,
             "functional_recovery_count": 1,
             "transport_release_pending": False,
+            "transport_retained": True,
             "functionally_healthy_this_session": False,
         }
         assert terminal["runtime"]["route"]["state"] == "none"
