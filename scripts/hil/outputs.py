@@ -11,6 +11,7 @@ from .api import HAAPIError, HAClient
 from .capabilities import feature_write_authorized
 from .discovery import Device
 from .interaction import present
+from .output_capture import stop_output_capture
 from .output_restoration import _restore_output_state
 from .scenarios import Scenario
 from .suite_runtime import SuiteServices
@@ -56,23 +57,6 @@ def _select_output_scenario(services: SuiteServices, requested: str) -> Scenario
     )
 
 
-def _stop_capture(api: HAClient, entry_id: str, capture_id: str) -> bool:
-    """Stop a trace after a pre-write abort; report cleanup failure to evidence."""
-    try:
-        api.websocket(
-            [
-                {
-                    "type": "allpowers_ble/hil/stop",
-                    "entry_id": entry_id,
-                    "capture_id": capture_id,
-                }
-            ]
-        )
-    except HAAPIError:
-        return False
-    return True
-
-
 def _submit_and_observe_output(
     api: HAClient,
     services: SuiteServices,
@@ -83,10 +67,9 @@ def _submit_and_observe_output(
     generation: int,
     freshness_key: str,
     timeout_seconds: float,
-    capture_id: str,
     row: dict[str, Any],
     checkpoint: Callable[[], None],
-) -> tuple[bool, Mapping[str, Any] | None, dict[str, Any], Any]:
+) -> tuple[bool, Mapping[str, Any] | None, dict[str, Any]]:
     action_submitted = False
     observed_caps: Mapping[str, Any] | None = None
     post: dict[str, Any] = {"available": False, "state": None}
@@ -138,23 +121,90 @@ def _submit_and_observe_output(
             }
         )
         checkpoint()
-        fetch_cmd = {
-            "type": "allpowers_ble/hil/fetch",
-            "entry_id": entry_id,
-            "capture_id": capture_id,
-        }
+    return action_submitted, observed_caps, post
+
+
+def _execute_started_output_capture(
+    api: HAClient,
+    services: SuiteServices,
+    entry_id: str,
+    key: str,
+    entity_id: str,
+    desired: str,
+    generation: int,
+    freshness_key: str,
+    capability_key: str,
+    timeout_seconds: float,
+    capture_id: str,
+    state: Mapping[str, Any],
+    row: dict[str, Any],
+    checkpoint: Callable[[], None],
+) -> tuple[bool, Mapping[str, Any] | None, dict[str, Any], dict[str, Any]] | None:
+    """Recheck, submit and observe under one unconditional capture cleanup."""
+    action_submitted = False
+    observed_caps: Mapping[str, Any] | None = None
+    post: dict[str, Any] = {"available": False, "state": None}
+    trace: dict[str, Any] | None = None
+    blocked = False
+    try:
         try:
-            trace = api.websocket(
-                [
-                    {
-                        "type": "allpowers_ble/hil/stop",
-                        "entry_id": entry_id,
-                        "capture_id": capture_id,
-                    }
-                ]
-            )[0]
+            recheck_caps = api.hil_capabilities(entry_id)
+            recheck_state = api.control_state(key, entity_id)
         except HAAPIError:
-            trace = api.websocket([fetch_cmd])[0]
+            row["reason"] = "live pre-write recheck unavailable after authorization"
+            blocked = True
+        if not blocked and (
+            recheck_caps.get("verified") is not True
+            or recheck_caps.get("identity_conflicted")
+            or recheck_caps.get("connected") is not True
+            or recheck_caps.get("pending_transaction")
+            or recheck_caps.get(freshness_key) is not True
+            or recheck_caps.get("session_generation") != generation
+            or not feature_write_authorized(recheck_caps, key, capability_key)
+            or (
+                key == "car_charger"
+                and recheck_caps.get("capabilities", {}).get("car_charger_enabled")
+                is not True
+            )
+            or not recheck_state.get("available")
+            or recheck_state.get("state") != state["state"]
+        ):
+            row["reason"] = "live pre-write recheck failed after authorization"
+            blocked = True
+        if not blocked:
+            action_submitted, observed_caps, post = _submit_and_observe_output(
+                api,
+                services,
+                entry_id,
+                key,
+                entity_id,
+                desired,
+                generation,
+                freshness_key,
+                timeout_seconds,
+                row,
+                checkpoint,
+            )
+    finally:
+        trace = stop_output_capture(api, entry_id, capture_id, row, "trace_stop_failed")
+    if blocked:
+        checkpoint()
+        present(
+            "Step stopped: live pre-write evidence unavailable"
+            if row["reason"].endswith("unavailable after authorization")
+            else "Step stopped: live pre-write state changed"
+        )
+        return None
+    if trace is None:
+        trace = api.websocket(
+            [
+                {
+                    "type": "allpowers_ble/hil/fetch",
+                    "entry_id": entry_id,
+                    "capture_id": capture_id,
+                }
+            ]
+        )[0]
     return action_submitted, observed_caps, post, trace
 
 
@@ -404,41 +454,7 @@ def _execute_output_suite(
             )
             if capture_id is None:
                 break
-            # Authorization can sit at the prompt while HA state changes. Once
-            # tracing is armed, repeat every live precondition at the write boundary.
-            try:
-                recheck_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
-                recheck_state = api.control_state(key, entity_id)
-            except HAAPIError:
-                row["reason"] = "live pre-write recheck unavailable after authorization"
-                if not _stop_capture(api, entry_id, capture_id):
-                    row["trace_stop_failed"] = True
-                checkpoint()
-                present("Step stopped: live pre-write evidence unavailable")
-                break
-            if (
-                recheck_caps.get("verified") is not True
-                or recheck_caps.get("identity_conflicted")
-                or recheck_caps.get("connected") is not True
-                or recheck_caps.get("pending_transaction")
-                or recheck_caps.get(freshness_key) is not True
-                or recheck_caps.get("session_generation") != generation
-                or not feature_write_authorized(recheck_caps, key, capability_key)
-                or (
-                    key == "car_charger"
-                    and recheck_caps.get("capabilities", {}).get("car_charger_enabled")
-                    is not True
-                )
-                or not recheck_state.get("available")
-                or recheck_state.get("state") != state["state"]
-            ):
-                row["reason"] = "live pre-write recheck failed after authorization"
-                if not _stop_capture(api, entry_id, capture_id):
-                    row["trace_stop_failed"] = True
-                checkpoint()
-                present("Step stopped: live pre-write state changed")
-                break
-            (action_submitted, observed_caps, post, trace) = _submit_and_observe_output(
+            capture_result = _execute_started_output_capture(
                 api,
                 services,
                 entry_id,
@@ -447,11 +463,16 @@ def _execute_output_suite(
                 desired,
                 generation,
                 freshness_key,
+                capability_key,
                 declaration["timeout_seconds"],
                 capture_id,
+                state,
                 row,
                 checkpoint,
             )
+            if capture_result is None:
+                break
+            action_submitted, observed_caps, post, trace = capture_result
             _record_output_trace_result(
                 api,
                 args,
@@ -478,9 +499,10 @@ def _execute_output_suite(
             if row["outcome"] != "pass":
                 break
         except HAAPIError, OSError, EOFError, KeyboardInterrupt:
-            row["reason"] = (
-                "operation interrupted or evidence incomplete; no automatic retry"
-            )
+            if not str(row.get("reason", "")).startswith("live pre-write recheck"):
+                row["reason"] = (
+                    "operation interrupted or evidence incomplete; no automatic retry"
+                )
             checkpoint()
             present(
                 "Step inconclusive; inspect the station and restore it manually if needed"

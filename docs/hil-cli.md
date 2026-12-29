@@ -642,8 +642,10 @@ session and may perform one traced restoration. After an ambiguous service
 call, one separately authorized, traced restoration may be offered only when
 fresh same-session telemetry shows the known intermediate state and no
 transaction is pending. Otherwise inspect and restore the station manually.
-A restoration does not turn an incomplete run into a pass. These scenarios
-have not been piloted on hardware.
+A restoration does not turn an incomplete run into a pass. Each identified
+capture is stopped even when output execution or restoration is interrupted; a
+failed stop is recorded and may leave the capture busy, preventing restoration.
+These scenarios have not been piloted on hardware.
 
 The `settings` suite currently provides ECO-mode, work-mode and ECO-timeout
 checks. Before asking for consent, it prints and privately checkpoints the
