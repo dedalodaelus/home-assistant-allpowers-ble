@@ -564,6 +564,90 @@ def test_tier_executor_reaches_production_runner_from_r600_inventory_preflight(
     assert execution["steps"][0]["outcome"] == "pass"
 
 
+def test_tier_blocks_later_output_after_progress_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from argparse import Namespace
+
+    from scripts.hil.discovery import Device
+    from scripts.hil.storage import write_run
+
+    device = Device(
+        device_id="fake-device",
+        model="R600",
+        hardware="0.3",
+        firmware="1.0",
+        state_entities={},
+        entry_state="loaded",
+        config_entry_id="fake-entry",
+        control_entities={
+            "ac_output": "switch.ac_output",
+            "dc_output": "switch.dc_output",
+        },
+    )
+    features = {
+        name: {"physical_presence": "present", "production_authorized": True}
+        for name in ("ac_output", "dc_output")
+    }
+    controls = {
+        key: {"available": True, "eligible": True, "state": "off"}
+        for key in ("ac_output", "dc_output")
+    }
+    monkeypatch.setattr(cli, "_scenario_controls", lambda *_args: controls)
+    runner_calls: list[str] = []
+
+    def failed_output(
+        _api: Any,
+        _args: Any,
+        _device: Any,
+        _environment: Any,
+        output_dir: Path,
+        _run_id: str,
+        _services: Any,
+    ) -> int:
+        runner_calls.append(_args.scenario_id)
+        (output_dir / "checkpoint.json").write_text(
+            json.dumps(
+                {
+                    "steps": [
+                        {
+                            "step_id": "ac_on",
+                            "outcome": "inconclusive",
+                            "reason": "local output evidence could not be saved",
+                        }
+                    ]
+                }
+            )
+        )
+        return 2
+
+    monkeypatch.setattr("scripts.hil.outputs._execute_output_suite", failed_output)
+    root = write_run(tmp_path, "tier-output-progress-failure", {}, {})
+
+    result = cli._execute_tier_suite(
+        cast(Any, object()),
+        Namespace(route="auto", output_root=tmp_path, non_interactive=False),
+        device,
+        {},
+        root,
+        "parent-run",
+        {
+            "requested_tier": "gold",
+            "steps": [{"id": "ac_output_cycle"}, {"id": "dc_output_cycle"}],
+        },
+        {"features": features},
+    )
+
+    execution = json.loads((root / "tier-execution.json").read_text())
+    assert result == 2
+    assert runner_calls == ["output_ac_cycle"]
+    assert [step["outcome"] for step in execution["steps"]] == [
+        "inconclusive",
+        "blocked",
+    ]
+    assert "not attempted" in execution["steps"][1]["reason"]
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
