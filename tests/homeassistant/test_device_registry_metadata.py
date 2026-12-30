@@ -11,14 +11,11 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.config import device_registry as registry_websocket
-from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntryState
+
+from homeassistant.const import CONF_ADDRESS
 from homeassistant.helpers import device_registry as dr
-from scripts.hil.api import HAClient
-from scripts.hil.discovery import find_devices
-from scripts.hil.environment import build_session
-from scripts.hil.guided import build_tier_plan, capability_identity_matches_session
 
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.const import DOMAIN
@@ -27,6 +24,12 @@ from custom_components.allpowers_ble.entity import AllpowersEntity
 from custom_components.allpowers_ble.hil.capabilities import async_register
 from custom_components.allpowers_ble.protocol.codec import decode_notification
 from custom_components.allpowers_ble.protocol.models import SettingsData
+
+from scripts.hil.api import HAClient
+from scripts.hil.discovery import find_devices
+from scripts.hil.environment import build_session
+from scripts.hil.guided import build_tier_plan, capability_identity_matches_session
+
 from tests.helpers import FakeIntegrationClient, snapshot
 from tests._support.capabilities import capability_summary
 
