@@ -476,7 +476,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CI_SHARD" = selected ]; then
-            version="$(python -c 'from pathlib import Path; from scripts.repository.ha_upgrade.sync_ha_test_deps import selected_ha_version_from_requirements; print(selected_ha_version_from_requirements(Path("requirements_test.txt").read_text(encoding="utf-8")))')"
+            mapfile -t versions < <(sed -nE 's/^homeassistant==([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' requirements_test.txt)
+            if [ "${#versions[@]}" -ne 1 ]; then
+              echo "Expected exactly one pinned Home Assistant version in requirements_test.txt" >&2
+              exit 1
+            fi
+            version="${versions[0]}"
             echo "Selected Home Assistant test version: $version"
           elif [ "$CI_SHARD" = minimum ]; then
             version="$(python -c 'from scripts.hil.ha_version import minimum_ha_version; print(minimum_ha_version())')"

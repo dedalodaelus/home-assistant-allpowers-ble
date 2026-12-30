@@ -72,7 +72,8 @@ def test_real_ha_matrix_selects_tested_and_hacs_minimum_stacks() -> None:
     assert selection["env"]["CI_SHARD"] == "${{ matrix.shard }}"
     selected_branch, minimum_branch = run.split('elif [ "$CI_SHARD" = minimum ]', 1)
     assert 'if [ "$CI_SHARD" = selected ]' in run
-    assert "selected_ha_version_from_requirements" in run
+    assert "sed -nE 's/^homeassistant==" in selected_branch
+    assert '"${#versions[@]}" -ne 1' in selected_branch
     assert 'elif [ "$CI_SHARD" = minimum ]' in run
     assert "minimum_ha_version()" in run
     assert "uv pip install" not in selected_branch
