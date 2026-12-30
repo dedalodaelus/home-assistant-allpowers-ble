@@ -521,6 +521,9 @@ tracks monotonic timestamps for status, settings, and the last valid packet.
   first value, when change magnitude is at least 3 dBm, or every 30 seconds as a
   maximum refresh interval.
 - Freshness transitions are emitted even when no new BLE notification arrives.
+- The maintenance loop reevaluates freshness after each awaited operation and
+  before sleeping, using the same monotonic sample to publish expiry and
+  calculate the next deadline.
 - Cached data remains available to diagnostics, but cannot authorize writes after
   disconnect or expiry.
 - Revision-based model write capabilities require fresh settings from the active
