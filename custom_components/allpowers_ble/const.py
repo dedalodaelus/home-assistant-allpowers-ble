@@ -56,6 +56,7 @@ CONFIG_ENTRY_MINOR_VERSION: Final = 2
 CONF_DEVICE_NAME: Final = "device_name"
 CONF_DEVICE_IDENTITY: Final = "device_identity"
 CONF_DEVICE_IDENTITY_CONFLICT: Final = "device_identity_conflict"
+CONF_PASSIVE_ADDRESS: Final = "passive_address"
 CONF_REGISTRY_ID: Final = "registry_id"
 CONF_PREVIOUS_REGISTRY_ID: Final = "previous_registry_id"
 CONF_REPLACE_DEVICE: Final = "replace_device"
@@ -69,6 +70,7 @@ __all__ = (
     "CONF_DEVICE_CHANGE",
     "CONF_DEVICE_IDENTITY",
     "CONF_DEVICE_IDENTITY_CONFLICT",
+    "CONF_PASSIVE_ADDRESS",
     "CONF_DEVICE_NAME",
     "CONF_ENABLE_CAR_CHARGER",
     "CONF_EXPERIMENTAL_AC_OUTPUT_SCOPE",

@@ -277,6 +277,8 @@ class AllpowersBLEClient(AllpowersDeviceClient):
         advertised_name: str,
         device_identity: str | None = None,
         identity_conflicted: bool = False,
+        passive_hint: bool = False,
+        passive_hint_callback: Callable[[bool], None] | None = None,
         model_identity_callback: Callable[[str], None] | None = None,
         identity_conflict_callback: Callable[[bool], None] | None = None,
         options: ConnectionOptions,
@@ -336,6 +338,8 @@ class AllpowersBLEClient(AllpowersDeviceClient):
             advertised_name=advertised_name,
             device_identity=device_identity,
             identity_conflicted=identity_conflicted,
+            passive_hint=passive_hint,
+            passive_hint_callback=passive_hint_callback,
             model_identity_callback=model_identity_callback,
             identity_conflict_callback=identity_conflict_callback,
             options=options,
@@ -507,6 +511,7 @@ async def async_probe_device(
     *,
     address: str,
     advertised_name: str,
+    known_passive: bool = False,
     timeout: float,
     observer: ClientObserver | None = None,
 ) -> ProbeResult:
@@ -525,6 +530,7 @@ async def async_probe_device(
         return await probe_device(
             address=normalized_address,
             advertised_name=advertised_name,
+            known_passive=known_passive,
             timeout=timeout,
             observer=observer,
             device_provider=lambda candidate_address: (

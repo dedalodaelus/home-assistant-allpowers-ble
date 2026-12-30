@@ -44,6 +44,8 @@ class StatefulFakeClient:
         device_identity: str,
         options: ConnectionOptions,
         identity_conflicted: bool = False,
+        passive_hint: bool = False,
+        passive_hint_callback: Callable[[bool], None] | None = None,
         model_identity_callback: Callable[[str], None] | None = None,
         identity_conflict_callback: Callable[[bool], None] | None = None,
         config_entry_id: str | None = None,
@@ -52,6 +54,8 @@ class StatefulFakeClient:
         self.address = address.upper()
         self.options = options
         self.identity_conflicted = identity_conflicted
+        self.passive_hint = passive_hint
+        self.passive_hint_callback = passive_hint_callback
         self.model_identity_callback = model_identity_callback
         self.identity_conflict_callback = identity_conflict_callback
         self.callback: Callable[[], None] | None = None

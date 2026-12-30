@@ -24,10 +24,21 @@ Do not remove and recreate the entry unless recovery requires it.
 
 - Use **Settings -> Devices & services -> ALLPOWERS BLE -> Reconfigure**.
 - Reconfigure is for mutable entry data only: Bluetooth address and display name.
-- The flow runs the same active probe contract before applying changes.
+- The flow validates the candidate over GATT before applying changes. Known
+  passive devices wait for pushed status and receive no status-request frame.
 - If the selected address is already owned by another entry, the change is rejected.
 
 Use **Options** only for runtime timing and keepalive values.
+
+## An active station was announced as S700 V2.0
+
+If the integration observed a supported S700 V2.0 advertisement, it keeps that
+address in passive status mode across restarts. An active station with an
+incorrect S700 advertisement therefore receives no status requests until it
+advertises its correct model name. Keep the station advertising and wait for the
+correct name to appear, then reload the integration so it can apply the corrected
+identity. Editing the display label does not clear the hint. The passive hint does
+not grant write authority.
 
 ## Setup times out after connecting
 

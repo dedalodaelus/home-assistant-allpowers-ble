@@ -749,7 +749,14 @@ entry until Home Assistant restarts; an integration reload is not sufficient.
   reject conflicting same-device migration before it starts. If an unexpected
   registry update fails mid-migration, the pending transition remains retryable;
   no source records are deleted by same-device migration.
-- Reconfigure performs an active probe before applying changes.
+- Reconfigure validates the candidate over GATT before applying changes. Active
+  profiles request status; known passive devices wait for pushed status.
+- A known passive station keeps passive status acquisition across Home Assistant
+  restarts and same-address Reconfigure. Choosing **Same physical device** carries
+  the hint to its new address; **Replacement device** does not carry it to the
+  replacement.
+- The hint only suppresses status requests. It does not establish model identity
+  or enable writes.
 - If Core reports `FAILED_UNLOAD`, restart Home Assistant rather than reloading.
   Reconfiguration is blocked and saved options remain pending until restart.
   Output and settings writes, including keepalive, stop when unloading starts;

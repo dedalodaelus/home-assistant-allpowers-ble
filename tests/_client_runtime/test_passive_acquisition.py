@@ -27,6 +27,21 @@ from tests._client_runtime.support import (
 )
 from tests._support.s700_station import S700Station, status_frame
 from tests.ha_stubs import FakeCharacteristic, FakeClient, FakeDevice
+from tests.helpers import FakeHass
+
+
+class _RecordingS700Station(S700Station):
+    """Record any received frame before the station validates its bytes."""
+
+    def __init__(self, *, emit_initial_status: bool) -> None:
+        super().__init__(emit_initial_status=emit_initial_status)
+        self.received_frames: list[bytes] = []
+
+    async def write_gatt_char(
+        self, characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        self.received_frames.append(bytes(data))
+        await super().write_gatt_char(characteristic, data, response=response)
 
 
 @pytest.mark.asyncio
@@ -186,6 +201,90 @@ async def test_s700_silent_probe_times_out_without_a_write() -> None:
             select_write_mode=lambda _characteristic: False,
             status_request_encoder=lambda: bytes.fromhex("a565b100010601000000000000"),
         )
+    assert station.writes == []
+
+
+@pytest.mark.asyncio
+async def test_known_passive_probe_skips_request_for_generic_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = _RecordingS700Station(emit_initial_status=True)
+    station.services = Services()
+
+    async def establish(*args: object, **kwargs: object) -> _RecordingS700Station:
+        del args, kwargs
+        return station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    result = await client_module.async_probe_device(
+        FakeHass(),  # type: ignore[arg-type]
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS",
+        known_passive=True,
+        timeout=1,
+    )
+
+    assert result.status.battery_percent == 71
+    assert station.received_frames == []
+
+
+@pytest.mark.asyncio
+async def test_known_passive_silent_probe_times_out_without_received_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = _RecordingS700Station(emit_initial_status=False)
+    station.services = Services()
+
+    async def establish(*args: object, **kwargs: object) -> _RecordingS700Station:
+        del args, kwargs
+        return station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    with pytest.raises(client_module.ProbeStatusTimeoutError):
+        await client_module.async_probe_device(
+            FakeHass(),  # type: ignore[arg-type]
+            address="AA:BB:CC:DD:EE:FF",
+            advertised_name="ALLPOWERS",
+            known_passive=True,
+            timeout=0.01,
+        )
+
+    assert station.received_frames == []
+
+
+@pytest.mark.asyncio
+async def test_passive_hint_suppresses_runtime_polling_without_write_authority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = make_client(
+        name="ALLPOWERS",
+        options=ConnectionOptions(
+            settings_keepalive=True,
+            experimental_ac_output_scope=(
+                "ap-s700-v2.0/hw-unreported/fw-unreported/v1"
+            ),
+        ),
+    )
+    client._device_identity = ""
+    client._passive_hint = True
+    station = S700Station()
+    await connect_client_with_fake_transport(client, station, monkeypatch, [1.0])
+
+    assert acquisition.uses_passive_status(client)
+    assert client._device_identity == ""
+    assert client._passive_hint
+    assert station.writes == []
+    with pytest.raises(StateUnavailableError):
+        await client.async_request_status()
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(True)
+    client._schedule_status_refresh()
+
+    async def stop_after_one_wait(_timeout: float | None) -> None:
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_one_wait)
+    await client._maintenance_loop()
     assert station.writes == []
 
 
@@ -381,6 +480,7 @@ async def test_s700_advertisement_keeps_reconnect_passive_without_new_name(
         client.update_advertisement(SimpleNamespace(name="AP S700 V2.0", rssi=-55))
         assert client._identity_conflicted
         assert client._pending_model_identity == "S700 V2.0"
+        assert client._passive_hint
         assert acquisition.uses_passive_status(client)
         _push_status(stations[0])
 
@@ -388,6 +488,7 @@ async def test_s700_advertisement_keeps_reconnect_passive_without_new_name(
         client._disconnected_callback(cast(BleakClient, stations[0]))
         await _wait_for_station_notifications(stations[1])
         assert len(connections) == 2
+        assert client._passive_hint
         assert acquisition.uses_passive_status(client)
 
         _push_status(stations[1])

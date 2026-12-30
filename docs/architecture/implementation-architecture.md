@@ -342,8 +342,9 @@ sequenceDiagram
 ```
 
 The config flow does not trust an advertisement alone. It establishes a temporary
-connection, verifies the expected service and characteristics, writes the known
-status request, and waits for a valid decoded status response.
+connection, verifies the expected service and characteristics, and waits for a
+valid decoded status response. Active profiles receive the known status request;
+known passive devices wait for their pushed status without sending that request.
 
 The reconfigure step follows the same active-probe contract before updating
 mutable entry fields (Bluetooth address and display name). Model identity is
@@ -354,6 +355,19 @@ changed address never inherits the previous identity. Runtime observations are
 persisted only when identity changes, including conservative downgrades for
 contradictory families. Reconfigure updates the existing entry and aborts with
 success, rather than creating a new entry.
+
+Reconfigure carries an address-scoped passive acquisition hint when a known
+passive device moves to a new address. The hint only suppresses status requests;
+it does not establish model identity, resolve identity conflicts, or grant write
+authority. Same-device changes transfer the hint. A replacement keeps the source
+hint when the candidate is active or its stored passive model identity is enough
+to select passive acquisition. Otherwise, a passive candidate that relies on the
+hint takes the available slot. Reconfiguring a known passive identity at the same
+address relies on its stored identity without creating a hint.
+
+Only one passive address is stored. If a change back to A is itself rolled back
+to B while B advertises no model name, B may be polled because the single hint can
+no longer cover both addresses.
 
 Schema 1.2 migrates a legacy display name to model identity only when it contains
 a recognized family marker. Legacy storage cannot prove that such a name was not
@@ -478,6 +492,9 @@ AP S700 V2.0 uses passive status notifications; its runtime suppresses status
 polls, refresh requests, and keepalive. It confirms identity from valid
 same-session status. The integration is classified as `local_polling` because normal runtime behavior
 combines periodic local status requests with asynchronous BLE notifications.
+An address-scoped passive hint learned from a live model observation or
+Reconfigure applies the same acquisition suppression after restart. The hint
+does not participate in identity resolution or write authorization.
 
 - Polling traffic: status requests are scheduled by `status_interval`.
 - Push traffic: status/settings notifications update state whenever frames arrive.
@@ -672,6 +689,8 @@ The integration currently persists config entries at schema version `1.2`.
   - `device_name` (`str`, mutable display label)
   - `device_identity` (`str`, model family established by the setup probe)
   - `device_identity_conflict` (`bool`, fail-closed identity state)
+  - `passive_address` (optional uppercase address known to require pushed status;
+    acquisition hint only, never model or write evidence)
   - `registry_id` (`str`, current registry namespace)
   - `previous_registry_id` and `replace_device` (temporary registry-transition
     markers, consumed after runtime readiness and successful registry transition,
