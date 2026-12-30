@@ -212,6 +212,7 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
             acquisition.record_passive_maintenance_cycle(owner)
 
         wait_reference = owner._loop_time()
+        owner._emit_freshness_change(wait_reference)
         next_deadline = (
             owner._next_maintenance_deadline(wait_reference)
             if owner._connected
