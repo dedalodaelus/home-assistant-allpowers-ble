@@ -236,6 +236,7 @@ def test_required_test_deletion_selects_full_and_recovers(
 def test_mixed_config_flow_and_transaction_suites_union_and_propagate_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     root = _repository(tmp_path)
     config_flow = root / "tests/_config_flow/test_reconfigure.py"
@@ -251,6 +252,7 @@ def test_mixed_config_flow_and_transaction_suites_union_and_propagate_failure(
         f"def test_sibling_fails(): Path({str(sibling_marker)!r}).touch(); assert False\n",
         encoding="utf-8",
     )
+    (root / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     _commit(root, "seed related test suites")
     _git(root, "update-ref", "refs/remotes/origin/devel", "HEAD")
     config_flow.write_text("def test_config_flow(): assert 1 == 1\n", encoding="utf-8")
@@ -278,6 +280,7 @@ def test_mixed_config_flow_and_transaction_suites_union_and_propagate_failure(
     monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     assert changes.run_plan(plan) != 0
     assert sibling_marker.is_file()
+    assert "test_sibling_fails" in capfd.readouterr().out
 
 
 def test_real_ha_test_change_runs_its_containing_suite(tmp_path: Path) -> None:
