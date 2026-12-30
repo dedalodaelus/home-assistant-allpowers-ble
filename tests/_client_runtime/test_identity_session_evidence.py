@@ -19,11 +19,23 @@ from tests.ha_stubs import FakeDevice
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("gap_name", "should_resolve"),
+    [
+        ("AP S700 V2.0", True),
+        ("ALLPOWERS R600", False),
+        ("AP S300", False),
+        (None, False),
+    ],
+)
 @pytest.mark.parametrize("gap_state", ["disconnected", "connecting", "disconnecting"])
-async def test_passive_identity_conflict_stays_persisted_without_live_status(
+async def test_passive_identity_conflict_requires_status_from_reconnected_session(
     monkeypatch: pytest.MonkeyPatch,
     gap_state: str,
+    gap_name: str | None,
+    should_resolve: bool,
 ) -> None:
+    """A gap advertisement alone cannot use old telemetry to clear conflict."""
     client = make_client(name="AP S700 V2.0")
     persisted_conflicts: list[bool] = []
     client._identity_conflict_callback = persisted_conflicts.append
@@ -46,10 +58,37 @@ async def test_passive_identity_conflict_stays_persisted_without_live_status(
     # The old status remains inside stale_timeout, but it belongs to no live
     # generation and cannot authorize resolution from a later advertisement.
     clock[0] += 0.1
-    client.update_advertisement(SimpleNamespace(name="AP S700 V2.0", rssi=-54))
+    client.update_advertisement(SimpleNamespace(name=gap_name, rssi=-54))
 
     assert client._identity_conflicted
     assert persisted_conflicts == [True]
+
+    next_station = S700Station(emit_initial_status=False)
+    next_station.services = Services()
+
+    async def establish_next_session(*args: object, **kwargs: object) -> S700Station:
+        del args, kwargs
+        return next_station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish_next_session)
+    monkeypatch.setattr(client, "_fresh_ble_device", lambda: FakeDevice())
+    if gap_state == "disconnecting":
+        await client._disconnect_client()
+    elif gap_state == "connecting":
+        # Model the blocked connection attempt ending before the next retry.
+        client._active_session_generation = None
+
+    # The supervisor clears a completed disconnect signal before reconnecting.
+    client._disconnect_event.clear()
+    await client._connect_once()
+    assert client._identity_conflicted
+    assert persisted_conflicts == [True]
+
+    next_station.emit_status()
+
+    assert client._identity_conflicted is (not should_resolve)
+    assert persisted_conflicts == ([True, False] if should_resolve else [True])
+    await client._disconnect_client()
 
 
 @pytest.mark.asyncio
