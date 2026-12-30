@@ -288,11 +288,16 @@ def test_upgrade_workflow_critical_steps_cannot_bypass_success_gating(
 
 
 def test_upgrade_path_guard_accepts_exact_managed_baseline_files() -> None:
-    assert validate_upgrade_paths(list(UPGRADE_PATHS)) == []
+    assert (
+        validate_upgrade_paths([path for path in UPGRADE_PATHS if path != "hacs.json"])
+        == []
+    )
 
 
-def test_upgrade_path_guard_accepts_individual_managed_document_changes() -> None:
-    assert validate_upgrade_paths(["README.md", "hacs.json"]) == []
+def test_upgrade_path_guard_rejects_hacs_minimum_changes() -> None:
+    assert validate_upgrade_paths(["README.md", "hacs.json"]) == [
+        "unexpected generated upgrade file(s): ['hacs.json']"
+    ]
 
 
 def test_upgrade_path_guard_accepts_clean_noop() -> None:

@@ -554,14 +554,18 @@ def test_valid_verified_commit_creates_only_intended_branch_and_devel_pr(
     assert set(payload) == {"message", "tree", "parents"}
     tree_call = _calls(api, "POST", "git/trees")[0][2]
     assert tree_call["base_tree"] == BASE_TREE
-    assert {entry["path"] for entry in tree_call["tree"]} == set(UPGRADE_MANIFESTS)
+    assert {entry["path"] for entry in tree_call["tree"]} == set(UPGRADE_MANIFESTS) - {
+        HACS_CONFIG
+    }
     blobs = {
         entry["path"]: base64.b64decode(blob_call[2]["content"])
         for entry, blob_call in zip(
             tree_call["tree"], _calls(api, "POST", "git/blobs"), strict=True
         )
     }
-    assert blobs == _contents("2026.11.4")
+    expected_blobs = _contents("2026.11.4")
+    expected_blobs.pop(HACS_CONFIG)
+    assert blobs == expected_blobs
     base_tree = cast(dict[str, Any], api._tree_response(BASE_TREE))["tree"]
     new_tree = cast(dict[str, Any], api._tree_response(NEW_TREE_SHA))["tree"]
     base_directories = {
@@ -626,14 +630,14 @@ def test_concurrent_base_or_branch_change_refuses_publication(
     upgrade_repo: tuple[Path, str], movement: str
 ) -> None:
     repo, base_sha = upgrade_repo
-    _write_upgrade(repo, "2026.11.4")
+    _write_upgrade(repo, "2026.11.5")
     api = FakeGitHubAPI(base_sha)
     if movement == "move-branch":
-        api.install_existing_branch(version="2026.11.2")
+        api.install_existing_branch(version="2026.11.4")
     api.on_create_commit = movement
 
     with pytest.raises(PublicationError, match="moved|concurrently"):
-        _publish(repo, base_sha, api)
+        _publish(repo, base_sha, api, "2026.11.5")
 
     assert _calls(api, "POST", "git/refs") == []
     assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
