@@ -359,9 +359,15 @@ success, rather than creating a new entry.
 Reconfigure carries an address-scoped passive acquisition hint when a known
 passive device moves to a new address. The hint only suppresses status requests;
 it does not establish model identity, resolve identity conflicts, or grant write
-authority. Same-device changes transfer the hint, while replacements do not.
-Reconfiguring a known passive identity at the same address relies on its stored
-identity without creating a hint.
+authority. Same-device changes transfer the hint. A replacement keeps the source
+hint when the candidate is active or its stored passive model identity is enough
+to select passive acquisition. Otherwise, a passive candidate that relies on the
+hint takes the available slot. Reconfiguring a known passive identity at the same
+address relies on its stored identity without creating a hint.
+
+Only one passive address is stored. If a change back to A is itself rolled back
+to B while B advertises no model name, B may be polled because the single hint can
+no longer cover both addresses.
 
 Schema 1.2 migrates a legacy display name to model identity only when it contains
 a recognized family marker. Legacy storage cannot prove that such a name was not

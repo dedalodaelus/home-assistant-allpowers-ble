@@ -190,7 +190,10 @@ def build_reconfigure_entry_updates(
         candidate_passive=candidate_passive,
         current_passive=current_passive,
         same_address=address == current_address,
-        preserve_current=user_input.get(CONF_DEVICE_CHANGE) == "replacement",
+        preserve_current=(
+            user_input.get(CONF_DEVICE_CHANGE) == "replacement"
+            and (not candidate_passive or _is_passive_identity(model_identity))
+        ),
     )
     next_data = dict(entry.data) | data_updates
     if passive_address is None:
