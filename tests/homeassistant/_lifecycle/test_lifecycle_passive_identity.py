@@ -9,11 +9,14 @@ from typing import Any
 import pytest
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 
 from custom_components.allpowers_ble.const import (
     CONF_DEVICE_CHANGE,
     CONF_DEVICE_NAME,
     CONF_PASSIVE_ADDRESS,
+    CONF_PREVIOUS_REGISTRY_ID,
+    CONF_REGISTRY_ID,
     DOMAIN,
     SERVICE_UUID,
 )
@@ -256,6 +259,125 @@ async def test_address_change_scopes_passive_hint_to_confirmed_device(
     assert gatt.frames == expected_frames
     assert entry.data[CONF_PASSIVE_ADDRESS] == expected_hint
     assert entry.data["device_identity"] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("source_identity", "source_hint", "expected_rollback_frames"),
+    [
+        ("AP S700 V2.0", "source", []),
+        ("ALLPOWERS R600", None, [bytes.fromhex("a565b1000106010000000000")]),
+    ],
+)
+async def test_pending_s700_replacement_rollback_uses_source_passive_hint(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    source_identity: str,
+    source_hint: str | None,
+    expected_rollback_frames: list[bytes],
+) -> None:
+    """Preserve passive source identity and active R600 behavior on rollback."""
+    del enable_custom_integrations
+    import custom_components.allpowers_ble.client as client_module
+    import custom_components.allpowers_ble.config_flow as flow_module
+
+    source = "AA:BB:CC:DD:EE:FF"
+    replacement = "11:22:33:44:55:66"
+    source_registry_id = "source-registry"
+    first_gatt, rollback_gatt = _RecordingGatt(), _RecordingGatt()
+    gatts = [first_gatt, rollback_gatt]
+    candidate = {"address": replacement, "name": "AP S700 V2.0"}
+
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *_args, **_kwargs: object(),
+    )
+
+    async def establish(*_args: Any, **_kwargs: Any) -> _RecordingGatt:
+        return gatts.pop(0)
+
+    async def request_scan(_hass: HomeAssistant) -> None:
+        return None
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    monkeypatch.setattr(
+        flow_module.bluetooth, "async_request_active_scan", request_scan
+    )
+    monkeypatch.setattr(
+        flow_module.bluetooth,
+        "async_discovered_service_info",
+        lambda *_args, **_kwargs: [
+            SimpleNamespace(
+                address=candidate["address"],
+                name=candidate["name"],
+                service_uuids=[SERVICE_UUID],
+            )
+        ],
+    )
+    monkeypatch.setattr(
+        hass.config_entries, "async_schedule_reload", lambda _entry_id: None
+    )
+    entry = _make_entry(
+        source,
+        title="Home EEFF",
+        minor_version=2,
+        device_identity=source_identity,
+    )
+    entry.add_to_hass(hass)
+    data_updates = {CONF_REGISTRY_ID: source_registry_id}
+    if source_hint is not None:
+        data_updates[CONF_PASSIVE_ADDRESS] = source
+    hass.config_entries.async_update_entry(entry, data={**entry.data, **data_updates})
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, source_registry_id)},
+        connections={(dr.CONNECTION_BLUETOOTH, source)},
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reconfigure", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_ADDRESS: replacement,
+            CONF_DEVICE_NAME: "Home",
+            CONF_DEVICE_CHANGE: "replacement",
+        },
+    )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_ADDRESS] == replacement
+    assert entry.data[CONF_PASSIVE_ADDRESS] == (
+        source if source_hint is not None else replacement
+    )
+    assert entry.data[CONF_PREVIOUS_REGISTRY_ID] == source_registry_id
+    assert first_gatt.frames == []
+
+    candidate.update(address=source, name="")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": "reconfigure", "entry_id": entry.entry_id},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {
+            CONF_ADDRESS: source,
+            CONF_DEVICE_NAME: "Home",
+            CONF_DEVICE_CHANGE: "same_device",
+        },
+    )
+
+    assert result["type"] == "abort"
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_ADDRESS] == source
+    if source_hint is not None:
+        assert entry.data[CONF_PASSIVE_ADDRESS] == source
+    assert rollback_gatt.frames == expected_rollback_frames
 
 
 @pytest.mark.asyncio

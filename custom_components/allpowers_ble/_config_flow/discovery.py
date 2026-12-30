@@ -18,10 +18,14 @@ def _candidate_probe_name(
     user_input: dict[str, Any],
     current_name: str,
     stored_identity: str | None,
+    rollback: bool = False,
 ) -> str:
     """Choose a supported profile name when discovery is silent or generic."""
     if discovery_name and identify_model(discovery_name).supported:
         return discovery_name
+    if rollback:
+        # The stored identity belongs to the replacement, not the source device.
+        return "ALLPOWERS"
     same_device = user_input.get(CONF_DEVICE_CHANGE) == "same_device"
     if (
         stored_identity

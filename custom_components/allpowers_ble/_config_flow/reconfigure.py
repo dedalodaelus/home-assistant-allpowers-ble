@@ -112,6 +112,7 @@ def updated_passive_address(
     candidate_passive: bool,
     current_passive: bool,
     same_address: bool,
+    preserve_current: bool = False,
 ) -> str | None:
     """Apply address-scoped passive-hint persistence rules after reconfigure."""
     if same_address:
@@ -122,6 +123,8 @@ def updated_passive_address(
             and existing.upper() == candidate_address.upper()
             else existing
         )
+    if preserve_current and current_passive:
+        return current_address.upper()
     if candidate_passive:
         return candidate_address.upper()
     if current_passive:
@@ -187,6 +190,7 @@ def build_reconfigure_entry_updates(
         candidate_passive=candidate_passive,
         current_passive=current_passive,
         same_address=address == current_address,
+        preserve_current=user_input.get(CONF_DEVICE_CHANGE) == "replacement",
     )
     next_data = dict(entry.data) | data_updates
     if passive_address is None:
@@ -359,6 +363,13 @@ class ReconfigureFlow(ConfigFlow):
                         tx_power=None,
                     )
                 abort_reason: str | None = None
+                rollback = is_reconfigure_rollback(
+                    self.hass,
+                    reconfigure_entry,
+                    address=address,
+                    pending_transition=pending_transition,
+                    user_input=user_input,
+                )
                 known_passive = candidate_is_known_passive(
                     address=address,
                     current_address=current_address,
@@ -367,13 +378,7 @@ class ReconfigureFlow(ConfigFlow):
                     stored_identity=original_data.get(CONF_DEVICE_IDENTITY),
                     passive_address=original_data.get(CONF_PASSIVE_ADDRESS),
                     same_device=user_input.get(CONF_DEVICE_CHANGE) == "same_device",
-                    rollback=is_reconfigure_rollback(
-                        self.hass,
-                        reconfigure_entry,
-                        address=address,
-                        pending_transition=pending_transition,
-                        user_input=user_input,
-                    ),
+                    rollback=rollback,
                 )
                 reuse_active_session = self._can_reuse_active_reconfigure_session(
                     reconfigure_entry,
@@ -391,6 +396,7 @@ class ReconfigureFlow(ConfigFlow):
                             stored_identity=str(
                                 original_data.get(CONF_DEVICE_IDENTITY, "")
                             ),
+                            rollback=rollback,
                         ),
                         known_passive=known_passive,
                     )

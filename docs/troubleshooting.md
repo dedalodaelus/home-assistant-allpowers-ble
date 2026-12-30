@@ -36,8 +36,9 @@ If the integration observed a supported S700 V2.0 advertisement, it keeps that
 address in passive status mode across restarts. An active station with an
 incorrect S700 advertisement therefore receives no status requests until it
 advertises its correct model name. Keep the station advertising and wait for the
-correct name to appear; editing the display label does not clear the hint. The
-passive hint does not grant write authority.
+correct name to appear, then reload the integration so it can apply the corrected
+identity. Editing the display label does not clear the hint. The passive hint does
+not grant write authority.
 
 ## Setup times out after connecting
 

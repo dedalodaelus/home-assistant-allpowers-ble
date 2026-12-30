@@ -124,14 +124,34 @@ def test_updated_passive_address_tracks_only_confirmed_acquisition(
         "current_name",
         "identity",
         "expected",
+        "rollback",
     ),
     [
-        ("AP S700 V2.0", "AA", "AA", None, "Home", "", "AP S700 V2.0"),
-        (None, "AA", "AA", None, "Home", "AP S700 V2.0", "AP S700 V2.0"),
-        (None, "BB", "AA", "same_device", "Home", "AP S700 V2.0", "AP S700 V2.0"),
-        (None, "BB", "AA", "replacement", "AP S700 V2.0", "AP S700 V2.0", "ALLPOWERS"),
-        (None, "BB", "AA", None, "AP S700", "", "ALLPOWERS"),
-        (None, "BB", "AA", None, "ALLPOWERS R600", "", "ALLPOWERS R600"),
+        ("AP S700 V2.0", "AA", "AA", None, "Home", "", "AP S700 V2.0", False),
+        (None, "AA", "AA", None, "Home", "AP S700 V2.0", "AP S700 V2.0", False),
+        (
+            None,
+            "BB",
+            "AA",
+            "same_device",
+            "Home",
+            "AP S700 V2.0",
+            "AP S700 V2.0",
+            False,
+        ),
+        (
+            None,
+            "BB",
+            "AA",
+            "replacement",
+            "AP S700 V2.0",
+            "AP S700 V2.0",
+            "ALLPOWERS",
+            False,
+        ),
+        (None, "BB", "AA", None, "AP S700", "", "ALLPOWERS", False),
+        (None, "BB", "AA", None, "ALLPOWERS R600", "", "ALLPOWERS R600", False),
+        (None, "AA", "BB", "same_device", "Home", "AP S700 V2.0", "ALLPOWERS", True),
     ],
 )
 def test_candidate_probe_name_uses_only_valid_candidate_evidence(
@@ -142,6 +162,7 @@ def test_candidate_probe_name_uses_only_valid_candidate_evidence(
     current_name: str,
     identity: str,
     expected: str,
+    rollback: bool,
 ) -> None:
     user_input = {} if choice is None else {CONF_DEVICE_CHANGE: choice}
     assert (
@@ -152,8 +173,24 @@ def test_candidate_probe_name_uses_only_valid_candidate_evidence(
             user_input=user_input,
             current_name=current_name,
             stored_identity=identity,
+            rollback=rollback,
         )
         == expected
+    )
+
+
+def test_updated_passive_address_preserves_source_during_replacement() -> None:
+    assert (
+        updated_passive_address(
+            existing="AA",
+            current_address="AA",
+            candidate_address="BB",
+            candidate_passive=True,
+            current_passive=True,
+            same_address=False,
+            preserve_current=True,
+        )
+        == "AA"
     )
 
 
