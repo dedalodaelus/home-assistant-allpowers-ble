@@ -183,8 +183,16 @@ def _identity_persistence_callbacks(
     config_data: dict[str, Any],
     config_title: str,
 ) -> tuple[Callable[[str], None], Callable[[bool], None]]:
+    def callback_is_current() -> bool:
+        runtime_data = getattr(entry, "runtime_data", None)
+        return runtime_data is None or runtime_data.config_data is config_data
+
     def persist_model_identity(identity: str) -> None:
-        if entry.data != config_data or entry.title != config_title:
+        if (
+            not callback_is_current()
+            or entry.data != config_data
+            or entry.title != config_title
+        ):
             return
         if entry.data.get(CONF_DEVICE_IDENTITY) == identity:
             return
@@ -195,7 +203,11 @@ def _identity_persistence_callbacks(
         )
 
     def persist_identity_conflict(conflicted: bool) -> None:
-        if entry.data != config_data or entry.title != config_title:
+        if (
+            not callback_is_current()
+            or entry.data != config_data
+            or entry.title != config_title
+        ):
             return
         if entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False) == conflicted:
             return

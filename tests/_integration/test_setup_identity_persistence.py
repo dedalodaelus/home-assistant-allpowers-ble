@@ -4,6 +4,8 @@ from collections.abc import Callable
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from custom_components.allpowers_ble import (
     _identity_persistence_callbacks,
     _passive_hint_persistence_callback,
@@ -59,6 +61,34 @@ def test_identity_callbacks_ignore_entries_changed_since_setup() -> None:
     conflict_callback(True)
 
     assert snapshot == {CONF_DEVICE_IDENTITY: ""}
+    update_entry.assert_not_called()
+
+
+@pytest.mark.parametrize("edit", ["data", "title"])
+def test_conflict_resolution_ignores_concurrent_entry_edit(edit: str) -> None:
+    data: dict[str, object] = {CONF_DEVICE_IDENTITY_CONFLICT: True}
+    snapshot, entry, update_entry, _, conflict_callback = _setup_callbacks(data)
+    if edit == "data":
+        entry.data = {**snapshot, "operator_note": "keep"}
+    else:
+        entry.title = "Renamed station"
+
+    conflict_callback(False)
+
+    assert snapshot[CONF_DEVICE_IDENTITY_CONFLICT] is True
+    update_entry.assert_not_called()
+
+
+def test_stale_conflict_callback_ignores_reloaded_entry_snapshot() -> None:
+    data: dict[str, object] = {CONF_DEVICE_IDENTITY_CONFLICT: True}
+    snapshot, entry, update_entry, _, conflict_callback = _setup_callbacks(data)
+    new_snapshot = dict(snapshot)
+    entry.data = dict(new_snapshot)
+    entry.runtime_data = SimpleNamespace(config_data=new_snapshot)
+
+    conflict_callback(False)
+
+    assert entry.data[CONF_DEVICE_IDENTITY_CONFLICT] is True
     update_entry.assert_not_called()
 
 
