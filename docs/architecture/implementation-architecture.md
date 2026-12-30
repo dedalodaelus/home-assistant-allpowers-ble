@@ -179,7 +179,8 @@ ownership in `device_client/setup.py` and the core unchanged.
 
 Model identity persistence eligibility follows the same boundary. The core
 passes its stored identity, pending candidate and generation, active generation,
-current-session settings freshness, and hardware revision to
+current-session settings freshness, passive status freshness, and hardware
+revision to
 `device_client/decisions/identity.py`. It evaluates candidate support and
 selects whether to retain state, persist the current identity, or adopt the
 pending candidate. The
@@ -188,6 +189,12 @@ callbacks; the helper owns none of those effects. The helper uses only
 `device_client/model_support.py` and the Python standard library. The policy
 module re-exports profile values from `device_client/model_profiles.py`; both
 modules remain importable without the Home Assistant package.
+
+Settings from the active GATT session can confirm an identity for any supported
+profile. Profiles with passive telemetry can instead use a compatible status
+frame received while that session is connected. A pending advertisement
+candidate remains eligible for the next session after its original attempt has
+ended, but it is adopted only after evidence from that next live session.
 
 ```mermaid
 flowchart LR

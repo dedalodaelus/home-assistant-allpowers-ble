@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from .constants import _LOGGER
 from .model_support import identify_model
 from .decisions.session import telemetry_is_fresh
+from .transactions import _status_is_fresh
 from ..protocol import status_satisfies_output_contract
 
 if TYPE_CHECKING:
@@ -34,11 +35,8 @@ def has_passive_identity_evidence(owner: AllpowersDeviceClient) -> bool:
     support = identify_model(identity)
     return (
         support.passive_telemetry
-        and telemetry_is_fresh(
-            owner._status_monotonic,
-            now=owner._loop_time(),
-            stale_timeout=owner._options.stale_timeout,
-        )
+        and owner._active_session_generation is not None
+        and _status_is_fresh(owner)
         and status_satisfies_output_contract(support.profile, owner._status)
     )
 

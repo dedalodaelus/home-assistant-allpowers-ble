@@ -120,6 +120,18 @@ def load_identity_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
             id="generationless-pending-candidate-retains-existing-policy",
         ),
         pytest.param(
+            {"pending_generation": None, "active_generation": None},
+            "NONE",
+            None,
+            id="generationless-candidate-needs-an-active-session",
+        ),
+        pytest.param(
+            {"pending_generation": 7, "active_generation": None},
+            "NONE",
+            None,
+            id="ended-session-candidate-needs-an-active-session",
+        ),
+        pytest.param(
             {
                 "pending_identity": None,
                 "pending_generation": None,

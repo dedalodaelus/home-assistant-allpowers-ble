@@ -480,10 +480,10 @@ def _request_disconnect_for_session(
 
 
 def _activate_session_generation(owner: AllpowersDeviceClient) -> int:
-    """Bind pre-connect candidates forward and discard prior-session candidates."""
+    """Bind retained candidates to a new session after earlier sessions end."""
     owner._revoke_hil_grants()
     if owner._pending_model_identity is not None:
-        if owner._pending_model_identity_generation is None:
+        if owner._active_session_generation is None:
             owner._pending_model_identity_generation = (
                 owner._session_generation_counter + 1
             )

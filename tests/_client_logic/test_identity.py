@@ -206,6 +206,7 @@ def test_contradictory_model_advertisement_is_read_only_until_resolved() -> None
         device_identity="AP R600 V2.0",
         options=ConnectionOptions(),
     )
+    client._activate_session_generation()
     client._connected = True
     client._settings = _settings()
     client._settings_monotonic = monotonic()
@@ -244,6 +245,7 @@ def test_verified_family_contradiction_stays_read_only_across_restart(
             conflict=conflicted
         ),
     )
+    client._activate_session_generation()
     client._connected = True
     client._settings = _settings()
     client._settings_monotonic = monotonic()
@@ -266,6 +268,7 @@ def test_verified_family_contradiction_stays_read_only_across_restart(
             conflict=conflicted
         ),
     )
+    restarted._activate_session_generation()
     restarted._connected = True
     restarted.update_advertisement(SimpleNamespace(name="AA:BB:CC:DD:EE:FF", rssi=-54))
     settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
@@ -457,6 +460,7 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
         ),
         options=ConnectionOptions(),
     )
+    client._activate_session_generation()
     client._connected = True
 
     client.update_advertisement(SimpleNamespace(name=rejected_identity, rssi=-55))
@@ -479,6 +483,7 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
         ),
         options=ConnectionOptions(),
     )
+    restarted._activate_session_generation()
     restarted._connected = True
     restarted.update_advertisement(SimpleNamespace(name="AA:BB:CC:DD:EE:FF", rssi=-54))
     assert restarted.snapshot().model_identity == ""

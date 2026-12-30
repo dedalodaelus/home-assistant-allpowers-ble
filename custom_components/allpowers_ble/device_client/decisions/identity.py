@@ -39,12 +39,16 @@ def decide_model_identity_persistence(
 
     A pending candidate is only eligible when it belongs to the active GATT
     generation and either confirms the stored identity or initializes an empty
-    identity. The caller retains all mutable state and persistence callbacks.
+    identity. A candidate cannot be adopted when no GATT generation is active,
+    even when its generation marker is also absent. The caller retains all
+    mutable state and persistence callbacks.
     """
     if not settings_fresh and not passive_evidence:
         return ModelIdentityPersistenceDecision(ModelIdentityPersistenceAction.NONE)
 
     if pending_identity is not None:
+        if active_generation is None:
+            return ModelIdentityPersistenceDecision(ModelIdentityPersistenceAction.NONE)
         if pending_generation is not None and pending_generation != active_generation:
             return ModelIdentityPersistenceDecision(ModelIdentityPersistenceAction.NONE)
         pending_support = identify_model(

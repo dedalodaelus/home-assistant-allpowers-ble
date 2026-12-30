@@ -354,6 +354,7 @@ async def test_production_client_identity_survives_proxy_advertisements_and_relo
     import custom_components.allpowers_ble.coordinator as coordinator_module
 
     async def start_with_telemetry(client: Any) -> None:
+        client._activate_session_generation()
         client._connected = True
         client._settings = settings()
         client._status = status()
@@ -422,6 +423,8 @@ async def test_production_client_identity_survives_proxy_advertisements_and_relo
     first_callback(SimpleNamespace(name=address, rssi=-50), object())
     assert first_client.snapshot().advertised_name == address
     assert first_client.snapshot().model_identity == "R600"
+    stale_conflict_callback = first_client._identity_conflict_callback
+    assert stale_conflict_callback is not None
 
     registry = er.async_get(hass)
     entity_ids = {
@@ -449,6 +452,8 @@ async def test_production_client_identity_survives_proxy_advertisements_and_relo
     reloaded_client = entry.runtime_data.client
     reload_callback, _ = bluetooth_callbacks[0]
     reload_callback(SimpleNamespace(name=address, rssi=-49), object())
+    stale_conflict_callback(True)
+    await hass.async_block_till_done()
     assert reloaded_client.snapshot().model_identity == "R600"
     assert reloaded_client._runtime_model_support().capabilities.write_output_controls
     assert entry.data.get("device_identity_conflict", False) is False
@@ -562,6 +567,7 @@ async def test_entry_title_and_hardware_revision_do_not_establish_identity(
     import custom_components.allpowers_ble.client as client_module
 
     async def start_with_telemetry(client: Any) -> None:
+        client._activate_session_generation()
         client._connected = True
         client._settings = settings()
         client._status = status()
@@ -641,6 +647,7 @@ async def test_first_rejected_identity_restarts_read_only_and_recovers(
     import custom_components.allpowers_ble.client as client_module
 
     async def start_with_telemetry(client: Any) -> None:
+        client._activate_session_generation()
         client._connected = True
         client._settings = settings()
         client._status = status()
