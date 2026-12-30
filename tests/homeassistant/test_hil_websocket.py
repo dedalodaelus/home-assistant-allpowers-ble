@@ -26,6 +26,7 @@ from custom_components.allpowers_ble.hil.trace import (
     async_register,
     clear_entry_capture,
 )
+from tests._support.capabilities import capability_summary
 
 pytestmark = pytest.mark.homeassistant
 
@@ -364,6 +365,17 @@ async def test_hil_capability_snapshot_is_admin_scoped_and_allowlisted(
         observed_route="local_adapter",
         session_status_notification_count=12,
         has_pending_transaction=False,
+        write_authority_revoked=False,
+        snapshot=lambda: coordinator.data,
+        diagnostic_summary=lambda: capability_summary(
+            generation=7,
+            logical_connected=True,
+            transport_connected=True,
+            status_fresh=True,
+            settings_fresh=True,
+            route="local_adapter",
+            status_notifications=12,
+        ),
     )
     entry = MockConfigEntry(
         domain="allpowers_ble", data={}, state=ConfigEntryState.LOADED

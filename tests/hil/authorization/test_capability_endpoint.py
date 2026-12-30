@@ -12,6 +12,18 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.allpowers_ble.hil.capabilities import ws_capabilities
+from custom_components.allpowers_ble import coordinator as coordinator_module
+from custom_components.allpowers_ble.coordinator import AllpowersCoordinator
+from custom_components.allpowers_ble.device_client.models import ConnectedRoute
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from tests._client_runtime.support import (
+    _emit_fake_callback,
+    connect_client_with_fake_transport,
+    make_client,
+)
+from tests._support.capabilities import capability_summary
+from tests.ha_stubs import FakeClient
+from tests.helpers import FakeHass
 
 
 def _invoke_capability_handler(
@@ -119,6 +131,18 @@ async def test_capability_endpoint_returns_only_bounded_fresh_runtime_facts() ->
         observed_route="active_proxy",
         session_status_notification_count=12,
         has_pending_transaction=True,
+        write_authority_revoked=False,
+        snapshot=lambda: coordinator.data,
+        diagnostic_summary=lambda: capability_summary(
+            generation=7,
+            logical_connected=True,
+            transport_connected=True,
+            status_fresh=True,
+            settings_fresh=True,
+            route="active_proxy",
+            status_notifications=12,
+            pending=True,
+        ),
     )
     entry = _entry(runtime_data=SimpleNamespace(coordinator=coordinator, client=client))
     hass = SimpleNamespace(config_entries=_Entries(entry))
@@ -193,6 +217,17 @@ async def test_capability_endpoint_does_not_expose_notification_count_without_se
         observed_route="unverified",
         session_status_notification_count=0,
         has_pending_transaction=False,
+        write_authority_revoked=False,
+        snapshot=lambda: coordinator.data,
+        diagnostic_summary=lambda: capability_summary(
+            generation=None,
+            logical_connected=False,
+            transport_connected=False,
+            status_fresh=False,
+            settings_fresh=False,
+            route=None,
+            status_notifications=None,
+        ),
     )
     entry = _entry(runtime_data=SimpleNamespace(coordinator=coordinator, client=client))
     connection = _Connection()
@@ -220,6 +255,7 @@ async def test_capability_endpoint_filters_invalid_or_stale_revisions() -> None:
             session_hardware_version="1." + "2" * 500,
             session_raw_hardware_version=True,
             settings=settings,
+            status=None,
         ),
         settings_are_fresh=False,
         status_is_fresh=False,
@@ -234,6 +270,17 @@ async def test_capability_endpoint_filters_invalid_or_stale_revisions() -> None:
         ),
         active_session_generation=True,
         has_pending_transaction=False,
+        write_authority_revoked=False,
+        snapshot=lambda: coordinator.data,
+        diagnostic_summary=lambda: capability_summary(
+            generation=True,
+            logical_connected=False,
+            transport_connected=False,
+            status_fresh=False,
+            settings_fresh=False,
+            route=None,
+            status_notifications=0,
+        ),
     )
     entry = _entry(runtime_data=SimpleNamespace(coordinator=coordinator, client=client))
     hass = SimpleNamespace(config_entries=_Entries(entry))
@@ -255,3 +302,172 @@ async def test_capability_endpoint_filters_invalid_or_stale_revisions() -> None:
         "dc_output": None,
         "light_output": None,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("clock_values", "expected_fresh"),
+    (
+        ((100.0,), True),
+        ((110.0,), True),
+        ((111.0,), False),
+        ((100.0, 100.0, 111.0), True),
+    ),
+)
+async def test_capability_endpoint_samples_client_clock_once(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+    clock_values: tuple[float, ...],
+    expected_fresh: bool,
+) -> None:
+    """Both telemetry projections use one client/coordinator time sample."""
+    clock = [100.0]
+    client = make_client(ConnectionOptions(stale_timeout=10, settings_stale_timeout=10))
+    transport = FakeClient()
+    await connect_client_with_fake_transport(client, transport, monkeypatch, clock)
+    _emit_fake_callback(transport, status_frame)
+    _emit_fake_callback(transport, settings_frame)
+
+    entry = SimpleNamespace(
+        domain="allpowers_ble",
+        entry_id="entry-id",
+        title="ALLPOWERS R600",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        state=ConfigEntryState.LOADED,
+        runtime_data=None,
+    )
+    hass = FakeHass()
+    coordinator = AllpowersCoordinator(hass, entry, client)  # type: ignore[arg-type]
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=coordinator)
+    clock_reads = 0
+
+    def controlled_clock() -> float:
+        nonlocal clock_reads
+        clock_reads += 1
+        return clock_values[min(clock_reads - 1, len(clock_values) - 1)]
+
+    monkeypatch.setattr(coordinator_module, "monotonic", controlled_clock)
+    monkeypatch.setattr(client, "_loop_time", controlled_clock)
+    connection = _Connection()
+    await _invoke_capability_handler(
+        SimpleNamespace(config_entries=_Entries(entry)),
+        connection,
+        {"id": 17, "entry_id": entry.entry_id},
+    )
+
+    result = connection.results[0][1]
+    if result["status_fresh"]:
+        status = client.snapshot().status
+        assert status is not None
+        assert result["output_states"] == {
+            "ac_output": status.ac_enabled,
+            "dc_output": status.dc_enabled,
+            "light_output": status.light_enabled,
+        }
+    else:
+        assert result["output_states"] == {
+            "ac_output": None,
+            "dc_output": None,
+            "light_output": None,
+        }
+    assert result["status_fresh"] is expected_fresh
+    assert result["settings_fresh"] is expected_fresh
+    assert clock_reads == 1
+
+
+@pytest.mark.asyncio
+async def test_capability_endpoint_readiness_uses_live_session_authority(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """Pending, revoked, missing-generation and dropped-transport states gate readiness."""
+    clock = [100.0]
+    client = make_client()
+    transport = FakeClient()
+    await connect_client_with_fake_transport(client, transport, monkeypatch, clock)
+    _emit_fake_callback(transport, status_frame)
+    _emit_fake_callback(transport, settings_frame)
+    entry = SimpleNamespace(
+        domain="allpowers_ble",
+        entry_id="entry-id",
+        title="ALLPOWERS R600",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        state=ConfigEntryState.LOADED,
+        runtime_data=None,
+    )
+    coordinator = AllpowersCoordinator(FakeHass(), entry, client)  # type: ignore[arg-type]
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=coordinator)
+    hass = SimpleNamespace(config_entries=_Entries(entry))
+    connection = _Connection()
+
+    async def request() -> dict[str, Any]:
+        await _invoke_capability_handler(
+            hass, connection, {"id": 18, "entry_id": entry.entry_id}
+        )
+        return connection.results[-1][1]
+
+    fresh = await request()
+    assert fresh["status_fresh"] is True
+    client._connected_route = (
+        0,
+        ConnectedRoute("active_proxy", "esphome", "esphome_scanner_binding"),
+    )
+    old_route = await request()
+    assert old_route["observed_route"] == "unverified"
+    client._connected_route = (
+        1,
+        ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
+    )
+    current_route = await request()
+    assert current_route["observed_route"] == "local_adapter"
+    client._pending_output_transaction = object()  # type: ignore[assignment]
+    pending = await request()
+    assert pending["pending_transaction"] is True
+    assert pending["status_fresh"] is True
+    assert all(not feature["runtime_ready"] for feature in pending["features"].values())
+    assert pending["output_states"]["ac_output"] is not None
+
+    client._pending_output_transaction = None
+    client._pending_settings_transaction = object()  # type: ignore[assignment]
+    settings_pending = await request()
+    assert settings_pending["pending_transaction"] is True
+    assert settings_pending["status_fresh"] is True
+    assert all(
+        not feature["runtime_ready"]
+        for feature in settings_pending["features"].values()
+    )
+
+    client._pending_settings_transaction = None
+    client._identity_conflicted = True
+    conflict = await request()
+    assert conflict["identity_conflicted"] is True
+    assert all(
+        not feature["runtime_ready"] for feature in conflict["features"].values()
+    )
+
+    client._identity_conflicted = False
+    client.revoke_write_authority()
+    revoked = await request()
+    assert revoked["status_fresh"] is True
+    assert revoked["features"]["ac_output"]["runtime_ready"] is False
+    assert revoked["features"]["telemetry"]["runtime_ready"] is True
+
+    client._active_session_generation = None
+    generationless = await request()
+    assert generationless["connected"] is False
+    assert generationless["session_generation"] is None
+    assert generationless["status_notification_count"] is None
+    assert all(value is None for value in generationless["output_states"].values())
+    assert all(
+        not feature["runtime_ready"] for feature in generationless["features"].values()
+    )
+
+    client._active_session_generation = 1
+    transport.is_connected = False
+    dropped = await request()
+    assert dropped["connected"] is False
+    assert dropped["observed_route"] == "unverified"
+    assert dropped["output_states"]["ac_output"] is None
+    assert all(not feature["runtime_ready"] for feature in dropped["features"].values())

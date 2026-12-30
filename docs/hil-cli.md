@@ -625,7 +625,10 @@ recorded as unavailable and write eligibility stays false. Control entities
 are matched by integration ownership, device, platform and unique-ID suffix;
 disabled, ambiguous, missing or unavailable entities are ineligible. The
 snapshot stores only allowlisted states and options, never HA entity or entry
-IDs. This does not execute controls or establish physical qualification.
+IDs. Each response describes one session at one instant, and expired values are
+null. A function marked ready is informational and does not authorize a write;
+the write path independently revalidates its authority. This does not execute
+controls or establish physical qualification.
 
 The `outputs` suite offers separately selectable AC, DC and station-light
 on/off cycles, plus the optional car charger when its integration opt-in is

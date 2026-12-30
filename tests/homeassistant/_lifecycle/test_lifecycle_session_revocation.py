@@ -396,3 +396,68 @@ async def test_real_entities_and_capabilities_revoke_while_release_is_blocked(
         if client.is_connected:
             await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
+async def test_real_capabilities_keep_one_session_view_after_status_expires(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    hass_ws_client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """Real HA WebSocket reports stale values as unknown for the same session."""
+    del enable_custom_integrations, bluetooth_callbacks
+    import custom_components.allpowers_ble.coordinator as coordinator_module
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(coordinator_module, "monotonic", lambda: clock["now"])
+    transport = AutoStatusClient(status_frame)
+
+    async def establish(*args: Any, **kwargs: Any) -> AutoStatusClient:
+        del args, kwargs
+        return transport
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry(ADDRESS, title="R600")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    client = entry.runtime_data.client
+    ws = await hass_ws_client()
+    request = {
+        "type": "allpowers_ble/hil/capabilities",
+        "entry_id": entry.entry_id,
+    }
+
+    try:
+        await hass.async_block_till_done()
+        monkeypatch.setattr(client, "_loop_time", lambda: clock["now"])
+        _emit_fake_callback(transport, status_frame)
+        _emit_fake_callback(transport, settings_frame)
+        await hass.async_block_till_done()
+
+        await ws.send_json_auto_id(request)
+        fresh = (await ws.receive_json())["result"]
+        assert fresh["connected"] is True
+        assert fresh["status_fresh"] is True
+        assert fresh["features"]["ac_output"]["runtime_ready"] is True
+        generation = fresh["session_generation"]
+
+        clock["now"] += client.options.stale_timeout + 1
+        assert clock["now"] < 100.0 + client.options.watchdog_timeout
+        await ws.send_json_auto_id(request)
+        stale = (await ws.receive_json())["result"]
+        assert stale["connected"] is True
+        assert stale["session_generation"] == generation
+        assert stale["status_fresh"] is False
+        assert stale["output_states"] == {
+            "ac_output": None,
+            "dc_output": None,
+            "light_output": None,
+        }
+        assert stale["features"]["ac_output"]["runtime_ready"] is False
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+        await hass.async_block_till_done()
