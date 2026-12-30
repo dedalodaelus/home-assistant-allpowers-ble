@@ -16,6 +16,7 @@ from custom_components.allpowers_ble import coordinator as coordinator_module
 from custom_components.allpowers_ble.coordinator import AllpowersCoordinator
 from custom_components.allpowers_ble.device_client.models import ConnectedRoute
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._client_runtime.support import (
     _emit_fake_callback,
     connect_client_with_fake_transport,
@@ -471,3 +472,184 @@ async def test_capability_endpoint_readiness_uses_live_session_authority(
     assert dropped["observed_route"] == "unverified"
     assert dropped["output_states"]["ac_output"] is None
     assert all(not feature["runtime_ready"] for feature in dropped["features"].values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_timeout", "settings_timeout", "now", "status_fresh", "settings_fresh"),
+    (
+        (10, 20, 110.0, True, True),
+        (10, 20, 111.0, False, True),
+        (10, 20, 121.0, False, False),
+        (20, 10, 110.0, True, True),
+        (20, 10, 111.0, True, False),
+        (20, 10, 121.0, False, False),
+    ),
+)
+async def test_capability_endpoint_projects_independent_freshness_domains(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+    status_timeout: int,
+    settings_timeout: int,
+    now: float,
+    status_fresh: bool,
+    settings_fresh: bool,
+) -> None:
+    """Status and settings expiry independently gate their response fields."""
+    clock = [100.0]
+    client = make_client(
+        ConnectionOptions(
+            stale_timeout=status_timeout,
+            settings_stale_timeout=settings_timeout,
+        )
+    )
+    transport = FakeClient()
+    await connect_client_with_fake_transport(client, transport, monkeypatch, clock)
+    _emit_fake_callback(transport, status_frame)
+    _emit_fake_callback(transport, settings_frame)
+    entry = SimpleNamespace(
+        domain="allpowers_ble",
+        entry_id="entry-id",
+        title="ALLPOWERS R600",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        state=ConfigEntryState.LOADED,
+        runtime_data=None,
+    )
+    coordinator = AllpowersCoordinator(FakeHass(), entry, client)  # type: ignore[arg-type]
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=coordinator)
+    clock_reads = 0
+
+    def controlled_clock() -> float:
+        nonlocal clock_reads
+        clock_reads += 1
+        return now
+
+    monkeypatch.setattr(coordinator_module, "monotonic", controlled_clock)
+    monkeypatch.setattr(client, "_loop_time", controlled_clock)
+    connection = _Connection()
+    await _invoke_capability_handler(
+        SimpleNamespace(config_entries=_Entries(entry)),
+        connection,
+        {"id": 19, "entry_id": entry.entry_id},
+    )
+
+    result = connection.results[0][1]
+    assert result["status_fresh"] is status_fresh
+    assert result["settings_fresh"] is settings_fresh
+    assert result["firmware_revision"] == ("0xAF" if settings_fresh else None)
+    assert result["raw_firmware_revision"] == (0xAF if settings_fresh else None)
+    status = client.snapshot().status
+    expected_ac_output = None
+    if status_fresh:
+        assert status is not None
+        expected_ac_output = status.ac_enabled
+    assert result["output_states"]["ac_output"] is expected_ac_output
+    assert result["features"]["telemetry"]["runtime_ready"] is status_fresh
+    assert result["features"]["ac_output"]["runtime_ready"] is status_fresh
+    assert result["features"]["eco_mode"]["runtime_ready"] is settings_fresh
+    assert clock_reads == 1
+
+
+@pytest.mark.asyncio
+async def test_capability_response_does_not_authorize_later_output_write(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """A ready response is observational; client write preflight remains live."""
+    clock = [100.0]
+    client = make_client(ConnectionOptions(stale_timeout=10))
+    transport = FakeClient()
+    await connect_client_with_fake_transport(client, transport, monkeypatch, clock)
+    _emit_fake_callback(transport, status_frame)
+    _emit_fake_callback(transport, settings_frame)
+    entry = SimpleNamespace(
+        domain="allpowers_ble",
+        entry_id="entry-id",
+        title="ALLPOWERS R600",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        state=ConfigEntryState.LOADED,
+        runtime_data=None,
+    )
+    coordinator = AllpowersCoordinator(FakeHass(), entry, client)  # type: ignore[arg-type]
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=coordinator)
+    connection = _Connection()
+    await _invoke_capability_handler(
+        SimpleNamespace(config_entries=_Entries(entry)),
+        connection,
+        {"id": 20, "entry_id": entry.entry_id},
+    )
+    assert connection.results[0][1]["features"]["ac_output"]["runtime_ready"] is True
+
+    writes_before = list(transport.writes)
+    clock[0] = 111.0
+    with pytest.raises(StateUnavailableError, match="fresh status"):
+        await client.async_set_ac(True)
+    assert transport.writes == writes_before
+
+
+@pytest.mark.asyncio
+async def test_capability_endpoint_tracks_route_after_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """A new session reports only its own route and telemetry generation."""
+    client = make_client()
+    routes = iter(
+        (
+            ConnectedRoute("local_adapter", "bluez", "bluez_device_path"),
+            ConnectedRoute("active_proxy", "esphome", "esphome_scanner_binding"),
+        )
+    )
+    client._route_provider = lambda _: next(routes)
+    clock = [100.0]
+    first_transport = FakeClient()
+    await connect_client_with_fake_transport(
+        client, first_transport, monkeypatch, clock
+    )
+    _emit_fake_callback(first_transport, status_frame)
+    _emit_fake_callback(first_transport, settings_frame)
+    entry = SimpleNamespace(
+        domain="allpowers_ble",
+        entry_id="entry-id",
+        title="ALLPOWERS R600",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        state=ConfigEntryState.LOADED,
+        runtime_data=None,
+    )
+    coordinator = AllpowersCoordinator(FakeHass(), entry, client)  # type: ignore[arg-type]
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=coordinator)
+    hass = SimpleNamespace(config_entries=_Entries(entry))
+    connection = _Connection()
+
+    async def request() -> dict[str, Any]:
+        await _invoke_capability_handler(
+            hass, connection, {"id": 21, "entry_id": entry.entry_id}
+        )
+        return connection.results[-1][1]
+
+    first = await request()
+    assert first["session_generation"] == 1
+    assert first["observed_route"] == "local_adapter"
+    await client._disconnect_client()
+    second_transport = FakeClient()
+    await connect_client_with_fake_transport(
+        client, second_transport, monkeypatch, clock
+    )
+
+    before_telemetry = await request()
+    assert before_telemetry["session_generation"] == 2
+    assert before_telemetry["observed_route"] == "active_proxy"
+    assert before_telemetry["output_states"] == {
+        "ac_output": None,
+        "dc_output": None,
+        "light_output": None,
+    }
+    _emit_fake_callback(second_transport, status_frame)
+    _emit_fake_callback(second_transport, settings_frame)
+    after_telemetry = await request()
+    assert after_telemetry["session_generation"] == 2
+    assert after_telemetry["observed_route"] == "active_proxy"
+    assert after_telemetry["output_states"]["ac_output"] is not None
