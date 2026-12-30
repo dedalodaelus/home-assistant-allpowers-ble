@@ -286,6 +286,16 @@ def test_minimum_equal_to_selected_version_is_valid() -> None:
     assert TARGET_VERSION in generated[baseline.COMPATIBILITY_DOC]
 
 
+def test_minimum_versions_are_compared_numerically() -> None:
+    support = _support_fixture("2026.10.0", minimum_version="2026.9.9")
+
+    generated = baseline.synchronize_support_texts(support, "2026.10.0")
+
+    assert generated[baseline.HACS_CONFIG] == support[baseline.HACS_CONFIG]
+    assert "2026.10.0" in generated[baseline.README_EN]
+    assert "2026.9.9" in generated[baseline.README_EN]
+
+
 def test_minimum_above_selected_fails_before_sync_writes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
