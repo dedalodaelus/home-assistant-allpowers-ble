@@ -288,7 +288,6 @@ def real_esphome_modules() -> Any:
     try:
         entry_data = importlib.import_module(f"{package_name}.entry_data")
         bluetooth = importlib.import_module(f"{package_name}.bluetooth")
-        importlib.import_module(f"{package_name}.manager")
         yield SimpleNamespace(entry_data=entry_data, bluetooth=bluetooth)
     finally:
         for name in tuple(sys.modules):
