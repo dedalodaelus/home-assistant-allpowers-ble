@@ -42,8 +42,6 @@ _PROXY_SOURCES = ("02:00:00:00:00:01", "02:00:00:00:00:02")
 
 
 class OrderedCallbacks:
-    """Set-like callback collection whose snapshot order is an explicit input."""
-
     def __init__(self) -> None:
         self._callbacks: list[Any] = []
 
@@ -71,18 +69,15 @@ class OrderedCallbacks:
 
 @dataclass
 class Event:
-    """One lifecycle fact observed at a real production boundary."""
-
     kind: str
     proxy: str | None = None
     connected: bool | None = None
     caller: str | None = None
     generation: int | None = None
+    error: str | None = None
 
 
 class EventLog:
-    """Ordered event log with a condition signal for bounded asynchronous waits."""
-
     def __init__(self) -> None:
         self.events: list[Event] = []
         self.changed = asyncio.Event()
@@ -101,7 +96,6 @@ class EventLog:
 
 
 def _ordering_violations(events: list[Event]) -> list[str]:
-    """Find foreign disconnect requests and unproven second connections."""
     violations = [
         "foreign disconnect request"
         for event in events
@@ -112,9 +106,12 @@ def _ordering_violations(events: list[Event]) -> list[str]:
         first_request = next(
             (event for event in events if event.kind == "disconnect_request"), None
         )
+        second_connection_index = next(
+            index for index, event in enumerate(events) if event is connections[1]
+        )
         release_was_confirmed = any(
             event.kind == "release_confirmed"
-            for event in events[: events.index(connections[1])]
+            for event in events[:second_connection_index]
         )
         link_was_already_down = (
             first_request is not None and not first_request.connected
@@ -125,8 +122,6 @@ def _ordering_violations(events: list[Event]) -> list[str]:
 
 
 class ProxyAPI:
-    """Small fake ESPHome API; scanner, clients, wrapper, and manager stay real."""
-
     def __init__(
         self,
         name: str,
@@ -213,6 +208,22 @@ class ProxyAPI:
 
     async def bluetooth_device_disconnect(self, address: int, **kwargs: Any) -> None:
         del address, kwargs
+        number, _connected = self._record_disconnect_request()
+        if self.loss_during_release and number == 1:
+            await self.proxy_loss.wait()
+        if self.failure == "api_error" and (
+            self.negative_control or number == 1 or not self.confirm_release.is_set()
+        ):
+            raise APIConnectionError("synthetic proxy API failure")
+        if self.failure == "api_timeout" and number == 1:
+            raise TimeoutAPIError("synthetic proxy API timeout")
+        if self.failure == "proxy_silent" and number == 1:
+            await asyncio.Event().wait()
+        if number > 1 and self.failure != "api_error":
+            await self.confirm_release.wait()
+        self.events.record(Event("release_confirmed", proxy=self.name))
+
+    def _record_disconnect_request(self) -> tuple[int, bool]:
         self.disconnect_count += 1
         number = self.disconnect_count
         state_callback = getattr(
@@ -232,21 +243,40 @@ class ProxyAPI:
             self.first_disconnect_entered.set()
         else:
             self.retry_disconnect_entered.set()
+        return number, connected
 
-        if self.loss_during_release and number == 1:
-            await self.proxy_loss.wait()
 
-        if self.failure == "api_error" and (
-            self.negative_control or number == 1 or not self.confirm_release.is_set()
-        ):
-            raise APIConnectionError("synthetic proxy API failure")
-        if self.failure == "api_timeout" and number == 1:
-            raise TimeoutAPIError("synthetic proxy API timeout")
-        if self.failure == "proxy_silent" and number == 1:
-            await asyncio.Event().wait()
-        if number > 1 and self.failure != "api_error":
-            await self.confirm_release.wait()
-        self.events.record(Event("release_confirmed", proxy=self.name))
+class ReturningProxyAPI(ProxyAPI):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.release_state = "silent"
+        self.release_state_changed = asyncio.Event()
+
+    def set_release_state(self, state: str) -> None:
+        self.release_state = state
+        self.release_state_changed.set()
+
+    async def bluetooth_device_disconnect(self, address: int, **kwargs: Any) -> None:
+        del address, kwargs
+        self._record_disconnect_request()
+        while self.release_state == "silent":
+            self.release_state_changed.clear()
+            if self.release_state != "silent":
+                break
+            await self.release_state_changed.wait()
+        if self.release_state == "disconnected":
+            raise APIConnectionError("synthetic returning proxy is offline")
+        while self.release_state == "respond_unconfirmed":
+            self.release_state_changed.clear()
+            if self.release_state != "respond_unconfirmed":
+                break
+            await self.release_state_changed.wait()
+        if self.release_state == "confirmed":
+            self.events.record(Event("release_confirmed", proxy=self.name))
+        else:
+            raise AssertionError(
+                f"unexpected proxy release state: {self.release_state}"
+            )
 
 
 @pytest.fixture
@@ -322,6 +352,92 @@ async def _emit_advertisement(proxy: ProxyAPI, rssi: int) -> None:
     )
 
 
+def _register_proxy(
+    hass: HomeAssistant,
+    modules: Any,
+    api: ProxyAPI,
+    name: str,
+    callbacks: OrderedCallbacks | None = None,
+    runtime: Any | None = None,
+    info: Any | None = None,
+) -> tuple[Any, Any, Any, Any]:
+    from habluetooth import get_manager
+
+    source = _PROXY_SOURCES[0 if name == "primary" else 1]
+    if info is None:
+        info = cast(Any, DeviceInfo)(
+            name=f"{name} proxy",
+            mac_address=source,
+            bluetooth_mac_address=source,
+            model="test proxy",
+            bluetooth_proxy_feature_flags=int(
+                BluetoothProxyFeature.PASSIVE_SCAN
+                | BluetoothProxyFeature.ACTIVE_CONNECTIONS
+            ),
+        )
+    if runtime is None:
+        runtime = modules.entry_data.RuntimeEntryData(
+            entry_id=f"esphome-{name}",
+            title=f"{name} proxy",
+            client=cast(Any, api),
+            store=cast(Any, None),
+            disconnect_callbacks=callbacks or OrderedCallbacks(),
+        )
+    runtime.available = True
+    unregister = modules.bluetooth.async_connect_scanner(
+        hass,
+        cast(Any, SimpleNamespace(options={})),
+        runtime,
+        cast(Any, api),
+        info,
+        f"device-{name}",
+    )
+    runtime.disconnect_callbacks.add(unregister)
+    scanner = next(
+        scanner_obj
+        for scanner_obj in get_manager().async_current_scanners()
+        if scanner_obj.source == source
+    )
+    return runtime, unregister, scanner, info
+
+
+def _connection_events(events: EventLog) -> list[Event]:
+    return [event for event in events.events if event.kind == "connection_opened"]
+
+
+def _event_count(events: EventLog, kind: str, error: str | None = None) -> int:
+    return sum(
+        event.kind == kind and (error is None or event.error == error)
+        for event in events.events
+    )
+
+
+async def _wait_for_protected_release_fact(
+    client: AllpowersBLEClient,
+    events: EventLog,
+    wrapper: Any,
+    predicate: Any,
+) -> None:
+    await events.wait_until(
+        lambda: (
+            predicate()
+            or client._runtime_failure_reason is not None
+            or len(_connection_events(events)) > 1
+            or client._client is not wrapper
+        )
+    )
+    assert client._runtime_failure_reason is None
+    assert len(_connection_events(events)) == 1
+    assert client._client is wrapper
+
+
+def _frame_with_battery(builder: Any, battery_percent: int) -> bytes:
+    return builder(
+        0x01,
+        bytes((0x13, battery_percent, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78)),
+    )
+
+
 @pytest.mark.parametrize("failure", ["api_error", "api_timeout", "proxy_silent"])
 @pytest.mark.parametrize("callback_order", ["scanner_first", "client_first"])
 @pytest.mark.parametrize("loss_during_release", [False, True])
@@ -350,7 +466,6 @@ async def test_real_esphome_disconnect_ordering_preserves_transport_release(
         "backup", events, "ok", loss_during_release=False, status_frame=status_frame
     )
     callbacks = OrderedCallbacks()
-    entry_data_type = real_esphome_modules.entry_data.RuntimeEntryData
     runtimes = []
     scanners = []
     unregister_primary = None
@@ -371,60 +486,19 @@ async def test_real_esphome_disconnect_ordering_preserves_transport_release(
 
     try:
         for name, api in (("primary", primary), ("backup", backup)):
-            source = _PROXY_SOURCES[0 if name == "primary" else 1]
-            info = cast(Any, DeviceInfo)(
-                name=f"{name} proxy",
-                mac_address=source,
-                bluetooth_mac_address=source,
-                model="test proxy",
-                bluetooth_proxy_feature_flags=int(
-                    BluetoothProxyFeature.PASSIVE_SCAN
-                    | BluetoothProxyFeature.ACTIVE_CONNECTIONS
-                ),
-            )
-            runtime = entry_data_type(
-                entry_id=f"esphome-{name}",
-                title=f"{name} proxy",
-                client=cast(Any, api),
-                store=cast(Any, None),
-                disconnect_callbacks=callbacks
-                if name == "primary"
-                else OrderedCallbacks(),
-            )
-            runtime.available = True
-            entry = SimpleNamespace(options={})
-            unregister = real_esphome_modules.bluetooth.async_connect_scanner(
+            runtime, unregister, scanner, _info = _register_proxy(
                 hass,
-                cast(Any, entry),
-                runtime,
-                cast(Any, api),
-                info,
-                f"device-{name}",
+                real_esphome_modules,
+                api,
+                name,
+                callbacks if name == "primary" else None,
             )
-            runtime.disconnect_callbacks.add(unregister)
             runtimes.append(runtime)
+            scanners.append(scanner)
             if name == "primary":
                 unregister_primary = unregister
-                from habluetooth import get_manager
-
-                scanners.append(
-                    next(
-                        scanner_obj
-                        for scanner_obj in get_manager().async_current_scanners()
-                        if scanner_obj.source == source
-                    )
-                )
             else:
                 unregister_backup = unregister
-                from habluetooth import get_manager
-
-                scanners.append(
-                    next(
-                        scanner_obj
-                        for scanner_obj in get_manager().async_current_scanners()
-                        if scanner_obj.source == source
-                    )
-                )
         assert unregister_primary is not None
 
         await _emit_advertisement(primary, -30)
@@ -557,6 +631,262 @@ async def test_real_esphome_disconnect_ordering_preserves_transport_release(
         await hass.async_block_till_done()
 
 
+@pytest.mark.parametrize(
+    ("sequence", "callback_order"),
+    [
+        ("timeouts_then_loss", "scanner_first"),
+        ("timeouts_then_loss", "client_first"),
+        ("loss_then_timeouts", "scanner_first"),
+        ("loss_then_timeouts", "client_first"),
+        ("timeouts_without_loss", "scanner_first"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_real_esphome_single_returning_proxy_recovers_release_orderings(
+    hass: HomeAssistant,
+    enable_bluetooth: None,
+    real_esphome_modules: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    notification_builder: Any,
+    sequence: str,
+    callback_order: str,
+) -> None:
+    """Real HA must recover through its sole proxy after uncertain BLE release."""
+    del enable_bluetooth
+    from bleak_esphome.backend import client as esphome_client_module
+
+    events = EventLog()
+    proxy = ReturningProxyAPI(
+        "primary",
+        events,
+        "proxy_silent",
+        loss_during_release=False,
+        status_frame=status_frame,
+    )
+    callbacks = OrderedCallbacks()
+    runtime, unregister, scanner, info = _register_proxy(
+        hass, real_esphome_modules, proxy, "primary", callbacks
+    )
+    original_disconnect = connection_module._disconnect_transport
+
+    async def traced_disconnect(*args: Any, **kwargs: Any) -> Any:
+        token = _DISCONNECT_CALLER.set("integration")
+        try:
+            result = await original_disconnect(*args, **kwargs)
+        finally:
+            _DISCONNECT_CALLER.reset(token)
+        _cancelled, error = result
+        if error is not None:
+            events.record(Event("transport_release_error", error=type(error).__name__))
+        return result
+
+    monkeypatch.setattr(connection_module, "_disconnect_transport", traced_disconnect)
+    monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 0.12)
+    # Keep backend slot settling below the integration write deadline so the
+    # synthetic proxy's unconfirmed response exercises the same ordering.
+    monkeypatch.setattr(esphome_client_module, "DISCONNECT_TIMEOUT", 0.05)
+
+    client: AllpowersBLEClient | None = None
+    try:
+        await _emit_advertisement(proxy, -30)
+        await hass.async_block_till_done()
+        client = AllpowersBLEClient(
+            hass=hass,
+            address=ADDRESS,
+            advertised_name="ALLPOWERS R600",
+            device_identity="ALLPOWERS R600",
+            options=ConnectionOptions(reconnect_max_delay=0.1),
+        )
+        await client.async_start()
+        await client.async_wait_ready(4)
+        assert _event_count(events, "connection_opened") == 1
+        wrapper = client._client
+        assert wrapper is not None
+        backend = cast(Any, wrapper._backend)
+        initial_generation = client._active_session_generation
+        connection_task = client._connection_task
+        assert initial_generation is not None
+        assert connection_task is not None
+        client.set_update_callback(events.changed.set)
+
+        backend_disconnect = type(backend).disconnect
+
+        async def traced_backend_disconnect(
+            actual_backend: Any, *args: Any, **kwargs: Any
+        ) -> Any:
+            try:
+                return await backend_disconnect(actual_backend, *args, **kwargs)
+            except BaseException as ex:
+                events.record(
+                    Event("esphome_disconnect_error", error=type(ex).__name__)
+                )
+                raise
+
+        monkeypatch.setattr(type(backend), "disconnect", traced_backend_disconnect)
+        ordered = (
+            [unregister, backend._async_esp_disconnected]
+            if callback_order == "scanner_first"
+            else [backend._async_esp_disconnected, unregister]
+        )
+        callbacks.set_order(ordered)
+
+        if sequence != "loss_then_timeouts":
+            client._request_disconnect(initial_generation)
+
+            def observed_timeouts() -> bool:
+                return (
+                    _event_count(events, "transport_release_error", "TimeoutError") >= 2
+                    and _event_count(events, "disconnect_request") >= 3
+                )
+
+            await _wait_for_protected_release_fact(
+                client, events, wrapper, observed_timeouts
+            )
+            assert runtime.available is True
+            from habluetooth import get_manager
+
+            assert scanner in get_manager().async_current_scanners()
+
+        if sequence == "timeouts_then_loss":
+            events.record(Event("proxy_loss", proxy="primary"))
+            runtime.async_on_disconnect(hass)
+            proxy.set_release_state("disconnected")
+            await _wait_for_protected_release_fact(
+                client,
+                events,
+                wrapper,
+                lambda: (
+                    _event_count(events, "esphome_disconnect_error", "BleakError") >= 1
+                ),
+            )
+            assert _event_count(events, "esphome_disconnect_error", "BleakError") >= 1
+            assert _event_count(events, "connection_opened") == 1
+            proxy.set_release_state("respond_unconfirmed")
+            runtime.async_on_connect(hass, info, proxy.api_version)
+            _runtime, _unregister_again, returned_scanner, _info = _register_proxy(
+                hass,
+                real_esphome_modules,
+                proxy,
+                "primary",
+                runtime=runtime,
+                info=info,
+            )
+            await _emit_advertisement(proxy, -25)
+            await hass.async_block_till_done()
+            assert returned_scanner is not scanner
+
+            await _wait_for_protected_release_fact(
+                client,
+                events,
+                wrapper,
+                lambda: (
+                    _event_count(events, "transport_release_error", "TimeoutError") >= 3
+                ),
+            )
+            assert not any(event.kind == "release_confirmed" for event in events.events)
+            proxy.set_release_state("confirmed")
+            release_evidence = "release_confirmed"
+        elif sequence == "loss_then_timeouts":
+            proxy.set_release_state("disconnected")
+            events.record(Event("proxy_loss", proxy="primary"))
+            runtime.async_on_disconnect(hass)
+            await events.wait_until(
+                lambda: (
+                    client._client is None or client._runtime_failure_reason is not None
+                )
+            )
+            assert client._runtime_failure_reason is None
+            assert client._client is None
+            assert len(_connection_events(events)) == 1
+            assert _event_count(events, "esphome_disconnect_error", "BleakError") == 1
+            first_request = next(
+                event for event in events.events if event.kind == "disconnect_request"
+            )
+            assert first_request.connected is False
+            assert _event_count(events, "release_confirmed") == 0
+
+            proxy.set_release_state("confirmed")
+            runtime.async_on_connect(hass, info, proxy.api_version)
+            _runtime, _unregister_again, _returned_scanner, _info = _register_proxy(
+                hass,
+                real_esphome_modules,
+                proxy,
+                "primary",
+                runtime=runtime,
+                info=info,
+            )
+            proxy.status_frame = _frame_with_battery(notification_builder, 41)
+            await _emit_advertisement(proxy, -25)
+            await hass.async_block_till_done()
+            release_evidence = "proxy_loss"
+        else:
+            assert runtime.available is True
+            assert scanner in get_manager().async_current_scanners()
+            assert not any(event.kind == "proxy_loss" for event in events.events)
+            proxy.set_release_state("respond_unconfirmed")
+            proxy.status_frame = _frame_with_battery(notification_builder, 41)
+            await _wait_for_protected_release_fact(
+                client,
+                events,
+                wrapper,
+                lambda: (
+                    _event_count(events, "transport_release_error", "TimeoutError") >= 3
+                ),
+            )
+            assert runtime.available is True
+            assert scanner in get_manager().async_current_scanners()
+            assert not any(event.kind == "proxy_loss" for event in events.events)
+            assert _event_count(events, "release_confirmed") == 0
+            proxy.set_release_state("confirmed")
+            release_evidence = "release_confirmed"
+
+        if sequence == "timeouts_then_loss":
+            proxy.status_frame = _frame_with_battery(notification_builder, 41)
+        await events.wait_until(
+            lambda: (
+                len(_connection_events(events)) >= 2
+                or client._runtime_failure_reason is not None
+            )
+        )
+        assert client._runtime_failure_reason is None
+        await client.async_wait_ready(4)
+        connections = _connection_events(events)
+        assert len(connections) == 2
+        assert [event.proxy for event in connections] == ["primary", "primary"]
+        assert client._client is not None
+        assert client._client is not wrapper
+        assert client._connection_task is connection_task
+        assert not connection_task.done()
+        assert client._active_session_generation is not None
+        assert client._active_session_generation > initial_generation
+        assert (
+            client.diagnostic_summary().telemetry.status.state
+            == "current_session_fresh"
+        )
+        current_status = client.snapshot().status
+        assert current_status is not None
+        assert current_status.battery_percent == 41
+        assert client._runtime_failure_reason is None
+        assert _ordering_violations(events.events) == []
+        second_connection_index = next(
+            index
+            for index, event in enumerate(events.events)
+            if event is connections[1]
+        )
+        assert any(
+            event.kind == release_evidence
+            for event in events.events[:second_connection_index]
+        )
+    finally:
+        proxy.set_release_state("confirmed")
+        proxy.confirm_release.set()
+        if client is not None:
+            await client.async_stop()
+        runtime.async_on_disconnect(hass)
+        await hass.async_block_till_done()
+
+
 @pytest.mark.asyncio
 async def test_detector_reports_manager_disconnect_and_early_reconnect(
     hass: HomeAssistant,
@@ -580,7 +910,6 @@ async def test_detector_reports_manager_disconnect_and_early_reconnect(
         "backup", events, "ok", loss_during_release=False, status_frame=status_frame
     )
     callbacks = OrderedCallbacks()
-    RuntimeEntryData = real_esphome_modules.entry_data.RuntimeEntryData
     runtimes = []
     unregister_backup = None
 
@@ -598,34 +927,13 @@ async def test_detector_reports_manager_disconnect_and_early_reconnect(
     monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 0.12)
     try:
         for index, (name, api) in enumerate((("primary", primary), ("backup", backup))):
-            source = _PROXY_SOURCES[index]
-            info = cast(Any, DeviceInfo)(
-                name=f"{name} proxy",
-                mac_address=source,
-                bluetooth_mac_address=source,
-                model="test proxy",
-                bluetooth_proxy_feature_flags=int(
-                    BluetoothProxyFeature.PASSIVE_SCAN
-                    | BluetoothProxyFeature.ACTIVE_CONNECTIONS
-                ),
-            )
-            runtime = RuntimeEntryData(
-                entry_id=f"esphome-{name}",
-                title=f"{name} proxy",
-                client=cast(Any, api),
-                store=cast(Any, None),
-                disconnect_callbacks=callbacks if index == 0 else OrderedCallbacks(),
-            )
-            runtime.available = True
-            unregister = real_esphome_modules.bluetooth.async_connect_scanner(
+            runtime, unregister, _scanner, _info = _register_proxy(
                 hass,
-                cast(Any, SimpleNamespace(options={})),
-                runtime,
-                cast(Any, api),
-                info,
-                f"device-{name}",
+                real_esphome_modules,
+                api,
+                name,
+                callbacks if index == 0 else None,
             )
-            runtime.disconnect_callbacks.add(unregister)
             runtimes.append(runtime)
             if name == "backup":
                 unregister_backup = unregister
