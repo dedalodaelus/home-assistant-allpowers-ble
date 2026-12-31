@@ -683,8 +683,7 @@ async def test_real_esphome_single_returning_proxy_recovers_release_orderings(
 
     monkeypatch.setattr(connection_module, "_disconnect_transport", traced_disconnect)
     monkeypatch.setattr(client_module, "WRITE_TIMEOUT", 0.12)
-    # Keep backend slot settling below the integration write deadline so the
-    # synthetic proxy's unconfirmed response exercises the same ordering.
+    # Keep 0.05 s slot settling below 0.12 s write timeout for unconfirmed release.
     monkeypatch.setattr(esphome_client_module, "DISCONNECT_TIMEOUT", 0.05)
 
     client: AllpowersBLEClient | None = None
@@ -749,6 +748,7 @@ async def test_real_esphome_single_returning_proxy_recovers_release_orderings(
             assert scanner in get_manager().async_current_scanners()
 
         if sequence == "timeouts_then_loss":
+            assert list(callbacks) == [unregister]
             events.record(Event("proxy_loss", proxy="primary"))
             runtime.async_on_disconnect(hass)
             proxy.set_release_state("disconnected")
