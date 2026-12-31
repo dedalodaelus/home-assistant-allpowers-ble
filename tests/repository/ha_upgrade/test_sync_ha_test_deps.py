@@ -38,12 +38,17 @@ def _requirements_text(expected: dict[str, str]) -> str:
     return sync.render_stack_block(expected) + "\n" + UNMANAGED_REQUIREMENTS
 
 
-def _write_support_tree(root: Path, version: str) -> None:
+def _write_support_tree(
+    root: Path, version: str, minimum_version: str = "2026.11.3"
+) -> None:
     source_root = Path(__file__).resolve().parents[3]
     source = {
         path: (source_root / path).read_text(encoding="utf-8")
         for path in baseline.SUPPORT_PATHS
     }
+    source[baseline.HACS_CONFIG] = source[baseline.HACS_CONFIG].replace(
+        "2026.11.3", minimum_version
+    )
     for path, content in baseline.synchronize_support_texts(source, version).items():
         target = root / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -184,7 +189,7 @@ def test_sync_cli_updates_selected_stack_then_check_accepts_it(
     requirements = tmp_path / "requirements_test.txt"
     old = _expected("old", ha_version="2026.10.4")
     requirements.write_text(_requirements_text(old), encoding="utf-8")
-    _write_support_tree(tmp_path, "2026.10.4")
+    _write_support_tree(tmp_path, "2026.10.4", minimum_version="2026.10.4")
     versions = {
         sync.HA_DISTRIBUTION: "2026.11.3",
         sync.FIXTURE_DISTRIBUTION: "2026.11.3",
@@ -255,7 +260,7 @@ def test_generated_stack_survives_real_offline_resolver_conflict(
         sync.render_stack_block(expected_source) + "\ntest-conflictor==1.0\n",
         encoding="utf-8",
     )
-    _write_support_tree(repo, source_version)
+    _write_support_tree(repo, source_version, minimum_version=source_version)
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", "baseline: add unmanaged resolver conflict")
     source_sha = _git(repo, "rev-parse", "HEAD")
@@ -304,7 +309,7 @@ def test_generated_stack_survives_real_offline_resolver_conflict(
     expected = _expected("new", ha_version=selected_version)
     assert sync.validate_requirements_text(generated_requirements, expected) == []
     changed_paths = _git(repo, "diff", "--name-only", source_sha).splitlines()
-    assert set(changed_paths) == set(baseline.UPGRADE_PATHS)
+    assert set(changed_paths) == set(baseline.UPGRADE_PATHS) - {baseline.HACS_CONFIG}
     assert validate_upgrade_paths(changed_paths) == []
 
     proposal_url = _publish(repo, source_sha, api, selected_version)
@@ -420,7 +425,7 @@ def test_sync_of_alternate_requirements_tree_does_not_mutate_checkout(
         _requirements_text(_expected("old", ha_version="2026.10.4")),
         encoding="utf-8",
     )
-    _write_support_tree(independent, "2026.10.4")
+    _write_support_tree(independent, "2026.10.4", minimum_version="2026.10.4")
     versions = {
         sync.HA_DISTRIBUTION: "2026.11.3",
         sync.FIXTURE_DISTRIBUTION: "2026.11.3",
@@ -525,6 +530,9 @@ def test_check_cli_uses_requirement_versions_without_duplicated_arguments(
         path: (source_root / path).read_text(encoding="utf-8")
         for path in baseline.SUPPORT_PATHS
     }
+    support_texts[baseline.HACS_CONFIG] = support_texts[baseline.HACS_CONFIG].replace(
+        "2026.11.3", "2026.10.4"
+    )
     old_support = baseline.synchronize_support_texts(support_texts, "2026.10.4")
     for path, content in old_support.items():
         target = tmp_path / path
@@ -845,7 +853,7 @@ def test_sync_cli_reports_prerequisite_blockers_without_partial_writes(
     requirements = tmp_path / "requirements_test.txt"
     original = _requirements_text(_expected("old", ha_version="2026.10.4"))
     requirements.write_text(original, encoding="utf-8")
-    _write_support_tree(tmp_path, "2026.10.4")
+    _write_support_tree(tmp_path, "2026.10.4", minimum_version="2026.10.4")
     protected_before = {
         path: (tmp_path / path).read_bytes() for path in baseline.UPGRADE_PATHS
     }
@@ -941,7 +949,7 @@ def test_sync_cli_leaves_inputs_unchanged_when_manifest_data_is_unavailable(
     requirements = tmp_path / "requirements_test.txt"
     original = _requirements_text(_expected("old", ha_version="2026.10.4"))
     requirements.write_text(original, encoding="utf-8")
-    _write_support_tree(tmp_path, "2026.10.4")
+    _write_support_tree(tmp_path, "2026.10.4", minimum_version="2026.10.4")
     support_before = baseline.read_support_texts(tmp_path)
     components = tmp_path / "components"
     for component in ("bluetooth", "esphome"):

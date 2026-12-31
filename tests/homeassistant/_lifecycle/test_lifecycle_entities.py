@@ -18,6 +18,7 @@ from tests.helpers import settings, snapshot, status
 from tests.ha_stubs import FakeCharacteristic
 from tests.ha_stubs import FakeClient
 from custom_components.allpowers_ble.client import AllpowersBLEClient
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from tests.homeassistant._lifecycle.support import (
     StatefulFakeClient,
     _make_entry,
@@ -312,6 +313,7 @@ async def test_pending_transaction_blocks_real_service_until_notification(
         "switch", "turn_on", {"entity_id": first_id}, blocking=True
     )
     assert len(transport.writes) == 1
+
     current_snapshot = client.snapshot()
     assert current_snapshot.status is not None
     assert current_snapshot.settings is not None
@@ -400,6 +402,120 @@ async def test_pending_transaction_blocks_real_service_until_notification(
     await hass.async_block_till_done()
     assert client._pending_output_transaction is None
     assert client._pending_settings_transaction is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("poll_delay", [0.0, 1.5], ids=["immediate", "delayed"])
+async def test_real_entities_publish_status_expiry_after_silent_maintenance_poll(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    poll_delay: float,
+) -> None:
+    """A completed silent poll cannot hide status expiry from real entities."""
+    del enable_custom_integrations, bluetooth_callbacks
+    import custom_components.allpowers_ble.client as client_module
+    import custom_components.allpowers_ble.coordinator as coordinator_module
+    from custom_components.allpowers_ble.protocol import StateUnavailableError
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(coordinator_module, "monotonic", lambda: clock["now"])
+    real_client_type = client_module.AllpowersBLEClient
+    clients: list[AllpowersBLEClient] = []
+    transports: list[FakeClient] = []
+
+    def create_client(**kwargs: Any) -> AllpowersBLEClient:
+        client = real_client_type(**kwargs)
+        transport = FakeClient()
+        monkeypatch.setattr(client, "_loop_time", lambda: clock["now"])
+
+        async def start() -> None:
+            client._client = cast(BleakClient, transport)
+            client._write_characteristic = cast(
+                BleakGATTCharacteristic, FakeCharacteristic()
+            )
+            client._active_session_generation = 1
+            client._connected = True
+            client._connected_monotonic = clock["now"]
+            client._last_packet_monotonic = clock["now"]
+            client._last_status_request_monotonic = clock["now"]
+            client._status = status(dc_enabled=False, raw_flags=0x10)
+            client._status_monotonic = clock["now"]
+            client._settings = settings(eco_enabled=False, raw_flags=0xA0)
+            client._settings_monotonic = clock["now"]
+            client._ready_event.set()
+            client._emit_update()
+
+        async def wait_ready(_timeout: float) -> None:
+            return None
+
+        monkeypatch.setattr(client, "async_start", start)
+        monkeypatch.setattr(client, "async_wait_ready", wait_ready)
+        clients.append(client)
+        transports.append(transport)
+        return client
+
+    monkeypatch.setattr(client_module, "AllpowersBLEClient", create_client)
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options=ConnectionOptions(
+            status_interval=14,
+            stale_timeout=15,
+            watchdog_timeout=45,
+            settings_keepalive=False,
+        ).as_dict(),
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = clients[0]
+    transport = transports[0]
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("switch", DOMAIN, f"{address}_ac_output")
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None and state.state == "off"
+    clock["now"] = 114.0
+    original_write = transport.write_gatt_char
+
+    async def delayed_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        clock["now"] += poll_delay
+        await original_write(characteristic, data, response=response)
+
+    monkeypatch.setattr(transport, "write_gatt_char", delayed_write)
+
+    async def stop_at_116(timeout: float | None) -> None:
+        assert timeout is not None
+        clock["now"] = min(116.0, clock["now"] + timeout)
+        if clock["now"] >= 116.0:
+            client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_at_116)
+    await client._maintenance_loop()
+    await hass.async_block_till_done()
+
+    assert clock["now"] == 116.0
+    assert len(transport.writes) == 1
+    assert not client._freshness(clock["now"])[0]
+    assert not entry.runtime_data.coordinator.status_is_fresh
+    state = hass.states.get(entity_id)
+    assert state is not None and state.state == "unavailable"
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": entity_id}, blocking=True
+    )
+    assert len(transport.writes) == 1
+    with pytest.raises(StateUnavailableError):
+        await client.async_set_ac(True)
+    assert len(transport.writes) == 1
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
 
 
 @pytest.mark.asyncio

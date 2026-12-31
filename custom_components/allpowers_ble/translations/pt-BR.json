@@ -20,7 +20,7 @@
       "not_supported": "O dispositivo selecionado não é compatível com esta integração.",
       "notify_failed": "O dispositivo se conectou, mas a configuração das notificações falhou antes que a telemetria fosse validada.",
       "timeout": "O dispositivo se conectou, mas não retornou um quadro de status válido antes do fim do tempo limite.",
-      "transport_cleanup_failed": "Uma verificação Bluetooth anterior não conseguiu confirmar que a conexão foi encerrada. Reinicie o Home Assistant antes de tentar novamente.",
+      "transport_cleanup_failed": "Uma verificação Bluetooth anterior não conseguiu confirmar que a conexão foi encerrada. Verifique se o adaptador ou proxy Bluetooth está disponível e tente novamente. Se o erro persistir, reinicie o Home Assistant.",
       "unknown": "Ocorreu um erro inesperado ao validar o dispositivo. Consulte os logs para obter detalhes."
     },
     "step": {

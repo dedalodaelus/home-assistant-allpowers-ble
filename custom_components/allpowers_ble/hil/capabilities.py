@@ -11,8 +11,11 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from ..const import DOMAIN
-from ..entity import runtime_model_support
-from ..device_client.model_support import ModelFeature, model_feature_capability
+from ..device_client.model_support import (
+    ModelFeature,
+    model_feature_capability,
+    resolve_runtime_model_support,
+)
 from ..protocol.codec import observed_version
 
 _SCHEMA: dict[Any, Any] = {
@@ -43,41 +46,58 @@ async def ws_capabilities(
         _deny(connection, msg, "not_ready")
         return
 
-    coordinator = runtime.coordinator
-    data = coordinator.data
-    support = runtime_model_support(coordinator)
-    settings = data.settings
+    client = runtime.client
+    summary = client.diagnostic_summary()
+    data = client.snapshot()
+    options = client.options
+    write_authority_revoked = client.write_authority_revoked
+
+    generation = summary.session.generation
+    if type(generation) is not int or generation < 1:
+        generation = None
+    connected = bool(
+        summary.session.logical_connected
+        and summary.session.transport_connected
+        and generation is not None
+    )
+    status_fresh = bool(
+        connected and summary.telemetry.status.state == "current_session_fresh"
+    )
+    settings_fresh = bool(
+        connected and summary.telemetry.settings.state == "current_session_fresh"
+    )
     hardware = data.session_hardware_version
     raw_hardware = data.session_raw_hardware_version
-    settings_fresh = coordinator.settings_are_fresh
     if (
         hardware is None
         and raw_hardware is None
         and settings_fresh
-        and settings is not None
+        and data.settings is not None
     ):
-        hardware = settings.hardware_version
-        raw_hardware = settings.raw_hardware_version
+        hardware = data.settings.hardware_version
+        raw_hardware = data.settings.raw_hardware_version
     firmware = (
-        settings.firmware_version if settings is not None and settings_fresh else None
-    )
-    raw_firmware = (
-        settings.raw_firmware_version
-        if settings is not None and settings_fresh
+        data.settings.firmware_version
+        if data.settings is not None and settings_fresh
         else None
     )
-    options = runtime.client.options
-    generation = getattr(runtime.client, "active_session_generation", None)
-    if type(generation) is not int or generation < 1:
-        generation = None
-    if coordinator.connected and generation is not None:
+    raw_firmware = (
+        data.settings.raw_firmware_version
+        if data.settings is not None and settings_fresh
+        else None
+    )
+    support = resolve_runtime_model_support(
+        data.model_identity,
+        hardware_version=hardware,
+        raw_hardware_version=raw_hardware,
+        identity_conflicted=data.identity_conflicted,
+    )
+    if connected:
         hardware = observed_version(hardware, raw_hardware)
         firmware = observed_version(firmware, raw_firmware)
     else:
         hardware = firmware = None
-    status_notification_count = getattr(
-        runtime.client, "session_status_notification_count", None
-    )
+    status_notification_count = summary.session.status_notifications_in_session
     if (
         generation is None
         or type(status_notification_count) is not int
@@ -86,13 +106,13 @@ async def ws_capabilities(
         status_notification_count = None
 
     capability_flags = support.capabilities
-    status = getattr(data, "status", None)
+    status = data.status
     output_states = {
         "ac_output": status.ac_enabled if status is not None else None,
         "dc_output": status.dc_enabled if status is not None else None,
         "light_output": status.light_enabled if status is not None else None,
     }
-    if not coordinator.status_is_fresh:
+    if not status_fresh:
         output_states = dict.fromkeys(output_states)
     feature_snapshots = {}
     for feature in ModelFeature:
@@ -102,11 +122,11 @@ async def ws_capabilities(
             "production_authorized": bool(fact.production_authorized),
             "candidate_hil_eligible": bool(fact.hil_candidate_eligible),
             "runtime_ready": bool(
-                coordinator.connected
+                connected
                 and not data.identity_conflicted
-                and not runtime.client.has_pending_transaction
+                and not summary.pending_operation
                 and (
-                    coordinator.status_is_fresh
+                    status_fresh
                     if feature
                     in {
                         ModelFeature.AC_OUTPUT,
@@ -116,6 +136,7 @@ async def ws_capabilities(
                     }
                     else settings_fresh
                 )
+                and (feature is ModelFeature.TELEMETRY or not write_authority_revoked)
             ),
         }
     result = {
@@ -142,13 +163,13 @@ async def ws_capabilities(
             "car_charger_enabled": bool(options.enable_car_charger),
         },
         "features": feature_snapshots,
-        "connected": bool(coordinator.connected),
-        "status_fresh": bool(coordinator.status_is_fresh),
+        "connected": connected,
+        "status_fresh": status_fresh,
         "settings_fresh": bool(settings_fresh),
         "session_generation": generation,
-        "observed_route": getattr(runtime.client, "observed_route", "unverified"),
+        "observed_route": summary.route.observed_route or "unverified",
         "status_notification_count": status_notification_count,
-        "pending_transaction": bool(runtime.client.has_pending_transaction),
+        "pending_transaction": bool(summary.pending_operation),
         # Candidate HIL controls may intentionally have no production switch
         # entity. Expose only the current, fresh protocol booleans needed for
         # guarded preflight/readback; stale values remain explicitly unknown.

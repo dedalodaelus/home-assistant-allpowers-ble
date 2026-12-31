@@ -90,6 +90,67 @@ def test_identifying_device_name_notification_persists_identity(
     assert client.snapshot().model_identity == "R600"
 
 
+def test_passive_observations_toggle_hint_once_and_ignore_unsupported_names() -> None:
+    passive_changes: list[bool] = []
+    client = AllpowersBLEClient(
+        hass=_fake_home_assistant(),
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        passive_hint_callback=passive_changes.append,
+        options=ConnectionOptions(),
+    )
+
+    assert client._observe_model_identity("AP S700 V2.0")
+    assert bool(client._passive_hint)
+    assert tuple(passive_changes) == (True,)
+    assert not client._observe_model_identity("AP S700 V2.0")
+    assert tuple(passive_changes) == (True,)
+
+    client._observe_model_identity("AP S700")
+    assert bool(client._passive_hint)
+    assert tuple(passive_changes) == (True,)
+
+    client._observe_model_identity("ALLPOWERS R600")
+    assert not bool(client._passive_hint)
+    assert tuple(passive_changes) == (True, False)
+
+
+def test_passive_hint_persists_before_conflicted_identity_is_validated() -> None:
+    passive_changes: list[bool] = []
+    client = AllpowersBLEClient(
+        hass=_fake_home_assistant(),
+        address="AA:BB:CC:DD:EE:FF",
+        advertised_name="ALLPOWERS",
+        device_identity="",
+        identity_conflicted=True,
+        passive_hint_callback=passive_changes.append,
+        options=ConnectionOptions(),
+    )
+
+    client._observe_model_identity("AP S700 V2.0")
+
+    assert client._passive_hint
+    assert client._identity_conflicted
+    assert passive_changes == [True]
+
+
+def test_s700_identity_is_adopted_after_a_same_device_address_change() -> None:
+    identities: list[str] = []
+    client, _ = _connected_client()
+    client.address = "11:22:33:44:55:66"
+    client._device_identity = ""
+    client._advertised_name = "ALLPOWERS"
+    client._passive_hint = True
+    client._model_identity_callback = identities.append
+
+    assert client._observe_model_identity("AP S700 V2.0")
+
+    assert client._device_identity == "S700 V2.0"
+    assert client._passive_hint
+    assert identities == ["S700 V2.0"]
+
+
 @pytest.mark.parametrize("device_name", ["AP R600 V2.0", "AP R600 V2.0 CE3A"])
 def test_model_identity_persistence_waits_for_current_session_settings(
     device_name: str,
@@ -145,6 +206,7 @@ def test_contradictory_model_advertisement_is_read_only_until_resolved() -> None
         device_identity="AP R600 V2.0",
         options=ConnectionOptions(),
     )
+    client._activate_session_generation()
     client._connected = True
     client._settings = _settings()
     client._settings_monotonic = monotonic()
@@ -183,6 +245,7 @@ def test_verified_family_contradiction_stays_read_only_across_restart(
             conflict=conflicted
         ),
     )
+    client._activate_session_generation()
     client._connected = True
     client._settings = _settings()
     client._settings_monotonic = monotonic()
@@ -205,6 +268,7 @@ def test_verified_family_contradiction_stays_read_only_across_restart(
             conflict=conflicted
         ),
     )
+    restarted._activate_session_generation()
     restarted._connected = True
     restarted.update_advertisement(SimpleNamespace(name="AA:BB:CC:DD:EE:FF", rssi=-54))
     settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
@@ -396,6 +460,7 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
         ),
         options=ConnectionOptions(),
     )
+    client._activate_session_generation()
     client._connected = True
 
     client.update_advertisement(SimpleNamespace(name=rejected_identity, rssi=-55))
@@ -418,6 +483,7 @@ def test_first_rejected_identity_stays_recoverable_after_restart(
         ),
         options=ConnectionOptions(),
     )
+    restarted._activate_session_generation()
     restarted._connected = True
     restarted.update_advertisement(SimpleNamespace(name="AA:BB:CC:DD:EE:FF", rssi=-54))
     assert restarted.snapshot().model_identity == ""

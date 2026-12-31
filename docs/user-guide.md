@@ -45,8 +45,9 @@ For real hardware qualification workflow, see
 ## Requirements
 
 <!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->
-- Project support baseline: Home Assistant **2026.11.3** is the exact tested release. Later releases may work but are not claimed as tested; older releases are outside declared support.
-- The HACS minimum (**2026.11.3**) is an installation floor, not a compatibility guarantee for later releases.
+- Home Assistant **2026.12.3** is the selected release that passes the complete test suite.
+- The HACS minimum (**2026.11.3**) is the installation floor; in CI, only the real HA suite runs against that version.
+- Intermediate or later releases may work but are not claimed as tested; versions below the minimum are unsupported.
 <!-- END HA SUPPORT BASELINE -->
 
 - Marketplace (built into Home Assistant 2026.11 and later) for the recommended
@@ -89,8 +90,8 @@ remains installed but cannot be updated by Marketplace. Do not remove or
 reinstall a working ALLPOWERS BLE integration because of catalog inclusion or
 migration. See the [official Marketplace migration
 notes](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
-for other HACS changes. Home Assistant releases below the selected support
-baseline listed above are outside this project's support policy.
+for other HACS changes. Home Assistant releases below the HACS minimum listed
+above are outside this project's support policy.
 
 ### Custom repository fallback (optional)
 
@@ -749,7 +750,14 @@ entry until Home Assistant restarts; an integration reload is not sufficient.
   reject conflicting same-device migration before it starts. If an unexpected
   registry update fails mid-migration, the pending transition remains retryable;
   no source records are deleted by same-device migration.
-- Reconfigure performs an active probe before applying changes.
+- Reconfigure validates the candidate over GATT before applying changes. Active
+  profiles request status; known passive devices wait for pushed status.
+- A known passive station keeps passive status acquisition across Home Assistant
+  restarts and same-address Reconfigure. Choosing **Same physical device** carries
+  the hint to its new address; **Replacement device** does not carry it to the
+  replacement.
+- The hint only suppresses status requests. It does not establish model identity
+  or enable writes.
 - If Core reports `FAILED_UNLOAD`, restart Home Assistant rather than reloading.
   Reconfiguration is blocked and saved options remain pending until restart.
   Output and settings writes, including keepalive, stop when unloading starts;

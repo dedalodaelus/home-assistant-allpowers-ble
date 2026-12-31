@@ -147,15 +147,43 @@ the test runner remains resolvable. Other Home Assistant transitive dependencies
 remain resolver-managed.
 
 <!-- BEGIN SELECTED HA BASELINE (managed by scripts/sync_ha_test_deps.py) -->
-The selected baseline is Home Assistant `2026.11.3` with
-`pytest-homeassistant[bluetooth]==2026.11.3`. This exact HA release is the
-project's officially tested and supported version. Later releases may work but
-are not claimed as tested; older releases are outside declared support. The
-HACS minimum is an installation floor, not a compatibility guarantee for later
-releases.
+The selected test release is Home Assistant `2026.12.3` with
+`pytest-homeassistant[bluetooth]==2026.12.3`. This exact HA release is the
+release that passes the complete test suite. The HACS minimum is
+`2026.11.3`, the installation floor; in CI, only the real HA suite runs
+against it. Intermediate or later releases may work but are not claimed as
+tested; versions below the minimum are unsupported.
 
-[HA 2026.11.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.11.3/packages/pytest-homeassistant/README.md)
+[HA 2026.12.3 fixture documentation](https://github.com/home-assistant/core/blob/2026.12.3/packages/pytest-homeassistant/README.md)
 <!-- END SELECTED HA BASELINE -->
+
+The selected release in `requirements_test.txt` is the release run through the
+complete CI test suite. `hacs.json` sets a separate installation floor. The
+`real_ha_tests` CI job has `selected` and `minimum` matrix branches: `selected`
+uses the checked-in test stack, while `minimum` reads `hacs.json`, installs the
+matching HA and fixture, synchronizes a disposable runner checkout, then runs
+the real Home Assistant suite. The minimum branch does not run the remaining
+unit suites.
+
+To reproduce the minimum branch, use a disposable copy of the checkout and a
+clean Python 3.14 environment. The synchronizer changes generated test-stack
+and support files in that copy, while preserving `hacs.json`:
+
+```bash
+HA_VERSION="$(python -c 'from scripts.hil.ha_version import minimum_ha_version; print(minimum_ha_version())')"
+uv pip install --python "$(command -v python)" \
+  "homeassistant==$HA_VERSION" \
+  "pytest-homeassistant[bluetooth]==$HA_VERSION"
+python scripts/sync_ha_test_deps.py --sync --ha-version "$HA_VERSION"
+uv pip install --python "$(command -v python)" -r requirements_test.txt -r requirements_hil.txt
+uv pip check --python "$(command -v python)"
+python scripts/sync_ha_test_deps.py --check
+USE_REAL_HOMEASSISTANT=1 pytest tests/homeassistant
+```
+
+Raising the HACS minimum is a separate support decision: edit `hacs.json` and
+run the synchronizer again. The selected test release must be at least as new
+as the installation floor.
 
 Maintainers select releases manually, normally the latest patch of the previous
 monthly release series. This is guidance, not an automatic selection or a hard
@@ -194,10 +222,11 @@ complete copy of the managed baseline tree beside that requirements file; the
 command does not update support files in the repository checkout on its behalf.
 
 Review the generated diff against those exact installed manifests, then run the
-ordinary CI suite. `requirements_test.txt` is the single source for HA and fixture
-versions: CI installs those pins, then `--check` confirms the installed versions
-and every managed requirement matches the installed HA manifests and fixture
-metadata before running `uv pip check`. The synchronizer derives the fixture pin
+ordinary CI suite. `requirements_test.txt` is the selected HA and fixture stack;
+the minimum CI branch regenerates that stack from `hacs.json` in its disposable
+checkout. `--check` confirms the installed versions and every managed requirement
+match the installed HA manifests and fixture metadata before `uv pip check`. The
+synchronizer derives the fixture pin
 from the HA version, requires its `bluetooth` extra, derives the exact xdist pin
 from the selected fixture, and rejects mismatched pins or an installed legacy
 fixture. If an HA manifest
@@ -643,7 +672,7 @@ repository contract accepts equivalent Python major/minor spellings and fails
 when a Python Docker or static-analysis projection becomes stale.
 
 Use the Dev Container for a matching local uv. Outside it, install the pinned
-version with the installer used on that machine; `uv self update 0.13.5`
+version with the installer used on that machine; `uv self update 0.13.6`
 works for uv installed by the standalone installation script, while
 package-managed installations must be updated through their package manager.
 
@@ -999,7 +1028,7 @@ telemetry, entity creation, and unload use a controlled fake BLE client with the
 installed Home Assistant runtime. This validates the packaged software path; it
 does not prove physical BLE delivery, convergence, or device compatibility.
 The full sequence took 17.61 seconds in a Python 3.14.10 Dev Container with the
-selected HA 2026.11.3 stack; CI reports its own elapsed time because runner load
+HA 2026.11.3 stack; CI reports its own elapsed time because runner load
 varies.
 
 ## Manual Home Assistant development

@@ -36,12 +36,60 @@ def _config_flow_step(workflow: dict[str, Any]) -> dict[str, Any]:
     return next(step for step in steps if step.get("id") == "config_flow_tests")
 
 
+def _real_ha_job() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    workflow = yaml.load(
+        Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["real_ha_tests"]
+    return job, job["steps"]
+
+
 def test_ci_contract_preserves_post_merge_jobs_and_pr_evidence() -> None:
     errors: list[str] = []
 
     validate_workflow_contracts._validate_ci_post_merge_contract(errors)
 
     assert errors == []
+
+
+def test_real_ha_matrix_selects_tested_and_hacs_minimum_stacks() -> None:
+    job, steps = _real_ha_job()
+    selection = next(step for step in steps if step.get("id") == "select_stack")
+    install = next(step for step in steps if step.get("id") == "dependencies")
+    summary = next(
+        step
+        for step in steps
+        if step.get("name") == "Summarize real Home Assistant job phases"
+    )
+    run = selection["run"]
+
+    assert job["name"] == "Real Home Assistant lifecycle harness (${{ matrix.shard }})"
+    assert job["strategy"]["fail-fast"] == "false"
+    assert job["strategy"]["matrix"]["shard"] == ["selected", "minimum"]
+    assert "if" not in selection
+    assert steps.index(selection) < steps.index(install)
+    assert selection["env"]["CI_SHARD"] == "${{ matrix.shard }}"
+    selected_branch, minimum_branch = run.split('elif [ "$CI_SHARD" = minimum ]', 1)
+    assert 'if [ "$CI_SHARD" = selected ]' in run
+    assert "sed -nE 's/^homeassistant==" in selected_branch
+    assert '"${#versions[@]}" -ne 1' in selected_branch
+    assert 'elif [ "$CI_SHARD" = minimum ]' in run
+    assert "minimum_ha_version()" in run
+    assert "uv pip install" not in selected_branch
+    assert "scripts/sync_ha_test_deps.py" not in selected_branch
+    assert '"homeassistant==$version"' in minimum_branch
+    assert '"pytest-homeassistant[bluetooth]==$version"' in minimum_branch
+    assert (
+        'scripts/sync_ha_test_deps.py --sync --ha-version "$version"' in minimum_branch
+    )
+    assert "2026.11.3" not in run
+    assert summary["env"]["CI_SHARD"] == "${{ matrix.shard }}"
+    assert (
+        summary["env"]["CI_PHASE_SELECT_STACK"] == "${{ steps.select_stack.outcome }}"
+    )
+    assert all("continue-on-error" not in step for step in steps)
+    assert all("|| true" not in step.get("run", "") for step in steps)
 
 
 @pytest.mark.parametrize("branch", ["main", "devel"])

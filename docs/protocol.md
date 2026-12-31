@@ -265,8 +265,10 @@ Production **output and settings write commands** require a verified profile. Th
 The latest advertisement does not have to repeat a persisted canonical identity:
 generic or missing names do not erase it. A conflicting specific model identity
 blocks writable capabilities until a later identity observation and current-session
-settings telemetry resolve the conflict. Cached settings from an earlier GATT
-session cannot satisfy the revision check.
+settings telemetry resolve the conflict. Profiles with passive telemetry may
+use a compatible status frame from the current connected GATT session as that
+evidence. Cached settings or status from an earlier GATT session cannot resolve
+the conflict.
 
 At runtime, the BLE client re-evaluates revision-aware profile capabilities for
 every write inside the operation lock. Output, settings, and settings-keepalive

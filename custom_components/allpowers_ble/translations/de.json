@@ -20,7 +20,7 @@
       "not_supported": "Das ausgewählte Gerät ist mit dieser Integration nicht kompatibel.",
       "notify_failed": "Das Gerät wurde verbunden, aber die Benachrichtigungen konnten nicht eingerichtet werden, bevor die Telemetrie geprüft wurde.",
       "timeout": "Das Gerät wurde verbunden, hat aber vor Ablauf des Zeitlimits keinen gültigen Statusrahmen zurückgegeben.",
-      "transport_cleanup_failed": "Bei einem vorherigen Bluetooth-Verbindungstest konnte nicht bestätigt werden, dass die Verbindung getrennt wurde. Starte Home Assistant neu, bevor du es erneut versuchst.",
+      "transport_cleanup_failed": "Bei einem vorherigen Bluetooth-Verbindungstest konnte nicht bestätigt werden, dass die Verbindung getrennt wurde. Prüfe, ob der Bluetooth-Adapter oder Proxy verfügbar ist, und versuche es erneut. Wenn der Fehler weiterhin besteht, starte Home Assistant neu.",
       "unknown": "Unerwarteter Fehler beim Überprüfen des Geräts. Weitere Informationen findest du in den Protokollen."
     },
     "step": {

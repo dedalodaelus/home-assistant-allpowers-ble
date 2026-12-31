@@ -13,13 +13,34 @@ if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
 
 
+def canonical_initial_identity(
+    device_identity: str | None, identity_conflicted: bool
+) -> str:
+    """Return a stored identity that is safe to use as the initial model."""
+    identity = canonical_model_identity(device_identity)
+    if (
+        identity_conflicted
+        and identity is not None
+        and not identify_model(identity).supported
+    ):
+        return ""
+    return identity or ""
+
+
 def _observe_model_identity(owner: AllpowersDeviceClient, name: str) -> bool:
     """Track the latest specific model observation without replacing conflicts."""
     observed_identity = canonical_model_identity(name)
     if observed_identity is None:
         return False
+    observed_support = identify_model(observed_identity)
+    if (
+        observed_support.passive_telemetry
+        and not identify_model(owner._device_identity).passive_telemetry
+    ):
+        _set_passive_hint(owner, True)
+    elif observed_support.supported and not observed_support.passive_telemetry:
+        _set_passive_hint(owner, False)
     if not owner._device_identity:
-        observed_support = identify_model(observed_identity)
         if not observed_support.supported:
             owner._pending_model_identity = None
             owner._pending_model_identity_generation = None
@@ -58,6 +79,14 @@ def _observe_model_identity(owner: AllpowersDeviceClient, name: str) -> bool:
         owner._device_identity != previous_identity
         or owner._identity_conflicted != previous_conflict
     )
+
+
+def _set_passive_hint(owner: AllpowersDeviceClient, active: bool) -> None:
+    if owner._passive_hint is active:
+        return
+    owner._passive_hint = active
+    if owner._passive_hint_callback is not None:
+        owner._passive_hint_callback(active)
 
 
 def _persist_model_identity_if_validated(owner: AllpowersDeviceClient) -> None:

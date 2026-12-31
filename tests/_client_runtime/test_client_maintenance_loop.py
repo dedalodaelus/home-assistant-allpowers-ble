@@ -353,3 +353,433 @@ async def test_overdue_poll_on_silently_dropped_transport_does_not_spin(
     assert fake.disconnect_calls == 1
     assert client._active_session_generation is None
     assert client.functional_recovery_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("poll_delay", [0.0, 1.5], ids=["immediate", "delayed"])
+async def test_silent_poll_publishes_freshness_at_return_without_changing_cadence(
+    poll_delay: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14,
+        stale_timeout=15,
+        watchdog_timeout=45,
+        settings_stale_timeout=60,
+        settings_keepalive=False,
+    )
+    options.validate()
+    client = make_client(options)
+    fake = connect_fake(client)
+    now = [114.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+    original_write = fake.write_gatt_char
+
+    async def delayed_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        now[0] += poll_delay
+        await original_write(characteristic, data, response=response)
+
+    monkeypatch.setattr(fake, "write_gatt_char", delayed_write)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        if timeout is not None:
+            now[0] += timeout
+            if poll_delay == 0 and now[0] == 115.0:
+                now[0] += 0.001
+        if poll_delay > 0 or len(waits) == 2:
+            client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    if poll_delay == 0:
+        assert publications == [
+            (114.0, (True, True)),
+            (115.001, (False, True)),
+        ]
+        assert waits == [pytest.approx(1.0), pytest.approx(12.999)]
+    else:
+        assert publications == [
+            (114.0, (True, True)),
+            (115.5, (False, True)),
+        ]
+        assert waits == [pytest.approx(14.0)]
+        with pytest.raises(client_module.StateUnavailableError):
+            await client.async_set_ac(True)
+        assert len(fake.writes) == 1
+
+
+@pytest.mark.asyncio
+async def test_settings_expiry_is_published_after_silent_status_poll(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14,
+        stale_timeout=15,
+        watchdog_timeout=45,
+        settings_stale_timeout=60,
+        settings_keepalive=False,
+    )
+    options.validate()
+    client = make_client(options)
+    connect_fake(client)
+    now = [114.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 114.0
+    client._status_monotonic = 114.0
+    client._settings_monotonic = 55.4
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+
+    async def delayed_write(*_args: object, **_kwargs: object) -> None:
+        now[0] += 1.5
+
+    monkeypatch.setattr(client._client, "write_gatt_char", delayed_write)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    assert publications == [(114.0, (True, True)), (115.5, (True, False))]
+    assert waits == [pytest.approx(13.5)]
+
+
+@pytest.mark.asyncio
+async def test_new_status_during_silent_poll_keeps_published_state_fresh(
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14,
+        stale_timeout=15,
+        watchdog_timeout=45,
+        settings_stale_timeout=60,
+        settings_keepalive=False,
+    )
+    options.validate()
+    client = make_client(options)
+    fake = connect_fake(client)
+    now = [114.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+    original_write = fake.write_gatt_char
+
+    async def delayed_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        now[0] += 1.5
+        await original_write(characteristic, data, response=response)
+        notification_characteristic = client._write_characteristic
+        assert notification_characteristic is not None
+        client._notification_handler(
+            notification_characteristic,
+            bytearray(status_frame),
+        )
+
+    monkeypatch.setattr(fake, "write_gatt_char", delayed_write)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    assert publications == [(114.0, (True, True)), (115.5, (True, True))]
+    assert waits == [pytest.approx(14.0)]
+    assert len(fake.writes) == 1
+
+
+@pytest.mark.asyncio
+async def test_keepalive_return_publishes_status_expiry(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    status_frame: bytes,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14,
+        stale_timeout=15,
+        watchdog_timeout=45,
+        settings_stale_timeout=120,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    options.validate()
+    client = make_client(options)
+    fake = connect_fake(client)
+    client.__dict__["_device_identity"] = None
+    client._settings = None
+    now = [100.0]
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    notification_characteristic = client._write_characteristic
+    assert notification_characteristic is not None
+    settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
+    name_frame = notification_builder(0x35, b"AP R600 V2.0")
+    client._notification_handler(notification_characteristic, bytearray(status_frame))
+    client._notification_handler(notification_characteristic, bytearray(settings_frame))
+    client._notification_handler(notification_characteristic, bytearray(name_frame))
+    assert client._runtime_model_support().capabilities.write_settings_keepalive
+    client._last_status_request_monotonic = 114.0
+    client._last_settings_keepalive_monotonic = 54.0
+    client._initial_settings_keepalive_pending = False
+    now[0] = 114.0
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+    original_write = fake.write_gatt_char
+
+    async def delayed_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        now[0] += 1.5
+        await original_write(characteristic, data, response=response)
+
+    monkeypatch.setattr(fake, "write_gatt_char", delayed_write)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    assert publications == [(115.5, (False, True))]
+    assert waits == [pytest.approx(12.5)]
+    assert len(fake.writes) == 1
+    assert client._pending_settings_transaction is not None
+
+
+@pytest.mark.asyncio
+async def test_session_end_during_status_poll_does_not_retry_old_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14, stale_timeout=15, watchdog_timeout=45
+    )
+    client = make_client(options)
+    fake = connect_fake(client)
+    now = [114.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+    original_write = fake.write_gatt_char
+
+    async def end_session_during_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        now[0] += 1.5
+        await original_write(characteristic, data, response=response)
+        client._connected = False
+        client._active_session_generation = None
+
+    monkeypatch.setattr(fake, "write_gatt_char", end_session_during_write)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    assert publications == [(114.0, (True, True)), (115.5, (False, False))]
+    assert waits == [None]
+    assert len(fake.writes) == 1
+    assert fake.disconnect_calls == 0
+    assert client._active_session_generation is None
+
+
+@pytest.mark.asyncio
+async def test_fresh_replacement_session_is_not_published_as_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14, stale_timeout=15, watchdog_timeout=45
+    )
+    client = make_client(options)
+    fake = connect_fake(client)
+    client._session_generation_counter = 1
+    now = [114.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+    original_write = fake.write_gatt_char
+
+    async def replace_session_during_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        now[0] += 1.5
+        await original_write(characteristic, data, response=response)
+        client._connected = False
+        client._emit_freshness_change(now[0])
+        client._activate_session_generation()
+        client._connected = True
+        client._connected_monotonic = now[0]
+        client._last_packet_monotonic = now[0]
+        client._status = status()
+        client._status_monotonic = now[0]
+        client._settings_monotonic = now[0]
+
+    monkeypatch.setattr(fake, "write_gatt_char", replace_session_during_write)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    assert publications == [
+        (114.0, (True, True)),
+        (115.5, (False, False)),
+        (115.5, (True, True)),
+    ]
+    assert waits == [pytest.approx(0.001)]
+    assert len(fake.writes) == 1
+    assert client._active_session_generation == 2
+
+
+@pytest.mark.asyncio
+async def test_watchdog_expiring_during_poll_reconnects_once_next_iteration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14, stale_timeout=15, watchdog_timeout=45
+    )
+    client = make_client(options)
+    fake = connect_fake(client)
+    now = [143.5]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 129.5
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    original_write = fake.write_gatt_char
+
+    async def delayed_write(
+        characteristic: object, data: bytes, *, response: bool
+    ) -> None:
+        now[0] += 1.5
+        await original_write(characteristic, data, response=response)
+
+    monkeypatch.setattr(fake, "write_gatt_char", delayed_write)
+    reconnect_reasons: list[str] = []
+
+    async def reconnect(reason: str) -> None:
+        reconnect_reasons.append(reason)
+        client._connected = False
+        client._active_session_generation = None
+
+    monkeypatch.setattr(client, "async_reconnect", reconnect)
+    waits: list[float | None] = []
+
+    async def advance_to_watchdog(timeout: float | None) -> None:
+        waits.append(timeout)
+        if timeout is None:
+            client._stop_event.set()
+        else:
+            now[0] += timeout
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", advance_to_watchdog)
+    await client._maintenance_loop()
+
+    assert len(reconnect_reasons) == 1
+    assert "watchdog expired" in reconnect_reasons[0].lower()
+    assert waits == [pytest.approx(0.001), None]
+    assert len(fake.writes) == 1
+    assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_failed_status_poll_publishes_expiry_and_keeps_retry_delay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=14,
+        stale_timeout=15,
+        watchdog_timeout=45,
+        settings_stale_timeout=60,
+        settings_keepalive=False,
+    )
+    options.validate()
+    client = make_client(options)
+    fake = connect_fake(client)
+    now = [114.0]
+    client._connected_monotonic = 100.0
+    client._last_packet_monotonic = 100.0
+    client._status_monotonic = 100.0
+    client._settings_monotonic = 100.0
+    client._last_status_request_monotonic = 100.0
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    publications: list[tuple[float, tuple[bool, bool]]] = []
+    client.set_update_callback(
+        lambda: publications.append((now[0], client._freshness(now[0])))
+    )
+
+    async def fail_request() -> None:
+        now[0] += 1.5
+        raise TimeoutError
+
+    monkeypatch.setattr(client, "_request_maintenance_status", fail_request)
+    waits: list[float | None] = []
+
+    async def stop_after_wait(timeout: float | None) -> None:
+        waits.append(timeout)
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_wait)
+    await client._maintenance_loop()
+
+    assert publications == [(114.0, (True, True)), (115.5, (False, True))]
+    assert client._status_poll_retry_not_before_monotonic == pytest.approx(129.5)
+    assert waits == [pytest.approx(14.0)]
+    assert fake.writes == []

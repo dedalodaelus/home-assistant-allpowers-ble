@@ -24,10 +24,21 @@ Do not remove and recreate the entry unless recovery requires it.
 
 - Use **Settings -> Devices & services -> ALLPOWERS BLE -> Reconfigure**.
 - Reconfigure is for mutable entry data only: Bluetooth address and display name.
-- The flow runs the same active probe contract before applying changes.
+- The flow validates the candidate over GATT before applying changes. Known
+  passive devices wait for pushed status and receive no status-request frame.
 - If the selected address is already owned by another entry, the change is rejected.
 
 Use **Options** only for runtime timing and keepalive values.
+
+## An active station was announced as S700 V2.0
+
+If the integration observed a supported S700 V2.0 advertisement, it keeps that
+address in passive status mode across restarts. An active station with an
+incorrect S700 advertisement therefore receives no status requests until it
+advertises its correct model name. Keep the station advertising and wait for the
+correct name to appear, then reload the integration so it can apply the corrected
+identity. Editing the display label does not clear the hint. The passive hint does
+not grant write authority.
 
 ## Setup times out after connecting
 
@@ -147,7 +158,7 @@ requires fresh settings.
 | `runtime.route` | `verified` for an attributed live connection, `unverified` when the live transport lacks verified current-session evidence, or `none` without a live transport. The observed route, backend and evidence category describe the effective connection when available. Requested or discovered candidates and adapter/proxy identifiers are omitted. |
 | `runtime.telemetry.status` and `runtime.telemetry.settings` | `current_session_fresh` or `current_session_stale` according to the stream's timeout, `historical` for a cached value without a live current-session timestamp, or `absent` when there is no value. `age_s` is measured from the sample time, rounded to one decimal place, or null when the age is unknown. |
 | `runtime.pending_operation` | Whether a control transaction is awaiting an outcome. This observation gives neither a readiness decision nor a reservation. |
-| `runtime.recovery` | Whether bounded recovery is in progress or has stopped with a terminal failure, whether transport release is being retried, whether the live session completed its functional health check, and how many functional recoveries this client completed. The count survives reconnects and resets with a new client. |
+| `runtime.recovery` | Whether bounded recovery is in progress or has stopped with a terminal failure, whether transport release is being retried, whether a transport remains owned after its session ended (`transport_retained`), whether the live session completed its functional health check, and how many functional recoveries this client completed. `transport_retained` also covers a stalled release before retry begins; `transport_release_pending` reports retries only. The count survives reconnects and resets with a new client. |
 
 These are observations at download time. Cached status and settings describe
 reported telemetry and do not establish write authorization or physical success.
@@ -207,6 +218,12 @@ transport while release is uncertain. Check that the proxy is online and
 connected to Home Assistant. If the proxy does not return, or its entry is
 reloaded while cleanup remains uncertain, recovery cannot safely move to another
 proxy; a Home Assistant restart may be needed.
+
+If the proxy is lost during device setup or Reconfigure, the probe keeps the
+address reserved until release is confirmed. Restore the proxy and retry the
+flow; the next probe or runtime connection makes one bounded cleanup attempt
+using the original link evidence. If it remains blocked, restart Home Assistant
+to clear the retained lease.
 
 ## Aggressive timing causes proxy instability
 

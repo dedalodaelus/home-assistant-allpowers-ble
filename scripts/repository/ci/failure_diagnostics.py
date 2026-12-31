@@ -89,6 +89,7 @@ JOB_PHASES = {
         "checkout",
         "python",
         "uv",
+        "select_stack",
         "dependencies",
         "sync_policy",
         "tests",

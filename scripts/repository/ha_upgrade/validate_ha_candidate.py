@@ -24,7 +24,9 @@ from scripts.repository.ha_upgrade.support_baseline import UPGRADE_PATHS  # noqa
 
 ACTIVE_REQUIREMENTS = ROOT / "requirements_test.txt"
 CANDIDATE_REQUIREMENTS = ROOT / "requirements/ha-candidate/requirements.txt"
-UPGRADE_MANIFEST_PATHS = frozenset(UPGRADE_PATHS)
+UPGRADE_MANIFEST_PATHS = frozenset(
+    path for path in UPGRADE_PATHS if path != "hacs.json"
+)
 
 
 def validate_candidate(active_text: str, candidate_text: str) -> list[str]:

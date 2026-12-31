@@ -10,6 +10,7 @@ from scripts.ha_upgrade.publisher import (
     UPGRADE_MANIFESTS,
     PublicationError,
 )
+from scripts.repository.ha_upgrade.support_baseline import HACS_CONFIG
 from tests.repository.ha_upgrade.test_ha_upgrade_publisher import (
     APP_SLUG,
     BRANCH_SHA,
@@ -171,6 +172,30 @@ def test_existing_new_format_branch_rejects_unmanaged_support_edit(
     entry = api._entry(changed)
     api.blobs[entry["sha"]] = changed
     api.trees[BRANCH_TREE]["README.md"] = entry
+
+    with pytest.raises(
+        PublicationError,
+        match="support files contain changes beyond the selected baseline",
+    ):
+        _publish(repo, base_sha, api, "2026.11.4")
+
+    assert _calls(api, "POST", "git/commits") == []
+    assert _calls(api, "PATCH", f"git/refs/heads/{BRANCH}") == []
+    assert _calls(api, "PATCH", "pulls/17") == []
+
+
+def test_existing_new_format_branch_rejects_hacs_minimum_edit_before_api_write(
+    upgrade_repo: tuple[Path, str],
+) -> None:
+    repo, base_sha = upgrade_repo
+    _write_upgrade(repo, "2026.11.4")
+    api = FakeGitHubAPI(base_sha)
+    api.install_existing_branch(version="2026.11.4")
+    content = api.blobs[api.trees[BRANCH_TREE][HACS_CONFIG]["sha"]]
+    changed = content.replace(b'"2026.11.3"', b'"2026.11.4"')
+    entry = api._entry(changed)
+    api.blobs[entry["sha"]] = changed
+    api.trees[BRANCH_TREE][HACS_CONFIG] = entry
 
     with pytest.raises(
         PublicationError,

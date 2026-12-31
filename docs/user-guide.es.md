@@ -44,8 +44,9 @@ Para cualificar hardware real, sigue la [guía de cualificación HIL](hil-qualif
 ## Requisitos
 
 <!-- BEGIN HA SUPPORT BASELINE (managed by scripts/sync_ha_test_deps.py) -->
-- Base de soporte del proyecto: Home Assistant **2026.11.3** es la versión exacta probada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
-- El mínimo de HACS (**2026.11.3**) es un requisito de instalación, no una garantía de compatibilidad con versiones posteriores.
+- Home Assistant **2026.12.3** es la versión seleccionada que supera la suite completa de pruebas.
+- El mínimo de HACS (**2026.11.3**) es el suelo de instalación; en CI, solo la suite de HA real se ejecuta con esa versión.
+- Las versiones intermedias o posteriores podrían funcionar, pero no se declaran probadas; las anteriores al mínimo quedan fuera de soporte.
 <!-- END HA SUPPORT BASELINE -->
 
 - Marketplace (integrado en Home Assistant 2026.11 y posteriores) para el método
@@ -91,8 +92,7 @@ ALLPOWERS BLE por aparecer en el catálogo o por la migración. Consulta las
 [notas oficiales sobre la migración a
 Marketplace](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs)
 para conocer otros cambios de HACS. Las versiones de Home Assistant anteriores
-a la base de soporte seleccionada indicada arriba quedan fuera de la política
-del proyecto.
+al mínimo de HACS indicado arriba quedan fuera de la política del proyecto.
 
 ### Alternativa mediante repositorio personalizado (opcional)
 
@@ -761,7 +761,14 @@ reiniciar Home Assistant; no basta con recargar la integracion.
   sin modificar otras entradas. Las colisiones se rechazan antes de iniciar la
   migracion. Un fallo inesperado durante la actualizacion conserva la transicion
   pendiente para reintentarla; migrar no elimina los registros originales.
-- La reconfiguracion ejecuta un probe activo antes de aplicar cambios.
+- La reconfiguracion valida el candidato por GATT antes de aplicar cambios. Los
+  perfiles activos solicitan estado; las estaciones pasivas conocidas esperan
+  notificaciones push y conservan ese modo tras
+  reiniciar Home Assistant y al reconfigurar la misma direccion.
+- **Mismo dispositivo** traslada la pista pasiva a la nueva direccion;
+  **Dispositivo de sustitucion** no la transfiere a la unidad nueva. La pista solo
+  suprime solicitudes de estado y no establece la identidad del modelo ni permite
+  escrituras.
 - Si Core indica `FAILED_UNLOAD`, reinicia Home Assistant en vez de recargar.
   Se bloquea la reconfiguracion y las opciones guardadas quedan pendientes hasta
   el reinicio. Las escrituras de salida y de ajustes, incluido el keepalive, se

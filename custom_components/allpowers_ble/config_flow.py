@@ -224,6 +224,7 @@ class AllpowersConfigFlow(ReconfigureFlow, domain=DOMAIN):
         *,
         address: str,
         advertised_name: str,
+        known_passive: bool = False,
     ) -> str | None:
         """Probe the selected candidate and seal any exact, authorized arm."""
         self._probe_error = None
@@ -236,6 +237,7 @@ class AllpowersConfigFlow(ReconfigureFlow, domain=DOMAIN):
                     self.hass,
                     address=address,
                     advertised_name=advertised_name,
+                    known_passive=known_passive,
                     timeout=INITIAL_CONNECT_TIMEOUT,
                     observer=tracer,
                 )

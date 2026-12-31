@@ -377,9 +377,10 @@ without matching a canonical identity. Unrecognized identities and
 unverified/missing hardware revisions remain telemetry-only. Persisted canonical
 identity survives generic or missing advertisements, while a conflicting specific
 identity blocks writes until resolved using a later identity observation and
-current-session settings telemetry. This software classification is distinct from
-physical HIL qualification; see the qualification matrix for route and control
-evidence.
+current-session settings telemetry, or a compatible status frame from the
+current connected GATT session for passive telemetry profiles. This software
+classification is distinct from physical HIL qualification; see the qualification
+matrix for route and control evidence.
 Known incompatible families are rejected explicitly before broad name or
 service-UUID matches.
 

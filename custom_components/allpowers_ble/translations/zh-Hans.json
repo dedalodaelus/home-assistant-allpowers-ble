@@ -20,7 +20,7 @@
       "not_supported": "所选设备与此集成不兼容。",
       "notify_failed": "设备已连接，但在验证遥测数据之前未能设置通知。",
       "timeout": "设备已连接，但在超时前未返回有效状态帧。",
-      "transport_cleanup_failed": "之前的蓝牙探测无法确认连接已释放。请重启 Home Assistant 后再试。",
+      "transport_cleanup_failed": "之前的蓝牙探测无法确认连接已释放。请确认蓝牙适配器或代理可用，然后重试。如果错误仍然存在，请重启 Home Assistant。",
       "unknown": "验证设备时发生意外错误。请查看日志了解详情。"
     },
     "step": {

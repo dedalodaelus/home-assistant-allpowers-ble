@@ -22,6 +22,7 @@ from .const import (
     CONF_DEVICE_IDENTITY_CONFLICT,
     CONF_DEVICE_NAME,
     CONF_ENTITY_ID_PREFIX,
+    CONF_PASSIVE_ADDRESS,
     CONF_PREVIOUS_REGISTRY_ID,
     CONF_REGISTRY_ID,
     CONF_REPLACE_DEVICE,
@@ -182,8 +183,16 @@ def _identity_persistence_callbacks(
     config_data: dict[str, Any],
     config_title: str,
 ) -> tuple[Callable[[str], None], Callable[[bool], None]]:
+    def callback_is_current() -> bool:
+        runtime_data = getattr(entry, "runtime_data", None)
+        return runtime_data is None or runtime_data.config_data is config_data
+
     def persist_model_identity(identity: str) -> None:
-        if entry.data != config_data or entry.title != config_title:
+        if (
+            not callback_is_current()
+            or entry.data != config_data
+            or entry.title != config_title
+        ):
             return
         if entry.data.get(CONF_DEVICE_IDENTITY) == identity:
             return
@@ -194,7 +203,11 @@ def _identity_persistence_callbacks(
         )
 
     def persist_identity_conflict(conflicted: bool) -> None:
-        if entry.data != config_data or entry.title != config_title:
+        if (
+            not callback_is_current()
+            or entry.data != config_data
+            or entry.title != config_title
+        ):
             return
         if entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False) == conflicted:
             return
@@ -205,6 +218,39 @@ def _identity_persistence_callbacks(
         )
 
     return persist_model_identity, persist_identity_conflict
+
+
+def _passive_hint_persistence_callback(
+    hass: Any,
+    entry: Any,
+    config_data: dict[str, Any],
+    config_title: str,
+    address: str,
+) -> Callable[[bool], None]:
+    """Persist only this entry's address-scoped acquisition hint."""
+    normalized_address = address.upper()
+
+    def persist_passive_hint(active: bool) -> None:
+        if entry.data != config_data or entry.title != config_title:
+            return
+        current_hint = entry.data.get(CONF_PASSIVE_ADDRESS)
+        if active:
+            if current_hint == normalized_address:
+                return
+            config_data[CONF_PASSIVE_ADDRESS] = normalized_address
+            updated_data = {**entry.data, CONF_PASSIVE_ADDRESS: normalized_address}
+        else:
+            if (
+                not isinstance(current_hint, str)
+                or current_hint.upper() != normalized_address
+            ):
+                return
+            config_data.pop(CONF_PASSIVE_ADDRESS, None)
+            updated_data = dict(entry.data)
+            updated_data.pop(CONF_PASSIVE_ADDRESS, None)
+        hass.config_entries.async_update_entry(entry, data=updated_data)
+
+    return persist_passive_hint
 
 
 def _create_setup_client(
@@ -218,15 +264,22 @@ def _create_setup_client(
     options: ConnectionOptions,
     persist_identity: Callable[[str], None],
     persist_conflict: Callable[[bool], None],
+    persist_passive_hint: Callable[[bool], None],
 ) -> Any:
     from .client import AllpowersBLEClient
 
+    passive_address = entry.data.get(CONF_PASSIVE_ADDRESS)
+    passive_hint = (
+        isinstance(passive_address, str) and passive_address.upper() == address.upper()
+    )
     return AllpowersBLEClient(
         hass=hass,
         address=address,
         advertised_name=advertised_name,
         device_identity=stored_identity,
         identity_conflicted=identity_conflicted,
+        passive_hint=passive_hint,
+        passive_hint_callback=persist_passive_hint,
         model_identity_callback=persist_identity,
         identity_conflict_callback=persist_conflict,
         options=options,
@@ -335,6 +388,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
         persist_identity, persist_conflict = _identity_persistence_callbacks(
             hass, entry, config_data, config_title
         )
+        persist_passive_hint = _passive_hint_persistence_callback(
+            hass, entry, config_data, config_title, address
+        )
 
         if rejected_stored_identity:
             persist_conflict(True)
@@ -360,6 +416,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AllpowersConfigEntry) ->
             options=options,
             persist_identity=persist_identity,
             persist_conflict=persist_conflict,
+            persist_passive_hint=persist_passive_hint,
         )
         coordinator = AllpowersCoordinator(hass, entry, client)
         _create_setup_repairs(hass, entry, client, coordinator)

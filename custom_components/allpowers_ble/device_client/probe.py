@@ -25,11 +25,14 @@ from .models import (
     ProbeNotificationSetupError,
     ProbeResult,
     ProbeStatusTimeoutError,
-    ProbeTransportOwnershipError,
     UnsupportedDeviceError,
 )
 from .observer import ClientObserver, ObserverSlot
-from .probe_cleanup import ProbeCleanupOutcome, cleanup_probe_client
+from .probe_cleanup import (
+    _await_cleanup_outcome,
+    cleanup_probe_client,
+)
+from .transport_release import TransportReleaseState
 
 
 def _emit_probe_event(
@@ -131,51 +134,6 @@ def _cancellation_count() -> int:
 def _raise_if_cancelled_since(previous_count: int) -> None:
     if _cancellation_count() > previous_count:
         raise asyncio.CancelledError
-
-
-async def _await_cleanup_outcome(
-    cleanup_task: asyncio.Task[ProbeCleanupOutcome],
-    *,
-    primary_error: BaseException | None,
-    tracked_tasks: list[asyncio.Task[Any]],
-) -> tuple[ProbeCleanupOutcome, BaseException | None]:
-    """Join shielded cleanup without spinning if its inner task is cancelled."""
-
-    def pending_tasks() -> tuple[asyncio.Task[Any], ...]:
-        return tuple(task for task in tracked_tasks if not task.done())
-
-    outcome: ProbeCleanupOutcome | None = None
-    while outcome is None:
-        try:
-            outcome = await asyncio.shield(cleanup_task)
-        except asyncio.CancelledError as ex:
-            if primary_error is None:
-                primary_error = ex
-            if cleanup_task.done():
-                if cleanup_task.cancelled():
-                    outcome = ProbeCleanupOutcome(
-                        error=ProbeTransportOwnershipError(
-                            "Probe cleanup was cancelled before transport release "
-                            "could be confirmed."
-                        ),
-                        pending_tasks=pending_tasks(),
-                    )
-                else:
-                    try:
-                        outcome = cleanup_task.result()
-                    except BaseException as cleanup_error:
-                        outcome = ProbeCleanupOutcome(
-                            error=cleanup_error,
-                            pending_tasks=pending_tasks(),
-                        )
-        except BaseException:
-            outcome = ProbeCleanupOutcome(
-                error=ProbeTransportOwnershipError(
-                    "Probe cleanup failed before transport release could be confirmed."
-                ),
-                pending_tasks=pending_tasks(),
-            )
-    return outcome, primary_error
 
 
 async def _connect_probe_client(
@@ -458,6 +416,7 @@ async def probe_device(
     *,
     address: str,
     advertised_name: str,
+    known_passive: bool = False,
     timeout: float,
     observer: ClientObserver | None,
     device_provider: Callable[[str], BLEDevice | None],
@@ -475,6 +434,7 @@ async def probe_device(
         [BleakClient, tuple[asyncio.Task[Any], ...]], None
     ],
     register_cleanup_task: Callable[[BleakClient, asyncio.Task[Any]], None],
+    release_state_provider: Callable[[BleakClient], TransportReleaseState],
 ) -> ProbeResult:
     """Run a read-only GATT probe with optional, non-owning observations."""
     slot = ObserverSlot(observer) if observer is not None else None
@@ -528,7 +488,7 @@ async def probe_device(
             advertised_name=advertised_name,
             deadline=deadline,
             support_profile=support.profile,
-            passive_telemetry=support.passive_telemetry,
+            passive_telemetry=support.passive_telemetry or known_passive,
             progress=progress,
             get_characteristics=get_characteristics,
             select_write_mode=select_write_mode,
@@ -555,6 +515,7 @@ async def probe_device(
             generation=generation,
             notify_characteristic=progress.notify_characteristic,
             notify_started=progress.notify_started,
+            release_state=release_state_provider(owned_client),
             timeout=write_timeout,
             track_task=track_pending_cleanup_task,
         )

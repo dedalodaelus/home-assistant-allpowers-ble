@@ -3,13 +3,9 @@
 ## Home Assistant version
 
 <!-- BEGIN HA VERSION POLICY (managed by scripts/sync_ha_test_deps.py) -->
-The project's selected test and support baseline is Home Assistant Core
-**2026.11.3**, recorded in [`hacs.json`](../hacs.json) and
-[`requirements_test.txt`](../requirements_test.txt). This exact release is
-the officially tested version; later releases may work but are not claimed
-as tested, and earlier releases are outside declared support. The HACS
-minimum is an installation floor, not a compatibility guarantee for every
-later release.
+The selected Home Assistant Core test release is
+**2026.12.3**, recorded in [`requirements_test.txt`](../requirements_test.txt), and it passes the complete test suite. The HACS minimum is
+**2026.11.3**, recorded in [`hacs.json`](../hacs.json), and is the installation floor; in CI, only the real HA suite runs against it. These are automated tests and do not validate physical BLE behavior. Intermediate or later releases may work but are not claimed as tested; versions below the minimum are unsupported.
 <!-- END HA VERSION POLICY -->
 
 Every live HIL command enforces the Home Assistant minimum declared in its

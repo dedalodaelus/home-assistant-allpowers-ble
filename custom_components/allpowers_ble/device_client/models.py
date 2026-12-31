@@ -139,6 +139,7 @@ class DiagnosticRecovery:
     terminal_failure: bool = False
     functional_recovery_count: int = 0
     transport_release_pending: bool = False
+    transport_retained: bool = False
     functionally_healthy_this_session: bool = False
 
 
