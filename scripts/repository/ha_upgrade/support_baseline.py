@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from collections.abc import Mapping
 
+from scripts.repository.ha_upgrade.version import HAVersion
 from scripts.repository.ha_upgrade.version import is_ha_version
 
 README_EN = "README.md"
@@ -101,7 +102,11 @@ def _replace_block(text: str, start_marker: str, end_marker: str, body: str) -> 
 
 
 def _badge(version: str, *, spanish: bool) -> str:
-    label = "Base de Home Assistant" if spanish else "Home Assistant baseline"
+    label = (
+        "Versión probada de Home Assistant"
+        if spanish
+        else "Tested Home Assistant version"
+    )
     return (
         f"[![{label}](https://img.shields.io/badge/"
         f"Home%20Assistant-{version}-41BDF5.svg)]"
@@ -109,70 +114,73 @@ def _badge(version: str, *, spanish: bool) -> str:
     )
 
 
-def _readme_policy(version: str, *, spanish: bool) -> str:
+def _readme_policy(version: str, minimum: str, *, spanish: bool) -> str:
     if spanish:
         return (
-            f"- Home Assistant **{version}** es la versión exacta probada y la base "
-            "de soporte declarada. Las versiones posteriores podrían funcionar, "
-            "pero no se declaran probadas; las anteriores quedan fuera del soporte "
-            "declarado.\n"
-            f"- El mínimo de HACS (**{version}**) es un requisito de instalación, "
-            "no una garantía de compatibilidad con todas las versiones posteriores."
+            f"- Home Assistant **{version}** es la versión seleccionada que supera "
+            "la suite completa de pruebas.\n"
+            f"- El mínimo de HACS (**{minimum}**) es el suelo de instalación; en CI, "
+            "solo la suite de HA real se ejecuta con esa versión.\n"
+            "- Las versiones intermedias o posteriores podrían funcionar, pero no se "
+            "declaran probadas; las anteriores al mínimo quedan fuera de soporte."
         )
     return (
-        f"- Home Assistant **{version}** is the exact tested release and declared "
-        "support baseline. Later releases may work but are not claimed as tested;\n"
-        "  older releases are outside declared support.\n"
-        f"- The HACS minimum (**{version}**) is an installation floor, not a "
-        "compatibility guarantee for every later release."
+        f"- Home Assistant **{version}** is the selected release that passes the "
+        "complete test suite.\n"
+        f"- The HACS minimum (**{minimum}**) is the installation floor; in CI, only "
+        "the real HA suite runs against that version.\n"
+        "- Intermediate or later releases may work but are not claimed as tested; "
+        "versions below the minimum are unsupported."
     )
 
 
-def _development_baseline(version: str) -> str:
+def _development_baseline(version: str, minimum: str) -> str:
     return (
-        f"The selected baseline is Home Assistant `{version}` with\n"
+        f"The selected test release is Home Assistant `{version}` with\n"
         f"`pytest-homeassistant[bluetooth]=={version}`. This exact HA release is the\n"
-        "project's officially tested and supported version. Later releases may work but\n"
-        "are not claimed as tested; older releases are outside declared support. The\n"
-        "HACS minimum is an installation floor, not a compatibility guarantee for later\n"
-        "releases.\n\n"
+        "release that passes the complete test suite. The HACS minimum is\n"
+        f"`{minimum}`, the installation floor; in CI, only the real HA suite runs\n"
+        "against it. Intermediate or later releases may work but are not claimed as\n"
+        "tested; versions below the minimum are unsupported.\n\n"
         f"[HA {version} fixture documentation]"
         f"(https://github.com/home-assistant/core/blob/{version}/packages/"
         "pytest-homeassistant/README.md)"
     )
 
 
-def _guide_policy(version: str, *, spanish: bool) -> str:
+def _guide_policy(version: str, minimum: str, *, spanish: bool) -> str:
     if spanish:
         return (
-            f"- Base de soporte del proyecto: Home Assistant **{version}** es la versión "
-            "exacta probada. Las versiones posteriores podrían funcionar, pero no se "
-            "declaran probadas; las anteriores quedan fuera del soporte declarado.\n"
-            f"- El mínimo de HACS (**{version}**) es un requisito de instalación, "
-            "no una garantía de compatibilidad con versiones posteriores."
+            f"- Home Assistant **{version}** es la versión seleccionada que supera "
+            "la suite completa de pruebas.\n"
+            f"- El mínimo de HACS (**{minimum}**) es el suelo de instalación; en CI, "
+            "solo la suite de HA real se ejecuta con esa versión.\n"
+            "- Las versiones intermedias o posteriores podrían funcionar, pero no se "
+            "declaran probadas; las anteriores al mínimo quedan fuera de soporte."
         )
     return (
-        f"- Project support baseline: Home Assistant **{version}** is the exact tested "
-        "release. Later releases may work but are not claimed as tested; older "
-        "releases are outside declared support.\n"
-        f"- The HACS minimum (**{version}**) is an installation floor, not a "
-        "compatibility guarantee for later releases."
+        f"- Home Assistant **{version}** is the selected release that passes the "
+        "complete test suite.\n"
+        f"- The HACS minimum (**{minimum}**) is the installation floor; in CI, only "
+        "the real HA suite runs against that version.\n"
+        "- Intermediate or later releases may work but are not claimed as tested; "
+        "versions below the minimum are unsupported."
     )
 
 
-def _compatibility_policy(version: str) -> str:
+def _compatibility_policy(version: str, minimum: str) -> str:
     return (
-        "The project's selected test and support baseline is Home Assistant Core\n"
-        f"**{version}**, recorded in [`hacs.json`](../hacs.json) and\n"
-        "[`requirements_test.txt`](../requirements_test.txt). This exact release is\n"
-        "the officially tested version; later releases may work but are not claimed\n"
-        "as tested, and earlier releases are outside declared support. The HACS\n"
-        "minimum is an installation floor, not a compatibility guarantee for every\n"
-        "later release."
+        "The selected Home Assistant Core test release is\n"
+        f"**{version}**, recorded in [`requirements_test.txt`](../requirements_test.txt), "
+        "and it passes the complete test suite. The HACS minimum is\n"
+        f"**{minimum}**, recorded in [`hacs.json`](../hacs.json), and is the installation "
+        "floor; in CI, only the real HA suite runs against it. These are automated tests "
+        "and do not validate physical BLE behavior. Intermediate or later releases may "
+        "work but are not claimed as tested; versions below the minimum are unsupported."
     )
 
 
-def _hacs_text(text: str, version: str) -> str:
+def _hacs_text(text: str) -> str:
     try:
         value = json.loads(text)
     except json.JSONDecodeError as err:
@@ -182,7 +190,7 @@ def _hacs_text(text: str, version: str) -> str:
             "hacs.json must define a string homeassistant minimum"
         )
     try:
-        _version(value["homeassistant"])
+        minimum = _version(value["homeassistant"])
     except SupportBaselineError as err:
         raise SupportBaselineError(
             "hacs.json has an invalid homeassistant minimum"
@@ -192,9 +200,7 @@ def _hacs_text(text: str, version: str) -> str:
         raise SupportBaselineError(
             "hacs.json must contain one unambiguous homeassistant field"
         )
-    return _HACS_FIELD_RE.sub(
-        lambda match: f"{match.group(1)}{version}{match.group(2)}", text
-    )
+    return minimum
 
 
 def _candidate_text(text: str, version: str) -> str:
@@ -218,10 +224,14 @@ def synchronize_support_texts(texts: Mapping[str, str], version: str) -> dict[st
     if missing:
         raise SupportBaselineError(f"missing managed support files: {missing}")
     updated = {path: texts[path] for path in SUPPORT_PATHS}
+    minimum = _hacs_text(texts[HACS_CONFIG])
+    if HAVersion.parse(minimum) > HAVersion.parse(selected):
+        raise SupportBaselineError(
+            f"hacs.json minimum {minimum} exceeds selected test version {selected}"
+        )
     updated[CANDIDATE_REQUIREMENTS] = _candidate_text(
         texts[CANDIDATE_REQUIREMENTS], selected
     )
-    updated[HACS_CONFIG] = _hacs_text(texts[HACS_CONFIG], selected)
     for path, spanish in ((README_EN, False), (README_ES, True)):
         content = _replace_block(
             texts[path], _BADGE_START, _BADGE_END, _badge(selected, spanish=spanish)
@@ -230,26 +240,26 @@ def synchronize_support_texts(texts: Mapping[str, str], version: str) -> dict[st
             content,
             _README_START,
             _README_END,
-            _readme_policy(selected, spanish=spanish),
+            _readme_policy(selected, minimum, spanish=spanish),
         )
     updated[DEVELOPMENT_DOC] = _replace_block(
         texts[DEVELOPMENT_DOC],
         _DOC_START,
         _DOC_END,
-        _development_baseline(selected),
+        _development_baseline(selected, minimum),
     )
     for path, spanish in ((USER_GUIDE_EN, False), (USER_GUIDE_ES, True)):
         updated[path] = _replace_block(
             texts[path],
             _GUIDE_START,
             _GUIDE_END,
-            _guide_policy(selected, spanish=spanish),
+            _guide_policy(selected, minimum, spanish=spanish),
         )
     updated[COMPATIBILITY_DOC] = _replace_block(
         texts[COMPATIBILITY_DOC],
         _COMPATIBILITY_START,
         _COMPATIBILITY_END,
-        _compatibility_policy(selected),
+        _compatibility_policy(selected, minimum),
     )
     return updated
 

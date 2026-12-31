@@ -1,7 +1,7 @@
 # ALLPOWERS BLE para Home Assistant
 
 <!-- BEGIN HA BASELINE BADGE (managed by scripts/sync_ha_test_deps.py) -->
-[![Base de Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11.3-41BDF5.svg)](https://www.home-assistant.io/)
+[![Versión probada de Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.12.3-41BDF5.svg)](https://www.home-assistant.io/)
 <!-- END HA BASELINE BADGE -->
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
@@ -117,8 +117,9 @@ incluye los pasos, cuándo parar y una plantilla de informe.
 ## Requisitos e instalación
 
 <!-- BEGIN HA SUPPORT POLICY (managed by scripts/sync_ha_test_deps.py) -->
-- Home Assistant **2026.11.3** es la versión exacta probada y la base de soporte declarada. Las versiones posteriores podrían funcionar, pero no se declaran probadas; las anteriores quedan fuera del soporte declarado.
-- El mínimo de HACS (**2026.11.3**) es un requisito de instalación, no una garantía de compatibilidad con todas las versiones posteriores.
+- Home Assistant **2026.12.3** es la versión seleccionada que supera la suite completa de pruebas.
+- El mínimo de HACS (**2026.11.3**) es el suelo de instalación; en CI, solo la suite de HA real se ejecuta con esa versión.
+- Las versiones intermedias o posteriores podrían funcionar, pero no se declaran probadas; las anteriores al mínimo quedan fuera de soporte.
 <!-- END HA SUPPORT POLICY -->
 
 - Un adaptador Bluetooth local conectable o un ESPHome Bluetooth Proxy **activo**.
@@ -129,8 +130,9 @@ incluye los pasos, cuándo parar y una plantilla de informe.
 
 ### Instalar desde Marketplace de Home Assistant
 
-Recomendado para versiones de Home Assistant iguales o posteriores a la base
-seleccionada; las posteriores no se declaran probadas.
+Recomendado para versiones de Home Assistant iguales o posteriores al mínimo de
+instalación de HACS; la versión seleccionada es la que se ejecuta con la suite
+completa de pruebas.
 
 Marketplace está disponible para administradores. La primera vez que lo abras,
 revisa y acepta el aviso sobre el contenido publicado por la comunidad; Home

@@ -491,12 +491,18 @@ def test_actual_pytest_junit_phases_reach_summary_entrypoint(
     report = tmp_path / "junit.xml"
     base = tmp_path / "basetemp"
     cache = tmp_path / "cache"
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n", encoding="utf-8")
+    child_env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    child_env.pop("PYTEST_ADDOPTS", None)
     completed = subprocess.run(
         [
             sys.executable,
             "-m",
             "pytest",
             str(test_file),
+            "-c",
+            str(config),
             f"--junitxml={report}",
             f"--basetemp={base}",
             "-o",
@@ -507,11 +513,7 @@ def test_actual_pytest_junit_phases_reach_summary_entrypoint(
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        env={
-            **os.environ,
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-        },
+        env={**child_env, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
     )
     try:
         assert completed.returncode == expected_returncode, (

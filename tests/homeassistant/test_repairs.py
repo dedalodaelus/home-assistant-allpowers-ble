@@ -16,6 +16,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
@@ -523,7 +524,8 @@ async def test_repairs_platform_refuses_to_resolve_legacy_fixable_issue(
         severity=ir.IssueSeverity.WARNING,
         translation_key="persistent_no_route",
     )
-    flow_manager = hass.data["repairs"]["flow_manager"]
+    flow_manager = repairs_flow_manager(hass)
+    assert flow_manager is not None
     result = await flow_manager.async_init(DOMAIN, context={"issue_id": issue_id})
     if result["type"] is FlowResultType.FORM:
         # Exercise the previous generic confirmation before checking the registry.
@@ -545,6 +547,8 @@ async def test_invalid_migration_repair_clears_after_migration_or_removal(
     del enable_custom_integrations
     assert await async_setup_component(hass, "repairs", {})
     assert await async_setup_component(hass, DOMAIN, {})
+    flow_manager = repairs_flow_manager(hass)
+    assert flow_manager is not None
     registry = ir.async_get(hass)
     for address, remove in (("AA:BB:CC:DD:EE:FF", False), ("11:22:33:44:55:66", True)):
         entry = MockConfigEntry(
@@ -560,9 +564,7 @@ async def test_invalid_migration_repair_clears_after_migration_or_removal(
         issue = registry.async_get_issue(DOMAIN, issue_id)
         assert issue is not None and not issue.is_fixable
         with pytest.raises(UnknownStep):
-            await hass.data["repairs"]["flow_manager"].async_init(
-                DOMAIN, context={"issue_id": issue_id}
-            )
+            await flow_manager.async_init(DOMAIN, context={"issue_id": issue_id})
         assert registry.async_get_issue(DOMAIN, issue_id) is issue
         if remove:
             await async_remove_entry(hass, entry)

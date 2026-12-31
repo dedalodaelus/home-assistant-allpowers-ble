@@ -1,7 +1,7 @@
 # ALLPOWERS BLE for Home Assistant
 
 <!-- BEGIN HA BASELINE BADGE (managed by scripts/sync_ha_test_deps.py) -->
-[![Home Assistant baseline](https://img.shields.io/badge/Home%20Assistant-2026.11.3-41BDF5.svg)](https://www.home-assistant.io/)
+[![Tested Home Assistant version](https://img.shields.io/badge/Home%20Assistant-2026.12.3-41BDF5.svg)](https://www.home-assistant.io/)
 <!-- END HA BASELINE BADGE -->
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Listed-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
@@ -112,9 +112,9 @@ has the steps, stop conditions, and a report template.
 ## Requirements & installation
 
 <!-- BEGIN HA SUPPORT POLICY (managed by scripts/sync_ha_test_deps.py) -->
-- Home Assistant **2026.11.3** is the exact tested release and declared support baseline. Later releases may work but are not claimed as tested;
-  older releases are outside declared support.
-- The HACS minimum (**2026.11.3**) is an installation floor, not a compatibility guarantee for every later release.
+- Home Assistant **2026.12.3** is the selected release that passes the complete test suite.
+- The HACS minimum (**2026.11.3**) is the installation floor; in CI, only the real HA suite runs against that version.
+- Intermediate or later releases may work but are not claimed as tested; versions below the minimum are unsupported.
 <!-- END HA SUPPORT POLICY -->
 
 - A connectable local Bluetooth adapter or an **active** ESPHome Bluetooth Proxy.
@@ -125,8 +125,8 @@ has the steps, stop conditions, and a report template.
 
 ### Install from Home Assistant Marketplace
 
-Recommended for Home Assistant releases at or above the selected baseline; later
-releases are not claimed as tested.
+Recommended for Home Assistant releases at or above the HACS installation
+minimum; the selected release is the one run through the complete test suite.
 
 Marketplace is available to administrators. The first time you open it, review
 and accept the warning about community-published content; Home Assistant blocks
