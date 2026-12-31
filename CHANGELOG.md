@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.4.1](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.4.0...1.4.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* align pytest-xdist with Home Assistant fixture ([#707](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/707)) ([90635aa](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/90635aa4d9248f726539a718d5abb1bb2ec3d7e3))
+* **ble:** bind output confirmation to the issuing validation contract ([#702](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/702)) ([65a0451](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/65a0451860549fa7700373c821f6956594dffe94))
+* **ble:** cap transport release retry exponent ([#718](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/718)) ([97d7616](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/97d76164ec5113dc311fb4c9413fd65ef8f9c6ad))
+* **ble:** prevent active polling of known passive S700 devices ([#733](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/733)) ([99afb16](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/99afb160fbff55bf418178374249ce4ac60eed5c))
+* **ble:** publish freshness expiry after maintenance awaits ([#734](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/734)) ([4ec47b3](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/4ec47b3340f765d792bd101f2e47a6085acc724c))
+* **ble:** publish session revocation before transport cleanup ([#731](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/731)) ([b665d7a](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/b665d7ac14b2da748941fd2e17ee4d4913753a82))
+* **ble:** recover probe reservations after confirmed transport loss ([#725](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/725)) ([feeb896](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/feeb8964ff0f5ec0a8e6e55141237688ced6cf60))
+* **ble:** recover runtime sessions after proxy loss without overlapping transports ([#706](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/706)) ([e0b3878](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/e0b38782f760e12e539dda4aa80d2c44aac628bd))
+* **ble:** require current-session evidence for identity conflict resolution ([#736](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/736)) ([b3652cc](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/b3652cc0c4a5bbeee46f7a50c11eadf6700e8dff))
+* **ble:** revoke write authority after failed platform unload ([#701](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/701)) ([d1330a1](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/d1330a12389b896f95843e3e20e96086da3d8709))
+* **ci:** align uv with Home Assistant 2026.11.3 ([#714](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/714)) ([a5249c0](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/a5249c001d29ccc2b90de7c5ba3409502a887e5d))
+* **hil:** confirm candidates under issuing contract ([#719](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/719)) ([c5aae89](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/c5aae8927fc4f86bb399052b1a3a09552c19c387))
+* **hil:** derive capability responses from one session snapshot ([#735](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/735)) ([ccc3a04](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/ccc3a04f6d0207f650a8403343e143a7a2b6e159))
+* **hil:** guarantee capture cleanup during output execution and restoration ([#715](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/715)) ([7d83b65](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/7d83b65bcf30beed041596d026b3837b3bc9820b))
+* **hil:** warn about unrestored outputs when scenario progress cannot be saved ([#717](https://github.com/dedalodaelus/home-assistant-allpowers-ble/issues/717)) ([4de95e7](https://github.com/dedalodaelus/home-assistant-allpowers-ble/commit/4de95e782dcda0a319415c553b820e37cf73aca6))
+
 ## [1.4.0](https://github.com/dedalodaelus/home-assistant-allpowers-ble/compare/1.3.2...1.4.0) (2026-12-25)
 
 
