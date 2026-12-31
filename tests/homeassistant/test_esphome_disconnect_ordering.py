@@ -236,7 +236,9 @@ class ProxyAPI:
         if self.loss_during_release and number == 1:
             await self.proxy_loss.wait()
 
-        if self.failure == "api_error" and (self.negative_control or number == 1):
+        if self.failure == "api_error" and (
+            self.negative_control or number == 1 or not self.confirm_release.is_set()
+        ):
             raise APIConnectionError("synthetic proxy API failure")
         if self.failure == "api_timeout" and number == 1:
             raise TimeoutAPIError("synthetic proxy API timeout")
@@ -286,10 +288,8 @@ def real_esphome_modules() -> Any:
     try:
         entry_data = importlib.import_module(f"{package_name}.entry_data")
         bluetooth = importlib.import_module(f"{package_name}.bluetooth")
-        manager = importlib.import_module(f"{package_name}.manager")
-        yield SimpleNamespace(
-            entry_data=entry_data, bluetooth=bluetooth, manager=manager
-        )
+        importlib.import_module(f"{package_name}.manager")
+        yield SimpleNamespace(entry_data=entry_data, bluetooth=bluetooth)
     finally:
         for name in tuple(sys.modules):
             if name == package_name or name.startswith(submodule_prefix):
