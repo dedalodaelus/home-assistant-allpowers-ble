@@ -293,10 +293,7 @@
       "description": "Set a switch and wait for validated device telemetry.",
       "fields": {
         "enabled": {
-          "name": "Enabled",
-          "selector": {
-            "boolean": {}
-          }
+          "name": "Enabled"
         }
       }
     },
@@ -305,10 +302,7 @@
       "description": "Select an option and wait for validated device telemetry.",
       "fields": {
         "option": {
-          "name": "Option",
-          "selector": {
-            "text": {}
-          }
+          "name": "Option"
         }
       }
     }

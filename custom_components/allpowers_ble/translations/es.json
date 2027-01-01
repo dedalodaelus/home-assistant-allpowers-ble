@@ -293,10 +293,7 @@
       "description": "Activa o desactiva un interruptor y espera telemetría validada del dispositivo.",
       "fields": {
         "enabled": {
-          "name": "Activado",
-          "selector": {
-            "boolean": {}
-          }
+          "name": "Activado"
         }
       }
     },
@@ -305,10 +302,7 @@
       "description": "Selecciona una opción y espera telemetría validada del dispositivo.",
       "fields": {
         "option": {
-          "name": "Opción",
-          "selector": {
-            "text": {}
-          }
+          "name": "Opción"
         }
       }
     }
