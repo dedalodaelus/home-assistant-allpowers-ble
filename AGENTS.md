@@ -15,11 +15,13 @@ These instructions apply to AI coding agents. Human contributors follow
   read the local environment instructions if they exist: `AGENTS.local.md` for
   any agent, or the file for your tool, `.codex/AGENTS.md` (Codex),
   `CLAUDE.local.md` (Claude Code), or `.qwen/QWEN.local.md` (Qwen Code). Open
-  them explicitly; not every tool loads them by itself. In a secondary worktree,
-  look in the primary worktree, because these files are untracked. They are
-  optional and describe only the environment that contains them; never commit
-  them or copy them into shared guidance. They may select how a requirement is
-  met, such as the signing method, but may not relax repository policy.
+  them by path, for example with `cat`: not every tool loads them by itself, and
+  search and file tools may skip them because Git ignores them. They exist only
+  in the worktree where they were created, so from a secondary worktree look in
+  the primary one, the first entry of `git worktree list`. They are optional and
+  describe only the environment that contains them; never commit them or copy
+  them into shared guidance. They may select how a requirement is met, such as
+  the signing method, but may not relax repository policy.
 - Use English for repository-facing content, including documentation, commits,
   pull requests, and review discussions.
 - Follow existing architecture and safety requirements. Keep changes focused
@@ -70,9 +72,15 @@ in a follow-up pull request.
   invariants remain active. Verify signatures before presenting the pull request
   as ready. If verified signing is unavailable, report the blocker; do not make
   unsigned commits.
-- Determine signing availability by creating and verifying a signature with the
-  configured Git signer. A missing `SSH_AUTH_SOCK` or a failing `ssh-add -L`
-  alone is not a blocker. When signing fails, report the exact error.
+- Determine signing availability by signing with the configured Git signer, not
+  from a missing `SSH_AUTH_SOCK` or a failing `ssh-add -L`. To probe it without
+  changing the branch, run
+  `git commit-tree -S 'HEAD^{tree}' -p HEAD -m 'signing probe'` and then
+  `git verify-commit` on the printed ID. Signing is unavailable only if Git
+  cannot create the signature; report the exact error. If Git reports a good
+  signature but `No principal matched`, signing works: report the local
+  allowed-signers gap and confirm GitHub's verification of the pushed commit,
+  which is authoritative.
 - Use a Conventional Commits pull request title, target `devel` except for an
   authorized hotfix, and link the assigned issue.
 - Preserve every heading in `.github/PULL_REQUEST_TEMPLATE.md`. Evaluate each
