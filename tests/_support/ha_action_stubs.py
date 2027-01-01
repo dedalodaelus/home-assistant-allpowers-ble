@@ -17,6 +17,18 @@ class SupportsResponse(StrEnum):
     ONLY = "only"
 
 
+def _boolean(value: Any) -> bool:
+    """Minimal boolean schema callable with the Home Assistant signature."""
+    return bool(value)
+
+
+def _string(value: Any) -> str:
+    """Minimal string schema callable with the Home Assistant signature."""
+    if not isinstance(value, str):
+        raise ValueError("expected a string")
+    return value
+
+
 def async_register_platform_entity_service(
     hass: Any,
     service_domain: str,
@@ -48,6 +60,9 @@ def install(modules: dict[str, ModuleType] | None = None) -> None:
     target = sys.modules if modules is None else modules
     core = target["homeassistant.core"]
     vars(core)["SupportsResponse"] = SupportsResponse
+    config_validation = target["homeassistant.helpers.config_validation"]
+    vars(config_validation)["boolean"] = _boolean
+    vars(config_validation)["string"] = _string
     service = ModuleType("homeassistant.helpers.service")
     vars(service)["async_register_platform_entity_service"] = (
         async_register_platform_entity_service

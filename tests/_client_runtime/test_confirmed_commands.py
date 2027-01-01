@@ -8,9 +8,19 @@ import pytest
 
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.model_support import ModelFeature
-from custom_components.allpowers_ble.device_client.models import CommandUnconfirmedError
+from custom_components.allpowers_ble.device_client.models import (
+    CommandUnconfirmedError,
+    WriteNotAttemptedError,
+)
+from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.device_client import transactions
-from custom_components.allpowers_ble.device_client.confirmation import ConfirmedOutcome
+from custom_components.allpowers_ble.device_client.confirmation import (
+    ConfirmedOutcome,
+    _Listener,
+)
+from custom_components.allpowers_ble.device_client.decisions.transactions import (
+    TransactionEnd,
+)
 from tests._client_runtime.support import (
     connect_client_with_fake_transport,
     make_client,
@@ -83,6 +93,56 @@ async def test_confirmed_noop_returns_already_satisfied_without_write(
 
     assert result is ConfirmedOutcome.ALREADY_SATISFIED
     assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_unsupported_feature_is_rejected_without_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(monkeypatch, station)
+
+    with pytest.raises(ValueError, match="Unsupported confirmed control: telemetry"):
+        await client.async_execute_confirmed(ModelFeature.TELEMETRY, True)
+
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_car_charger_confirmation_requires_explicit_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(monkeypatch, station)
+
+    with pytest.raises(StateUnavailableError):
+        await client.async_execute_confirmed(ModelFeature.CAR_CHARGER, False)
+
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_write_rejected_before_gatt_attempt_is_not_reported_as_uncertain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(monkeypatch, station)
+    client._write_characteristic = None
+
+    with pytest.raises(WriteNotAttemptedError):
+        await client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+
+    assert station.received_commands == []
+
+
+def test_listener_keeps_the_first_transaction_final() -> None:
+    listener = _Listener()
+
+    listener.finished(TransactionEnd.CONFIRMED)
+    listener.finished(TransactionEnd.TIMED_OUT)
+
+    assert listener.end is TransactionEnd.CONFIRMED
+    assert listener.event.is_set()
 
 
 @pytest.mark.asyncio

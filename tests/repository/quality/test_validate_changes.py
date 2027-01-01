@@ -679,6 +679,10 @@ def test_translation_contract_detects_missing_key(
     translations = root / "translations"
     translations.mkdir(parents=True)
     exception_keys = (
+        "confirmation_contradicted",
+        "confirmation_disconnected",
+        "confirmation_send_failed",
+        "confirmation_timeout",
         "command_disconnected",
         "command_timeout",
         "command_stale_state",
