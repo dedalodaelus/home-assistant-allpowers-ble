@@ -9,7 +9,7 @@ import pytest
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.allpowers_ble import client as client_module
-from custom_components.allpowers_ble import entity, select
+from custom_components.allpowers_ble import entity, select, switch
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.device_client.models import CommandUnconfirmedError
 from tests.helpers import configured_entry
@@ -45,6 +45,20 @@ async def test_entity_command_error_boundary_preserves_cancellation() -> None:
     cast(Any, client.errors)["set_work_mode"] = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await work_mode.async_select_option("fast")
+
+
+@pytest.mark.asyncio
+async def test_switch_without_confirmed_feature_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry, _, _, _ = configured_entry()
+    output = switch.AllpowersOutputSwitch(
+        cast(Any, entry), switch.SWITCH_DESCRIPTIONS[0]
+    )
+    monkeypatch.setattr(switch, "model_feature_for_entity_key", lambda key: None)
+
+    with pytest.raises(ValueError, match="does not expose a confirmed control"):
+        await output.async_set_and_confirm(True)
 
 
 def test_translated_command_error_legacy_runtime_fallback(

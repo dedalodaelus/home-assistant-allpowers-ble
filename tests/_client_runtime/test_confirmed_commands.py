@@ -6,6 +6,9 @@ import asyncio
 
 import pytest
 
+from custom_components.allpowers_ble.device_client import (
+    confirmation as confirmation_module,
+)
 from custom_components.allpowers_ble.client import AllpowersBLEClient
 from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from custom_components.allpowers_ble.device_client.models import (
@@ -215,6 +218,46 @@ async def test_timeout_is_uncertain_and_does_not_retry(
     assert error.value.reason == "timeout"
     assert len(station.received_commands) == 1
     assert client.has_pending_transaction is True
+
+
+@pytest.mark.asyncio
+async def test_elapsed_deadline_expires_without_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.0)
+    monkeypatch.setattr(client, "_loop_time", asyncio.get_running_loop().time)
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+
+    assert error.value.reason == "timeout"
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_waiter_yields_when_scheduler_returns_before_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.001)
+    monkeypatch.setattr(client, "_loop_time", asyncio.get_running_loop().time)
+
+    async def immediate_wait(awaitable: object, timeout: float) -> None:
+        del timeout
+        close = getattr(awaitable, "close", None)
+        if close is not None:
+            close()
+
+    monkeypatch.setattr(confirmation_module.asyncio, "wait_for", immediate_wait)
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+
+    assert error.value.reason == "timeout"
+    assert len(station.received_commands) == 1
 
 
 @pytest.mark.asyncio
