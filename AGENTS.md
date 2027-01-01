@@ -57,6 +57,27 @@ These instructions apply to AI coding agents. Human contributors follow
   pull request. Never merge a pull request.
 - Keep parallel work in separate worktrees and branches. Do not overwrite
   another contributor's uncommitted work.
+- Use the `gh` CLI for GitHub operations (issues, pull requests, reviews,
+  checks, and API calls) in preference to any other integration, such as the
+  Codex GitHub integration, a connector, or an MCP server. Use another one only
+  if `gh` is unavailable or cannot do the operation, and report why. A sandbox
+  denial does not make `gh` unavailable; retry through an approved path first.
+- `git push` and `git fetch` do not use the `gh` login by themselves: an editor
+  or host credential helper may supply a different account. For HTTPS remotes,
+  make Git use that login for the command, without changing any configuration.
+  This also applies when local instructions name another credential helper.
+  Before the first push, check access by adding `--dry-run` after `push`:
+
+  ```bash
+  git -c credential.https://github.com.helper= \
+    -c 'credential.https://github.com.helper=!gh auth git-credential' \
+    push origin HEAD
+  ```
+
+  If a push is denied (HTTP 403) and the error names an account other than the
+  `gh` account, retry this way. If it names the `gh` account, report the
+  blocker. Do not run `gh auth switch`, request new token scopes, or print
+  tokens to work around a denial.
 
 For an explicitly requested urgent production hotfix only, branch from fresh
 `origin/main` using `hotfix/*`, target `main`, and propagate the fix to `devel`
