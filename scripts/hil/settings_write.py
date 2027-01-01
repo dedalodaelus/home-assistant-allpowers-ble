@@ -15,6 +15,9 @@ from .discovery import Device
 from .suite_runtime import SuiteServices
 
 
+SETTINGS_OBSERVATION_TIMEOUT = 61.0
+
+
 def _finish_unattempted_settings_write(
     row: dict[str, Any],
     services: SuiteServices,
@@ -53,7 +56,9 @@ def _observe_settings_target(
 ) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
     observed_caps: Mapping[str, Any] | None = None
     post: dict[str, Any] = {"available": False, "state": None, "options": []}
-    deadline = services.monotonic() + 30
+    # The client allows 60 seconds for settings confirmation. Keep observing
+    # through that full interval, with one polling interval for boundary slack.
+    deadline = services.monotonic() + SETTINGS_OBSERVATION_TIMEOUT
     while services.monotonic() < deadline:
         try:
             observed_caps = api.hil_capabilities(entry_id)

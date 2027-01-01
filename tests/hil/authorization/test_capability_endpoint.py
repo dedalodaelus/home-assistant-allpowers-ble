@@ -552,6 +552,70 @@ async def test_capability_endpoint_projects_independent_freshness_domains(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings"])
+async def test_capability_endpoint_keeps_silent_expiry_blocked_until_new_telemetry(
+    group: str,
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+    settings_frame: bytes,
+) -> None:
+    """Expired ambiguity remains visible to guided HIL until a fresh packet."""
+    from custom_components.allpowers_ble.device_client import transactions
+
+    clock = [100.0]
+    client = make_client(ConnectionOptions())
+    transport = FakeClient()
+    await connect_client_with_fake_transport(client, transport, monkeypatch, clock)
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    _emit_fake_callback(transport, status_frame)
+    _emit_fake_callback(transport, settings_frame)
+    entry = SimpleNamespace(
+        domain="allpowers_ble",
+        entry_id="entry-id",
+        title="ALLPOWERS R600",
+        data={"address": "AA:BB:CC:DD:EE:FF"},
+        state=ConfigEntryState.LOADED,
+        runtime_data=None,
+    )
+    coordinator = AllpowersCoordinator(FakeHass(), entry, client)  # type: ignore[arg-type]
+    entry.runtime_data = SimpleNamespace(client=client, coordinator=coordinator)
+    hass = SimpleNamespace(config_entries=_Entries(entry))
+    connection = _Connection()
+
+    async def request() -> dict[str, Any]:
+        await _invoke_capability_handler(
+            hass, connection, {"id": 20, "entry_id": entry.entry_id}
+        )
+        return connection.results[-1][1]
+
+    if group == "output":
+        status = client.snapshot().status
+        assert status is not None
+        await client.async_set_ac(not status.ac_enabled)
+        pending = client._pending_output_transaction
+    else:
+        settings = client.snapshot().settings
+        assert settings is not None
+        await client.async_set_eco(not settings.eco_enabled)
+        pending = client._pending_settings_transaction
+    assert pending is not None
+    transactions._expire_confirmation_deadlines(
+        client, pending.confirm_deadline_monotonic + 0.001
+    )
+    expired = await request()
+    assert expired["pending_transaction"] is True
+    assert all(not facts["runtime_ready"] for facts in expired["features"].values())
+
+    _emit_fake_callback(
+        transport,
+        status_frame if group == "output" else settings_frame,
+    )
+    recovered = await request()
+    assert recovered["pending_transaction"] is False
+    assert recovered["features"]["telemetry"]["runtime_ready"] is True
+
+
+@pytest.mark.asyncio
 async def test_capability_response_does_not_authorize_later_output_write(
     monkeypatch: pytest.MonkeyPatch,
     status_frame: bytes,

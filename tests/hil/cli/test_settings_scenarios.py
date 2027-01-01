@@ -8,6 +8,43 @@ import pytest
 from scripts.hil import api, cli
 
 
+def test_settings_observation_covers_full_confirmation_window() -> None:
+    from types import SimpleNamespace
+
+    from scripts.hil.settings_write import _observe_settings_target
+
+    clock = [0.0]
+    polls: list[float] = []
+
+    class SilentSettingsHA:
+        def hil_capabilities(self, _entry_id: str) -> dict[str, Any]:
+            polls.append(clock[0])
+            return {"session_generation": 9, "connected": True}
+
+        def control_state(self, _key: str, _entity_id: str) -> dict[str, Any]:
+            return {"available": True, "state": "off", "options": ["off", "on"]}
+
+    services = SimpleNamespace(
+        monotonic=lambda: clock[0],
+        sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+    row: dict[str, Any] = {}
+    _observe_settings_target(
+        cast(Any, SilentSettingsHA()),
+        "entry-safe",
+        "eco_mode",
+        "switch.private_eco_mode",
+        9,
+        "on",
+        row,
+        cast(Any, services),
+    )
+
+    assert clock[0] == 61.0
+    assert len(polls) >= 60
+    assert polls[-1] >= 60.0
+
+
 @pytest.mark.parametrize(
     ("scenario_id", "control_key", "initial", "options"),
     [

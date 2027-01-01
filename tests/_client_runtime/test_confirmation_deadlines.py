@@ -233,6 +233,41 @@ async def test_confirmation_deadline_accepts_boundary_and_rejects_late_packet(
     assert len(_control_writes(station)) == 1
 
 
+def test_maintenance_deadline_expires_only_after_exact_boundary() -> None:
+    from custom_components.allpowers_ble.device_client import transactions
+
+    client = make_client(ConnectionOptions())
+    # A directly installed pending transaction isolates the timer boundary.
+    from custom_components.allpowers_ble.device_client.decisions.transactions import (
+        PendingOutputTransaction,
+        TransactionPhase,
+    )
+
+    client._active_session_generation = 1
+    client._status_version = 4
+    client._pending_output_transaction = PendingOutputTransaction(
+        session_generation=1,
+        source_version=4,
+        target_dc=False,
+        target_ac=True,
+        target_light=True,
+        sent_monotonic=100.0,
+        confirm_deadline_monotonic=130.0,
+        phase=TransactionPhase.AWAITING_CONFIRMATION,
+        observation_id="boundary-test",
+        issuing_profile="test",
+        candidate_validator=lambda *_args: True,
+    )
+
+    transactions._expire_confirmation_deadlines(client, 130.0)
+    assert client._pending_output_transaction is not None
+    assert client._output_blocked_until_version is None
+
+    transactions._expire_confirmation_deadlines(client, 130.001)
+    assert client._pending_output_transaction is None
+    assert client._output_blocked_until_version == 5
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])
 async def test_manual_and_automatic_keepalive_expire_without_resending(

@@ -88,6 +88,8 @@ def has_pending_transaction(owner: AllpowersDeviceClient) -> bool:
     return (
         owner._pending_output_transaction is not None
         or owner._pending_settings_transaction is not None
+        or owner._output_blocked_until_version is not None
+        or owner._settings_blocked_until_version is not None
     )
 
 
