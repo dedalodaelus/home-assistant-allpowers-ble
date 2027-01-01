@@ -467,6 +467,22 @@ def test_cli_comparison_uses_two_revisions_and_keeps_findings_advisory(
     assert metadata["baseline_tree"] == _git(
         repo, "rev-parse", f"{baseline_sha}^{{tree}}"
     )
+    expected_reports = {
+        "audit.json",
+        "summary.md",
+        *{
+            f"{revision}-{report}"
+            for revision in ("candidate", "baseline")
+            for report in (
+                "radon-complexity-integration-scripts.json",
+                "radon-complexity-tests.json",
+                "radon-maintainability.json",
+                "vulture.txt",
+                "pylint.json",
+            )
+        },
+    }
+    assert {path.name for path in output.iterdir()} == expected_reports
     assert metadata["analyzer_exit_codes"]["candidate"]["vulture"] == 3
     candidate_vulture = (output / "candidate-vulture.txt").read_text(encoding="utf-8")
     baseline_vulture = (output / "baseline-vulture.txt").read_text(encoding="utf-8")

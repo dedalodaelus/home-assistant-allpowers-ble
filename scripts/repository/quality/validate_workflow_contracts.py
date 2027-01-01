@@ -12,6 +12,9 @@ import yaml
 from scripts.repository.quality.validate_benchmark_contract import (
     validate_pytest_benchmark_dependencies,
 )
+from scripts.repository.quality.validate_ci_quality_contract import (
+    validate_ci_quality_contract,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 DEPENDABOT_TARGET_BRANCH = re.compile(r"^\s*target-branch:\s*(\S+)\s*$", re.MULTILINE)
@@ -284,6 +287,7 @@ def _validate_ci_jobs(errors: list[str], jobs: Any) -> None:
     if aggregate.get("name") != "Python, tests, and release validation":
         errors.append("CI must preserve the required aggregate check name")
     _validate_ci_config_flow_contract(errors, jobs)
+    validate_ci_quality_contract(errors, jobs)
 
 
 def _validate_ci_post_merge_contract(errors: list[str]) -> None:
@@ -333,21 +337,6 @@ def _validate_sync_contract(errors: list[str], workflow: str) -> None:
 
 
 def _validate_quality_audit_contract(errors: list[str]) -> None:
-    ci = _read_contract_text(errors, ".github/workflows/ci.yml", "CI workflow")
-    ci_required = (
-        "if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'",
-        "python -m scripts.quality_audit run",
-        '--baseline-ref "$BASELINE_SHA"',
-        "--evidence-kind promotion-ci",
-        "structural-quality-${{ github.sha }}",
-        "if-no-files-found: error",
-    )
-    _validate_required_tokens(errors, ci, ci_required, "CI structural audit")
-    if "name: Python, tests, and release validation" not in ci:
-        errors.append(
-            "structural audit must remain inside the required aggregate CI workflow"
-        )
-
     workflow = _read_contract_text(
         errors, ".github/workflows/quality-audit.yml", "Release quality audit workflow"
     )

@@ -36,6 +36,11 @@ def _config_flow_step(workflow: dict[str, Any]) -> dict[str, Any]:
     return next(step for step in steps if step.get("id") == "config_flow_tests")
 
 
+def _quality_step(workflow: dict[str, Any], step_id: str) -> dict[str, Any]:
+    steps = workflow["jobs"]["quality"]["steps"]
+    return next(step for step in steps if step.get("id") == step_id)
+
+
 def _real_ha_job() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     workflow = yaml.load(
         Path(".github/workflows/ci.yml").read_text(encoding="utf-8"),
@@ -49,6 +54,437 @@ def test_ci_contract_preserves_post_merge_jobs_and_pr_evidence() -> None:
     errors: list[str] = []
 
     validate_workflow_contracts._validate_ci_post_merge_contract(errors)
+
+    assert errors == []
+
+
+def test_ci_quality_contract_accepts_parsed_workflow_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    dumped = _mutate_ci_workflow(source, lambda workflow: None)
+
+    errors = _validate_ci_workflow(dumped, tmp_path, monkeypatch)
+
+    assert errors == []
+
+
+@pytest.mark.parametrize(
+    ("step_id", "mutation", "expected"),
+    [
+        (step_id, "remove", f"CI quality step '{step_id}' must appear exactly once")
+        for step_id in (
+            "structural_audit",
+            "upload_structural_audit_reports",
+            "pre_commit",
+            "mypy",
+            "pylint",
+        )
+    ]
+    + [
+        (step_id, "duplicate", f"CI quality step '{step_id}' must appear exactly once")
+        for step_id in (
+            "structural_audit",
+            "upload_structural_audit_reports",
+            "pre_commit",
+            "mypy",
+            "pylint",
+        )
+    ]
+    + [
+        (
+            step_id,
+            "if",
+            f"CI quality step '{step_id}' has an invalid if"
+            if step_id
+            in {"structural_audit", "upload_structural_audit_reports", "pylint"}
+            else f"CI quality step '{step_id}' has an invalid if condition",
+        )
+        for step_id in (
+            "structural_audit",
+            "upload_structural_audit_reports",
+            "pre_commit",
+            "mypy",
+            "pylint",
+        )
+    ]
+    + [
+        (
+            step_id,
+            "continue-expression",
+            f"CI quality step '{step_id}' must not tolerate errors",
+        )
+        for step_id in (
+            "structural_audit",
+            "upload_structural_audit_reports",
+            "pre_commit",
+            "mypy",
+            "pylint",
+        )
+    ]
+    + [
+        (
+            step_id,
+            "continue-true",
+            f"CI quality step '{step_id}' must not tolerate errors",
+        )
+        for step_id in (
+            "structural_audit",
+            "upload_structural_audit_reports",
+            "pre_commit",
+            "mypy",
+            "pylint",
+        )
+    ]
+    + [
+        (step_id, "run", f"CI quality step '{step_id}' has an invalid run command")
+        for step_id in ("structural_audit", "pre_commit", "mypy", "pylint")
+    ]
+    + [
+        (
+            "structural_audit",
+            "env.AUDIT_SHA",
+            "CI quality step 'structural_audit' has an invalid env.AUDIT_SHA",
+        ),
+        (
+            "structural_audit",
+            "env.BASELINE_SHA",
+            "CI quality step 'structural_audit' has an invalid env.BASELINE_SHA",
+        ),
+        (
+            "structural_audit",
+            "if",
+            "CI quality step 'structural_audit' has an invalid if",
+        ),
+        (
+            "upload_structural_audit_reports",
+            "if-no-files-found-missing",
+            "CI quality step 'upload_structural_audit_reports' has an invalid with.if-no-files-found",
+        ),
+        (
+            "upload_structural_audit_reports",
+            "if-no-files-found-warn",
+            "CI quality step 'upload_structural_audit_reports' has an invalid with.if-no-files-found",
+        ),
+        (
+            "upload_structural_audit_reports",
+            "if-no-files-found-ignore",
+            "CI quality step 'upload_structural_audit_reports' has an invalid with.if-no-files-found",
+        ),
+        (
+            "upload_structural_audit_reports",
+            "with.path",
+            "CI quality step 'upload_structural_audit_reports' has an invalid with.path",
+        ),
+        (
+            "upload_structural_audit_reports",
+            "with.name",
+            "CI quality step 'upload_structural_audit_reports' has an invalid with.name",
+        ),
+    ],
+)
+def test_ci_quality_contract_rejects_weakened_steps(
+    step_id: str,
+    mutation: str,
+    expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    def apply(workflow: dict[str, Any]) -> None:
+        steps = workflow["jobs"]["quality"]["steps"]
+        step = _quality_step(workflow, step_id)
+        if mutation == "remove":
+            steps.remove(step)
+        elif mutation == "duplicate":
+            steps.append(step.copy())
+        elif mutation == "if":
+            step["if"] = "false"
+        elif mutation.startswith("continue"):
+            step["continue-on-error"] = (
+                "${{ failure() }}" if mutation.endswith("expression") else "true"
+            )
+        elif mutation == "run":
+            step["run"] += " || true"
+        elif mutation.startswith("env."):
+            step["env"][mutation.partition(".")[2]] = (
+                "${{ github.event.pull_request.head.sha }}"
+                if mutation.endswith("AUDIT_SHA")
+                else "${{ github.sha }}"
+            )
+        elif mutation == "if-no-files-found-missing":
+            del step["with"]["if-no-files-found"]
+        elif mutation.startswith("if-no-files-found-"):
+            step["with"]["if-no-files-found"] = mutation.rpartition("-")[2]
+        elif mutation.startswith("with."):
+            step["with"][mutation.partition(".")[2]] = "wrong-value"
+
+    errors = _validate_ci_workflow(
+        _mutate_ci_workflow(source, apply), tmp_path, monkeypatch
+    )
+
+    assert expected in errors
+
+
+@pytest.mark.parametrize(
+    ("step_id", "kind", "expected"),
+    [
+        (
+            "dependencies",
+            kind,
+            "CI quality step 'dependencies' must appear exactly once",
+        )
+        for kind in ("remove",)
+    ]
+    + [
+        (
+            "dependencies",
+            "if",
+            "CI quality step 'dependencies' has an invalid if condition",
+        ),
+        (
+            "dependencies",
+            "continue",
+            "CI quality step 'dependencies' must not tolerate errors",
+        ),
+    ]
+    + [
+        ("sync_policy", kind, "CI quality step 'sync_policy' must appear exactly once")
+        for kind in ("remove",)
+    ]
+    + [
+        (
+            "sync_policy",
+            "if",
+            "CI quality step 'sync_policy' has an invalid if condition",
+        ),
+        (
+            "sync_policy",
+            "continue",
+            "CI quality step 'sync_policy' must not tolerate errors",
+        ),
+    ]
+    + [
+        (
+            "pre_commit_clean",
+            kind,
+            "CI quality step 'pre_commit_clean' must appear exactly once",
+        )
+        for kind in ("remove",)
+    ]
+    + [
+        (
+            "pre_commit_clean",
+            "if",
+            "CI quality step 'pre_commit_clean' has an invalid if condition",
+        ),
+        (
+            "pre_commit_clean",
+            "continue",
+            "CI quality step 'pre_commit_clean' must not tolerate errors",
+        ),
+    ]
+    + [
+        (
+            "repository_policy",
+            kind,
+            "CI quality step 'repository_policy' must appear exactly once",
+        )
+        for kind in ("remove",)
+    ]
+    + [
+        (
+            "repository_policy",
+            "if",
+            "CI quality step 'repository_policy' has an invalid if condition",
+        ),
+        (
+            "repository_policy",
+            "continue",
+            "CI quality step 'repository_policy' must not tolerate errors",
+        ),
+    ]
+    + [
+        (
+            "ha_candidate_validation",
+            kind,
+            "CI quality step 'ha_candidate_validation' must appear exactly once",
+        )
+        for kind in ("remove",)
+    ]
+    + [
+        (
+            "ha_candidate_validation",
+            "if",
+            "CI quality step 'ha_candidate_validation' has an invalid if condition",
+        ),
+        (
+            "ha_candidate_validation",
+            "continue",
+            "CI quality step 'ha_candidate_validation' must not tolerate errors",
+        ),
+    ],
+)
+def test_ci_quality_contract_requires_pylint_prerequisites(
+    step_id: str,
+    kind: str,
+    expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    def apply(workflow: dict[str, Any]) -> None:
+        steps = workflow["jobs"]["quality"]["steps"]
+        step = _quality_step(workflow, step_id)
+        if kind == "remove":
+            steps.remove(step)
+        elif kind == "if":
+            step["if"] = "false"
+        else:
+            step["continue-on-error"] = "true"
+
+    errors = _validate_ci_workflow(
+        _mutate_ci_workflow(source, apply), tmp_path, monkeypatch
+    )
+
+    assert expected in errors
+
+
+@pytest.mark.parametrize(
+    ("target", "kind", "expected"),
+    [
+        ("quality", "continue", "CI quality job must not tolerate errors"),
+        ("quality", "if", "CI quality job must not have an if condition"),
+        (
+            "gate",
+            "continue",
+            "CI quality_aggregate step 'gate' must not tolerate errors",
+        ),
+        ("gate", "if", "CI quality_aggregate step 'gate' has an invalid if condition"),
+        (
+            "checkout-ref",
+            "checkout",
+            "CI quality checkout step must not override ref or repository",
+        ),
+        (
+            "checkout-repository",
+            "checkout",
+            "CI quality checkout step must not override ref or repository",
+        ),
+        (
+            "checkout-duplicate",
+            "checkout",
+            "CI quality job must have exactly one actions/checkout step",
+        ),
+    ],
+)
+def test_ci_quality_contract_propagates_job_and_gate_failures(
+    target: str,
+    kind: str,
+    expected: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    def apply(workflow: dict[str, Any]) -> None:
+        if target == "quality":
+            workflow["jobs"]["quality"][
+                "continue-on-error" if kind == "continue" else "if"
+            ] = "true"
+        elif target == "gate":
+            _quality_step(workflow, "unused")
+        else:
+            job = workflow["jobs"]["quality"]
+            checkout = next(
+                step for step in job["steps"] if step.get("id") == "checkout"
+            )
+            if target == "checkout-duplicate":
+                job["steps"].append(checkout.copy())
+            else:
+                checkout.setdefault("with", {})[
+                    "ref" if target.endswith("ref") else "repository"
+                ] = "other"
+
+    if target == "gate":
+
+        def mutate_gate(workflow: dict[str, Any]) -> None:
+            gate = next(
+                step
+                for step in workflow["jobs"]["quality_aggregate"]["steps"]
+                if step.get("id") == "gate"
+            )
+            gate["continue-on-error" if kind == "continue" else "if"] = "true"
+
+        apply_mutation = mutate_gate
+    else:
+        apply_mutation = apply
+
+    errors = _validate_ci_workflow(
+        _mutate_ci_workflow(source, apply_mutation), tmp_path, monkeypatch
+    )
+
+    assert expected in errors
+
+
+@pytest.mark.parametrize("location", ["quality", "other_job"])
+@pytest.mark.parametrize("mode", ["disabled", "warn", "without-always"])
+def test_ci_quality_contract_ignores_matching_unrelated_upload_text(
+    location: str,
+    mode: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    def apply(workflow: dict[str, Any]) -> None:
+        upload = _quality_step(workflow, "upload_structural_audit_reports")
+        if mode == "disabled":
+            upload["if"] = "false"
+        elif mode == "warn":
+            upload["with"]["if-no-files-found"] = "warn"
+        else:
+            upload["if"] = (
+                "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'"
+            )
+        decoy = upload.copy()
+        decoy["id"] = "unrelated_matching_upload"
+        decoy["if"] = "always()"
+        decoy["with"] = dict(upload["with"], **{"if-no-files-found": "error"})
+        if location == "quality":
+            workflow["jobs"]["quality"]["steps"].append(decoy)
+        else:
+            workflow["jobs"]["short_validation"]["steps"].append(decoy)
+
+    errors = _validate_ci_workflow(
+        _mutate_ci_workflow(source, apply), tmp_path, monkeypatch
+    )
+
+    expected = (
+        "CI quality step 'upload_structural_audit_reports' has an invalid with.if-no-files-found"
+        if mode == "warn"
+        else "CI quality step 'upload_structural_audit_reports' has an invalid if"
+    )
+    assert expected in errors
+
+
+def test_ci_quality_contract_allows_explicit_false_continue_on_error_and_action_pin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    def apply(workflow: dict[str, Any]) -> None:
+        _quality_step(workflow, "mypy")["continue-on-error"] = "false"
+        _quality_step(workflow, "upload_structural_audit_reports")["uses"] = (
+            f"actions/upload-artifact@{'1' * 40}"
+        )
+
+    errors = _validate_ci_workflow(
+        _mutate_ci_workflow(source, apply), tmp_path, monkeypatch
+    )
 
     assert errors == []
 

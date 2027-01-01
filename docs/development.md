@@ -810,6 +810,11 @@ The report-only audit runs in the required Python quality job for PRs targeting
 PR's `main` base SHA. It does not run on ordinary PRs to `devel` and imposes no
 score or zero-findings release gate.
 
+Repository validation checks the required audit, upload, pre-commit, mypy,
+pylint, and prerequisite steps by their IDs and parsed fields in the `quality`
+job. Intentional changes to those steps require updating the structural contract
+and its mutation tests in the same change.
+
 Analyzer policy is independent of the audited source's configuration. Radon
 runs from an isolated working and home directory with explicit rank, ordering,
 and MI options; Vulture uses the checked-in
