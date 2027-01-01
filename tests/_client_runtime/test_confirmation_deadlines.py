@@ -234,6 +234,9 @@ async def test_confirmation_deadline_accepts_boundary_and_rejects_late_packet(
 
 
 def test_maintenance_deadline_expires_only_after_exact_boundary() -> None:
+    from custom_components.allpowers_ble.device_client.api import (
+        has_pending_transaction,
+    )
     from custom_components.allpowers_ble.device_client import transactions
 
     client = make_client(ConnectionOptions())
@@ -263,8 +266,8 @@ def test_maintenance_deadline_expires_only_after_exact_boundary() -> None:
     assert client._pending_output_transaction is not None
 
     transactions._expire_confirmation_deadlines(client, 130.001)
+    assert has_pending_transaction(client) is True
     assert client._pending_output_transaction is None
-    assert client.has_pending_transaction is True
 
 
 @pytest.mark.asyncio
