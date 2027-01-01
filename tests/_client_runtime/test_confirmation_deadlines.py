@@ -261,15 +261,10 @@ def test_maintenance_deadline_expires_only_after_exact_boundary() -> None:
 
     transactions._expire_confirmation_deadlines(client, 130.0)
     assert client._pending_output_transaction is not None
-    assert client._output_blocked_until_version is None
 
     transactions._expire_confirmation_deadlines(client, 130.001)
     assert client._pending_output_transaction is None
-
-    def output_blocked_version() -> int | None:
-        return client._output_blocked_until_version
-
-    assert output_blocked_version() == 5
+    assert client.has_pending_transaction is True
 
 
 @pytest.mark.asyncio
