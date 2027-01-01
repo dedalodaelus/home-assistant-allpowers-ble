@@ -191,6 +191,15 @@ dedicated clone for container development, and rerun `pre-commit install
 --install-hooks` in the relevant environment when switching between host and
 container so hooks use the intended executable and environments.
 
+#### Optional local agent instructions
+
+`AGENTS.md` lists optional, Git-ignored files for instructions that apply only
+to your environment. If you create `CLAUDE.local.md`, start it with a line
+containing `@AGENTS.md`. By default, Claude Code stops reading `AGENTS.md` by
+itself when a `CLAUDE.local.md` exists
+([Claude Code documentation](https://code.claude.com/docs/en/memory#agents-md)),
+so without that import it would miss the repository policy.
+
 #### Optional GitHub, Codex, and commit signing
 
 Use HTTPS remotes and provide a short-lived fine-grained GitHub PAT only when
@@ -216,12 +225,20 @@ The token enables `gh` and its Git credential helper for HTTPS. Unset it with
 `unset GH_TOKEN` when finished and revoke it in GitHub settings when no longer
 needed. Do not forward VS Code's general-purpose HTTPS credentials implicitly.
 
-For commit signing, a human must create and register a dedicated, signing-only
+Git can sign commits with any configuration whose signatures GitHub verifies.
+The forwarded SSH agent described below is the recommended setup for this
+container, not a requirement for signing, so a missing `SSH_AUTH_SOCK` does not
+by itself mean that signing is unavailable. The checks below that require the
+socket, including `devcontainer-doctor.sh --agent`, apply only to this setup.
+With any signing setup, never mount a key file or the host `.ssh` directory into
+the container.
+
+For the forwarded-agent setup, a human must create and register a dedicated, signing-only
 Ed25519 key on the host. Keep its private key on the host and load only that key
 into a separate agent, optionally with an expiry such as `ssh-add -t 8h`. The
 SSH agent socket grants processes in the container the ability to request
 signatures; it is not per-commit approval. The key must not be used for Git
-fetch/push. Never mount a key file or the host `.ssh` directory.
+fetch/push.
 
 The default headless CLI container has no signing socket. For an explicitly
 credentialed session, first load only the intended signing key into a dedicated
