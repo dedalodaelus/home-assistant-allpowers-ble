@@ -10,6 +10,8 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import entity, select, switch
+from custom_components.allpowers_ble.device_client.confirmation import ConfirmedOutcome
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from custom_components.allpowers_ble.device_client.models import CommandUnconfirmedError
 from tests.helpers import configured_entry
@@ -59,6 +61,28 @@ async def test_switch_without_confirmed_feature_is_rejected(
 
     with pytest.raises(ValueError, match="does not expose a confirmed control"):
         await output.async_set_and_confirm(True)
+
+
+@pytest.mark.asyncio
+async def test_switch_confirmed_action_returns_outcome_for_its_feature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry, client, _, _ = configured_entry()
+    output = switch.AllpowersOutputSwitch(
+        cast(Any, entry), switch.SWITCH_DESCRIPTIONS[0]
+    )
+    calls: list[tuple[ModelFeature, bool]] = []
+
+    async def execute(feature: ModelFeature, enabled: bool) -> ConfirmedOutcome:
+        calls.append((feature, enabled))
+        return ConfirmedOutcome.CONFIRMED
+
+    monkeypatch.setattr(client, "async_execute_confirmed", execute, raising=False)
+
+    result = await output.async_set_and_confirm(True)
+
+    assert result == {"outcome": "confirmed"}
+    assert calls == [(ModelFeature.AC_OUTPUT, True)]
 
 
 def test_translated_command_error_legacy_runtime_fallback(
