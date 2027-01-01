@@ -85,6 +85,70 @@ async def test_switch_confirmed_action_returns_outcome_for_its_feature(
     assert calls == [(ModelFeature.AC_OUTPUT, True)]
 
 
+@pytest.mark.asyncio
+async def test_confirmed_selectors_map_options_and_return_outcomes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry, client, _, _ = configured_entry()
+    work_mode = select.AllpowersWorkModeSelect(cast(Any, entry))
+    eco_timeout = select.AllpowersEcoTimeoutSelect(cast(Any, entry))
+    calls: list[tuple[ModelFeature, Any]] = []
+
+    async def execute(feature: ModelFeature, value: Any) -> ConfirmedOutcome:
+        calls.append((feature, value))
+        return ConfirmedOutcome.CONFIRMED
+
+    monkeypatch.setattr(client, "async_execute_confirmed", execute, raising=False)
+
+    work_result = await work_mode.async_select_and_confirm("fast")
+    timeout_result = await eco_timeout.async_select_and_confirm("two_hours")
+
+    assert work_result == {"outcome": "confirmed"}
+    assert timeout_result == {"outcome": "confirmed"}
+    assert calls == [
+        (ModelFeature.WORK_MODE, select.WORK_MODE_FROM_OPTION["fast"]),
+        (ModelFeature.ECO_TIMEOUT, 2),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_confirmed_selectors_translate_unknown_options_without_writes() -> None:
+    entry, _, _, _ = configured_entry()
+    selectors = (
+        select.AllpowersWorkModeSelect(cast(Any, entry)),
+        select.AllpowersEcoTimeoutSelect(cast(Any, entry)),
+    )
+
+    for selector in selectors:
+        with pytest.raises(HomeAssistantError) as error_info:
+            await selector.async_select_and_confirm("unknown")
+        assert getattr(error_info.value, "translation_key", None) == (
+            "command_unsupported"
+        )
+
+
+@pytest.mark.asyncio
+async def test_switch_confirmed_action_translates_uncertain_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry, client, _, _ = configured_entry()
+    output = switch.AllpowersOutputSwitch(
+        cast(Any, entry), switch.SWITCH_DESCRIPTIONS[0]
+    )
+
+    async def execute(feature: ModelFeature, enabled: bool) -> ConfirmedOutcome:
+        del feature, enabled
+        raise CommandUnconfirmedError("timeout")
+
+    monkeypatch.setattr(client, "async_execute_confirmed", execute, raising=False)
+
+    with pytest.raises(HomeAssistantError) as error_info:
+        await output.async_set_and_confirm(True)
+    assert getattr(error_info.value, "translation_key", None) == (
+        "confirmation_timeout"
+    )
+
+
 def test_translated_command_error_legacy_runtime_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
