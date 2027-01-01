@@ -123,7 +123,9 @@ def _validate_quality_job(errors: list[str], quality: dict[str, Any]) -> None:
         "env.BASELINE_SHA": "${{ github.event.pull_request.base.sha }}",
         "env.AUDIT_OUTPUT": "${{ runner.temp }}/structural-quality",
     }
-    required_steps = (
+    required_steps: tuple[
+        tuple[str, str | None, dict[str, str], str | None, bool], ...
+    ] = (
         ("structural_audit", PROMOTION_IF, audit_fields, AUDIT_RUN, False),
         (
             "upload_structural_audit_reports",
