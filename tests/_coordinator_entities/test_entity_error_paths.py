@@ -135,3 +135,8 @@ def test_uncertain_confirmation_errors_have_distinct_translation_keys(
         entity.raise_command_error(CommandUnconfirmedError(reason))
     assert getattr(error_info.value, "translation_key", None) == translation_key
     assert isinstance(error_info.value.__cause__, CommandUnconfirmedError)
+
+
+def test_command_unconfirmed_error_rejects_unknown_reason() -> None:
+    with pytest.raises(ValueError, match="Unsupported command outcome: unknown"):
+        CommandUnconfirmedError("unknown")
