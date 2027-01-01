@@ -37,3 +37,9 @@ hil-results/
 .coverage.*
 .coverage-metadata.*.json
 coverage-*.xml
+
+# Local agent instructions for one environment
+AGENTS.local.md
+CLAUDE.local.md
+.codex/AGENTS.md
+.qwen/QWEN.local.md

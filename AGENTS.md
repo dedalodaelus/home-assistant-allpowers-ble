@@ -11,6 +11,15 @@ These instructions apply to AI coding agents. Human contributors follow
 - The checked-in Dev Container provides `rg`, `jq`, and Mike Farah `yq` (pinned
   in `.devcontainer/Dockerfile`) on `PATH` for the `vscode` user. This availability
   is container-specific and must not be assumed on the host or other environments.
+- Before concluding that a tool, credential, or signing setup is unavailable,
+  read the local environment instructions if they exist: `AGENTS.local.md` for
+  any agent, or the file for your tool, `.codex/AGENTS.md` (Codex),
+  `CLAUDE.local.md` (Claude Code), or `.qwen/QWEN.local.md` (Qwen Code). Open
+  them explicitly; not every tool loads them by itself. In a secondary worktree,
+  look in the primary worktree, because these files are untracked. They are
+  optional and describe only the environment that contains them; never commit
+  them or copy them into shared guidance. They may select how a requirement is
+  met, such as the signing method, but may not relax repository policy.
 - Use English for repository-facing content, including documentation, commits,
   pull requests, and review discussions.
 - Follow existing architecture and safety requirements. Keep changes focused
@@ -61,6 +70,9 @@ in a follow-up pull request.
   invariants remain active. Verify signatures before presenting the pull request
   as ready. If verified signing is unavailable, report the blocker; do not make
   unsigned commits.
+- Determine signing availability by creating and verifying a signature with the
+  configured Git signer. A missing `SSH_AUTH_SOCK` or a failing `ssh-add -L`
+  alone is not a blocker. When signing fails, report the exact error.
 - Use a Conventional Commits pull request title, target `devel` except for an
   authorized hotfix, and link the assigned issue.
 - Preserve every heading in `.github/PULL_REQUEST_TEMPLATE.md`. Evaluate each

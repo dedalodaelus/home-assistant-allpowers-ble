@@ -216,7 +216,13 @@ The token enables `gh` and its Git credential helper for HTTPS. Unset it with
 `unset GH_TOKEN` when finished and revoke it in GitHub settings when no longer
 needed. Do not forward VS Code's general-purpose HTTPS credentials implicitly.
 
-For commit signing, a human must create and register a dedicated, signing-only
+Git can sign commits with any configuration whose signatures GitHub verifies.
+The forwarded SSH agent described below is the recommended setup for this
+container, not a requirement for signing, so a missing `SSH_AUTH_SOCK` does not
+by itself mean that signing is unavailable. The checks below that require the
+socket, including `devcontainer-doctor.sh --agent`, apply only to this setup.
+
+For this setup, a human must create and register a dedicated, signing-only
 Ed25519 key on the host. Keep its private key on the host and load only that key
 into a separate agent, optionally with an expiry such as `ssh-add -t 8h`. The
 SSH agent socket grants processes in the container the ability to request
