@@ -16,13 +16,31 @@ from homeassistant.helpers import entity_registry as er
 
 import custom_components.allpowers_ble.client as client_module
 from custom_components.allpowers_ble.const import DOMAIN
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from custom_components.allpowers_ble.device_client import transactions
+from custom_components.allpowers_ble.entity import model_feature_for_entity_key
 from tests._client_runtime.support import Services
 from tests._support.r600_station import R600Station
 from tests.homeassistant._lifecycle.support import _make_entry
 
 pytestmark = pytest.mark.homeassistant
 ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize(
+    ("entity_key", "feature"),
+    [
+        ("ac_output", ModelFeature.AC_OUTPUT),
+        ("dc_output", ModelFeature.DC_OUTPUT),
+        ("light", ModelFeature.LIGHT_OUTPUT),
+        ("eco_mode", ModelFeature.ECO_MODE),
+        ("car_charger", ModelFeature.CAR_CHARGER),
+    ],
+)
+def test_confirmed_switch_entity_keys_map_to_their_protocol_features(
+    entity_key: str, feature: ModelFeature
+) -> None:
+    assert model_feature_for_entity_key(entity_key) is feature
 
 
 async def _setup_r600(

@@ -272,6 +272,8 @@ async def _write_transaction_unlocked(
         if owner._disconnect_event.is_set() or (
             owner._client is None or not owner._client.is_connected
         ):
+            if transaction.listener is not None:
+                transaction.listener.finished(TransactionEnd.SESSION_ENDED)
             raise NotConnectedError("The ALLPOWERS device disconnected during write")
     except Exception, asyncio.CancelledError:
         owner._observe_transaction(
@@ -280,13 +282,11 @@ async def _write_transaction_unlocked(
         _clear_failed_transaction(owner, transaction)
         raise
 
-    submitted_monotonic = owner._loop_time()
-    confirm_timeout = (
+    confirm_deadline_monotonic = owner._loop_time() + (
         OUTPUT_CONFIRMATION_TIMEOUT
         if isinstance(transaction, PendingOutputTransaction)
         else SETTINGS_CONFIRMATION_TIMEOUT
     )
-    confirm_deadline_monotonic = submitted_monotonic + confirm_timeout
     transaction = replace(
         transaction, confirm_deadline_monotonic=confirm_deadline_monotonic
     )

@@ -520,8 +520,10 @@ share their settings group.
 
 For all four uncertain outcomes, the command may have been applied. Check the
 entity and station state before repeating it. These actions require a response
-variable and fail when the requested entity is unavailable, so the next
-automation step does not run.
+variable. Use one target entity per call. If several targets are provided, Home
+Assistant can omit unavailable entities from the response without failing the
+whole call; account for partial responses. With one target, an unavailable
+entity causes an error, so the next automation step does not run.
 
 Observed convergence is not proof that this command caused the state, and it
 does not prove voltage at an outlet. The protocol has no command transaction ID.

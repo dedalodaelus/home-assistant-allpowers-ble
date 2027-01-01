@@ -7,6 +7,9 @@ from collections.abc import Callable
 
 from tests.ha_stubs import FakeCharacteristic, FakeClient
 
+OUTPUT_LIGHT_MASK = 0x20
+STATUS_LIGHT_MASK = 0x10
+
 
 def _xor(frame: bytes) -> int:
     value = 0
@@ -33,6 +36,7 @@ class R600Station(FakeClient):
         respond_to_poll: bool = True,
         fail_after_receive: bool = False,
         notify_during_write: bool = False,
+        disconnect_after_write: bool = False,
     ) -> None:
         super().__init__()
         self.output_flags = output_flags
@@ -42,6 +46,7 @@ class R600Station(FakeClient):
         self.respond_to_poll = respond_to_poll
         self.fail_after_receive = fail_after_receive
         self.notify_during_write = notify_during_write
+        self.disconnect_after_write = disconnect_after_write
         self.write_gate: asyncio.Event | None = None
         self.notify_started = asyncio.Event()
         self.command_received = asyncio.Event()
@@ -95,6 +100,8 @@ class R600Station(FakeClient):
         self.received_commands.append(frame)
         self.command_received.set()
         await super().write_gatt_char(characteristic, frame, response=response)
+        if self.disconnect_after_write:
+            self.is_connected = False
         if self.notify_during_write:
             self._apply_command(frame)
         if self.write_gate is not None:
@@ -109,7 +116,10 @@ class R600Station(FakeClient):
         if not self.apply_commands:
             return
         if len(frame) == 9 and frame[5:7] == b"\x01\x00":
-            self.output_flags = frame[7]
+            command_flags = frame[7]
+            self.output_flags = (command_flags & ~OUTPUT_LIGHT_MASK) | (
+                STATUS_LIGHT_MASK if command_flags & OUTPUT_LIGHT_MASK else 0
+            )
             self.emit_status()
         elif len(frame) == 10 and frame[5:7] == b"\x02\x02":
             self.settings_flags = frame[7]

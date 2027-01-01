@@ -534,9 +534,11 @@ comparten su grupo.
 
 En los cuatro resultados inciertos, es posible que el comando se haya aplicado.
 Revisa el estado de la entidad y de la estación antes de repetirlo. Estas
-acciones requieren una variable de respuesta y fallan si la entidad solicitada
-no está disponible, por lo que no se ejecuta el siguiente paso de la
-automatización.
+acciones requieren una variable de respuesta. Usa una sola entidad de destino
+por llamada. Si se proporcionan varias, Home Assistant puede omitir las que no
+estén disponibles de la respuesta sin fallar toda la llamada; contempla
+respuestas parciales. Con un solo destino, una entidad no disponible causa un
+error y no se ejecuta el siguiente paso de la automatización.
 
 La convergencia observada no demuestra que este comando haya causado el estado
 ni prueba que haya tensión en una toma. El protocolo no incluye un ID de

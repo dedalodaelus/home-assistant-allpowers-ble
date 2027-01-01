@@ -15,7 +15,8 @@ from custom_components.allpowers_ble.device_client.models import (
     CommandUnconfirmedError,
     WriteNotAttemptedError,
 )
-from custom_components.allpowers_ble.protocol import StateUnavailableError
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.protocol import StateUnavailableError, WorkMode
 from custom_components.allpowers_ble.device_client import transactions
 from custom_components.allpowers_ble.device_client.confirmation import (
     ConfirmedOutcome,
@@ -32,14 +33,114 @@ from tests._support.r600_station import R600Station
 
 
 async def _connected(
-    monkeypatch: pytest.MonkeyPatch, station: R600Station
+    monkeypatch: pytest.MonkeyPatch,
+    station: R600Station,
+    options: ConnectionOptions | None = None,
 ) -> AllpowersBLEClient:
     loop = asyncio.get_running_loop()
-    client = make_client()
+    client = make_client(options)
     clock = [loop.time()]
     await connect_client_with_fake_transport(client, station, monkeypatch, clock)
     monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
     return client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "feature",
+        "value",
+        "expected_frame",
+        "output_flags",
+        "settings_flags",
+        "eco_timeout",
+    ),
+    [
+        pytest.param(
+            ModelFeature.AC_OUTPUT,
+            True,
+            "a56500b10101000372",
+            0x03,
+            0xA3,
+            4,
+            id="ac-preserves-dc-and-light",
+        ),
+        pytest.param(
+            ModelFeature.DC_OUTPUT,
+            False,
+            "a56500b10101000071",
+            0x00,
+            0xA3,
+            4,
+            id="dc-preserves-ac-and-light",
+        ),
+        pytest.param(
+            ModelFeature.LIGHT_OUTPUT,
+            True,
+            "a56500b10101002150",
+            0x11,
+            0xA3,
+            4,
+            id="light-command-bit-translates-to-status-bit",
+        ),
+        pytest.param(
+            ModelFeature.ECO_MODE,
+            False,
+            "a56500b1010202a204d6",
+            0x01,
+            0xA2,
+            4,
+            id="eco-preserves-other-settings",
+        ),
+        pytest.param(
+            ModelFeature.WORK_MODE,
+            WorkMode.FAST,
+            "a56500b1010202a504d1",
+            0x01,
+            0xA5,
+            4,
+            id="work-mode-preserves-other-settings",
+        ),
+        pytest.param(
+            ModelFeature.ECO_TIMEOUT,
+            6,
+            "a56500b1010202a306d5",
+            0x01,
+            0xA3,
+            6,
+            id="eco-timeout-preserves-settings-bits",
+        ),
+        pytest.param(
+            ModelFeature.CAR_CHARGER,
+            True,
+            "a56500b1010202b304c7",
+            0x01,
+            0xB3,
+            4,
+            id="opt-in-car-charger-preserves-other-settings",
+        ),
+    ],
+)
+async def test_confirmed_controls_send_exact_frames_and_preserve_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+    feature: ModelFeature,
+    value: bool | WorkMode | int,
+    expected_frame: str,
+    output_flags: int,
+    settings_flags: int,
+    eco_timeout: int,
+) -> None:
+    station = R600Station()
+    options = ConnectionOptions(enable_car_charger=feature is ModelFeature.CAR_CHARGER)
+    client = await _connected(monkeypatch, station, options)
+
+    result = await client.async_execute_confirmed(feature, value)
+
+    assert result is ConfirmedOutcome.CONFIRMED
+    assert station.received_commands == [bytes.fromhex(expected_frame)]
+    assert station.output_flags == output_flags
+    assert station.settings_flags == settings_flags
+    assert station.eco_timeout == eco_timeout
 
 
 @pytest.mark.asyncio
@@ -434,6 +535,21 @@ async def test_failure_after_frame_receipt_is_send_failed_without_retry(
 
     assert error.value.reason == "send_failed"
     assert len(station.received_commands) == 1
+    assert client._pending_output_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_disconnect_after_successful_gatt_write_is_reported_as_disconnected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False, disconnect_after_write=True)
+    client = await _connected(monkeypatch, station)
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+
+    assert error.value.reason == "disconnected"
+    assert station.received_commands == [bytes.fromhex("a56500b10101000372")]
     assert client._pending_output_transaction is None
 
 
