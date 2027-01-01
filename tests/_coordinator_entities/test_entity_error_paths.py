@@ -11,6 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from custom_components.allpowers_ble import client as client_module
 from custom_components.allpowers_ble import entity, select
 from custom_components.allpowers_ble.protocol import StateUnavailableError
+from custom_components.allpowers_ble.device_client.models import CommandUnconfirmedError
 from tests.helpers import configured_entry
 
 
@@ -78,3 +79,21 @@ def test_raise_command_error_branches_for_cancelled_and_transport_base() -> None
         "command_runtime_revoked"
     )
     assert isinstance(error_info.value.__cause__, StateUnavailableError)
+
+
+@pytest.mark.parametrize(
+    ("reason", "translation_key"),
+    [
+        ("timeout", "confirmation_timeout"),
+        ("contradictory", "confirmation_contradicted"),
+        ("disconnected", "confirmation_disconnected"),
+        ("send_failed", "confirmation_send_failed"),
+    ],
+)
+def test_uncertain_confirmation_errors_have_distinct_translation_keys(
+    reason: str, translation_key: str
+) -> None:
+    with pytest.raises(HomeAssistantError) as error_info:
+        entity.raise_command_error(CommandUnconfirmedError(reason))
+    assert getattr(error_info.value, "translation_key", None) == translation_key
+    assert isinstance(error_info.value.__cause__, CommandUnconfirmedError)

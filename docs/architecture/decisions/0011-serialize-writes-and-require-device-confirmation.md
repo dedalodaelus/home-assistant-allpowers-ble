@@ -84,6 +84,25 @@ confirmation, timeout, or disconnect owns its terminal outcome.
 The protocol has no transaction ID; matching same-session telemetry proves
 observed convergence, not which write or actor caused it.
 
+The ordinary Home Assistant switch/select actions retain submission-only
+completion. The additive `allpowers_ble.set_switch_and_confirm` and
+`allpowers_ble.select_option_and_confirm` actions attach a one-shot listener to
+the same transaction and return `confirmed` or `already_satisfied` per entity.
+The listener receives the terminal decision already made by transaction logic;
+it does not add a second confirmation rule or issue polling commands. Output
+confirmation remains bounded by 30 seconds and settings by 60 seconds, with a
+caller-owned wait limit so a busy maintenance loop cannot leave the action
+pending indefinitely. The action waits after releasing the operation lock.
+
+Timeout, session end, and a possible post-submission write failure are distinct
+translated errors. Each warns that the command may have applied and asks the
+user to inspect state before retrying. Valid newer telemetry that disagrees is
+recorded as contradictory evidence but does not end the wait early: the frame
+could have been in transit before the command. If the deadline expires, the
+error reports `contradictory`; otherwise a later matching frame can still
+confirm. A rejected preflight remains a normal command error because no GATT
+write was attempted.
+
 ## Alternatives considered
 
 ### Treat the GATT write call as success

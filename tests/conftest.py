@@ -16,8 +16,10 @@ if TYPE_CHECKING:
 
 if os.environ.get("USE_REAL_HOMEASSISTANT") != "1":
     from tests.ha_stubs import install
+    from tests._support.ha_action_stubs import install as install_action_stubs
 
     install()
+    install_action_stubs()
 
 from custom_components.allpowers_ble.protocol.codec import append_xor_checksum
 

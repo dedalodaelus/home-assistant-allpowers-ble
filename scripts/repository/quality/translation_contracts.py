@@ -11,6 +11,10 @@ REFERENCE_LOCALES = ("en", "es")
 LOCALE_FILE_PATTERN = re.compile(r"[a-z]{2,3}(?:-(?:[A-Z]{2}|[A-Z][a-z]{3}|\d{3}))?")
 PLACEHOLDER_PATTERN = re.compile(r"\{([A-Za-z0-9_]+)\}")
 COMMAND_EXCEPTION_KEYS = (
+    "confirmation_contradicted",
+    "confirmation_disconnected",
+    "confirmation_send_failed",
+    "confirmation_timeout",
     "command_disconnected",
     "command_stale_state",
     "command_timeout",

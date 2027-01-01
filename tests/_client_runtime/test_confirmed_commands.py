@@ -1,0 +1,255 @@
+"""Confirmed commands wait on production transactions over simulated R600 BLE."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from custom_components.allpowers_ble.client import AllpowersBLEClient
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
+from custom_components.allpowers_ble.device_client.models import CommandUnconfirmedError
+from custom_components.allpowers_ble.device_client import transactions
+from custom_components.allpowers_ble.device_client.confirmation import ConfirmedOutcome
+from tests._client_runtime.support import (
+    connect_client_with_fake_transport,
+    make_client,
+)
+from tests._support.r600_station import R600Station
+
+
+async def _connected(
+    monkeypatch: pytest.MonkeyPatch, station: R600Station
+) -> AllpowersBLEClient:
+    loop = asyncio.get_running_loop()
+    client = make_client()
+    clock = [loop.time()]
+    await connect_client_with_fake_transport(client, station, monkeypatch, clock)
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    return client
+
+
+@pytest.mark.asyncio
+async def test_confirmed_output_waits_for_current_session_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert task.done() is False
+    assert station.received_commands == [bytes.fromhex("a56500b10101000372")]
+    station.emit_status(0x03)
+
+    assert await task is ConfirmedOutcome.CONFIRMED
+    assert client.has_pending_transaction is False
+
+
+@pytest.mark.asyncio
+async def test_matching_notification_during_gatt_write_is_provisional(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(notify_during_write=True)
+    station.write_gate = asyncio.Event()
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await station.command_received.wait()
+    await asyncio.sleep(0)
+
+    pending = client._pending_output_transaction
+    assert pending is not None
+    assert pending.phase.name == "CONFIRMED"
+    assert task.done() is False
+    station.write_gate.set()
+
+    assert await task is ConfirmedOutcome.CONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_confirmed_noop_returns_already_satisfied_without_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(output_flags=0x03)
+    client = await _connected(monkeypatch, station)
+
+    result = await client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+
+    assert result is ConfirmedOutcome.ALREADY_SATISFIED
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_contradiction_does_not_finish_before_matching_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    station.emit_status(0x01)
+    await asyncio.sleep(0)
+    assert task.done() is False
+    station.emit_status(0x03)
+
+    assert await task is ConfirmedOutcome.CONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_contradiction_becomes_error_only_when_deadline_expires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.01)
+    monkeypatch.setattr(client, "_loop_time", loop.time)
+    now = loop.time()
+    client._status_monotonic = now
+    client._settings_monotonic = now
+    client._connected_monotonic = now
+    client._last_packet_monotonic = now
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    station.emit_status(0x01)
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await task
+    assert error.value.reason == "contradictory"
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_timeout_is_uncertain_and_does_not_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.01)
+    monkeypatch.setattr(client, "_loop_time", loop.time)
+    now = loop.time()
+    client._status_monotonic = now
+    client._settings_monotonic = now
+    client._connected_monotonic = now
+    client._last_packet_monotonic = now
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await asyncio.wait_for(
+            client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True), 0.1
+        )
+
+    assert error.value.reason == "timeout"
+    assert len(station.received_commands) == 1
+    assert client.has_pending_transaction is True
+
+
+@pytest.mark.asyncio
+async def test_settings_confirmation_uses_settings_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(monkeypatch, station)
+
+    result = await client.async_execute_confirmed(ModelFeature.ECO_MODE, False)
+
+    assert result is ConfirmedOutcome.CONFIRMED
+    assert station.received_commands == [bytes.fromhex("a56500b1010202a204d6")]
+    assert client._settings is not None
+    assert client._settings.raw_flags == 0xA2
+
+
+@pytest.mark.asyncio
+async def test_session_end_finishes_waiter_as_disconnected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    client._invalidate_runtime_session()
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await asyncio.wait_for(task, 0.1)
+    assert error.value.reason == "disconnected"
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_failure_after_frame_receipt_is_send_failed_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(fail_after_receive=True)
+    client = await _connected(monkeypatch, station)
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+
+    assert error.value.reason == "send_failed"
+    assert len(station.received_commands) == 1
+    assert client._pending_output_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_cancellation_keeps_transaction_protection_until_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert client.has_pending_transaction is True
+    assert len(station.received_commands) == 1
+    station.emit_status(0x03)
+    assert client._pending_output_transaction is None
+
+
+@pytest.mark.asyncio
+async def test_different_command_groups_can_wait_without_holding_operation_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    output = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    settings = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.ECO_MODE, False)
+    )
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert client._pending_output_transaction is not None
+    assert client._pending_settings_transaction is not None
+    assert len(station.received_commands) == 2
+    station.emit_status(0x03)
+    station.emit_settings(flags=0xA2)
+
+    assert await output is ConfirmedOutcome.CONFIRMED
+    assert await settings is ConfirmedOutcome.CONFIRMED

@@ -215,6 +215,20 @@ class NotConnectedError(AllpowersClientError):
     """Raised when a command is attempted without an active GATT connection."""
 
 
+class WriteNotAttemptedError(NotConnectedError):
+    """A preflight guard rejected a command before invoking GATT write."""
+
+
+class CommandUnconfirmedError(AllpowersClientError):
+    """A command may have been transmitted but did not reach confirmed state."""
+
+    def __init__(self, reason: str) -> None:
+        if reason not in {"timeout", "contradictory", "disconnected", "send_failed"}:
+            raise ValueError(f"Unsupported command outcome: {reason}")
+        super().__init__(reason)
+        self.reason = reason
+
+
 class RuntimeTaskFailureError(AllpowersClientError):
     """Raised when bounded runtime recovery stops before initial readiness."""
 

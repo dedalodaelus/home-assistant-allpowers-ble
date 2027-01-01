@@ -23,6 +23,7 @@ from .reconnect import observe_retry_route
 from .utils import _utcnow
 from . import acquisition
 from . import transport_release
+from .session import _drop_session_transactions
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -41,8 +42,7 @@ def _clear_cached_session_state(owner: AllpowersDeviceClient) -> None:
     owner._settings_keepalive_retry_not_before_monotonic = None
     owner._status_version = 0
     owner._settings_version = 0
-    owner._pending_output_transaction = None
-    owner._pending_settings_transaction = None
+    _drop_session_transactions(owner)
     owner._output_blocked_until_version = None
     owner._settings_blocked_until_version = None
     owner._initial_settings_keepalive_pending = owner._options.settings_keepalive
@@ -398,8 +398,7 @@ async def _disconnect_client(
         owner._connected = False
         owner._connected_monotonic = None
         owner._session_hardware_revision = None
-        owner._pending_output_transaction = None
-        owner._pending_settings_transaction = None
+        _drop_session_transactions(owner)
         owner._output_blocked_until_version = None
         owner._settings_blocked_until_version = None
         owner._initial_settings_keepalive_pending = False

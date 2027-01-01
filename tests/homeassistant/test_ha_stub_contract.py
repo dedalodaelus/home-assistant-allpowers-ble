@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from tests.ha_stubs import install
+from tests._support.ha_action_stubs import install as install_action_stubs
 
 pytestmark = pytest.mark.homeassistant
 
@@ -41,6 +42,7 @@ STUB_ONLY_MEMBERS: dict[Symbol, dict[str, str]] = {
 def _stub_symbols() -> list[tuple[Symbol, object]]:
     modules: dict[str, ModuleType] = {}
     install(modules)
+    install_action_stubs(modules)
     return sorted(
         (
             ((mod, name), value)

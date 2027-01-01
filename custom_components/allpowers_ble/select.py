@@ -14,6 +14,7 @@ from .entity import (
     feature_is_production_authorized,
 )
 from .protocol import WorkMode
+from .device_client.model_support import ModelFeature
 
 WORK_MODE_OPTIONS = ("mute", "standard", "fast")
 WORK_MODE_FROM_OPTION = {
@@ -91,6 +92,17 @@ class AllpowersWorkModeSelect(AllpowersSettingsControlEntity, SelectEntity):
         except Exception as ex:
             raise_command_error(ex)
 
+    async def async_select_and_confirm(self, option: str) -> dict[str, str]:
+        """Select a work mode and wait for validated telemetry."""
+        try:
+            mode = WORK_MODE_FROM_OPTION[option]
+            outcome = await self.coordinator.client.async_execute_confirmed(
+                ModelFeature.WORK_MODE, mode
+            )
+            return {"outcome": outcome.value}
+        except Exception as ex:
+            raise_command_error(ex)
+
 
 class AllpowersEcoTimeoutSelect(AllpowersSettingsControlEntity, SelectEntity):
     """ECO shutdown-time selector."""
@@ -115,5 +127,16 @@ class AllpowersEcoTimeoutSelect(AllpowersSettingsControlEntity, SelectEntity):
         try:
             hours = ECO_TIMEOUT_FROM_OPTION[option]
             await self.coordinator.client.async_set_eco_timeout(hours)
+        except Exception as ex:
+            raise_command_error(ex)
+
+    async def async_select_and_confirm(self, option: str) -> dict[str, str]:
+        """Select an ECO timeout and wait for validated telemetry."""
+        try:
+            hours = ECO_TIMEOUT_FROM_OPTION[option]
+            outcome = await self.coordinator.client.async_execute_confirmed(
+                ModelFeature.ECO_TIMEOUT, hours
+            )
+            return {"outcome": outcome.value}
         except Exception as ex:
             raise_command_error(ex)

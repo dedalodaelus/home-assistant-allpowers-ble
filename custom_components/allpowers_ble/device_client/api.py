@@ -20,6 +20,9 @@ from .models import NotConnectedError
 from .reconnect import observe_retry_route
 from . import acquisition
 from . import transport_release
+from .confirmation import ConfirmedOutcome, async_execute_confirmed
+from .model_support import ModelFeature
+from ..protocol import WorkMode
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -367,6 +370,12 @@ class DeviceClientPublicAPI:
     """Expose the device client operations and snapshots to its consumer."""
 
     _write_authority_revoked = False
+
+    async def async_execute_confirmed(
+        self: Any, feature: ModelFeature, value: bool | WorkMode | int
+    ) -> ConfirmedOutcome:
+        """Execute a supported control and await validated telemetry."""
+        return await async_execute_confirmed(self, feature, value)
 
     @property
     def write_authority_revoked(self: Any) -> bool:

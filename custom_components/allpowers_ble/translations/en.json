@@ -250,6 +250,18 @@
     },
     "command_unconfirmed": {
       "message": "The device did not confirm the previous command yet. Wait for a fresh update and retry."
+    },
+    "confirmation_timeout": {
+      "message": "The command may have been applied, but confirmation timed out. Check the device state before repeating it."
+    },
+    "confirmation_contradicted": {
+      "message": "The command may have been applied, but telemetry disagreed before confirmation timed out. Check the device state before repeating it."
+    },
+    "confirmation_disconnected": {
+      "message": "The command may have been applied before the device disconnected. Check the device state before repeating it."
+    },
+    "confirmation_send_failed": {
+      "message": "The command may have been applied even though sending failed. Check the device state before repeating it."
     }
   },
   "issues": {
@@ -274,5 +286,31 @@
       "title": "Runtime recovery stopped for {entry_title}"
     }
   },
-  "title": "ALLPOWERS BLE"
+  "title": "ALLPOWERS BLE",
+  "services": {
+    "set_switch_and_confirm": {
+      "name": "Set switch and confirm",
+      "description": "Set a switch and wait for validated device telemetry.",
+      "fields": {
+        "enabled": {
+          "name": "Enabled",
+          "selector": {
+            "boolean": {}
+          }
+        }
+      }
+    },
+    "select_option_and_confirm": {
+      "name": "Select option and confirm",
+      "description": "Select an option and wait for validated device telemetry.",
+      "fields": {
+        "option": {
+          "name": "Option",
+          "selector": {
+            "text": {}
+          }
+        }
+      }
+    }
+  }
 }

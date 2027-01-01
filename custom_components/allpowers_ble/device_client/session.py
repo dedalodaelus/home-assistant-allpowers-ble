@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from bleak.backends.device import BLEDevice
 from .utils import _utcnow
+from .decisions.transactions import TransactionEnd
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -35,14 +36,25 @@ def _invalidate_runtime_session(owner: AllpowersDeviceClient) -> None:
     owner._last_settings_keepalive_attempt_monotonic = None
     owner._settings_keepalive_retry_not_before_monotonic = None
     owner._write_characteristic = None
-    owner._pending_output_transaction = None
-    owner._pending_settings_transaction = None
+    _drop_session_transactions(owner)
     owner._output_blocked_until_version = None
     owner._settings_blocked_until_version = None
     owner._reported_freshness = (False, False)
     owner._clear_runtime_status_poll()
     owner._request_disconnect(owner._retry_route_generation)
     owner._wake_maintenance_loop()
+
+
+def _drop_session_transactions(owner: AllpowersDeviceClient) -> None:
+    """Finish pending callers before discarding session-scoped transactions."""
+    for transaction in (
+        owner._pending_output_transaction,
+        owner._pending_settings_transaction,
+    ):
+        if transaction is not None and transaction.listener is not None:
+            transaction.listener.finished(TransactionEnd.SESSION_ENDED)
+    owner._pending_output_transaction = None
+    owner._pending_settings_transaction = None
 
 
 def _record_disconnected_session(

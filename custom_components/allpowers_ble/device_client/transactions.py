@@ -13,6 +13,7 @@ from .decisions.transactions import (
     SnapshotReadiness,
     SnapshotReadinessDecision,
     TransactionPhase,
+    TransactionEnd,
     decide_snapshot_readiness,
     snapshot_readiness_message,
 )
@@ -166,6 +167,8 @@ def _clear_failed_transaction(
     owner: AllpowersDeviceClient,
     transaction: PendingOutputTransaction | PendingSettingsTransaction,
 ) -> None:
+    if transaction.listener is not None:
+        transaction.listener.finished(TransactionEnd.WRITE_FAILED)
     same_session = transaction.session_generation == owner._active_session_generation
     if isinstance(transaction, PendingOutputTransaction):
         failed_output = owner._pending_output_transaction
@@ -222,6 +225,8 @@ def _submitted_transaction(
         not isinstance(transaction, PendingOutputTransaction)
         or issuing_contract_accepts(owner, transaction, owner._status)
     ):
+        if transaction.listener is not None:
+            transaction.listener.finished(TransactionEnd.CONFIRMED)
         owner._observe_transaction(
             "transaction_confirmed",
             transaction,
@@ -315,6 +320,8 @@ def _expire_transaction(
     owner._observe_transaction(
         "transaction_timed_out", transaction, reason="no_confirming_telemetry"
     )
+    if transaction.listener is not None:
+        transaction.listener.finished(TransactionEnd.TIMED_OUT)
     if isinstance(transaction, PendingOutputTransaction):
         owner._pending_output_transaction = None
         owner._output_blocked_until_version = owner._status_version + 1

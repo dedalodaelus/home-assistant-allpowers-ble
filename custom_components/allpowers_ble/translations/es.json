@@ -250,6 +250,18 @@
     },
     "command_unconfirmed": {
       "message": "El dispositivo todavía no confirmó el comando anterior. Espera una actualización reciente y vuelve a intentarlo."
+    },
+    "confirmation_timeout": {
+      "message": "Es posible que el comando se haya aplicado, pero venció el plazo de confirmación. Revisa el estado del dispositivo antes de repetirlo."
+    },
+    "confirmation_contradicted": {
+      "message": "Es posible que el comando se haya aplicado, pero la telemetría fue contradictoria antes de vencer la confirmación. Revisa el estado del dispositivo antes de repetirlo."
+    },
+    "confirmation_disconnected": {
+      "message": "Es posible que el comando se haya aplicado antes de desconectarse el dispositivo. Revisa su estado antes de repetirlo."
+    },
+    "confirmation_send_failed": {
+      "message": "Es posible que el comando se haya aplicado aunque fallara el envío. Revisa el estado del dispositivo antes de repetirlo."
     }
   },
   "issues": {
@@ -274,5 +286,31 @@
       "title": "Recuperación del runtime detenida para {entry_title}"
     }
   },
-  "title": "ALLPOWERS BLE"
+  "title": "ALLPOWERS BLE",
+  "services": {
+    "set_switch_and_confirm": {
+      "name": "Cambiar interruptor y confirmar",
+      "description": "Activa o desactiva un interruptor y espera telemetría validada del dispositivo.",
+      "fields": {
+        "enabled": {
+          "name": "Activado",
+          "selector": {
+            "boolean": {}
+          }
+        }
+      }
+    },
+    "select_option_and_confirm": {
+      "name": "Seleccionar opción y confirmar",
+      "description": "Selecciona una opción y espera telemetría validada del dispositivo.",
+      "fields": {
+        "option": {
+          "name": "Opción",
+          "selector": {
+            "text": {}
+          }
+        }
+      }
+    }
+  }
 }

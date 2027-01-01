@@ -12,6 +12,7 @@ Esta guía reúne los detalles de instalación, uso, seguridad y recuperación d
 - [Entidades](#entidades)
 - [Seguridad de las escrituras](#seguridad-de-las-escrituras)
 - [Controles experimentales de CA y CC](#controles-experimentales-de-ca-y-cc)
+- [Acciones confirmadas](#acciones-confirmadas)
 - [Ejemplos de automatización conservadora](#ejemplos-de-automatización-conservadora)
 - [Retirada y recuperación](#retirada-y-recuperación)
 - [Contrato de comunicación y clase IoT](#contrato-de-comunicación-y-clase-iot)
@@ -501,6 +502,63 @@ credenciales, nombres de red, ubicaciones, datos personales y horas exactas. Los
 diagnósticos descargados ocultan las direcciones Bluetooth y los nombres de dispositivo,
 pero incluyen las horas de conexión. Los registros pueden contener la dirección Bluetooth.
 Revisa cada archivo, captura y foto antes de adjuntarlos.
+
+## Acciones confirmadas
+
+Las acciones opcionales `allpowers_ble.set_switch_and_confirm` y
+`allpowers_ble.select_option_and_confirm` esperan telemetría validada de la
+sesión GATT actual. La respuesta por entidad es
+`{"outcome": "confirmed"}` tras observar un estado coincidente más reciente,
+o `{"outcome": "already_satisfied"}` si el estado reciente ya coincide y no
+se necesita escribir. El retorno correcto de GATT por sí solo nunca confirma
+la acción.
+
+Las acciones de salida cubren los interruptores de CA, CC y luz. Las acciones
+de ajustes cubren ECO, cargador de coche, modo de trabajo y temporizador ECO,
+sujetas a las mismas guardas de capacidad, vigencia, semántica y autorización
+que los controles normales. Cada llamada debe tener una sola entidad de destino.
+CA, CC y luz comparten un grupo de protocolo, por lo que se rechaza un segundo
+comando de salida mientras el primero está pendiente; las acciones secuenciales
+funcionan cuando se observa la primera. Los controles de ajustes también
+comparten su grupo.
+
+| Error | Significado |
+|---|---|
+| `confirmation_timeout` | No llegó telemetría coincidente en 30 segundos para salidas o 60 segundos para ajustes. |
+| `confirmation_contradicted` | La telemetría válida y posterior discrepó; la acción esperó hasta vencer el plazo. |
+| `confirmation_disconnected` | Terminó la sesión mientras el resultado del comando era incierto. |
+| `confirmation_send_failed` | Falló el envío GATT después de que el comando pudo haber llegado a la estación. |
+| Otros errores de comando | Una guarda rechazó la operación antes de transmitirla. |
+
+En los cuatro resultados inciertos, es posible que el comando se haya aplicado.
+Revisa el estado de la entidad y de la estación antes de repetirlo. Home
+Assistant omite un destino no disponible si hay otras entidades disponibles;
+si la única entidad solicitada no está disponible, falla una llamada que pide
+respuesta.
+
+La convergencia observada no demuestra que este comando haya causado el estado
+ni prueba que haya tensión en una toma. El protocolo no incluye un ID de
+transacción de comando. Los plazos siguen siendo provisionales hasta observar
+tiempos físicos con el adaptador local y un proxy ESPHome activo.
+
+```yaml
+sequence:
+  - action: allpowers_ble.set_switch_and_confirm
+    target:
+      entity_id: switch.replace_me_ac_output
+    data:
+      enabled: true
+    response_variable: ac_result
+  - action: allpowers_ble.set_switch_and_confirm
+    target:
+      entity_id: switch.replace_me_dc_output
+    data:
+      enabled: true
+    response_variable: dc_result
+```
+
+Cada llamada anterior se dirige a un solo interruptor. La segunda solo se
+ejecuta después de que la acción de CA termina con un resultado observado.
 
 ## Ejemplos de automatización conservadora
 

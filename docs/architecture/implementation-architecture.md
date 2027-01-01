@@ -101,6 +101,7 @@ subpackage.
 | `client.py` | Home Assistant adapter. Resolves fresh `BLEDevice` instances and connected routes, supplies connector and lifecycle callbacks, provides the HIL candidate-policy lookup, and revokes entry-scoped HIL grants. It owns no BLE session state. |
 | `device_client/core.py` | Sole owner of the active Bleak client, operation lock, session generation, transactions, tasks, and serialized GATT operations. Injected callbacks provide device discovery, route attribution, connector behavior, candidate policy, and grant cleanup. |
 | `device_client/api.py`, `device_client/commands.py` | Public runtime operations and serialized output, settings, and keepalive commands operating on the single core owner. |
+| `device_client/confirmation.py` | HA-independent one-shot listeners that wait outside the operation lock for the transaction owner to report a final telemetry, timeout, write, or session outcome. |
 | `device_client/connection.py`, `device_client/notifications.py`, `device_client/maintenance.py`, `device_client/supervision.py`, `device_client/reconnect.py`, `device_client/transactions.py`, `device_client/session.py`, `device_client/identity.py` | Runtime connection, notification, maintenance, supervision, route-triggered retry, transaction, session, and identity operations. Each receives the core owner explicitly; none creates a second transport or lock. |
 | `device_client/probe.py`, `device_client/gatt.py` | Read-only device probe and GATT topology validation using injected device, route, connector, and observer functions. |
 | `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/model_profiles.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model policy and profile data, and runtime constants. |
@@ -148,6 +149,15 @@ emits observer events, and maps rejected states to HA-facing errors. They do
 not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
+
+The opt-in `allpowers_ble.set_switch_and_confirm` and
+`allpowers_ble.select_option_and_confirm` actions use the platform entity
+methods to call `DeviceClientPublicAPI.async_execute_confirmed`. That API
+attaches a listener to the existing output or settings transaction. Notification,
+timeout, disconnect, and write paths deliver the existing transaction's final
+decision; the listener does not poll, retry, or own transaction state. The
+caller waits after the serialized write releases the operation lock. Standard
+entity actions retain their submission-only completion contract.
 
 An uncertain BLE release retains its client and transport reservation. The
 runtime retries cleanup with bounded exponential backoff and does not open a

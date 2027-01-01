@@ -255,6 +255,11 @@ def test_generation_or_deadline_takes_precedence_over_matching_packet(
     assert decision.event == expected_event
     assert decision.transaction is None
     assert decision.timed_out is timed_out
+    assert decision.end is (
+        module.TransactionEnd.SESSION_ENDED
+        if expected_event == "transaction_abandoned"
+        else module.TransactionEnd.TIMED_OUT
+    )
 
 
 def test_matching_notification_during_send_is_retained_until_submission_finishes(
@@ -341,6 +346,20 @@ def test_only_new_valid_matching_notification_confirms_submitted_transaction(
     assert stale.event == invalid.event == "telemetry_mismatch"
     assert matching.event == "transaction_confirmed"
     assert matching.transaction is None
+    assert matching.end is module.TransactionEnd.CONFIRMED
+    assert stale.contradicted is False
+    assert invalid.contradicted is False
+
+    contradictory = module.decide_confirmation(
+        pending,
+        active_generation=7,
+        now=25.0,
+        packet_version=11,
+        packet_valid=True,
+        target_matches=False,
+    )
+    assert contradictory.contradicted is True
+    assert contradictory.end is None
 
 
 def test_contradiction_after_early_match_reopens_confirmation_state(
@@ -359,6 +378,7 @@ def test_contradiction_after_early_match_reopens_confirmation_state(
     assert decision.event == "telemetry_mismatch"
     assert decision.transaction is not None
     assert decision.transaction.phase is module.TransactionPhase.SENDING
+    assert decision.contradicted is True
 
 
 def test_matching_packet_after_early_match_keeps_confirmation_for_write_completion(

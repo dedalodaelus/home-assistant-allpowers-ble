@@ -5,7 +5,10 @@ import asyncio
 from dataclasses import replace
 from bleak.backends.characteristic import BleakGATTCharacteristic
 from bleak_retry_connector import BLEAK_RETRY_EXCEPTIONS
-from .decisions.transactions import decide_confirmation
+from .decisions.transactions import (
+    ConfirmationDecision,
+    decide_confirmation,
+)
 from .setup import check_setup_deadline
 from .setup import session_matches
 from ..protocol import (
@@ -16,11 +19,11 @@ from ..protocol import (
     preserved_output_flags,
 )
 from .gatt import _write_with_response
-from .models import NotConnectedError
+from .models import NotConnectedError, WriteNotAttemptedError
 from .utils import _utcnow
 from . import acquisition
 from . import transactions as _transactions
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
@@ -81,6 +84,7 @@ def _handle_status_packet(
                 pending_output,
                 reason=output_decision.reason,
             )
+        _notify_transaction_listener(pending_output, output_decision)
         if output_decision.timed_out:
             owner._output_blocked_until_version = (
                 None
@@ -144,9 +148,23 @@ def _handle_settings_packet(
                 pending_settings,
                 reason=settings_decision.reason,
             )
+        _notify_transaction_listener(pending_settings, settings_decision)
         if settings_decision.timed_out:
             owner._settings_blocked_until_version = None
         owner._pending_settings_transaction = settings_decision.transaction
+
+
+def _notify_transaction_listener(
+    transaction: object, decision: ConfirmationDecision[Any]
+) -> None:
+    """Deliver a packet decision without making the listener a state owner."""
+    listener = getattr(transaction, "listener", None)
+    if listener is None:
+        return
+    if decision.contradicted:
+        listener.telemetry_contradicted()
+    if decision.end is not None:
+        listener.finished(decision.end)
 
 
 def _notification_handler(
@@ -246,7 +264,7 @@ async def _write_frame_unlocked(
                 transaction_id=observation_id,
                 frame=frame,
             )
-        raise NotConnectedError("The ALLPOWERS device is not connected")
+        raise WriteNotAttemptedError("The ALLPOWERS device is not connected")
 
     if owner._observer is not None:
         owner._observer.emit(

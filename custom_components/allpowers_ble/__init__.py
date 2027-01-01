@@ -51,13 +51,15 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
-    """Register authenticated, opt-in HIL capture commands."""
+    """Register integration actions and authenticated opt-in HIL commands."""
     del config
+    from .actions import async_register as async_register_actions
     from .hil.probe import async_register as async_register_probe
     from .hil.capabilities import async_register as async_register_capabilities
     from .hil.write import async_register as async_register_write
     from .hil.trace import async_register
 
+    async_register_actions(hass)
     await async_register(hass)
     await async_register_probe(hass)
     await async_register_capabilities(hass)

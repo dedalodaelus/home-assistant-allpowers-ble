@@ -168,7 +168,10 @@ de configuración.
 
 > **Aviso:** No utilices esta integración como enclavamiento de seguridad para
 > cargas críticas desatendidas. Una llamada de servicio completada significa
-> que el comando se envió por BLE, no que se haya confirmado físicamente.
+> que el comando se envió por BLE, no que se haya confirmado físicamente. Las
+> [acciones confirmadas](docs/user-guide.es.md#acciones-confirmadas) opcionales
+> esperan telemetría coincidente, que tampoco prueba causalidad ni tensión en
+> una toma.
 
 - Los controles requieren capacidades verificadas o un alcance experimental
   exacto y revisado, con identidad y revisiones recientes de la sesión Bluetooth actual.
@@ -180,6 +183,8 @@ de configuración.
 - Espera a que el estado del dispositivo coincida con el solicitado antes de
   enviar comandos dependientes. La telemetría coincidente no demuestra
   causalidad del comando.
+- Las automatizaciones pueden optar por una espera acotada de telemetría con
+  las [acciones confirmadas](docs/user-guide.es.md#acciones-confirmadas).
 - Algunos controles son experimentales o están desactivados por defecto.
 
 Lee las [recomendaciones de seguridad](docs/user-guide.es.md#seguridad-de-las-escrituras)
