@@ -588,20 +588,22 @@ async def test_capability_endpoint_keeps_silent_expiry_blocked_until_new_telemet
         )
         return connection.results[-1][1]
 
+    pending_deadline: float
     if group == "output":
         status = client.snapshot().status
         assert status is not None
         await client.async_set_ac(not status.ac_enabled)
         pending = client._pending_output_transaction
+        assert pending is not None
+        pending_deadline = pending.confirm_deadline_monotonic
     else:
         settings = client.snapshot().settings
         assert settings is not None
         await client.async_set_eco(not settings.eco_enabled)
         pending = client._pending_settings_transaction
-    assert pending is not None
-    transactions._expire_confirmation_deadlines(
-        client, pending.confirm_deadline_monotonic + 0.001
-    )
+        assert pending is not None
+        pending_deadline = pending.confirm_deadline_monotonic
+    transactions._expire_confirmation_deadlines(client, pending_deadline + 0.001)
     expired = await request()
     assert expired["pending_transaction"] is True
     assert all(not facts["runtime_ready"] for facts in expired["features"].values())
