@@ -11,9 +11,9 @@ These instructions apply to AI coding agents. Human contributors follow
 - The checked-in Dev Container provides `rg`, `jq`, and Mike Farah `yq` (pinned
   in `.devcontainer/Dockerfile`) on `PATH` for the `vscode` user. This availability
   is container-specific and must not be assumed on the host or other environments.
-- Before concluding that a tool, credential, or signing setup is unavailable,
-  read the local environment instructions if they exist: `AGENTS.local.md` for
-  any agent, or the file for your tool, `.codex/AGENTS.md` (Codex),
+- Before starting work, read the local environment instructions if they exist:
+  `AGENTS.local.md` for any agent, and the file for your tool,
+  `.codex/AGENTS.md` (Codex),
   `CLAUDE.local.md` (Claude Code), or `.qwen/QWEN.local.md` (Qwen Code). Open
   them by path, for example with `cat`: not every tool loads them by itself, and
   search and file tools may skip them because Git ignores them. They exist only
