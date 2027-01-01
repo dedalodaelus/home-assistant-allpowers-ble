@@ -23,6 +23,13 @@ class _TransactionPhases(Protocol):
     CONFIRMED: _EnumValue
 
 
+class _TransactionEnds(Protocol):
+    CONFIRMED: _EnumValue
+    TIMED_OUT: _EnumValue
+    SESSION_ENDED: _EnumValue
+    WRITE_FAILED: _EnumValue
+
+
 class _SnapshotReadinessValues(Protocol):
     READY: _EnumValue
     DISCONNECTED: _EnumValue
@@ -67,6 +74,8 @@ class _ConfirmationDecision(Protocol):
     reason: str | None
     transaction: _PendingOutput | None
     timed_out: bool
+    end: _EnumValue | None
+    contradicted: bool
 
 
 class _SnapshotReadinessDecision(Protocol):
@@ -102,6 +111,7 @@ class _SnapshotReadinessOverrides(TypedDict, total=False):
 @runtime_checkable
 class _TransactionsModule(Protocol):
     TransactionPhase: _TransactionPhases
+    TransactionEnd: _TransactionEnds
     SnapshotReadiness: _SnapshotReadinessValues
     PendingOutputTransaction: _PendingOutputConstructor
     CONFIRMATION_DEADLINE_NOT_STARTED: float

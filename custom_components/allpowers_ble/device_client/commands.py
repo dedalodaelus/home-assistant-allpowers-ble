@@ -99,7 +99,7 @@ async def _async_set_output(
             current_ac,
             current_light,
         ):
-            return
+            return None
         frame = owner._encode_output_control(
             dc=target_dc,
             ac=target_ac,
@@ -410,7 +410,7 @@ async def _async_update_settings(
             owner._observe_rejection("settings", "disconnected")
             raise NotConnectedError("The ALLPOWERS device is not connected")
         if target == current:
-            return
+            return None
         frame = owner._encode_settings_control(target)
         now = owner._loop_time()
         transaction = PendingSettingsTransaction(

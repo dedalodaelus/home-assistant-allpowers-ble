@@ -58,6 +58,7 @@ async def test_switch_confirm_action_returns_per_entity_observed_outcome(
         return_response=True,
     )
 
+    assert result is not None
     assert result[entity_id] == {"outcome": "confirmed"}
     assert station.received_commands == [bytes.fromhex("a56500b10101000372")]
     state = hass.states.get(entity_id)
@@ -102,6 +103,7 @@ async def test_select_confirm_action_and_standard_switch_keep_distinct_contracts
         blocking=True,
         return_response=True,
     )
+    assert response is not None
     assert response[select_id] == {"outcome": "confirmed"}
     assert station.received_commands == [bytes.fromhex("a56500b1010202a504d1")]
 

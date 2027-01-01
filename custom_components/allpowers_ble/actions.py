@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import voluptuous as vol
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service
@@ -18,7 +17,7 @@ def async_register(hass: HomeAssistant) -> None:
         "set_switch_and_confirm",
         entity_domain="switch",
         func="async_set_and_confirm",
-        schema={vol.Required("enabled"): cv.boolean},
+        schema={"enabled": cv.boolean},
         supports_response=SupportsResponse.OPTIONAL,
     )
     service.async_register_platform_entity_service(
@@ -27,6 +26,6 @@ def async_register(hass: HomeAssistant) -> None:
         "select_option_and_confirm",
         entity_domain="select",
         func="async_select_and_confirm",
-        schema={vol.Required("option"): cv.string},
+        schema={"option": cv.string},
         supports_response=SupportsResponse.OPTIONAL,
     )

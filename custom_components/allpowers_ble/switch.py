@@ -180,7 +180,7 @@ class _AllpowersSwitchMixin:
         if feature is None:
             raise ValueError("This switch does not expose a confirmed control")
         try:
-            outcome = await self.coordinator.client.async_execute_confirmed(
+            outcome = await self._entry.runtime_data.client.async_execute_confirmed(
                 feature, enabled
             )
             return {"outcome": outcome.value}
