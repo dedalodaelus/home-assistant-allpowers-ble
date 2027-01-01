@@ -361,7 +361,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         self,
         frame: bytes,
         transaction: PendingOutputTransaction | PendingSettingsTransaction,
-    ) -> None:
+    ) -> float:
         return await _transactions._write_transaction_unlocked(self, frame, transaction)
 
     def _require_snapshot_readiness(

@@ -60,7 +60,7 @@ _REGRESSION_CASES = (
     ),
     (
         "tests/_client_logic/test_transactions.py",
-        "test_transaction_expiration_during_write_keeps_group_ambiguous",
+        "test_transaction_deadline_starts_after_write_and_failed_write_blocks_group",
     ),
     (
         "tests/hil/capture/test_transactions.py",

@@ -5,6 +5,7 @@ import asyncio
 from dataclasses import replace
 from typing import Literal, cast
 from .observer import ClientObserver, ObserverSlot, TransactionObservation
+from .constants import OUTPUT_CONFIRMATION_TIMEOUT, SETTINGS_CONFIRMATION_TIMEOUT
 from .decisions.session import telemetry_is_fresh
 from .decisions.transactions import (
     PendingOutputTransaction,
@@ -130,9 +131,22 @@ def _report_pending_observations(
 ) -> None:
     """Report pending outcomes before runtime teardown changes them."""
     if owner._observer is not None:
+        output, settings = owner._pending_observations()
+        if disconnected:
+            output = (
+                output
+                if output is not None and output.phase == "awaiting_confirmation"
+                else None
+            )
+            settings = (
+                settings
+                if settings is not None and settings.phase == "awaiting_confirmation"
+                else None
+            )
         owner._observer.emit(
             "finalize_runtime",
-            *owner._pending_observations(),
+            output,
+            settings,
             now=owner._loop_time(),
             disconnected=disconnected,
         )
@@ -200,6 +214,7 @@ def issuing_contract_accepts(
 def _submitted_transaction(
     owner: AllpowersDeviceClient,
     transaction: PendingOutputTransaction | PendingSettingsTransaction | None,
+    confirm_deadline_monotonic: float,
 ) -> PendingOutputTransaction | PendingSettingsTransaction | None:
     if transaction is None:
         return None
@@ -213,7 +228,13 @@ def _submitted_transaction(
             reason="matching_validated_telemetry",
         )
         return None
-    return replace(transaction, phase=TransactionPhase.AWAITING_CONFIRMATION)
+    submitted = replace(
+        transaction,
+        phase=TransactionPhase.AWAITING_CONFIRMATION,
+        confirm_deadline_monotonic=confirm_deadline_monotonic,
+    )
+    owner._wake_maintenance_loop()
+    return submitted
 
 
 async def _write_transaction_unlocked(
@@ -222,7 +243,7 @@ async def _write_transaction_unlocked(
     transaction: PendingOutputTransaction | PendingSettingsTransaction,
     *,
     control_kind: Literal["output", "settings", "keepalive"] | None = None,
-) -> None:
+) -> float:
     """Publish before yielding; failed submissions require a new snapshot."""
     if owner.write_authority_revoked:
         kind = control_kind or (
@@ -254,17 +275,66 @@ async def _write_transaction_unlocked(
         _clear_failed_transaction(owner, transaction)
         raise
 
+    submitted_monotonic = owner._loop_time()
+    confirm_timeout = (
+        OUTPUT_CONFIRMATION_TIMEOUT
+        if isinstance(transaction, PendingOutputTransaction)
+        else SETTINGS_CONFIRMATION_TIMEOUT
+    )
+    confirm_deadline_monotonic = submitted_monotonic + confirm_timeout
+    transaction = replace(
+        transaction, confirm_deadline_monotonic=confirm_deadline_monotonic
+    )
     owner._observe_transaction("transaction_submitted", transaction)
     if isinstance(transaction, PendingOutputTransaction):
         owner._pending_output_transaction = cast(
             PendingOutputTransaction | None,
-            _submitted_transaction(owner, owner._pending_output_transaction),
+            _submitted_transaction(
+                owner,
+                owner._pending_output_transaction,
+                confirm_deadline_monotonic,
+            ),
         )
     else:
         owner._pending_settings_transaction = cast(
             PendingSettingsTransaction | None,
-            _submitted_transaction(owner, owner._pending_settings_transaction),
+            _submitted_transaction(
+                owner,
+                owner._pending_settings_transaction,
+                confirm_deadline_monotonic,
+            ),
         )
+    return confirm_deadline_monotonic
+
+
+def _expire_transaction(
+    owner: AllpowersDeviceClient,
+    transaction: PendingOutputTransaction | PendingSettingsTransaction,
+) -> None:
+    """Record one terminal timeout and require a newer group snapshot."""
+    owner._observe_transaction(
+        "transaction_timed_out", transaction, reason="no_confirming_telemetry"
+    )
+    if isinstance(transaction, PendingOutputTransaction):
+        owner._pending_output_transaction = None
+        owner._output_blocked_until_version = owner._status_version + 1
+    else:
+        owner._pending_settings_transaction = None
+        owner._settings_blocked_until_version = owner._settings_version + 1
+
+
+def _expire_confirmation_deadlines(owner: AllpowersDeviceClient, now: float) -> None:
+    """Expire submitted transactions without acquiring the operation lock."""
+    for transaction in (
+        owner._pending_output_transaction,
+        owner._pending_settings_transaction,
+    ):
+        if (
+            transaction is not None
+            and transaction.phase is TransactionPhase.AWAITING_CONFIRMATION
+            and now > transaction.confirm_deadline_monotonic
+        ):
+            _expire_transaction(owner, transaction)
 
 
 def _require_snapshot_readiness(
@@ -279,7 +349,6 @@ def _require_snapshot_readiness(
     if readiness is SnapshotReadiness.READY:
         return
     message = snapshot_readiness_message(readiness, snapshot_kind=snapshot_kind)
-    is_output = snapshot_kind == "output"
     if readiness in {
         SnapshotReadiness.CONFIRMATION_PENDING,
         SnapshotReadiness.CONFIRMATION_TIMED_OUT,
@@ -287,18 +356,12 @@ def _require_snapshot_readiness(
         pending = decision.pending_transaction
         assert pending is not None
         timed_out = readiness is SnapshotReadiness.CONFIRMATION_TIMED_OUT
-        owner._observe_transaction(
-            "transaction_timed_out" if timed_out else "transaction_rejected",
-            pending,
-            reason=("no_confirming_telemetry" if timed_out else "confirmation_pending"),
-        )
         if timed_out:
-            if is_output:
-                owner._pending_output_transaction = None
-                owner._output_blocked_until_version = decision.blocked_until_version
-            else:
-                owner._pending_settings_transaction = None
-                owner._settings_blocked_until_version = decision.blocked_until_version
+            _expire_transaction(owner, pending)
+        else:
+            owner._observe_transaction(
+                "transaction_rejected", pending, reason="confirmation_pending"
+            )
     owner._observe_rejection(control_kind, readiness.name.lower())
     raise StateUnavailableError(message)
 

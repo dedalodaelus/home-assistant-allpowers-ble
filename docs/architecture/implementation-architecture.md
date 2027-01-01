@@ -104,7 +104,7 @@ subpackage.
 | `device_client/connection.py`, `device_client/notifications.py`, `device_client/maintenance.py`, `device_client/supervision.py`, `device_client/reconnect.py`, `device_client/transactions.py`, `device_client/session.py`, `device_client/identity.py` | Runtime connection, notification, maintenance, supervision, route-triggered retry, transaction, session, and identity operations. Each receives the core owner explicitly; none creates a second transport or lock. |
 | `device_client/probe.py`, `device_client/gatt.py` | Read-only device probe and GATT topology validation using injected device, route, connector, and observer functions. |
 | `device_client/models.py`, `device_client/options.py`, `device_client/model_support.py`, `device_client/model_profiles.py`, `device_client/constants.py` | HA-independent snapshots, counters, route values, domain errors, probe results, connection options, model policy and profile data, and runtime constants. |
-| `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, deadlines, or side effects. |
+| `device_client/decisions/transactions.py`, `device_client/decisions/session.py`, `device_client/decisions/identity.py`, `device_client/decisions/maintenance.py` | Pure typed decisions for confirmation, freshness, identity persistence, watchdog classification, and keepalive recovery. They own no transport state, callbacks, or side effects; monotonic deadline values are passed as data. |
 | `device_client/observer.py`, `device_client/setup.py`, `device_client/utils.py` | Optional observer protocol, bounded setup deadline and session callback checks, and small runtime utilities. |
 | `device_client/transport_release.py` | Frozen first-attempt link evidence, pure release decisions, and serialized retries while an uncertain transport remains exclusively reserved. |
 | `hil/core.py`, `hil/client.py` | Home Assistant-independent bounded capture state, TX classification, and value-only observer formatting. These modules depend only on the standard library and the protocol/device-client value APIs. |
@@ -532,6 +532,7 @@ Evidence and rationale are documented in issue #55 and decision 0003.
 
 A live GATT socket is not sufficient proof that telemetry is current. The client
 tracks monotonic timestamps for status, settings, and the last valid packet.
+Confirmation windows are separate from these snapshot freshness limits.
 
 - Status entities and output controls require a connected session and status newer
   than `stale_timeout`.
@@ -553,6 +554,22 @@ tracks monotonic timestamps for status, settings, and the last valid packet.
 - Revision-based model write capabilities require fresh settings from the active
   GATT session; a status packet or cached settings from a prior session is not
   sufficient.
+
+## Command confirmation deadlines
+
+After the GATT write returns successfully and the connection check passes, the
+client starts a 30-second output confirmation window or a 60-second settings
+window. Settings keepalive uses the settings window. These internal values are
+provisional pending physical measurements, not user options or measured maxima.
+A matching notification during the write remains provisional until successful
+return. The exact deadline still accepts confirmation; a packet after it cannot
+confirm, though a valid packet may establish a new base. Maintenance includes
+only submitted transaction deadlines and expires them without new traffic. If
+the maintenance loop is inside another serialized GATT operation, it records an
+already-due timeout when that operation finishes; the deadline is unchanged.
+Expiration emits one terminal event, blocks dependent writes until newer valid
+group telemetry arrives, and never replays the requested target. The keepalive
+interval and its session-recovery behavior do not change.
 - Control platforms subscribe to coordinator updates and add newly authorized
   writable entities exactly once when revision-verified capabilities become
   available after setup.
@@ -615,8 +632,10 @@ during that await; contradictory telemetry revokes it. Only successful transport
 return retires that provisional transaction. Otherwise it enters
 `AWAITING_CONFIRMATION` until a matching notification arrives. Error or cancellation
 clears the transaction and leaves an unknown group blocked until a newer snapshot;
-cached pre-error telemetry cannot recover it. Timeout likewise requires a new
-snapshot. Disconnect clears session-scoped state.
+cached pre-error telemetry cannot recover it. A timeout blocks until newer
+telemetry arrives, except that a valid packet arriving after the deadline can
+itself be the new base without confirming the expired command. Disconnect clears
+session-scoped state.
 
 Output telemetry confirms a command only while the active runtime profile is the
 one that issued it and that profile's output contract accepts the status. A
@@ -632,9 +651,10 @@ Service completion represents submission, not physical confirmation. Versions an
 generation reject old state/session callbacks, but the protocol has no transaction
 ID and matching telemetry does not establish causation. No-op commands return only
 after freshness, capability, semantic, pending/unknown and session guards pass.
-Explicit keepalive is not a no-op. Automatic maintenance renews the session when
-settings are unsafe at the next keepalive interval, before the longer confirmation
-deadline. Early initial-keepalive recovery can request status with bounded backoff;
+Explicit keepalive is not a no-op. Automatic maintenance keeps its existing
+session-recovery behavior when settings are unsafe at the next keepalive interval;
+the independent confirmation timeout does not move that interval. Early
+initial-keepalive recovery can request status with bounded backoff;
 status is never assumed to yield settings. New sessions require fresh `0x03` and
 never replay a prior target. If settings remain absent, controls stay unavailable
 and further session recovery is paced by that interval. No physical inactivity

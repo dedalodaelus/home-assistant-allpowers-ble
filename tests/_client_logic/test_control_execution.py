@@ -552,7 +552,7 @@ async def test_hil_executor_fails_closed_without_retry(
     target: bool = cast(bool, 1 if failure == "invalid_target" else True)
     expected_exception = (
         TimeoutError
-        if failure in {"timeout", "wait_timeout", "late_matching"}
+        if failure in {"timeout", "wait_timeout"}
         else NotConnectedError
         if failure in {"disconnect", "disconnect_after_send"}
         else client_module.StateUnavailableError
@@ -589,10 +589,12 @@ async def test_hil_executor_fails_closed_without_retry(
             **execution_options,
         )
         assert result["outcome"] == (
-            "confirmed" if failure == "wait_confirm" else "unchanged"
+            "confirmed" if failure in {"late_matching", "wait_confirm"} else "unchanged"
         )
         if failure == "unchanged":
             assert result["confirmed"] is False
+        if failure == "late_matching":
+            assert result["confirmed"] is True
     else:
         execution_options = {}
         if failure == "session_closed_before_send":

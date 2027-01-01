@@ -82,7 +82,11 @@ def _handle_status_packet(
                 reason=output_decision.reason,
             )
         if output_decision.timed_out:
-            owner._output_blocked_until_version = owner._status_version + 1
+            owner._output_blocked_until_version = (
+                None
+                if _transactions.output_contract_accepts(owner, packet)
+                else owner._status_version + 1
+            )
         owner._pending_output_transaction = output_decision.transaction
     owner._ready_event.set()
     owner._readiness_changed_event.set()
@@ -141,7 +145,7 @@ def _handle_settings_packet(
                 reason=settings_decision.reason,
             )
         if settings_decision.timed_out:
-            owner._settings_blocked_until_version = owner._settings_version + 1
+            owner._settings_blocked_until_version = None
         owner._pending_settings_transaction = settings_decision.transaction
 
 

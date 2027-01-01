@@ -61,7 +61,7 @@ def test_notification_handler_updates_pending_transaction_error_paths(
         fake_notification_characteristic(), bytearray(status_frame)
     )
     assert _pending_output_transaction(client) is None
-    assert client._output_blocked_until_version is not None
+    assert client._output_blocked_until_version is None
 
     client._pending_settings_transaction = client_module.PendingSettingsTransaction(
         session_generation=2,
@@ -86,7 +86,7 @@ def test_notification_handler_updates_pending_transaction_error_paths(
         fake_notification_characteristic(), bytearray(settings_frame)
     )
     assert _pending_settings_transaction(client) is None
-    assert client._settings_blocked_until_version is not None
+    assert client._settings_blocked_until_version is None
 
 
 def test_notification_handler_clears_pending_transactions_on_exact_match(

@@ -15,6 +15,11 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
 from custom_components.allpowers_ble.device_client.models import ConnectedRoute
+from custom_components.allpowers_ble.device_client.decisions.transactions import (
+    PendingOutputTransaction,
+    PendingSettingsTransaction,
+    TransactionPhase,
+)
 from tests._client_runtime.support import (
     IterationStop,
     _emit_fake_disconnect,
@@ -311,6 +316,84 @@ async def test_cancelled_transport_write_releases_operation_lock() -> None:
     await client.async_request_status()
 
     assert len(fake.writes) == 1
+
+
+@pytest.mark.parametrize("kind", ["output", "settings"])
+def test_failed_old_session_write_preserves_newer_pending_transaction(
+    kind: str,
+) -> None:
+    from custom_components.allpowers_ble.device_client import transactions as module
+
+    owner: Any = SimpleNamespace(
+        _active_session_generation=2,
+        _status_version=3,
+        _settings_version=4,
+        _pending_output_transaction=None,
+        _pending_settings_transaction=None,
+        _output_blocked_until_version=None,
+        _settings_blocked_until_version=None,
+    )
+    failed: PendingOutputTransaction | PendingSettingsTransaction
+    newer: PendingOutputTransaction | PendingSettingsTransaction
+    if kind == "output":
+        failed = PendingOutputTransaction(
+            session_generation=1,
+            source_version=2,
+            target_dc=True,
+            target_ac=False,
+            target_light=False,
+            sent_monotonic=10,
+            confirm_deadline_monotonic=20,
+            phase=TransactionPhase.SENDING,
+        )
+        newer = PendingOutputTransaction(
+            session_generation=2,
+            source_version=3,
+            target_dc=False,
+            target_ac=True,
+            target_light=False,
+            sent_monotonic=11,
+            confirm_deadline_monotonic=21,
+            phase=TransactionPhase.SENDING,
+        )
+        owner._pending_output_transaction = newer
+    else:
+        from tests.helpers import settings
+
+        failed = PendingSettingsTransaction(
+            session_generation=1,
+            source_version=3,
+            target=settings(),
+            sent_monotonic=10,
+            confirm_deadline_monotonic=20,
+            phase=TransactionPhase.SENDING,
+        )
+        newer = PendingSettingsTransaction(
+            session_generation=2,
+            source_version=4,
+            target=settings(),
+            sent_monotonic=11,
+            confirm_deadline_monotonic=21,
+            phase=TransactionPhase.SENDING,
+        )
+        owner._pending_settings_transaction = newer
+
+    module._clear_failed_transaction(owner, failed)
+
+    pending = (
+        owner._pending_output_transaction
+        if kind == "output"
+        else owner._pending_settings_transaction
+    )
+    assert pending is newer
+    assert owner._output_blocked_until_version is None
+    assert owner._settings_blocked_until_version is None
+
+
+def test_submitted_transaction_ignores_slot_cleared_during_transport() -> None:
+    from custom_components.allpowers_ble.device_client import transactions as module
+
+    assert module._submitted_transaction(cast(Any, None), None, 30) is None
 
 
 @pytest.mark.asyncio

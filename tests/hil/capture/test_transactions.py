@@ -80,6 +80,35 @@ async def test_transaction_evidence_distinguishes_submit_and_confirm(
     assert len(fake.writes) == 1
 
 
+def test_connected_runtime_finalization_keeps_pending_transaction_unresolved() -> None:
+    from custom_components.allpowers_ble.device_client.decisions.transactions import (
+        PendingOutputTransaction,
+        TransactionPhase,
+    )
+    from tests._client_runtime.support import make_client
+
+    client = make_client()
+    capture = new_capture()
+    _attach_capture(client, capture)
+    pending = PendingOutputTransaction(
+        session_generation=1,
+        source_version=0,
+        target_dc=True,
+        target_ac=False,
+        target_light=False,
+        sent_monotonic=10,
+        confirm_deadline_monotonic=20,
+        phase=TransactionPhase.SENDING,
+        observation_id="tx-test-1",
+    )
+    client._pending_output_transaction = pending
+
+    client._report_pending_observations(disconnected=False)
+
+    assert client._pending_output_transaction is pending
+    assert capture.dropped_events == 0
+
+
 @pytest.mark.asyncio
 async def test_late_matching_status_cannot_resurrect_timed_out_transaction(
     monkeypatch: Any, status_frame: Any

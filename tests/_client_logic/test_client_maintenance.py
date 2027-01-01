@@ -101,6 +101,7 @@ class _MaintenanceModule(Protocol):
         stale_timeout: float,
         settings_monotonic: float | None,
         settings_stale_timeout: float,
+        confirmation_deadlines: tuple[float, ...] = (),
     ) -> float: ...
 
 
@@ -596,6 +597,39 @@ def test_expired_freshness_deadlines_are_not_reinserted(
             settings_stale_timeout=15.0,
         )
         == 130.0
+    )
+
+
+def test_maintenance_deadline_includes_only_finite_confirmation_deadlines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_maintenance_module(monkeypatch)
+    arguments: _MaintenanceDeadlineArguments = {
+        "now": 100.0,
+        "watchdog_timeout": 300.0,
+        "status_monotonic": 100.0,
+        "last_packet_monotonic": 100.0,
+        "connected_monotonic": 100.0,
+        "last_status_request_monotonic": 100.0,
+        "status_interval": 120.0,
+        "status_retry_not_before_monotonic": None,
+        "keepalive_deadline": None,
+        "stale_timeout": 200.0,
+        "settings_monotonic": 100.0,
+        "settings_stale_timeout": 600.0,
+    }
+
+    assert (
+        module.next_maintenance_deadline(
+            **arguments, confirmation_deadlines=(130.0, float("inf"))
+        )
+        == 130.0
+    )
+    assert (
+        module.next_maintenance_deadline(
+            **arguments, confirmation_deadlines=(float("inf"),)
+        )
+        == 220.0
     )
 
 

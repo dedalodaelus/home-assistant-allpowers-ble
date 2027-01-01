@@ -68,7 +68,7 @@ def test_client_exposes_session_generation_and_pending_transaction_state() -> No
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group", ["output", "settings"])
 @pytest.mark.parametrize("write_error", [False, True])
-async def test_transaction_expiration_during_write_keeps_group_ambiguous(
+async def test_transaction_deadline_starts_after_write_and_failed_write_blocks_group(
     group: str,
     write_error: bool,
     notification_builder: Callable[[int, bytes], bytes],
@@ -100,7 +100,7 @@ async def test_transaction_expiration_during_write_keeps_group_ambiguous(
         else:
             pending = _pending_settings_transaction(client)
         assert pending is not None
-        now = pending.confirm_deadline_monotonic + 1
+        now = 500.0
         client._notification_handler(
             fake_notification_characteristic(), bytearray(notification)
         )
@@ -121,9 +121,12 @@ async def test_transaction_expiration_during_write_keeps_group_ambiguous(
         if group == "output"
         else client._settings_blocked_until_version
     )
-    assert blocked == 2
-    with pytest.raises(client_module.StateUnavailableError, match="ambiguous"):
-        await command(True)
+    if write_error:
+        assert blocked == 2
+        with pytest.raises(client_module.StateUnavailableError, match="ambiguous"):
+            await command(True)
+    else:
+        assert blocked is None
     assert len(fake.writes) == 1
 
 
@@ -316,7 +319,8 @@ async def test_automatic_keepalive_does_not_replay_pending_settings(
     assert reconnects == ["Settings confirmation unavailable; renewing BLE session"]
     assert len(fake.writes) == 1
     assert fake.writes[0][7] == 0xA1
-    assert client._pending_settings_transaction is not None
+    assert client._pending_settings_transaction is None
+    assert client._settings_blocked_until_version == client._settings_version + 1
 
 
 @pytest.mark.asyncio

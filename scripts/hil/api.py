@@ -35,8 +35,9 @@ if TYPE_CHECKING:
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
 API_TIMEOUT = 12.0
-# Keep this standalone CLI budget aligned with the integration's bounded HIL
-# operation: API_TIMEOUT + MAX_STALE_TIMEOUT + WRITE_TIMEOUT + 5s margin.
+# Keep this standalone CLI budget above both the integration's maximum snapshot
+# freshness wait and its provisional output-confirmation window, plus write time
+# and margin. The settings-confirmation window is shorter than MAX_STALE_TIMEOUT.
 # Duplicating these numeric limits avoids importing Home Assistant at startup.
 HIL_MAX_STALE_TIMEOUT = 300.0
 HIL_WRITE_TIMEOUT = 10.0

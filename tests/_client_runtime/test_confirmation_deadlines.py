@@ -1,0 +1,305 @@
+"""Active command confirmation deadlines through the connected GATT client."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from custom_components.allpowers_ble.client import AllpowersBLEClient
+from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.protocol import (
+    StateUnavailableError,
+    encode_status_request,
+)
+from tests._client_runtime.support import (
+    connect_client_with_fake_transport,
+    make_client,
+)
+from tests.ha_stubs import FakeCharacteristic, FakeClient
+from tests.hil.support.capture_fixtures import _attach_capture, new_capture
+
+
+async def _connected_client(
+    monkeypatch: pytest.MonkeyPatch,
+    clock: list[float],
+    fake: FakeClient,
+    *,
+    settings_keepalive: bool = False,
+) -> AllpowersBLEClient:
+    client = make_client(
+        ConnectionOptions(
+            status_interval=120,
+            stale_timeout=200,
+            watchdog_timeout=300,
+            settings_stale_timeout=600,
+            settings_keepalive=settings_keepalive,
+            settings_keepalive_interval=540,
+        )
+    )
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    assert fake.notification_callback is not None
+    return client
+
+
+def _notify(fake: FakeClient, frame: bytes) -> None:
+    assert fake.notification_callback is not None
+    fake.notification_callback(FakeCharacteristic(), bytearray(frame))
+
+
+def _control_writes(fake: FakeClient) -> list[bytes]:
+    return [frame for frame in fake.writes if frame != encode_status_request()]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("group", "timeout"), [("output", 30.0), ("settings", 60.0)])
+async def test_silence_expires_submitted_command_from_maintenance_deadline(
+    group: str,
+    timeout: float,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    clock = [100.0]
+    station = FakeClient()
+    client = await _connected_client(monkeypatch, clock, station)
+    _notify(
+        station,
+        notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120))),
+    )
+    _notify(station, settings_frame)
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    if group == "output":
+        await client.async_set_ac(True)
+    else:
+        await client.async_set_eco(False)
+
+    pending = (
+        client._pending_output_transaction
+        if group == "output"
+        else client._pending_settings_transaction
+    )
+    assert pending is not None
+    assert pending.sent_monotonic == 100.0
+    assert pending.confirm_deadline_monotonic == 100.0 + timeout
+    assert len(_control_writes(station)) == 1
+
+    waits: list[float | None] = []
+
+    async def advance_controlled_clock(delay: float | None) -> None:
+        waits.append(delay)
+        clock[0] += 0.0 if delay is None else delay
+        if any(row["event"] == "transaction_timed_out" for row in capture.events):
+            client._stop_event.set()
+
+    monkeypatch.setattr(
+        client, "_wait_for_maintenance_wakeup", advance_controlled_clock
+    )
+    await client._maintenance_loop()
+
+    timeouts = [
+        row for row in capture.events if row["event"] == "transaction_timed_out"
+    ]
+    assert len(timeouts) == 1
+    assert timeouts[0]["reason"] == "no_confirming_telemetry"
+    assert len(_control_writes(station)) == 1
+    assert len(waits) <= 4
+    assert waits[0] == pytest.approx(timeout)
+    assert client._pending_output_transaction is None
+    assert client._pending_settings_transaction is None
+    if group == "output":
+        assert client._output_blocked_until_version is not None
+    else:
+        assert client._settings_blocked_until_version is not None
+        with pytest.raises(StateUnavailableError, match="ambiguous"):
+            await client.async_set_eco(False)
+        assert len(_control_writes(station)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("elapsed", "confirmed"), [(30.0, True), (30.001, False)])
+async def test_confirmation_deadline_accepts_boundary_and_rejects_late_packet(
+    elapsed: float,
+    confirmed: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    clock = [100.0]
+    station = FakeClient()
+    client = await _connected_client(monkeypatch, clock, station)
+    _notify(
+        station,
+        notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120))),
+    )
+    _notify(station, settings_frame)
+    client._initial_settings_keepalive_pending = False
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    await client.async_set_ac(True)
+    clock[0] = 100.0 + elapsed
+    matching = notification_builder(
+        0x01, bytes((0x03, 73, 0x01, 0x2C, 0x00, 0x96, 0x00, 0x78))
+    )
+    _notify(station, matching)
+
+    transaction_events = [
+        row["event"]
+        for row in capture.events
+        if row["event"] in {"transaction_confirmed", "transaction_timed_out"}
+    ]
+    assert transaction_events == [
+        "transaction_confirmed" if confirmed else "transaction_timed_out"
+    ]
+    assert client._pending_output_transaction is None
+    if confirmed:
+        assert client._output_blocked_until_version is None
+    else:
+        # A late but valid packet is a new write base, never a confirmation.
+        assert client._output_blocked_until_version is None
+    assert len(_control_writes(station)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("automatic", [False, True], ids=["manual", "automatic"])
+async def test_manual_and_automatic_keepalive_expire_without_resending(
+    automatic: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    clock = [100.0]
+    station = FakeClient()
+    client = await _connected_client(
+        monkeypatch, clock, station, settings_keepalive=automatic
+    )
+    _notify(
+        station,
+        notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120))),
+    )
+    _notify(station, settings_frame)
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    await client.async_send_settings_keepalive(
+        expected_session_generation=(
+            client._active_session_generation if automatic else None
+        ),
+        automatic=automatic,
+    )
+    pending = client._pending_settings_transaction
+    assert pending is not None
+    assert pending.confirm_deadline_monotonic == 160.0
+    assert len(_control_writes(station)) == 1
+
+    monkeypatch.setattr(client, "_loop_time", lambda: clock[0])
+    waits: list[float | None] = []
+
+    async def advance_controlled_clock(delay: float | None) -> None:
+        waits.append(delay)
+        clock[0] += 0.0 if delay is None else delay
+        if any(row["event"] == "transaction_timed_out" for row in capture.events):
+            client._stop_event.set()
+
+    monkeypatch.setattr(
+        client, "_wait_for_maintenance_wakeup", advance_controlled_clock
+    )
+    await client._maintenance_loop()
+
+    assert (
+        len([row for row in capture.events if row["event"] == "transaction_timed_out"])
+        == 1
+    )
+    assert client._pending_settings_transaction is None
+    assert client._settings_blocked_until_version is not None
+    assert len(_control_writes(station)) == 1
+    assert waits[0] == pytest.approx(60.0)
+
+
+@pytest.mark.asyncio
+async def test_valid_status_after_timer_expiry_recovers_base_without_replay(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    clock = [100.0]
+    station = FakeClient()
+    client = await _connected_client(monkeypatch, clock, station)
+    initial = notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120)))
+    _notify(station, initial)
+    _notify(station, settings_frame)
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    await client.async_set_ac(True)
+    clock[0] = 130.001
+
+    async def stop_after_expiration(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_expiration)
+    await client._maintenance_loop()
+
+    with pytest.raises(StateUnavailableError, match="ambiguous"):
+        await client.async_set_dc(False)
+    assert len(_control_writes(station)) == 1
+
+    # This status arrives after the timer already recorded the timeout. It is
+    # valid as a fresh base, but it does not restore the submitted AC target.
+    _notify(station, initial)
+    await client.async_set_dc(False)
+
+    assert len(_control_writes(station)) == 2
+    assert _control_writes(station)[1] == bytes.fromhex("a56500b10101000071")
+    assert [
+        row["event"]
+        for row in capture.events
+        if row["event"] == "transaction_timed_out"
+    ] == ["transaction_timed_out"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("group", "timeout"), [("output", 30.0), ("settings", 60.0)])
+async def test_confirmation_window_starts_after_slow_gatt_write(
+    group: str,
+    timeout: float,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    clock = [100.0]
+    station = FakeClient()
+    client = await _connected_client(monkeypatch, clock, station)
+    _notify(
+        station,
+        notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120))),
+    )
+    _notify(station, settings_frame)
+    original_write = station.write_gatt_char
+
+    async def slow_write(*args: Any, **kwargs: Any) -> None:
+        await original_write(*args, **kwargs)
+        if bytes(args[1]) != encode_status_request():
+            clock[0] += 8.0
+
+    monkeypatch.setattr(station, "write_gatt_char", slow_write)
+    if group == "output":
+        await client.async_set_ac(True)
+    else:
+        await client.async_set_eco(False)
+    pending = (
+        client._pending_output_transaction
+        if group == "output"
+        else client._pending_settings_transaction
+    )
+
+    assert pending is not None
+    assert pending.sent_monotonic == 100.0
+    assert pending.confirm_deadline_monotonic == 108.0 + timeout
+    assert pending.confirm_deadline_monotonic - clock[0] == timeout
