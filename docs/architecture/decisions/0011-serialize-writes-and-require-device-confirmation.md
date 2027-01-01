@@ -66,16 +66,20 @@ telemetry arrives. The requested target is never replayed. Keepalive interval
 and recovery policy remain independent of these confirmation windows.
 
 The 30-second output window is provisional: the 0.35-second refresh delay plus
-one default 20-second status poll fits inside it. The 60-second settings window
-allows more time because a status poll does not guarantee a settings response.
-These are engineering starting points, not measured physical maxima. Confirm or
-adjust them after recording response latency on an R600 through both the local
-adapter and active ESPHome proxy. If maintenance is inside another serialized
-GATT operation at the deadline, it records expiration when that operation
-returns; the original deadline does not move. A transaction in `SENDING` is
-owned by its writer, so cancellation or disconnect during submission produces
-one write failure outcome. After successful submission, confirmation, timeout,
-or disconnect owns its terminal outcome.
+one default 20-second status poll fits inside it. `status_interval` is
+configurable up to 120 seconds, so with a slower interval only the 0.35-second
+refresh may occur within the output window. A status poll does not guarantee a
+settings response. If the device applies a command but its response is lost,
+the command times out and dependent output writes remain blocked until newer
+valid output telemetry arrives; a later status response restores the write
+base automatically. These are engineering starting points, not measured
+physical maxima. Confirm or adjust them after recording response latency on an
+R600 through both the local adapter and active ESPHome proxy. If maintenance is
+inside another serialized GATT operation at the deadline, it records expiration
+when that operation returns; the original deadline does not move. A transaction
+in `SENDING` is owned by its writer, so cancellation or disconnect during
+submission produces one write failure outcome. After successful submission,
+confirmation, timeout, or disconnect owns its terminal outcome.
 
 The protocol has no transaction ID; matching same-session telemetry proves
 observed convergence, not which write or actor caused it.

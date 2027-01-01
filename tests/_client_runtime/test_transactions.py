@@ -20,6 +20,7 @@ from custom_components.allpowers_ble.device_client.decisions.transactions import
     PendingSettingsTransaction,
     TransactionPhase,
 )
+from tests.hil.support.capture_fixtures import _attach_capture, new_capture
 from tests._client_runtime.support import (
     IterationStop,
     _emit_fake_disconnect,
@@ -281,6 +282,61 @@ async def test_disconnect_waits_for_in_flight_write(
 
     assert fake.disconnect_calls == 1
     assert not client.snapshot().connected
+
+
+@pytest.mark.asyncio
+async def test_session_invalidation_during_gatt_write_emits_one_failed_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BlockingWriteClient(FakeClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.write_started = asyncio.Event()
+            self.release_write = asyncio.Event()
+
+        async def write_gatt_char(
+            self,
+            characteristic: object,
+            data: bytes,
+            *,
+            response: bool,
+        ) -> None:
+            self.write_started.set()
+            await self.release_write.wait()
+            await super().write_gatt_char(characteristic, data, response=response)
+
+    client = make_client()
+    fake = BlockingWriteClient()
+    connect_fake(client, fake)
+    client._status = status(dc_enabled=False, ac_enabled=False, light_enabled=False)
+    client._status_monotonic = monotonic()
+    client._settings = settings()
+    client._settings_monotonic = monotonic()
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    write_task = asyncio.create_task(client.async_set_ac(True))
+    await fake.write_started.wait()
+    client._disconnect_event.set()
+    client._invalidate_runtime_session()
+    fake.release_write.set()
+
+    with pytest.raises(NotConnectedError, match="session changed"):
+        await write_task
+
+    terminal = [
+        row["event"]
+        for row in capture.events
+        if row["event"]
+        in {
+            "transaction_confirmed",
+            "transaction_timed_out",
+            "transaction_abandoned",
+            "transaction_failed",
+        }
+    ]
+    assert terminal == ["transaction_failed"]
 
 
 @pytest.mark.asyncio

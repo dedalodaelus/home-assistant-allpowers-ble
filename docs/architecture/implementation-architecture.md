@@ -554,6 +554,11 @@ Confirmation windows are separate from these snapshot freshness limits.
 - Revision-based model write capabilities require fresh settings from the active
   GATT session; a status packet or cached settings from a prior session is not
   sufficient.
+- Control platforms subscribe to coordinator updates and add newly authorized
+  writable entities exactly once when revision-verified capabilities become
+  available after setup.
+- Capability downgrades do not remove registered entities; they transition to
+  unavailable through normal availability checks.
 
 ## Command confirmation deadlines
 
@@ -570,11 +575,6 @@ already-due timeout when that operation finishes; the deadline is unchanged.
 Expiration emits one terminal event, blocks dependent writes until newer valid
 group telemetry arrives, and never replays the requested target. The keepalive
 interval and its session-recovery behavior do not change.
-- Control platforms subscribe to coordinator updates and add newly authorized
-  writable entities exactly once when revision-verified capabilities become
-  available after setup.
-- Capability downgrades do not remove registered entities; they transition to
-  unavailable through normal availability checks.
 
 ## Safe command construction
 

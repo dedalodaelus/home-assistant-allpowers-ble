@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -118,6 +119,73 @@ async def test_silence_expires_submitted_command_from_maintenance_deadline(
         with pytest.raises(StateUnavailableError, match="ambiguous"):
             await client.async_set_eco(False)
         assert len(_control_writes(station)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings"])
+async def test_sleeping_maintenance_loop_expires_command_after_write_wakes_it(
+    group: str,
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    from custom_components.allpowers_ble.device_client import transactions
+
+    loop = asyncio.get_running_loop()
+    clock = [loop.time()]
+    station = FakeClient()
+    client = await _connected_client(monkeypatch, clock, station)
+    monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.05)
+    monkeypatch.setattr(transactions, "SETTINGS_CONFIRMATION_TIMEOUT", 0.05)
+    monkeypatch.setattr(client, "_loop_time", loop.time)
+    client._connected_monotonic = loop.time()
+    client._last_packet_monotonic = loop.time()
+    client._status_monotonic = loop.time()
+    client._settings_monotonic = loop.time()
+    client._last_status_request_monotonic = loop.time()
+    _notify(
+        station,
+        notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120))),
+    )
+    _notify(station, settings_frame)
+    capture = new_capture()
+    _attach_capture(client, capture)
+    client._maintenance_wakeup.clear()
+
+    entered_wait = asyncio.Event()
+    wait_timeouts: list[float | None] = []
+    real_wait = client._wait_for_maintenance_wakeup
+
+    async def observe_real_wait(timeout: float | None) -> None:
+        wait_timeouts.append(timeout)
+        entered_wait.set()
+        if any(row["event"] == "transaction_timed_out" for row in capture.events):
+            client._stop_event.set()
+            return
+        await real_wait(timeout)
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", observe_real_wait)
+    maintenance = asyncio.create_task(client._maintenance_loop())
+    await asyncio.wait_for(entered_wait.wait(), timeout=1)
+    assert wait_timeouts[0] is not None and wait_timeouts[0] > 1
+
+    if group == "output":
+        await client.async_set_ac(True)
+    else:
+        await client.async_set_eco(False)
+
+    try:
+        await asyncio.wait_for(client._stop_event.wait(), timeout=1)
+    finally:
+        client._stop_event.set()
+        client._wake_maintenance_loop()
+        await maintenance
+    timeouts = [
+        row for row in capture.events if row["event"] == "transaction_timed_out"
+    ]
+    assert len(timeouts) == 1
+    assert timeouts[0]["reason"] == "no_confirming_telemetry"
+    assert len(_control_writes(station)) == 1
 
 
 @pytest.mark.asyncio
