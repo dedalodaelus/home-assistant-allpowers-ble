@@ -104,6 +104,7 @@ class _TransactionsModule(Protocol):
     TransactionPhase: _TransactionPhases
     SnapshotReadiness: _SnapshotReadinessValues
     PendingOutputTransaction: _PendingOutputConstructor
+    CONFIRMATION_DEADLINE_NOT_STARTED: float
 
     def decide_confirmation(
         self,
@@ -269,6 +270,37 @@ def test_matching_notification_during_send_is_retained_until_submission_finishes
         target_matches=True,
     )
 
+    assert decision.event == "telemetry_match_pending_submission"
+    assert decision.transaction is not None
+    assert decision.transaction.phase is module.TransactionPhase.CONFIRMED
+
+
+def test_sending_transaction_has_no_confirmation_deadline_yet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load_transactions_module(monkeypatch)
+    pending = make_pending(module, "SENDING")
+    pending = module.PendingOutputTransaction(
+        session_generation=pending.session_generation,
+        source_version=pending.source_version,
+        target_dc=pending.target_dc,
+        target_ac=pending.target_ac,
+        target_light=pending.target_light,
+        sent_monotonic=pending.sent_monotonic,
+        confirm_deadline_monotonic=module.CONFIRMATION_DEADLINE_NOT_STARTED,
+        phase=pending.phase,
+    )
+
+    decision = module.decide_confirmation(
+        pending,
+        active_generation=7,
+        now=10_000.0,
+        packet_version=11,
+        packet_valid=True,
+        target_matches=True,
+    )
+
+    assert pending.confirm_deadline_monotonic == float("inf")
     assert decision.event == "telemetry_match_pending_submission"
     assert decision.transaction is not None
     assert decision.transaction.phase is module.TransactionPhase.CONFIRMED

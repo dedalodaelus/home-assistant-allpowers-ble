@@ -8,7 +8,7 @@
     {
       "id": "car_charger_on",
       "instruction": "Enable the optional car charger only when its integration opt-in is active and the station is attended.",
-      "timeout_seconds": 30,
+      "timeout_seconds": 61,
       "action": "switch",
       "target": "car_charger",
       "expected": "on"
@@ -16,7 +16,7 @@
     {
       "id": "car_charger_off",
       "instruction": "Disable the optional car charger and confirm its initial state is restored.",
-      "timeout_seconds": 30,
+      "timeout_seconds": 61,
       "action": "switch",
       "target": "car_charger",
       "expected": "off"

@@ -207,6 +207,12 @@ observed convergence, not command causality: the protocol has no transaction ID.
 Notifications received during the GATT await are tracked, but a failed or canceled
 write still leaves the group blocked until a new safe snapshot is received.
 Confirmation timeout also requires a new snapshot, not reuse of cached state.
+Output confirmation has a separate 30-second internal deadline; settings and
+settings keepalive use 60 seconds. Each starts when its GATT write succeeds. The
+deadline is provisional until measurements are collected on physical R600
+hardware through the local adapter and ESPHome proxy. A late valid packet can
+become the new state base without confirming the expired command. Expiration
+does not resend a command, and dependent writes wait for eligible new telemetry.
 
 Sequential automations must wait for matching device state before changing another
 output or setting. Settings keepalive never re-sends a pending user target: manual
@@ -646,7 +652,8 @@ measured reason to tune them.
 
 ## Runtime options
 
-Defaults are deliberately conservative and match observed R600 behavior.
+User-configurable defaults remain conservative. The internal confirmation
+windows below are provisional until measured on physical hardware.
 
 | Option | Default | Valid range / behavior |
 |---|---:|---|
@@ -655,6 +662,8 @@ Defaults are deliberately conservative and match observed R600 behavior.
 | Telemetry and transport watchdog timeout | 45 s | 25–600 s |
 | Maximum reconnect delay | 60 s | 5–300 s |
 | Settings stale timeout | 600 s | 60–3600 s |
+| Output command confirmation | 30 s | Internal, provisional; separate from status freshness |
+| Settings/keepalive confirmation | 60 s | Internal, provisional; separate from settings freshness |
 | Settings keepalive | Off | Hidden for telemetry-only `AP S*` profiles unless already enabled. On an unidentified candidate it never sends settings writes, but may request status or renew the connection. See [Settings keepalive](#settings-keepalive). |
 | Settings keepalive interval | 540 s | 60–540 s; must be less than settings stale timeout while enabled. Not offered on telemetry-only `AP S*` profiles; their disabled-by-default interval number entity has no effect. |
 | Car charger control | Off | Experimental; not offered for telemetry-only `AP S*` models |

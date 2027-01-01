@@ -147,15 +147,23 @@ async def test_hil_candidate_uses_known_encoder_and_waits_for_same_session_readb
     client._settings_monotonic = monotonic()
     notification = notification_builder(0x01, bytes((0x11, 50, 0, 100, 0, 25, 0, 90)))
     original_write = fake.write_gatt_char
+    clock = [100.0]
+    _set_loop_time(client, lambda: clock[0])
+    client._status_monotonic = clock[0]
+    client._settings_monotonic = clock[0]
 
     async def write_and_notify_on_poll(
         characteristic: Any, data: Any, *, response: bool
     ) -> None:
         await original_write(characteristic, data, response=response)
         if bytes(data) == encode_status_request():
+            clock[0] = 100.0
             client._notification_handler(
                 fake_notification_characteristic(), bytearray(notification)
             )
+            # The packet was received inside the confirmation window. Delay
+            # coroutine resumption beyond it to prove receive time governs.
+            clock[0] = 131.0
 
     monkeypatch.setattr(fake, "write_gatt_char", write_and_notify_on_poll)
 
@@ -519,10 +527,12 @@ async def test_hil_executor_fails_closed_without_retry(
 
         monkeypatch.setattr(fake, "write_gatt_char", write_contradictory)
     if failure == "timeout":
+        from custom_components.allpowers_ble.device_client import transactions
+
         _set_loop_time(client, lambda: 100.0)
         client._status_monotonic = client._loop_time()
         client._settings_monotonic = client._loop_time()
-        client._options = replace(client._options, stale_timeout=0)
+        monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.001)
     if failure in {"wait_timeout", "wait_confirm"}:
         _set_loop_time(client, lambda: 100.0)
         client._status_monotonic = client._loop_time()
@@ -552,7 +562,7 @@ async def test_hil_executor_fails_closed_without_retry(
     target: bool = cast(bool, 1 if failure == "invalid_target" else True)
     expected_exception = (
         TimeoutError
-        if failure in {"timeout", "wait_timeout", "late_matching"}
+        if failure in {"timeout", "wait_timeout"}
         else NotConnectedError
         if failure in {"disconnect", "disconnect_after_send"}
         else client_module.StateUnavailableError
@@ -589,10 +599,12 @@ async def test_hil_executor_fails_closed_without_retry(
             **execution_options,
         )
         assert result["outcome"] == (
-            "confirmed" if failure == "wait_confirm" else "unchanged"
+            "confirmed" if failure in {"late_matching", "wait_confirm"} else "unchanged"
         )
         if failure == "unchanged":
             assert result["confirmed"] is False
+        if failure == "late_matching":
+            assert result["confirmed"] is True
     else:
         execution_options = {}
         if failure == "session_closed_before_send":

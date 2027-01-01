@@ -15,6 +15,12 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
 from custom_components.allpowers_ble.device_client.models import ConnectedRoute
+from custom_components.allpowers_ble.device_client.decisions.transactions import (
+    PendingOutputTransaction,
+    PendingSettingsTransaction,
+    TransactionPhase,
+)
+from tests.hil.support.capture_fixtures import _attach_capture, new_capture
 from tests._client_runtime.support import (
     IterationStop,
     _emit_fake_disconnect,
@@ -279,6 +285,69 @@ async def test_disconnect_waits_for_in_flight_write(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings"])
+async def test_session_invalidation_during_gatt_write_emits_one_failed_terminal(
+    group: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BlockingWriteClient(FakeClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.write_started = asyncio.Event()
+            self.release_write = asyncio.Event()
+
+        async def write_gatt_char(
+            self,
+            characteristic: object,
+            data: bytes,
+            *,
+            response: bool,
+        ) -> None:
+            self.write_started.set()
+            await self.release_write.wait()
+            await super().write_gatt_char(characteristic, data, response=response)
+
+    client = make_client()
+    fake = BlockingWriteClient()
+    connect_fake(client, fake)
+    client._status = status(dc_enabled=False, ac_enabled=False, light_enabled=False)
+    client._status_monotonic = monotonic()
+    settings_snapshot = settings()
+    client._settings = settings_snapshot
+    client._settings_monotonic = monotonic()
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    command = (
+        client.async_set_ac(True)
+        if group == "output"
+        else client.async_set_eco(not settings_snapshot.eco_enabled)
+    )
+    write_task = asyncio.create_task(command)
+    await fake.write_started.wait()
+    client._disconnect_event.set()
+    client._invalidate_runtime_session()
+    fake.release_write.set()
+
+    with pytest.raises(NotConnectedError, match="session changed"):
+        await write_task
+
+    terminal = [
+        row["event"]
+        for row in capture.events
+        if row["event"]
+        in {
+            "transaction_confirmed",
+            "transaction_timed_out",
+            "transaction_abandoned",
+            "transaction_failed",
+        }
+    ]
+    assert terminal == ["transaction_failed"]
+
+
+@pytest.mark.asyncio
 async def test_cancelled_transport_write_releases_operation_lock() -> None:
     class BlockingWriteClient(FakeClient):
         def __init__(self) -> None:
@@ -311,6 +380,84 @@ async def test_cancelled_transport_write_releases_operation_lock() -> None:
     await client.async_request_status()
 
     assert len(fake.writes) == 1
+
+
+@pytest.mark.parametrize("kind", ["output", "settings"])
+def test_failed_old_session_write_preserves_newer_pending_transaction(
+    kind: str,
+) -> None:
+    from custom_components.allpowers_ble.device_client import transactions as module
+
+    owner: Any = SimpleNamespace(
+        _active_session_generation=2,
+        _status_version=3,
+        _settings_version=4,
+        _pending_output_transaction=None,
+        _pending_settings_transaction=None,
+        _output_blocked_until_version=None,
+        _settings_blocked_until_version=None,
+    )
+    failed: PendingOutputTransaction | PendingSettingsTransaction
+    newer: PendingOutputTransaction | PendingSettingsTransaction
+    if kind == "output":
+        failed = PendingOutputTransaction(
+            session_generation=1,
+            source_version=2,
+            target_dc=True,
+            target_ac=False,
+            target_light=False,
+            sent_monotonic=10,
+            confirm_deadline_monotonic=20,
+            phase=TransactionPhase.SENDING,
+        )
+        newer = PendingOutputTransaction(
+            session_generation=2,
+            source_version=3,
+            target_dc=False,
+            target_ac=True,
+            target_light=False,
+            sent_monotonic=11,
+            confirm_deadline_monotonic=21,
+            phase=TransactionPhase.SENDING,
+        )
+        owner._pending_output_transaction = newer
+    else:
+        from tests.helpers import settings
+
+        failed = PendingSettingsTransaction(
+            session_generation=1,
+            source_version=3,
+            target=settings(),
+            sent_monotonic=10,
+            confirm_deadline_monotonic=20,
+            phase=TransactionPhase.SENDING,
+        )
+        newer = PendingSettingsTransaction(
+            session_generation=2,
+            source_version=4,
+            target=settings(),
+            sent_monotonic=11,
+            confirm_deadline_monotonic=21,
+            phase=TransactionPhase.SENDING,
+        )
+        owner._pending_settings_transaction = newer
+
+    module._clear_failed_transaction(owner, failed)
+
+    pending = (
+        owner._pending_output_transaction
+        if kind == "output"
+        else owner._pending_settings_transaction
+    )
+    assert pending is newer
+    assert owner._output_blocked_until_version is None
+    assert owner._settings_blocked_until_version is None
+
+
+def test_submitted_transaction_ignores_slot_cleared_during_transport() -> None:
+    from custom_components.allpowers_ble.device_client import transactions as module
+
+    assert module._submitted_transaction(cast(Any, None), None, 30) is None
 
 
 @pytest.mark.asyncio

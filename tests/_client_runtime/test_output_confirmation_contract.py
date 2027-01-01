@@ -264,7 +264,7 @@ async def test_expired_group_stays_blocked_until_a_contract_valid_status(
 
     await client.async_set_ac(True)
     _lose_contract(client, station, loss)
-    clock[0] += client.options.stale_timeout + 1
+    clock[0] += 30 + 1
     station.push_status(flags)
     assert any(row["event"] == "transaction_timed_out" for row in capture.events)
     station.push_status(flags)
@@ -369,8 +369,9 @@ async def test_matching_status_needs_the_issuing_profile_when_both_have_contract
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["invalid", "late", "expired"])
 async def test_hil_result_waits_for_status_accepted_by_both_contracts(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     """Rejected telemetry cannot make HIL report a pending write as confirmed."""
     client, station, _, clock = await _connected_r600(monkeypatch)
@@ -421,15 +422,32 @@ async def test_hil_result_waits_for_status_accepted_by_both_contracts(
                 field: getattr(client.options, field)
                 for field in client.options.__dataclass_fields__
             },
-            "stale_timeout": 0.02,
         }
     )
+    monkeypatch.setattr(
+        "custom_components.allpowers_ble.device_client.transactions.OUTPUT_CONFIRMATION_TIMEOUT",
+        0.02,
+    )
+
+    def schedule_status_refresh() -> None:
+        if case in {"late", "expired"}:
+            clock[0] += 0.03
+        if case == "late":
+            station.push_status(AC_ON)
+
+    monkeypatch.setattr(client, "_schedule_status_refresh", schedule_status_refresh)
 
     async def inject_rejected_status() -> None:
-        station.push_status(AC_ON_WITH_UNKNOWN_BIT)
+        if case == "invalid":
+            station.push_status(AC_ON_WITH_UNKNOWN_BIT)
 
     station.during_command = inject_rejected_status
-    with pytest.raises(TimeoutError, match="confirmation timed out"):
+    match = (
+        "confirmation arrived after deadline"
+        if case == "late"
+        else "confirmation timed out"
+    )
+    with pytest.raises(TimeoutError, match=match):
         await client.async_hil_set_output(
             feature,
             True,
@@ -440,7 +458,7 @@ async def test_hil_result_waits_for_status_accepted_by_both_contracts(
             expected_firmware=firmware,
         )
 
-    assert not _pending_output_transaction_is_clear(client)
+    assert _pending_output_transaction_is_clear(client) is (case == "late")
     assert station.commands == [0x02]
 
 

@@ -635,10 +635,12 @@ on/off cycles, plus the optional car charger when its integration opt-in is
 enabled. AC remains the default; choose another declared scenario with
 `--scenario-id output_dc_cycle`, `--scenario-id output_light_cycle`, or
 `--scenario-id output_car_charger_cycle`. The car charger also requires fresh
-settings evidence and its explicit integration capability flag. Each scenario
-checks the active profile and state before each write, requires separate
-numeric consent, records short private traces and asks for the physical
-result. Run only with a safe noncritical load and no hazardous
+settings evidence and its explicit integration capability flag. Its two
+scenario steps allow 61 seconds each, covering the 60-second settings
+confirmation window plus one polling interval; restoration observation uses
+the same window. Each scenario checks the active profile and state before each
+write, requires separate numeric consent, records short private traces and asks
+for the physical result. Run only with a safe noncritical load and no hazardous
 equipment connected. If the operator authorized the final off step but trace
 setup failed before its service call, the runner rechecks the same fresh
 session and may perform one traced restoration. After an ambiguous service
@@ -838,7 +840,10 @@ pending write at stop becomes `transaction_unresolved` before its deadline
 or `transaction_timed_out` after it, without modifying production state or
 sending another BLE command. On a genuine disconnect, the trace instead
 records `transaction_abandoned` or `transaction_timed_out` before
-`disconnected`. The `disconnected.reason_category` is a finite safe label
+`disconnected` when the write had already been submitted and was awaiting
+confirmation. If session invalidation interrupts the GATT submission, the
+write records `transaction_failed`; it is not reported as abandoned as well.
+The `disconnected.reason_category` is a finite safe label
 (`manual`, `telemetry_watchdog`, `transport_watchdog`,
 `settings_recovery`, `unsolicited_disconnect`, `write_failure`), never a
 raw exception, address or caller-provided reason.

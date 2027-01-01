@@ -207,6 +207,12 @@ comando: el protocolo no tiene identificadores de transacción. Se registran las
 notificaciones recibidas durante la espera GATT, pero un error o una cancelación
 bloquea el grupo hasta recibir otra instantánea segura. El tiempo de confirmación
 agotado también exige una instantánea nueva, no reutilizar datos en caché.
+La confirmación de salidas tiene un plazo interno independiente de 30 s; los
+ajustes y su keepalive usan 60 s. El plazo empieza cuando GATT confirma la
+escritura. Estos valores son provisionales hasta medirlos en un R600 físico por
+el adaptador local y el proxy ESPHome. Un paquete válido tardío puede ser la
+nueva base de estado, pero no confirma el comando vencido. El vencimiento no
+reenvía el comando y las escrituras dependientes esperan telemetría nueva válida.
 
 Las automatizaciones secuenciales deben esperar al estado coincidente antes de
 modificar otra salida o ajuste. El keepalive nunca reenvía un objetivo pendiente:
@@ -667,6 +673,8 @@ valores por defecto salvo que tengas una razón medida para ajustarlos.
 | Tiempo del watchdog de telemetría y transporte | 45 s | 25–600 s |
 | Retardo máximo de reconexión | 60 s | 5–300 s |
 | Caducidad de ajustes | 600 s | 60–3600 s |
+| Confirmación de comandos de salida | 30 s | Interno, provisional; independiente de la frescura de estado |
+| Confirmación de ajustes/keepalive | 60 s | Interno, provisional; independiente de la frescura de ajustes |
 | Keepalive de ajustes | Desactivado | Oculto en perfiles `AP S*` de solo telemetría salvo que ya esté activado. En candidatos no identificados no envía escrituras de ajustes, pero puede solicitar estado o renovar la conexión. Consulta [Keepalive de ajustes](#keepalive-de-ajustes). |
 | Intervalo de keepalive | 540 s | 60–540 s; debe ser menor que la caducidad de ajustes mientras esté activado. No se ofrece en perfiles `AP S*` de solo telemetría; su entidad numérica, desactivada por defecto, no tiene efecto. |
 | Cargador de coche | Desactivado | Experimental; no se ofrece para modelos `AP S*` de solo telemetría |

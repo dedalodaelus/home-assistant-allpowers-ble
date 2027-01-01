@@ -3,9 +3,10 @@
 from __future__ import annotations
 import asyncio
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 from .constants import NOTIFY_UUID, SERVICE_UUID, WRITE_UUID
 from .decisions.transactions import (
+    CONFIRMATION_DEADLINE_NOT_STARTED,
     PendingOutputTransaction,
     PendingSettingsTransaction,
     TransactionPhase,
@@ -113,7 +114,7 @@ async def _async_set_output(
             target_preserved_flags=preserved,
             issuing_profile=support.profile,
             sent_monotonic=now,
-            confirm_deadline_monotonic=now + owner._options.stale_timeout,
+            confirm_deadline_monotonic=CONFIRMATION_DEADLINE_NOT_STARTED,
             phase=TransactionPhase.SENDING,
         )
         await owner._write_transaction_unlocked(frame, transaction)
@@ -252,7 +253,7 @@ async def async_hil_set_output(
             issuing_profile=support.profile,
             candidate_validator=semantic_validator,
             sent_monotonic=now,
-            confirm_deadline_monotonic=now + owner._options.stale_timeout,
+            confirm_deadline_monotonic=CONFIRMATION_DEADLINE_NOT_STARTED,
             phase=TransactionPhase.SENDING,
         )
         owner._hil_status_event.clear()
@@ -268,7 +269,9 @@ async def async_hil_set_output(
             or (execution_guard is not None and execution_guard() is not True)
         ):
             raise StateUnavailableError("Experimental write preconditions changed")
-        await owner._write_transaction_unlocked(frame, transaction)
+        confirm_deadline_monotonic = await owner._write_transaction_unlocked(
+            frame, transaction
+        )
     # Poll only after releasing the operation lock: async_request_status also
     # owns it, and the pending transaction prevents overlapping writes.
     owner._schedule_status_refresh()
@@ -317,7 +320,8 @@ async def async_hil_set_output(
                 raise StateUnavailableError(
                     "Contradictory telemetry; outcome inconclusive"
                 )
-            if owner._loop_time() > transaction.confirm_deadline_monotonic:
+            observed_monotonic = cast(float, owner._status_monotonic)
+            if observed_monotonic > confirm_deadline_monotonic:
                 raise TimeoutError("HIL output confirmation arrived after deadline")
             return {
                 "outcome": "confirmed",
@@ -326,7 +330,7 @@ async def async_hil_set_output(
                 "target": target,
                 "confirmed": True,
             }
-        remaining = transaction.confirm_deadline_monotonic - owner._loop_time()
+        remaining = confirm_deadline_monotonic - owner._loop_time()
         if remaining <= 0:
             raise TimeoutError("HIL output confirmation timed out")
         try:
@@ -409,7 +413,7 @@ async def _async_update_settings(
             source_version=owner._settings_version,
             target=target,
             sent_monotonic=now,
-            confirm_deadline_monotonic=now + owner._options.settings_stale_timeout,
+            confirm_deadline_monotonic=CONFIRMATION_DEADLINE_NOT_STARTED,
             phase=TransactionPhase.SENDING,
         )
         await owner._write_transaction_unlocked(frame, transaction)
@@ -447,7 +451,7 @@ async def async_send_settings_keepalive(
             source_version=owner._settings_version,
             target=current,
             sent_monotonic=now,
-            confirm_deadline_monotonic=now + owner._options.settings_stale_timeout,
+            confirm_deadline_monotonic=CONFIRMATION_DEADLINE_NOT_STARTED,
             phase=TransactionPhase.SENDING,
         )
         await _transactions._write_transaction_unlocked(

@@ -16,6 +16,9 @@ from scripts.hil.api import (
     HIL_MAX_STALE_TIMEOUT,
     HIL_WRITE_TIMEOUT,
 )
+from custom_components.allpowers_ble.device_client.constants import (
+    OUTPUT_CONFIRMATION_TIMEOUT,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 
@@ -119,6 +122,9 @@ def test_standalone_timeout_tracks_integration_bounds() -> None:
     assert HIL_MAX_STALE_TIMEOUT >= MAX_STALE_TIMEOUT
     assert HIL_WRITE_TIMEOUT >= WRITE_TIMEOUT
     assert HIL_EXECUTE_TIMEOUT >= API_TIMEOUT + MAX_STALE_TIMEOUT + WRITE_TIMEOUT + 5
+    assert HIL_EXECUTE_TIMEOUT >= (
+        API_TIMEOUT + OUTPUT_CONFIRMATION_TIMEOUT + WRITE_TIMEOUT + 5
+    )
     assert HIL_EXECUTE_TIMEOUT >= 327
 
 

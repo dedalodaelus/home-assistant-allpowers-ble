@@ -15,6 +15,8 @@ from .decisions.maintenance import (
     settings_keepalive_deadline,
     settings_keepalive_recovery_action,
 )
+from .decisions.transactions import TransactionPhase
+from . import transactions as _transactions
 from .decisions.session import freshness_state
 from .model_support import ModelSupport, canonical_model_identity
 from ..protocol import StateUnavailableError
@@ -154,6 +156,7 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
             continue
 
         now = owner._loop_time()
+        _transactions._expire_confirmation_deadlines(owner, now)
         action_taken = False
         maintenance_poll_id: int | None = None
         owner._emit_freshness_change(now)
@@ -212,6 +215,7 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
             acquisition.record_passive_maintenance_cycle(owner)
 
         wait_reference = owner._loop_time()
+        _transactions._expire_confirmation_deadlines(owner, wait_reference)
         owner._emit_freshness_change(wait_reference)
         next_deadline = (
             owner._next_maintenance_deadline(wait_reference)
@@ -342,6 +346,15 @@ async def _wait_for_maintenance_wakeup(
 def _next_maintenance_deadline(
     owner: AllpowersDeviceClient, now: float
 ) -> float | None:
+    confirmation_deadlines = tuple(
+        transaction.confirm_deadline_monotonic
+        for transaction in (
+            owner._pending_output_transaction,
+            owner._pending_settings_transaction,
+        )
+        if transaction is not None
+        and transaction.phase is TransactionPhase.AWAITING_CONFIRMATION
+    )
     return next_maintenance_deadline(
         now=now,
         watchdog_timeout=owner._options.watchdog_timeout,
@@ -357,6 +370,7 @@ def _next_maintenance_deadline(
         stale_timeout=owner._options.stale_timeout,
         settings_monotonic=owner._settings_monotonic,
         settings_stale_timeout=owner._options.settings_stale_timeout,
+        confirmation_deadlines=confirmation_deadlines,
         status_polling=not acquisition.uses_passive_status(owner),
     )
 

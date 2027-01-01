@@ -27,6 +27,10 @@ DEFAULT_RECONNECT_MAX_DELAY: Final = 60.0
 DEFAULT_SETTINGS_STALE_TIMEOUT: Final = 600.0
 DEFAULT_SETTINGS_KEEPALIVE: Final = False
 DEFAULT_SETTINGS_KEEPALIVE_INTERVAL: Final = 540.0
+# Provisional command confirmation windows; physical latency evidence is not yet
+# available for this candidate build.
+OUTPUT_CONFIRMATION_TIMEOUT: Final = 30.0
+SETTINGS_CONFIRMATION_TIMEOUT: Final = 60.0
 DEFAULT_ENABLE_CAR_CHARGER: Final = False
 
 MIN_STATUS_INTERVAL: Final = 10.0

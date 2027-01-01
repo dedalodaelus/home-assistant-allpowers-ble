@@ -350,6 +350,18 @@ telemetry freshness, and command-specific readiness remain separate runtime
 conditions; no new public readiness API is implied. Intended physical effects
 remain distinct from transport and telemetry evidence.
 
+Snapshot freshness and command confirmation have separate limits. Confirmation
+starts after a successful GATT return: 30 seconds for output commands and 60
+seconds for settings and keepalive. These are provisional internal values, not
+measured physical maxima. The exact deadline accepts a matching notification;
+after it, a valid packet may establish a new base but cannot confirm the old
+command. Maintenance schedules expiration even without traffic. Expiration
+records one timeout and blocks dependent writes until valid newer group state is
+available; it never replays the target. A timeout that becomes due while another
+serialized GATT operation is running is recorded when that operation returns,
+without moving the deadline. Settings keepalive's interval and recovery policy
+remain independent.
+
 ## 13. Capability and compatibility model
 
 ```mermaid

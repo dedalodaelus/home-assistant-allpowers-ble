@@ -454,6 +454,17 @@ accepted assurance can support a scoped per-route, per-firmware PASS.
 
 ## Transaction safety regression
 
+Measure confirmation latency separately from freshness. For each physical run,
+pair `elapsed_ms` on `transaction_submitted` and `transaction_confirmed` for the
+same transaction and calculate the interval. Record route, build fingerprint,
+firmware, command group, sample count, failures/timeouts, and the observed
+latency distribution. Report matching notifications seen during `SENDING`
+separately; they are provisional and do not measure post-submission confirmation
+latency. Do not treat these samples as universal maxima or claim hardware timing
+from simulation. Collect this evidence on both the local-adapter and active
+ESPHome-proxy routes before finalizing the provisional 30-second output and
+60-second settings windows.
+
 Issue #197 has deterministic simulation coverage, not new physical qualification.
 For R600 hardware 0.3 / raw `0x03`, execute this checklist on the route selected
 for qualification with noncritical test loads. Do not mark matrix scenarios

@@ -11,6 +11,56 @@ import pytest
 from scripts.hil import cli, discovery
 
 
+def test_car_charger_scenario_covers_settings_confirmation_window() -> None:
+    from scripts.hil.scenarios import load_scenarios
+
+    scenario = next(
+        item for item in load_scenarios() if item.id == "output_car_charger_cycle"
+    )
+
+    assert [step["timeout_seconds"] for step in scenario.steps] == [61, 61]
+
+
+def test_car_charger_restoration_observes_full_settings_window() -> None:
+    from types import SimpleNamespace
+
+    from scripts.hil.output_restoration import _observe_restoration_state
+
+    clock = [0.0]
+    polls: list[float] = []
+
+    class SilentCarChargerHA:
+        def hil_capabilities(self, _entry_id: str) -> dict[str, Any]:
+            polls.append(clock[0])
+            return {
+                "session_generation": 9,
+                "connected": True,
+                "settings_fresh": True,
+            }
+
+        def control_state(self, _key: str, _entity_id: str) -> dict[str, Any]:
+            return {"available": True, "state": "on"}
+
+    services = SimpleNamespace(
+        monotonic=lambda: clock[0],
+        sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+    )
+    cleanup: dict[str, Any] = {"session_generation": 9}
+    _observe_restoration_state(
+        cast(Any, SilentCarChargerHA()),
+        cast(Any, services),
+        "entry-safe",
+        "car_charger",
+        "switch.private_car_charger",
+        "off",
+        "settings_fresh",
+        cleanup,
+    )
+
+    assert clock[0] == 61.0
+    assert polls[-1] >= 60.0
+
+
 @pytest.mark.parametrize(
     ("suite", "scenario_id", "requested_action"),
     [

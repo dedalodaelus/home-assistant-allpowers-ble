@@ -2,8 +2,8 @@
 
 This module intentionally has no Home Assistant or BLE transport dependency.
 The client remains the sole owner of transaction state and applies decisions
-while holding its operation lock or in its generation-bound notification
-callback.
+while holding its operation lock, in its generation-bound notification callback,
+or synchronously from the maintenance loop.
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Literal
 from typing import Any, Generic, Self, TypeVar, overload
+
+CONFIRMATION_DEADLINE_NOT_STARTED = float("inf")
 
 if TYPE_CHECKING:
     from collections.abc import Callable

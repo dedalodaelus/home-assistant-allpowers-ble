@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from enum import Enum, auto
 
 
@@ -156,9 +158,10 @@ def next_maintenance_deadline(
     stale_timeout: float,
     settings_monotonic: float | None,
     settings_stale_timeout: float,
+    confirmation_deadlines: tuple[float, ...] = (),
     status_polling: bool = True,
 ) -> float:
-    """Select the next watchdog, poll, keepalive, or freshness deadline."""
+    """Select the next watchdog, poll, keepalive, freshness, or confirmation deadline."""
     deadlines: list[float] = []
 
     status_reference = status_monotonic or connected_monotonic
@@ -190,5 +193,9 @@ def next_maintenance_deadline(
         settings_freshness_deadline = settings_monotonic + settings_stale_timeout
         if now <= settings_freshness_deadline:
             deadlines.append(settings_freshness_deadline)
+
+    deadlines.extend(
+        deadline for deadline in confirmation_deadlines if math.isfinite(deadline)
+    )
 
     return min(deadlines, default=now + watchdog_timeout)
