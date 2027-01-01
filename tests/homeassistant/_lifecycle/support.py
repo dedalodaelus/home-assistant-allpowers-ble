@@ -21,6 +21,8 @@ from custom_components.allpowers_ble.const import (
     WRITE_UUID,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.confirmation import ConfirmedOutcome
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from tests.helpers import snapshot
 from custom_components.allpowers_ble.device_client.models import (
     AllpowersSnapshot,
@@ -148,6 +150,13 @@ class StatefulFakeClient:
 
     async def async_set_car_charger(self, enabled: bool) -> None:
         self.calls.append(("set_car_charger", enabled))
+
+    async def async_execute_confirmed(
+        self, feature: ModelFeature, value: bool | int
+    ) -> ConfirmedOutcome:
+        """Record an automation example's confirmed control request."""
+        self.calls.append(("execute_confirmed", (feature, value)))
+        return ConfirmedOutcome.CONFIRMED
 
 
 class LifecycleFakeGattClient:

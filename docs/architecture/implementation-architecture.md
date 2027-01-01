@@ -657,7 +657,8 @@ only a status accepted by the active output contract lifts the output block. HIL
 candidates use their policy's own validator for confirmation. Telemetry parsing
 for read-only profiles is unchanged.
 
-Service completion represents submission, not physical confirmation. Versions and
+Standard switch and select service completion represents submission, not physical
+confirmation. Confirmed actions wait for validated convergence. Versions and
 generation reject old state/session callbacks, but the protocol has no transaction
 ID and matching telemetry does not establish causation. No-op commands return only
 after freshness, capability, semantic, pending/unknown and session guards pass.

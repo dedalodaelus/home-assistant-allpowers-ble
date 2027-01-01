@@ -202,8 +202,10 @@ therefore applies the following invariants:
 Any future write-safety guarantee must be supported by captured evidence from the
 target hardware revision and a matching regression test.
 
-Service completion means transport submission, not physical confirmation. Entity
-state changes only from device telemetry. A matching notification establishes
+Standard switch and select action completion means transport submission, not
+physical confirmation. Confirmed actions return after validated observed
+convergence; this does not prove command causality. Entity state changes only
+from device telemetry. A matching notification establishes
 observed convergence, not command causality: the protocol has no transaction ID.
 Notifications received during the GATT await are tracked, but a failed or canceled
 write still leaves the group blocked until a new safe snapshot is received.
@@ -517,9 +519,9 @@ share their settings group.
 | Other command errors | A guard rejected the operation before transmission. |
 
 For all four uncertain outcomes, the command may have been applied. Check the
-entity and station state before repeating it. Home Assistant skips an unavailable
-target when other entities are available; if the only requested entity is
-unavailable, a call requesting a response fails.
+entity and station state before repeating it. These actions require a response
+variable and fail when the requested entity is unavailable, so the next
+automation step does not run.
 
 Observed convergence is not proof that this command caused the state, and it
 does not prove voltage at an outlet. The protocol has no command transaction ID.

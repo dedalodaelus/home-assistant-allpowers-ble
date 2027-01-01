@@ -562,7 +562,7 @@ loop evidence for a new model or writable command.
 |---|---|
 | Protocol code remains independent from Home Assistant | Protocol modules and protocol-focused tests import pure Python models/codecs rather than HA runtime APIs. |
 | Discovery alone cannot create an entry | Config-flow tests cover active-probe outcomes and unsupported candidates. |
-| Service completion means GATT submission; convergence is observed separately | Client tests cover fresh-state authorization, serialization, transaction versions, disconnect invalidation, and delayed/contradictory telemetry. |
+| Standard service completion means GATT submission; confirmed actions report observed convergence separately | Client and real-HA tests cover fresh-state authorization, serialization, transaction versions, disconnect invalidation, and delayed/contradictory telemetry. |
 | Session callbacks cannot cross reconnect boundaries | Deterministic runtime tests inject old-session callbacks and reconnect interleavings. |
 | Unknown bits are preserved | Protocol vectors and command tests exercise raw flag preservation. |
 | Sensitive identifiers do not leave diagnostics | Diagnostics tests cover recursive redaction and serialization. |

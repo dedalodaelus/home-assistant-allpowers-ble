@@ -201,8 +201,10 @@ modificar accidentalmente otra salida, la integración aplica estas reglas:
 Cualquier garantía futura de seguridad en escritura debe apoyarse en evidencia
 capturada del hardware objetivo y en pruebas de regresión equivalentes.
 
-La finalización del servicio significa envío al transporte, no confirmación
-física. Las entidades solo cambian de estado mediante telemetría del dispositivo.
+La finalización de las acciones estándar de interruptor y selector significa
+envío al transporte, no confirmación física. Las acciones confirmadas devuelven
+un resultado tras observar convergencia validada; esto no prueba causalidad del
+comando. Las entidades solo cambian de estado mediante telemetría del dispositivo.
 Una notificación coincidente demuestra convergencia observada, no causalidad del
 comando: el protocolo no tiene identificadores de transacción. Se registran las
 notificaciones recibidas durante la espera GATT, pero un error o una cancelación
@@ -531,10 +533,10 @@ comparten su grupo.
 | Otros errores de comando | Una guarda rechazó la operación antes de transmitirla. |
 
 En los cuatro resultados inciertos, es posible que el comando se haya aplicado.
-Revisa el estado de la entidad y de la estación antes de repetirlo. Home
-Assistant omite un destino no disponible si hay otras entidades disponibles;
-si la única entidad solicitada no está disponible, falla una llamada que pide
-respuesta.
+Revisa el estado de la entidad y de la estación antes de repetirlo. Estas
+acciones requieren una variable de respuesta y fallan si la entidad solicitada
+no está disponible, por lo que no se ejecuta el siguiente paso de la
+automatización.
 
 La convergencia observada no demuestra que este comando haya causado el estado
 ni prueba que haya tensión en una toma. El protocolo no incluye un ID de

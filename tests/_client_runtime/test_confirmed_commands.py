@@ -86,6 +86,31 @@ async def test_matching_notification_during_gatt_write_is_provisional(
 
 
 @pytest.mark.asyncio
+async def test_provisional_match_then_contradiction_waits_for_current_match(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(notify_during_write=True)
+    station.write_gate = asyncio.Event()
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await station.command_received.wait()
+    station.emit_status(0x01)
+    await asyncio.sleep(0)
+
+    assert task.done() is False
+    assert client._status is not None and client._status.ac_enabled is False
+    station.write_gate.set()
+    await asyncio.sleep(0)
+    assert task.done() is False
+
+    station.emit_status(0x03)
+
+    assert await task is ConfirmedOutcome.CONFIRMED
+
+
+@pytest.mark.asyncio
 async def test_confirmed_noop_returns_already_satisfied_without_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -261,6 +286,35 @@ async def test_waiter_yields_when_scheduler_returns_before_deadline(
 
 
 @pytest.mark.asyncio
+async def test_caller_deadline_finishes_after_transaction_disappears_silently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    monkeypatch.setattr(transactions, "OUTPUT_CONFIRMATION_TIMEOUT", 0.001)
+    monkeypatch.setattr(client, "_loop_time", asyncio.get_running_loop().time)
+
+    def remove_without_notification(owner: AllpowersBLEClient, now: float) -> None:
+        del now
+        owner._pending_output_transaction = None
+
+    monkeypatch.setattr(
+        confirmation_module.transactions,
+        "_expire_confirmation_deadlines",
+        remove_without_notification,
+    )
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await asyncio.wait_for(
+            client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True), 0.1
+        )
+
+    assert error.value.reason == "timeout"
+    assert client._pending_output_transaction is None
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
 async def test_settings_confirmation_uses_settings_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,6 +342,79 @@ async def test_session_end_finishes_waiter_as_disconnected(
     await asyncio.sleep(0)
 
     client._invalidate_runtime_session()
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await asyncio.wait_for(task, 0.1)
+    assert error.value.reason == "disconnected"
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_disconnect_client_path_finishes_confirmed_waiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await station.command_received.wait()
+
+    await client._disconnect_client()
+
+    with pytest.raises(CommandUnconfirmedError) as error:
+        await asyncio.wait_for(task, 0.1)
+    assert error.value.reason == "disconnected"
+    assert station.received_commands == [bytes.fromhex("a56500b10101000372")]
+
+
+@pytest.mark.asyncio
+async def test_old_generation_notification_cannot_confirm_current_waiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+    clock = [loop.time()]
+    client = make_client()
+    old_station = R600Station()
+    await connect_client_with_fake_transport(client, old_station, monkeypatch, clock)
+    old_callback = old_station.notification_callback
+    assert old_callback is not None
+    await client._disconnect_client()
+
+    clock[0] += 1
+    current_station = R600Station(apply_commands=False)
+    await connect_client_with_fake_transport(
+        client, current_station, monkeypatch, clock
+    )
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await current_station.command_received.wait()
+    old_station.emit_status(0x03)
+    await asyncio.sleep(0)
+
+    assert task.done() is False
+    assert client._status is not None and client._status.ac_enabled is False
+    current_station.emit_status(0x03)
+
+    assert await task is ConfirmedOutcome.CONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_session_loss_during_write_is_reported_as_disconnected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False, fail_after_receive=True)
+    station.write_gate = asyncio.Event()
+    client = await _connected(monkeypatch, station)
+    task = asyncio.create_task(
+        client.async_execute_confirmed(ModelFeature.AC_OUTPUT, True)
+    )
+    await station.command_received.wait()
+
+    client._invalidate_runtime_session()
+    station.write_gate.set()
 
     with pytest.raises(CommandUnconfirmedError) as error:
         await asyncio.wait_for(task, 0.1)

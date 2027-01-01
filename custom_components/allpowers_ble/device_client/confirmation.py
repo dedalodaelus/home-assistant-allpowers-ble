@@ -104,8 +104,10 @@ async def async_execute_confirmed(
                 await asyncio.wait_for(listener.event.wait(), remaining + 0.001)
             except TimeoutError:
                 pass
-        if listener.end is None and owner._loop_time() > deadline:
-            transactions._expire_confirmation_deadlines(owner, owner._loop_time())
+        now = owner._loop_time()
+        if listener.end is None and now > deadline:
+            transactions._expire_confirmation_deadlines(owner, now)
+            listener.finished(TransactionEnd.TIMED_OUT)
         elif listener.end is None:
             await asyncio.sleep(0)
     if listener.end is TransactionEnd.CONFIRMED:

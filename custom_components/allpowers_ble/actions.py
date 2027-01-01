@@ -18,7 +18,7 @@ def async_register(hass: HomeAssistant) -> None:
         entity_domain="switch",
         func="async_set_and_confirm",
         schema={"enabled": cv.boolean},
-        supports_response=SupportsResponse.OPTIONAL,
+        supports_response=SupportsResponse.ONLY,
     )
     service.async_register_platform_entity_service(
         hass,
@@ -27,5 +27,5 @@ def async_register(hass: HomeAssistant) -> None:
         entity_domain="select",
         func="async_select_and_confirm",
         schema={"option": cv.string},
-        supports_response=SupportsResponse.OPTIONAL,
+        supports_response=SupportsResponse.ONLY,
     )
