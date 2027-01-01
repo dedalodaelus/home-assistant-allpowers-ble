@@ -80,7 +80,7 @@ async def test_transaction_evidence_distinguishes_submit_and_confirm(
     assert len(fake.writes) == 1
 
 
-def test_connected_runtime_finalization_keeps_pending_transaction_unresolved() -> None:
+def test_connected_runtime_finalization_preserves_sending_phase_transaction() -> None:
     from custom_components.allpowers_ble.device_client.decisions.transactions import (
         PendingOutputTransaction,
         TransactionPhase,

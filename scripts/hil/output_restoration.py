@@ -13,6 +13,7 @@ from .discovery import Device
 from .interaction import present
 from .output_capture import stop_output_capture
 from .scenarios import Scenario
+from .settings_write import SETTINGS_OBSERVATION_TIMEOUT
 from .suite_runtime import SuiteServices
 
 
@@ -28,7 +29,11 @@ def _observe_restoration_state(
 ) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
     restore_caps: Mapping[str, Any] | None = None
     restored: dict[str, Any] = {"available": False, "state": None}
-    restore_deadline = services.monotonic() + 30
+    restore_deadline = services.monotonic() + (
+        SETTINGS_OBSERVATION_TIMEOUT
+        if restore_freshness_key == "settings_fresh"
+        else 30.0
+    )
     while services.monotonic() < restore_deadline:
         try:
             restore_caps = api.hil_capabilities(entry_id)
@@ -418,10 +423,7 @@ def _attempt_output_restoration(
                     restore_capture_id = restore_capture["capture_id"]
                     restore_action_submitted = False
                     restore_caps: Mapping[str, Any] | None = None
-                    restored: dict[str, Any] = {
-                        "available": False,
-                        "state": None,
-                    }
+                    restored: dict[str, Any] = {"available": False, "state": None}
                     try:
                         write_caps: Mapping[str, Any] = api.hil_capabilities(entry_id)
                         write_state = api.control_state(restore_key, restore_entity)

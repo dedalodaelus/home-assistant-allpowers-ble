@@ -285,7 +285,9 @@ async def test_disconnect_waits_for_in_flight_write(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("group", ["output", "settings"])
 async def test_session_invalidation_during_gatt_write_emits_one_failed_terminal(
+    group: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class BlockingWriteClient(FakeClient):
@@ -310,13 +312,19 @@ async def test_session_invalidation_during_gatt_write_emits_one_failed_terminal(
     connect_fake(client, fake)
     client._status = status(dc_enabled=False, ac_enabled=False, light_enabled=False)
     client._status_monotonic = monotonic()
-    client._settings = settings()
+    settings_snapshot = settings()
+    client._settings = settings_snapshot
     client._settings_monotonic = monotonic()
     monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
     capture = new_capture()
     _attach_capture(client, capture)
 
-    write_task = asyncio.create_task(client.async_set_ac(True))
+    command = (
+        client.async_set_ac(True)
+        if group == "output"
+        else client.async_set_eco(not settings_snapshot.eco_enabled)
+    )
+    write_task = asyncio.create_task(command)
     await fake.write_started.wait()
     client._disconnect_event.set()
     client._invalidate_runtime_session()
