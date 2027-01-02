@@ -24,7 +24,7 @@ from .model_support import (
     ModelSupport,
     model_feature_capability,
 )
-from .models import ConnectionFailureOutcome, ConnectionStatistics
+from .models import ConnectionFailureOutcome, ConnectionStatistics, DisconnectReason
 from .options import ConnectionOptions
 from ..protocol import (
     NotificationStreamDecoder,
@@ -141,7 +141,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         """Create session ownership, task, and lifecycle synchronization state."""
         self._observer: ObserverSlot | None = None
         self._connected_route: tuple[int, ConnectedRoute] | None = None
-        self._disconnect_reason_category: str | None = None
+        self._disconnect_reason_category: DisconnectReason | None = None
         self._client: BleakClient | None = None
         self._runtime_setup_deadline: RuntimeSetupDeadline | None = None
         self._write_characteristic: BleakGATTCharacteristic | None = None
@@ -429,7 +429,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
     def _record_disconnected_session(
         self,
         generation: int | None,
-        cause: str,
+        cause: DisconnectReason,
     ) -> None:
         return _session._record_disconnected_session(self, generation, cause)
 
@@ -457,6 +457,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         failed_generation: int | None = None,
         expected_session_generation: int | None = None,
         reconnect_reason: str | None = None,
+        reconnect_category: DisconnectReason = "manual",
     ) -> None:
         return await _connection._disconnect_client(
             self,
@@ -464,6 +465,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
             failed_generation=failed_generation,
             expected_session_generation=expected_session_generation,
             reconnect_reason=reconnect_reason,
+            reconnect_category=reconnect_category,
         )
 
     def _disconnected_callback(self, client: BleakClient) -> None:

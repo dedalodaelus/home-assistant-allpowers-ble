@@ -714,7 +714,8 @@ async def test_watchdog_expiring_during_poll_reconnects_once_next_iteration(
     monkeypatch.setattr(fake, "write_gatt_char", delayed_write)
     reconnect_reasons: list[str] = []
 
-    async def reconnect(reason: str) -> None:
+    async def reconnect(reason: str, *, category: str = "manual") -> None:
+        del category
         reconnect_reasons.append(reason)
         client._connected = False
         client._active_session_generation = None

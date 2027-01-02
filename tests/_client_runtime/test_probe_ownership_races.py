@@ -204,9 +204,13 @@ async def test_runtime_disconnect_ignores_stale_session_generation() -> None:
     client = make_client()
     reservation = client_module._ProbeTransportLease(owner_kind="runtime")
     client._runtime_transport_reservation = reservation
+    generation = client._activate_session_generation()
+    client._connected = True
 
-    await client._disconnect_client(expected_session_generation=4)
+    await client._disconnect_client(expected_session_generation=generation + 1)
 
+    assert client._connected
+    assert client._active_session_generation == generation
     assert not reservation.release_confirmed
     assert client._runtime_transport_reservation is reservation
 

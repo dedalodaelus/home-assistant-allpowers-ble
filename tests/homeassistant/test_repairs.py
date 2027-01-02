@@ -332,6 +332,80 @@ async def test_persistent_no_route_repair_deduplicates_and_dismisses(
 
 
 @pytest.mark.asyncio
+async def test_cancelled_route_attempt_preserves_completed_no_route_outcome(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    status_frame: bytes,
+) -> None:
+    """An in-flight cancellation cannot replace a completed no-route outcome."""
+    from custom_components.allpowers_ble import client as client_module
+
+    address = "AA:BB:CC:DD:EE:FF"
+    entry = _make_entry(address, title="ALLPOWERS R600 AABB")
+    entry.add_to_hass(hass)
+    route: BLEDevice | None = None
+    entered, retry, hold = (asyncio.Event() for _ in range(3))
+    attempts_done: asyncio.Queue[int] = asyncio.Queue()
+
+    async def connect(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        entered.set()
+        await hold.wait()
+        return LifecycleFakeGattClient(status_frame)
+
+    monkeypatch.setattr(client_module, "establish_connection", connect)
+    monkeypatch.setattr(
+        client_module.bluetooth,
+        "async_ble_device_from_address",
+        lambda *_args, **_kwargs: route,
+    )
+    client = client_module.AllpowersBLEClient(
+        hass=hass,
+        address=address,
+        advertised_name="ALLPOWERS R600",
+        device_identity="ALLPOWERS R600",
+        options=ConnectionOptions(),
+    )
+    coordinator = AllpowersCoordinator(hass, entry, client)
+    coordinator.set_repairs_manager(
+        AllpowersRepairsManager(
+            hass,
+            entry_id=entry.entry_id,
+            entry_title=entry.title,
+            initial_snapshot=client.snapshot(),
+        )
+    )
+
+    async def wait_for_retry(**_kwargs: Any) -> bool:
+        attempts_done.put_nowait(client.snapshot().statistics.connection_attempts)
+        await retry.wait()
+        retry.clear()
+        return False
+
+    monkeypatch.setattr(client, "_wait_for_retry_trigger", wait_for_retry)
+    issue_id = f"{entry.entry_id}_persistent_no_route"
+    task = asyncio.create_task(client._connection_loop())
+    try:
+        async with asyncio.timeout(5):
+            assert await attempts_done.get() == 1
+            completed = client.snapshot().connection_failure
+            assert completed == ConnectionFailureOutcome(1, "no_route")
+            assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+            route = BLEDevice(address, "ALLPOWERS R600", {})
+            retry.set()
+            await entered.wait()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            assert client.snapshot().connection_failure == completed
+            assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await coordinator.async_shutdown()
+
+
+@pytest.mark.asyncio
 async def test_watchdog_repair_persists_then_dismisses_when_fresh(
     hass: HomeAssistant,
     enable_custom_integrations: None,
@@ -429,6 +503,7 @@ async def test_repairs_cleanup_on_reload_unload_and_multiple_entries(
             client.set_snapshot(
                 replace(
                     disconnected,
+                    last_error=f"Reworded diagnostic {generation}",
                     connection_failure=ConnectionFailureOutcome(generation, "no_route"),
                 )
             )

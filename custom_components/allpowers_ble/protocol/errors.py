@@ -1,5 +1,18 @@
 """Protocol-specific exceptions."""
 
+from typing import Literal
+
+StateRejectionReason = Literal[
+    "revoked",
+    "disconnected",
+    "confirmation_pending",
+    "confirmation_timed_out",
+    "ambiguous_state",
+    "stale_telemetry",
+    "semantic_validation",
+    "unsupported_capability",
+]
+
 
 class ProtocolError(ValueError):
     """Base exception for malformed or unsupported protocol data."""
@@ -27,3 +40,9 @@ class InvalidPayloadError(ProtocolError):
 
 class StateUnavailableError(RuntimeError):
     """Raised when a safe write cannot be built from a fresh state snapshot."""
+
+    def __init__(
+        self, *args: object, reason: StateRejectionReason | None = None
+    ) -> None:
+        super().__init__(*args)
+        self.reason = reason

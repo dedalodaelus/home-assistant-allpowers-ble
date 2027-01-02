@@ -33,7 +33,9 @@ async def test_base_entity_availability_and_eco_error_wrapping() -> None:
     )
 
     eco = select.AllpowersEcoTimeoutSelect(cast(Any, entry))
-    client.errors["set_eco_timeout"] = StateUnavailableError("stale settings")
+    client.errors["set_eco_timeout"] = StateUnavailableError(
+        "stale settings", reason="stale_telemetry"
+    )
     with pytest.raises(HomeAssistantError) as error_info:
         await eco.async_select_option("one_hour")
     assert getattr(error_info.value, "translation_key", None) == "command_stale_state"
@@ -175,12 +177,41 @@ def test_raise_command_error_branches_for_cancelled_and_transport_base() -> None
 
     with pytest.raises(HomeAssistantError) as error_info:
         entity.raise_command_error(
-            StateUnavailableError("Write authority was revoked for this runtime")
+            StateUnavailableError(
+                "Write authority was revoked for this runtime", reason="revoked"
+            )
         )
     assert getattr(error_info.value, "translation_key", None) == (
         "command_runtime_revoked"
     )
     assert isinstance(error_info.value.__cause__, StateUnavailableError)
+
+
+def test_identical_state_error_text_maps_by_typed_reason() -> None:
+    for reason, expected in (
+        ("confirmation_pending", "command_unconfirmed"),
+        ("stale_telemetry", "command_stale_state"),
+    ):
+        with pytest.raises(HomeAssistantError) as error_info:
+            entity.raise_command_error(
+                StateUnavailableError("same diagnostic", reason=cast(Any, reason))
+            )
+        assert getattr(error_info.value, "translation_key", None) == expected
+
+
+def test_state_error_reason_fallback_is_conservative() -> None:
+    from typing import cast
+
+    for error in (
+        StateUnavailableError("reworded wording"),
+        StateUnavailableError("reworded wording", reason=cast(Any, "unknown")),
+    ):
+        with pytest.raises(HomeAssistantError) as error_info:
+            entity.raise_command_error(error)
+        assert getattr(error_info.value, "translation_key", None) == (
+            "command_stale_state"
+        )
+        assert error_info.value.__cause__ is error
 
 
 @pytest.mark.parametrize(

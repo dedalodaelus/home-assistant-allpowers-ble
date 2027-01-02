@@ -10,6 +10,15 @@ from typing import Any, Literal
 from .model_support import ModelFeature, ModelSupport, PhysicalPresence
 from ..protocol import SettingsData, StatusData
 
+DisconnectReason = Literal[
+    "manual",
+    "telemetry_watchdog",
+    "transport_watchdog",
+    "settings_recovery",
+    "unsolicited_disconnect",
+    "write_failure",
+]
+
 
 @dataclass(frozen=True, slots=True)
 class ConnectionStatistics:

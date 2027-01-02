@@ -304,19 +304,24 @@ async def test_automatic_keepalive_does_not_replay_pending_settings(
     assert len(fake.writes) == 1
 
     now += options.settings_keepalive_interval + 0.1
-    reconnects: list[str] = []
+    reconnects: list[tuple[str, str]] = []
 
     async def record_reconnect(
-        reason: str, *, expected_session_generation: int | None = None
+        reason: str,
+        *,
+        category: str = "manual",
+        expected_session_generation: int | None = None,
     ) -> None:
         assert expected_session_generation == client._active_session_generation
-        reconnects.append(reason)
+        reconnects.append((reason, category))
         client._stop_event.set()
 
     monkeypatch.setattr(client, "async_reconnect", record_reconnect)
     await client._maintenance_loop()
 
-    assert reconnects == ["Settings confirmation unavailable; renewing BLE session"]
+    assert reconnects == [
+        ("Settings confirmation unavailable; renewing BLE session", "settings_recovery")
+    ]
     assert len(fake.writes) == 1
     assert fake.writes[0][7] == 0xA1
     assert client._pending_settings_transaction is None

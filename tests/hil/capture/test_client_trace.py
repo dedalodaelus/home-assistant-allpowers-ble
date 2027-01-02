@@ -544,10 +544,27 @@ async def test_watchdog_disconnect_records_reachable_cause(
         client._stop_event.set()
 
     monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", one_iteration)
+    original_reconnect = client.async_reconnect
+
+    async def reworded_reconnect(
+        reason: str,
+        *,
+        category: str = "manual",
+        expected_session_generation: int | None = None,
+    ) -> None:
+        del reason
+        await original_reconnect(
+            "Reworded maintenance diagnostic",
+            category=cast(Any, category),
+            expected_session_generation=expected_session_generation,
+        )
+
+    monkeypatch.setattr(client, "async_reconnect", reworded_reconnect)
     await client._maintenance_loop()
     disconnected = [row for row in capture.events if row["event"] == "disconnected"]
     assert len(disconnected) == 1
     assert disconnected[0]["reason_category"] == expected
+    assert client.snapshot().last_error == "Reworded maintenance diagnostic"
     assert disconnected[0]["session_generation"] == 1
     assert client._active_session_generation is None
     assert not fake.is_connected
@@ -575,15 +592,74 @@ async def test_external_disconnect_has_safe_cause_even_with_private_data() -> No
 
 
 @pytest.mark.asyncio
+async def test_settings_recovery_maintenance_disconnect_emits_guarded_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+    from tests._client_runtime.support import connect_fake, make_client
+    from tests.helpers import status
+
+    options = ConnectionOptions(
+        status_interval=10,
+        stale_timeout=120,
+        watchdog_timeout=180,
+        settings_stale_timeout=180,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = connect_fake(client)
+    capture = new_capture()
+    _attach_capture(client, capture)
+    now = [100.0]
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    client._status = status()
+    client._status_monotonic = now[0]
+    client._settings_monotonic = now[0]
+    client._connected_monotonic = now[0]
+    client._last_packet_monotonic = now[0]
+    client._last_status_request_monotonic = now[0]
+
+    await client.async_set_eco(False)
+    assert len(fake.writes) == 1
+    now[0] += options.settings_keepalive_interval + 0.1
+
+    original_reconnect = client.async_reconnect
+
+    async def reworded_reconnect(reason: str, **kwargs: Any) -> None:
+        del reason
+        await original_reconnect("Reworded maintenance diagnostic", **kwargs)
+
+    monkeypatch.setattr(client, "async_reconnect", reworded_reconnect)
+
+    async def stop_after_disconnect(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_disconnect)
+    await client._maintenance_loop()
+
+    disconnected = [row for row in capture.events if row["event"] == "disconnected"]
+    assert len(disconnected) == 1
+    assert disconnected[0]["reason_category"] == "settings_recovery"
+    assert disconnected[0]["session_generation"] == 1
+    assert client._active_session_generation is None
+    assert not client._connected
+    assert len(fake.writes) == 1
+
+
+@pytest.mark.asyncio
 async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categories() -> (
     None
 ):
     from tests._client_runtime.support import connect_fake, make_client
 
-    for reason, expected in (
-        ("Contains private 192.168.0.18", "manual"),
+    for reason, expected, category in (
+        ("Contains private 192.168.0.18", "manual", "manual"),
         (
             "Settings confirmation unavailable; renewing BLE session",
+            "settings_recovery",
             "settings_recovery",
         ),
     ):
@@ -591,7 +667,7 @@ async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categorie
         connect_fake(client)
         capture = new_capture()
         _attach_capture(client, capture)
-        await client.async_reconnect(reason)
+        await client.async_reconnect(reason, category=cast(Any, category))
         rows = [row for row in capture.events if row["event"] == "disconnected"]
         assert len(rows) == 1
         assert rows[0]["reason_category"] == expected
@@ -611,7 +687,9 @@ async def test_existing_disconnect_cause_is_not_overwritten(operation: str) -> N
     if operation == "stop":
         await client.async_stop()
     else:
-        await client.async_reconnect("Telemetry watchdog expired")
+        await client.async_reconnect(
+            "Telemetry watchdog expired", category="telemetry_watchdog"
+        )
     rows = [row for row in capture.events if row["event"] == "disconnected"]
     assert len(rows) == 1
     assert rows[0]["reason_category"] == "unsolicited_disconnect"

@@ -314,7 +314,9 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
     await by_key["car_charger"].async_turn_on()
     assert ("set_car_charger", True) in client.calls
 
-    client.errors["set_ac"] = StateUnavailableError("fresh state required")
+    client.errors["set_ac"] = StateUnavailableError(
+        "fresh state required", reason="stale_telemetry"
+    )
     with pytest.raises(HomeAssistantError) as error_info:
         await by_key["ac_output"].async_turn_on()
     assert_command_error(
@@ -325,7 +327,8 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
 
     client.errors["set_ac"] = StateUnavailableError(
         "Output writes are blocked by semantic validation: no semantic contract "
-        "is defined for active model profile r600-unverified-revision"
+        "is defined for active model profile r600-unverified-revision",
+        reason="semantic_validation",
     )
     with pytest.raises(HomeAssistantError) as error_info:
         await by_key["ac_output"].async_turn_on()
@@ -345,7 +348,8 @@ async def test_switches_send_commands_and_wrap_safety_errors() -> None:
     )
 
     client.errors["set_dc"] = StateUnavailableError(
-        "Output command confirmation timed out; wait for a fresh status update"
+        "Output command confirmation timed out; wait for a fresh status update",
+        reason="confirmation_timed_out",
     )
     with pytest.raises(HomeAssistantError) as error_info:
         await by_key["dc_output"].async_turn_on()
@@ -549,7 +553,8 @@ async def test_selects_handle_known_unknown_and_invalid_values() -> None:
     )
 
     client.errors["set_eco_timeout"] = StateUnavailableError(
-        "Settings writes are blocked by semantic validation: unsupported ECO timeout"
+        "Settings writes are blocked by semantic validation: unsupported ECO timeout",
+        reason="semantic_validation",
     )
     with pytest.raises(HomeAssistantError) as error_info:
         await eco_timeout.async_select_option("one_hour")
@@ -631,7 +636,9 @@ async def test_buttons_send_commands_and_wrap_errors() -> None:
         cause=NotConnectedError,
     )
 
-    client.errors["settings_keepalive"] = StateUnavailableError("settings stale")
+    client.errors["settings_keepalive"] = StateUnavailableError(
+        "settings stale", reason="stale_telemetry"
+    )
     with pytest.raises(HomeAssistantError) as error_info:
         await keepalive.async_press()
     assert_command_error(
