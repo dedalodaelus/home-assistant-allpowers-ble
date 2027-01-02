@@ -79,6 +79,34 @@ def test_executable_version_launcher_rejects_mismatched_version() -> None:
     assert f"does not match manifest version {version!r}" in result.stderr
 
 
+def test_nested_release_scripts_run_directly_from_repository_root(
+    tmp_path: Path,
+) -> None:
+    """Nested release scripts can import shared tooling when run as files."""
+    version = json.loads(
+        (ROOT / "custom_components" / "allpowers_ble" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )["version"]
+    archive = tmp_path / "allpowers_ble.zip"
+    archive.write_bytes(b"entrypoint smoke test")
+    for script, args in (
+        ("check_version.py", [version]),
+        (
+            "validate_release_metadata.py",
+            ["--tag", version, "--zip-path", str(archive)],
+        ),
+    ):
+        result = run_command(
+            [
+                sys.executable,
+                str(ROOT / "scripts/repository/release" / script),
+                *args,
+            ]
+        )
+        assert result.returncode == 0, result.stderr
+
+
 def test_pr_body_module_launcher_forwards_success_and_failure(tmp_path: Path) -> None:
     data_path = tmp_path / "facts.json"
     output_path = tmp_path / "pr.md"

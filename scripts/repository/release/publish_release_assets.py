@@ -14,10 +14,7 @@ from tempfile import TemporaryDirectory
 from typing import Protocol
 from urllib.parse import quote
 
-from scripts.repository.release.check_version import SEMVER
-from scripts.repository.release.validate_release_metadata import (
-    SEMVER as METADATA_SEMVER,
-)
+from scripts._shared.semver import is_semver
 from scripts.repository.release.validate_release_metadata import checksum_bytes, sha256
 
 ASSETS = ("allpowers_ble.zip", "allpowers_ble.zip.sha256")
@@ -131,7 +128,7 @@ class Result:
 def _validate_candidate(
     tag: str, commit: str, digest: str, archive: Path, checksum: Path
 ) -> bytes:
-    if not (SEMVER.fullmatch(tag) and METADATA_SEMVER.fullmatch(tag)):
+    if not is_semver(tag):
         raise RejectedCandidate("expected a SemVer tag without a v prefix")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise RejectedCandidate("expected the full tag commit SHA")

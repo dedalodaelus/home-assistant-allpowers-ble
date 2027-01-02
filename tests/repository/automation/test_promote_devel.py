@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +12,11 @@ import pytest
 from scripts._shared import github_api
 from scripts.repository.automation import promote_devel, promotion_metadata
 from scripts.repository.automation.promote_devel import PromotionError
+from tests.repository.version_cases import (
+    INVALID_SEMVER,
+    PRECEDENCE_ORDER,
+    VALID_SEMVER,
+)
 
 TEMPLATE = """## Summary
 
@@ -720,6 +727,90 @@ def test_release_please_manifest_cannot_drop_history_or_regress() -> None:
         promotion_metadata.MetadataError, match="removed package history"
     ):
         promotion_metadata.validate_release_please_versions({".": "1.2.0"}, {})
+
+
+@pytest.mark.parametrize("version", VALID_SEMVER)
+def test_promotion_semver_key_accepts_semver_versions(version: str) -> None:
+    promotion_metadata.semver_key(version)
+
+
+@pytest.mark.parametrize("version", INVALID_SEMVER)
+def test_promotion_semver_key_rejects_non_semver_versions(version: str) -> None:
+    with pytest.raises(
+        promotion_metadata.MetadataError,
+        match="Invalid semantic version in integration manifest",
+    ):
+        promotion_metadata.semver_key(version)
+
+
+@pytest.mark.parametrize("version", (*VALID_SEMVER, *INVALID_SEMVER))
+def test_promotion_metadata_main_checks_real_git_revision_versions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    version: str,
+) -> None:
+    repo = tmp_path / "promotion-metadata"
+    repo.mkdir()
+    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
+    _git(repo, "config", "user.name", "SemVer test")
+    _git(repo, "config", "user.email", "semver@example.test")
+    (repo / "custom_components/allpowers_ble").mkdir(parents=True)
+    (repo / "custom_components/allpowers_ble/manifest.json").write_text(
+        json.dumps({"version": version}), encoding="utf-8"
+    )
+    (repo / ".release-please-manifest.json").write_text(
+        json.dumps({".": version}), encoding="utf-8"
+    )
+    (repo / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "test: seed promotion metadata")
+    sha = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "promotion_metadata.py",
+            "--base-sha",
+            sha,
+            "--head-sha",
+            sha,
+            "--base-ref",
+            "main",
+            "--head-ref",
+            "devel",
+        ],
+    )
+
+    result = promotion_metadata.main()
+    output = capsys.readouterr()
+    if version in VALID_SEMVER:
+        assert result == 0
+        assert output.out == "Release metadata validation passed\n"
+        assert output.err == ""
+    else:
+        assert result == 1
+        assert "Invalid semantic version in integration manifest" in output.err
+
+
+def test_promotion_semver_precedence_matches_specification_cases() -> None:
+    keys = [promotion_metadata.semver_key(version) for version in PRECEDENCE_ORDER]
+    assert keys == sorted(keys)
+    assert promotion_metadata.semver_key("1.4.0+build.1") == (
+        promotion_metadata.semver_key("1.4.0+build.2")
+    )
+    with pytest.raises(promotion_metadata.MetadataError, match="must remain unchanged"):
+        promotion_metadata.validate_version_policy(
+            "1.4.0+build.1", "1.4.0+build.2", "main", "devel"
+        )
+
+
+def test_promotion_changelog_history_keeps_build_metadata_identity() -> None:
+    base = "# Changelog\n\n## [1.4.0+build.1](https://example.test/compare/1.3.0...1.4.0+build.1)\n"
+    head = "# Changelog\n\n## [1.4.0+build.2](https://example.test/compare/1.3.0...1.4.0+build.2)\n"
+    with pytest.raises(promotion_metadata.MetadataError, match="1.4.0\\+build.1"):
+        promotion_metadata.validate_changelog_history(base, head)
 
 
 def test_release_files_are_protected_in_promotion() -> None:

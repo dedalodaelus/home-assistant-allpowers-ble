@@ -12,17 +12,19 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts._shared.semver import is_semver  # noqa: E402
+
 MANIFEST_PATH = ROOT / "custom_components" / "allpowers_ble" / "manifest.json"
 RELEASE_PLEASE_MANIFEST_PATH = ROOT / ".release-please-manifest.json"
 RELEASE_PLEASE_CONFIG_PATH = ROOT / "release-please-config.json"
 CHANGELOG_PATH = ROOT / "CHANGELOG.md"
 DEFAULT_ZIP_PATH = ROOT / "dist" / "allpowers_ble.zip"
 DEFAULT_CHECKSUM_PATH = ROOT / "dist" / "allpowers_ble.zip.sha256"
-SEMVER = re.compile(
-    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$"
-)
 VERSION_HEADING = re.compile(
-    r"^## \[(?P<version>(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?)\]"
+    r"^## \[(?P<version>[^\]]+)\]"
     r"\((?P<link>https://github\.com/[^/]+/[^/]+/compare/(?P<from>.+?)\.\.\.(?P<to>[^)]+))\) "
     r"\((?P<date>\d{4}-\d{2}-\d{2})\)$"
 )
@@ -78,7 +80,7 @@ def parse_args() -> argparse.Namespace:
 def validate_manifest_and_tag(tag: str | None, errors: list[str]) -> str:
     manifest = _load_json(MANIFEST_PATH)
     version = manifest.get("version")
-    if not isinstance(version, str) or SEMVER.fullmatch(version) is None:
+    if not isinstance(version, str) or not is_semver(version):
         errors.append(f"manifest version is not SemVer: {version!r}")
         return ""
 
@@ -96,10 +98,7 @@ def validate_manifest_and_tag(tag: str | None, errors: list[str]) -> str:
 def validate_release_please_manifest(manifest_version: str, errors: list[str]) -> None:
     release_manifest = _load_json(RELEASE_PLEASE_MANIFEST_PATH)
     release_version = release_manifest.get(".")
-    if (
-        not isinstance(release_version, str)
-        or SEMVER.fullmatch(release_version) is None
-    ):
+    if not isinstance(release_version, str) or not is_semver(release_version):
         errors.append(
             ".release-please-manifest.json must define a SemVer string for '.'"
         )
@@ -151,6 +150,9 @@ def validate_changelog(
         heading = VERSION_HEADING.match(line.strip())
         if heading is not None:
             version = heading.group("version")
+            if not is_semver(version):
+                errors.append(f"changelog heading version is not SemVer: {version!r}")
+                continue
             compare_from = heading.group("from")
             compare_to = heading.group("to")
             heading_versions[version] = (compare_from, compare_to)
@@ -159,7 +161,7 @@ def validate_changelog(
                     "changelog compare target does not match heading version: "
                     f"{compare_to!r} != {version!r}"
                 )
-            if SEMVER.fullmatch(compare_from) is None:
+            if not is_semver(compare_from):
                 errors.append(
                     "changelog compare base is not SemVer for heading "
                     f"{version!r}: {compare_from!r}"
@@ -178,7 +180,7 @@ def validate_changelog(
 
     if unreleased_base is None:
         errors.append("CHANGELOG.md must define an [Unreleased] compare link")
-    elif SEMVER.fullmatch(unreleased_base) is None:
+    elif not is_semver(unreleased_base):
         errors.append(f"[Unreleased] compare base is not SemVer: {unreleased_base!r}")
     elif strict_unreleased_base and unreleased_base != manifest_version:
         errors.append(

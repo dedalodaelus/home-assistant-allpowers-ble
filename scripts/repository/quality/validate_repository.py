@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import struct
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile
 
+from scripts._shared.semver import is_semver
 from scripts.repository.quality.translation_contracts import validate_translation_tree
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -32,7 +32,6 @@ BRAND_ASSETS = {
     "docs/assets/branding/readme-banner.png": (1500, 500),
     "docs/assets/branding/social-preview.png": (1280, 640),
 }
-SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].+)?$")
 REQUIRED_REPOSITORY_FILES = {
     ".github/CODEOWNERS",
     ".github/dependabot.yml",
@@ -48,6 +47,7 @@ REQUIRED_REPOSITORY_FILES = {
     "scripts/quality_audit/__main__.py",
     "scripts/_shared/git.py",
     "scripts/_shared/github_api.py",
+    "scripts/_shared/semver.py",
     "scripts/repository/automation/generate_pr_body.py",
     "scripts/repository/automation/pr_body.py",
     "scripts/repository/automation/promote_devel.py",
@@ -203,7 +203,7 @@ def validate_json_contracts(errors: list[str]) -> None:
                 f"manifest {key!r} must be {expected!r}; got {manifest.get(key)!r}"
             )
     version = manifest.get("version")
-    if not isinstance(version, str) or SEMVER.fullmatch(version) is None:
+    if not isinstance(version, str) or not is_semver(version):
         errors.append(f"manifest version is not SemVer: {version!r}")
     if manifest.get("requirements") != []:
         errors.append(
