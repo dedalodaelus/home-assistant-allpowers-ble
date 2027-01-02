@@ -743,7 +743,9 @@ The validator checks:
 
 - one HACS integration under `custom_components`;
 - required metadata and brand files;
-- manifest/HACS contracts and semantic version;
+- manifest/HACS contracts and semantic version. Integration versions use SemVer
+  2.0.0, with syntax shared by the tag, release, and promotion checks in
+  `scripts/_shared/semver.py`;
 - reference-locale key parity and community-locale key and placeholder contracts;
 - PNG dimensions;
 - text encoding, line endings, whitespace, and generated caches;

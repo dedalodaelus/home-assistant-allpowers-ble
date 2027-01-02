@@ -22,6 +22,7 @@ from tests._merge_gate.support import (
     FakeApi,
     _heading,
 )
+from tests.repository.version_cases import INVALID_SEMVER, PRECEDENCE_ORDER
 
 
 def _event(api: FakeApi, *, action: str = "opened") -> dict[str, Any]:
@@ -324,6 +325,20 @@ def test_sync_rejects_missing_non_string_or_malformed_metadata(
         _run(api)
 
 
+@pytest.mark.parametrize("version", INVALID_SEMVER)
+def test_sync_gate_rejects_every_non_semver_version(version: str) -> None:
+    api = FakeApi(files=[{"filename": "CHANGELOG.md"}])
+    api.contents[(HEAD_SHA, "custom_components/allpowers_ble/manifest.json")] = (
+        json.dumps({"version": version})
+    )
+    api.contents[(HEAD_SHA, ".release-please-manifest.json")] = json.dumps(
+        {".": version}
+    )
+
+    with pytest.raises(GateError, match="Invalid semantic version"):
+        _run(api)
+
+
 def test_sync_rejects_missing_manifest_content() -> None:
     api = FakeApi(files=[{"filename": "CHANGELOG.md"}])
     api.contents.pop((HEAD_SHA, "custom_components/allpowers_ble/manifest.json"))
@@ -352,6 +367,29 @@ def test_release_precedence_handles_prerelease_and_rejects_leading_zero() -> Non
     )
     with pytest.raises(GateError, match="Invalid semantic version"):
         _run(invalid)
+
+
+@pytest.mark.parametrize(
+    "lower,higher", tuple(zip(PRECEDENCE_ORDER, PRECEDENCE_ORDER[1:], strict=False))
+)
+def test_sync_gate_enforces_semver_precedence_pairs(lower: str, higher: str) -> None:
+    forward = FakeApi(base_version=lower, head_version=higher)
+    assert _run(forward)[-1] == "All required checks completed successfully."
+
+    reverse = FakeApi(base_version=higher, head_version=lower)
+    with pytest.raises(GateError, match="regressed"):
+        _run(reverse)
+
+
+@pytest.mark.parametrize(
+    ("base", "head"),
+    [("1.4.0+build.1", "1.4.0+build.2"), ("1.4.0+build.2", "1.4.0+build.1")],
+)
+def test_sync_gate_treats_build_metadata_as_equal_precedence(
+    base: str, head: str
+) -> None:
+    api = FakeApi(base_version=base, head_version=head)
+    assert _run(api)[-1] == "All required checks completed successfully."
 
 
 def test_sync_rejects_removed_historical_changelog_heading() -> None:

@@ -12,6 +12,7 @@ import pytest
 from scripts.repository.release import publish_release_assets as publisher
 from scripts.repository.release.build_release import build_release
 from scripts.repository.release.validate_release_metadata import write_checksum
+from tests.repository.version_cases import INVALID_SEMVER, VALID_SEMVER
 
 TAG = "1.2.3"
 COMMIT = "a" * 40
@@ -40,8 +41,11 @@ def candidate(tmp_path: Path) -> Candidate:
 class FakeReleaseBackend:
     """Store release bytes and simulate failed or corrupted transfers."""
 
-    def __init__(self, assets: dict[str, bytes] | None = None) -> None:
+    def __init__(
+        self, assets: dict[str, bytes] | None = None, *, expected_tag: str = TAG
+    ) -> None:
         self.assets = assets if assets is not None else {}
+        self.expected_tag = expected_tag
         self.calls: list[str] = []
         self.uploads: list[str] = []
         self.fail_upload = ""
@@ -51,24 +55,24 @@ class FakeReleaseBackend:
         self.release_exists = True
 
     def tag_commit(self, tag: str) -> str:
-        assert tag == TAG
+        assert tag == self.expected_tag
         self.calls.append("tag_commit")
         return self.commit
 
     def asset_names(self, tag: str) -> set[str]:
-        assert tag == TAG
+        assert tag == self.expected_tag
         self.calls.append("asset_names")
         if not self.release_exists:
             raise publisher.RejectedCandidate(f"release {tag} does not exist")
         return set(self.assets)
 
     def download(self, tag: str, name: str, dest: Path) -> None:
-        assert tag == TAG
+        assert tag == self.expected_tag
         self.calls.append(f"download {name}")
         (dest / name).write_bytes(self.assets[name])
 
     def upload(self, tag: str, path: Path) -> None:
-        assert tag == TAG
+        assert tag == self.expected_tag
         self.calls.append(f"upload {path.name}")
         self.uploads.append(path.name)
         assert path.name not in self.assets
@@ -215,6 +219,30 @@ def test_rejects_unauthorized_tag_before_remote_call(
     result = _publish(backend, candidate, tag=tag)
 
     assert result.exit_code == 2
+    assert not backend.calls
+    assert not backend.assets
+
+
+@pytest.mark.parametrize("tag", VALID_SEMVER)
+def test_dry_run_accepts_semver_release_tags(candidate: Candidate, tag: str) -> None:
+    backend = FakeReleaseBackend(expected_tag=tag)
+
+    result = _publish(backend, candidate, tag=tag, dry_run=True)
+
+    assert result.exit_code == 0
+    assert not backend.uploads
+
+
+@pytest.mark.parametrize("tag", INVALID_SEMVER)
+def test_rejects_non_semver_release_tags_before_remote_call(
+    candidate: Candidate, tag: str
+) -> None:
+    backend = FakeReleaseBackend(expected_tag=tag)
+
+    result = _publish(backend, candidate, tag=tag, dry_run=True)
+
+    assert result.exit_code == 2
+    assert "expected a SemVer tag without a v prefix" in result.message
     assert not backend.calls
     assert not backend.assets
 

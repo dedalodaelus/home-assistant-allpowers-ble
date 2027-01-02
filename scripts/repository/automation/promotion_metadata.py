@@ -16,13 +16,8 @@ from scripts._shared.git import (
     require_success,
     run_git,
 )
+from scripts._shared.semver import semver_key as shared_semver_key
 
-SEMVER = re.compile(
-    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-    r"(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
-)
 INTEGRATION_MANIFEST = "custom_components/allpowers_ble/manifest.json"
 CHANGELOG = "CHANGELOG.md"
 RELEASE_MANIFEST = ".release-please-manifest.json"
@@ -33,28 +28,13 @@ class MetadataError(ValueError):
 
 
 def semver_key(value: str) -> tuple[Any, ...]:
-    """Return a SemVer precedence key, rejecting non-SemVer values."""
-    match = SEMVER.fullmatch(value)
-    if not match:
+    """Adapt shared SemVer precedence errors to promotion diagnostics."""
+    try:
+        return shared_semver_key(value)
+    except ValueError as error:
         raise MetadataError(
             f"Invalid semantic version in integration manifest: {value!r}"
-        )
-    major, minor, patch, prerelease = match.groups()
-    if prerelease is None:
-        pre_key: tuple[Any, ...] = (1,)
-    else:
-        identifiers: list[tuple[int, Any]] = []
-        for identifier in prerelease.split("."):
-            if identifier.isdigit():
-                if len(identifier) > 1 and identifier.startswith("0"):
-                    raise MetadataError(
-                        f"Invalid SemVer prerelease identifier: {value!r}"
-                    )
-                identifiers.append((0, int(identifier)))
-            else:
-                identifiers.append((1, identifier))
-        pre_key = (0, tuple(identifiers))
-    return int(major), int(minor), int(patch), pre_key
+        ) from error
 
 
 def validate_version_change(base_version: str, head_version: str) -> None:

@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts._shared.semver import is_semver  # noqa: E402
+
 MANIFEST = ROOT / "custom_components" / "allpowers_ble" / "manifest.json"
-SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+].+)?$")
 
 
 # main function for checking the version
@@ -24,7 +28,7 @@ def main() -> int:
     if args.tag.startswith("v"):
         raise SystemExit(f"release tags must not start with 'v': received {args.tag!r}")
     tag_version = args.tag
-    if SEMVER.fullmatch(manifest_version) is None:
+    if not is_semver(manifest_version):
         raise SystemExit(f"manifest version is not SemVer: {manifest_version}")
     if tag_version != manifest_version:
         raise SystemExit(
