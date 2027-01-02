@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime, UTC
 from time import monotonic
 from types import SimpleNamespace
-from typing import Any, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack
 
 from homeassistant.const import CONF_ADDRESS
 
@@ -15,6 +15,7 @@ from custom_components.allpowers_ble.coordinator import (
     AllpowersRuntimeData,
 )
 from custom_components.allpowers_ble.device_client.models import (
+    CommandReadiness,
     AllpowersSnapshot,
     ConnectionStatistics,
     DiagnosticSummary,
@@ -185,7 +186,31 @@ class FakeIntegrationClient:
         return self._snapshot
 
     def diagnostic_summary(self) -> DiagnosticSummary:
-        return DiagnosticSummary(sampled_monotonic=monotonic())
+        control_groups: tuple[tuple[str, Literal["output", "settings"]], ...] = (
+            ("ac_output", "output"),
+            ("dc_output", "output"),
+            ("light_output", "output"),
+            ("eco_mode", "settings"),
+            ("work_mode", "settings"),
+            ("eco_timeout", "settings"),
+            ("car_charger", "settings"),
+            ("settings_keepalive", "settings"),
+        )
+        return DiagnosticSummary(
+            sampled_monotonic=monotonic(),
+            command_readiness=tuple(
+                CommandReadiness(control, group, True)
+                for control, group in control_groups
+            ),
+        )
+
+    def command_readiness(self, control: str) -> CommandReadiness:
+        group: Literal["output", "settings"] = (
+            "output"
+            if control in {"ac_output", "dc_output", "light_output"}
+            else "settings"
+        )
+        return CommandReadiness(control, group, True)
 
     def set_snapshot(self, value: AllpowersSnapshot, *, emit: bool = True) -> None:
         self._snapshot = value

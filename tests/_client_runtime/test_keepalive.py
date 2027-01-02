@@ -12,6 +12,9 @@ from custom_components.allpowers_ble.client import (
     NotConnectedError,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client import (
+    maintenance as maintenance_module,
+)
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 
 from tests.ha_stubs import (
@@ -115,6 +118,68 @@ async def test_keepalive_recovery_cooldown_starts_after_lock_released(
         (145.0, client_module.encode_status_request()),
     ]
     assert transmissions[1][0] - transmissions[0][0] == pytest.approx(20.0)
+    assert fake.disconnect_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_settings_notification_after_keepalive_snapshot_time_stays_fresh(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Any,
+) -> None:
+    options = ConnectionOptions(
+        status_interval=20,
+        watchdog_timeout=300,
+        settings_stale_timeout=180,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = FakeClient()
+    clock = [100.0]
+    await connect_client_with_fake_transport(client, fake, monkeypatch, clock)
+    assert fake.notification_callback is not None
+    callback = fake.notification_callback
+    settings_frame = notification_builder(0x03, bytes((0xA1, 2, 0, 0, 0x03, 0x11)))
+    conflict_frame = notification_builder(0x35, b"AP R1500 LITE")
+    callback(FakeCharacteristic(), bytearray(settings_frame))
+    callback(FakeCharacteristic(), bytearray(conflict_frame))
+    support = client._runtime_model_support()
+    assert client._identity_conflicted
+    assert client._settings_keepalive_authorization_pending(support)
+    fake.writes.clear()
+    client._initial_settings_keepalive_pending = False
+    client._last_settings_keepalive_monotonic = clock[0] - 541.0
+    client._last_status_request_monotonic = clock[0]
+
+    attempt_started = asyncio.Event()
+    original_keepalive = client.async_send_settings_keepalive
+
+    async def block_on_operation_lock(
+        *, expected_session_generation: int | None = None, automatic: bool = False
+    ) -> None:
+        attempt_started.set()
+        await original_keepalive(
+            expected_session_generation=expected_session_generation,
+            automatic=automatic,
+        )
+
+    monkeypatch.setattr(
+        client, "async_send_settings_keepalive", block_on_operation_lock
+    )
+    await client._operation_lock.acquire()
+    task = asyncio.create_task(
+        maintenance_module._handle_due_settings_keepalive(client, clock[0])
+    )
+    await attempt_started.wait()
+    clock[0] += 0.5
+    callback(FakeCharacteristic(), bytearray(settings_frame))
+    client._operation_lock.release()
+
+    handled, poll_id = await task
+
+    assert handled
+    assert poll_id is not None
+    assert fake.writes == [client_module.encode_status_request()]
     assert fake.disconnect_calls == 0
 
 

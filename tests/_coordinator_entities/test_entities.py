@@ -123,6 +123,19 @@ async def test_entity_setup_and_state_values() -> None:
     assert coordinator.data.status is not None
 
 
+@pytest.mark.asyncio
+async def test_control_entities_expose_advisory_readiness_attribute() -> None:
+    entry, _, _, _ = configured_entry()
+    control_entities: list[Any] = []
+    await cast(Any, switch.async_setup_entry)(
+        None, entry, lambda entities: control_entities.extend(entities)
+    )
+    by_key = {entity.entity_description.key: entity for entity in control_entities}
+    assert by_key["ac_output"].extra_state_attributes == {"command_readiness": "ready"}
+    assert by_key["light"].extra_state_attributes == {"command_readiness": "ready"}
+    assert by_key["eco_mode"].extra_state_attributes == {"command_readiness": "ready"}
+
+
 @pytest.mark.parametrize(
     ("state", "expected"),
     [

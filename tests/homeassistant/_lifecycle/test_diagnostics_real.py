@@ -10,13 +10,16 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 import pytest
 
 from custom_components.allpowers_ble import client as client_module, diagnostics
-from custom_components.allpowers_ble.const import CONFIG_ENTRY_MINOR_VERSION
+from custom_components.allpowers_ble.const import CONFIG_ENTRY_MINOR_VERSION, DOMAIN
 from custom_components.allpowers_ble.coordinator import AllpowersConfigEntry
 from custom_components.allpowers_ble.device_client.models import ConnectedRoute
 from tests._client_runtime.support import AutoStatusClient, _emit_fake_callback
+from tests._client_runtime.support import Services
+from tests._support.r600_station import R600Station
 from tests.helpers import ADDRESS
 from tests.homeassistant._lifecycle.support import _make_entry
 
@@ -41,6 +44,76 @@ async def _download_both(
     ):
         assert private not in device_json
     return downloaded
+
+
+@pytest.mark.asyncio
+async def test_native_download_includes_sanitized_readiness_contract(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    station = R600Station(apply_commands=False)
+    station.services = Services()
+
+    async def establish(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        return station
+
+    monkeypatch.setattr(client_module, "establish_connection", establish)
+    entry = _make_entry(
+        ADDRESS,
+        title="R600 EEFF",
+        minor_version=CONFIG_ENTRY_MINOR_VERSION,
+        device_identity="ALLPOWERS R600",
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = entry.runtime_data.client
+    await client.async_set_ac(True)
+    await hass.async_block_till_done()
+    sample_time = client._loop_time()
+    monkeypatch.setattr(client, "_loop_time", lambda: sample_time)
+    monkeypatch.setattr(
+        diagnostics, "_sanitize_text", lambda _text, _names: "untrusted text"
+    )
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    downloaded = await _download_both(hass, entry, device)
+
+    readiness = downloaded["runtime"]["command_readiness"]
+    assert len(readiness) == 8
+    by_control = {item["control"]: item for item in readiness}
+    assert by_control["ac_output"] == {
+        "control": "ac_output",
+        "group": "output",
+        "ready": False,
+        "reason": "confirmation_pending",
+    }
+    assert by_control["eco_mode"] == {
+        "control": "eco_mode",
+        "group": "settings",
+        "ready": True,
+        "reason": None,
+    }
+
+    registry = er.async_get(hass)
+    address_key = ADDRESS
+    output_id = registry.async_get_entity_id(
+        "switch", DOMAIN, f"{address_key}_ac_output"
+    )
+    settings_id = registry.async_get_entity_id(
+        "switch", DOMAIN, f"{address_key}_eco_mode"
+    )
+    assert output_id is not None and settings_id is not None
+    output_state = hass.states.get(output_id)
+    settings_state = hass.states.get(settings_id)
+    assert output_state is not None and settings_state is not None
+    assert output_state.attributes["command_readiness"] == "confirmation_pending"
+    assert settings_state.attributes["command_readiness"] == "ready"
+    assert station.received_commands == [bytes.fromhex("a56500b10101000372")]
 
 
 @pytest.mark.parametrize(

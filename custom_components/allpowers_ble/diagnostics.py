@@ -29,8 +29,11 @@ from .device_client.model_support import (
     MODEL_FEATURE_PROFILES,
     ModelClassification,
     is_public_model_display,
-    resolve_runtime_model_support,
+    resolve_session_model_support,
 )
+from .device_client.decisions.readiness import CONTROL_GROUPS
+from .protocol.errors import StateRejectionReason
+
 from .device_client.models import (
     BackendKind,
     DiagnosticRouteState,
@@ -72,6 +75,11 @@ _PUBLIC_VOCABULARY = {
     ("runtime", "route", "evidence"): frozenset(get_args(RouteEvidence)),
     ("runtime", "telemetry", "status", "state"): _TELEMETRY_STATES,
     ("runtime", "telemetry", "settings", "state"): _TELEMETRY_STATES,
+    ("runtime", "command_readiness", "[]", "control"): frozenset(CONTROL_GROUPS),
+    ("runtime", "command_readiness", "[]", "group"): frozenset(CONTROL_GROUPS.values()),
+    ("runtime", "command_readiness", "[]", "reason"): frozenset(
+        get_args(StateRejectionReason)
+    ),
 }
 
 
@@ -136,20 +144,20 @@ def _diagnostics_payload(
         snapshot = client.snapshot()
         summary = client.diagnostic_summary()
         names.append(snapshot.advertised_name)
-        hardware_version = snapshot.session_hardware_version
-        raw_hardware_version = snapshot.session_raw_hardware_version
-        if (
-            hardware_version is None
-            and raw_hardware_version is None
-            and summary.telemetry.settings.state == "current_session_fresh"
-            and snapshot.settings is not None
-        ):
-            hardware_version = snapshot.settings.hardware_version
-            raw_hardware_version = snapshot.settings.raw_hardware_version
-        support = resolve_runtime_model_support(
+        settings_fresh = summary.telemetry.settings.state == "current_session_fresh"
+        support = resolve_session_model_support(
             snapshot.model_identity,
-            hardware_version=hardware_version,
-            raw_hardware_version=raw_hardware_version,
+            session_revision=(
+                (
+                    snapshot.session_hardware_version,
+                    snapshot.session_raw_hardware_version,
+                )
+                if snapshot.session_hardware_version is not None
+                or snapshot.session_raw_hardware_version is not None
+                else None
+            ),
+            settings=snapshot.settings,
+            settings_fresh=settings_fresh,
             identity_conflicted=(
                 snapshot.identity_conflicted
                 or entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False)

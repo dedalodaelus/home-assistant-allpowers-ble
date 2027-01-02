@@ -279,6 +279,36 @@ def resolve_runtime_model_support(
     )
 
 
+def resolve_session_model_support(
+    identity: str | None,
+    *,
+    session_revision: tuple[str | None, int | None] | None,
+    settings: _SessionSettingsRevision | None,
+    settings_fresh: bool,
+    identity_conflicted: bool,
+) -> ModelSupport:
+    """Resolve identity from active-session revision or fresh session settings."""
+    revision = session_revision
+    if revision is None and settings_fresh and settings is not None:
+        revision = (settings.hardware_version, settings.raw_hardware_version)
+    return resolve_runtime_model_support(
+        identity,
+        hardware_version=revision[0] if revision is not None else None,
+        raw_hardware_version=revision[1] if revision is not None else None,
+        identity_conflicted=identity_conflicted,
+    )
+
+
+def has_verified_r600_keepalive_candidate(identity: str | None) -> bool:
+    """Whether any verified R600 revision enables settings keepalive."""
+    return any(
+        identify_model(
+            identity, hardware_version=hardware, raw_hardware_version=raw
+        ).capabilities.write_settings_keepalive
+        for hardware, raw in _VERIFIED_R600_REVISIONS
+    )
+
+
 def experimental_control_scope(
     support: ModelSupport,
     feature: ModelFeature | str,

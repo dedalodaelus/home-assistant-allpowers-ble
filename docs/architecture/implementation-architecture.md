@@ -632,6 +632,36 @@ validator and do not pass through these production gates.
 Entity availability remains a UI guard only. Runtime profile downgrades are
 therefore enforced even for direct internal client calls.
 
+Each output and settings control exposes the `command_readiness` state attribute
+(`ready` or an existing state rejection reason). Diagnostics include one entry
+for each of the eight public controls. Readiness is evaluated from one sampled
+runtime instant in this precedence: revoked, disconnected, unsupported or
+unauthorized capability (including missing experimental consent), stale evidence,
+missing semantic contract, pending confirmation, timed-out confirmation, ambiguous
+state, stale group telemetry, semantic validation, then ready. Capability evidence
+and contract availability are resolved before transaction state; semantic snapshot
+validation follows it. It has no side effects
+and does not authorize or reserve a later write; the synchronized guards above
+remain authoritative. A readiness sample may differ from a guard's rejection
+when multiple causes coexist because guards retain their established order and
+messages.
+
+Telemetry readability, entity availability, command readiness, feature
+authorization, HIL `runtime_ready`, and maintenance scheduling describe separate
+conditions:
+
+| Observation | What it answers |
+| --- | --- |
+| Telemetry readability | Is a cached status or settings value present? |
+| Entity availability | Does the current UI entity's existing freshness and capability rule permit showing it? |
+| Command readiness | Would one control's current group state pass the sampled write guards? |
+| Feature authorization | Does the profile, evidence, and any required option permit this feature? |
+| HIL `runtime_ready` | Are the candidate's session conditions ready for qualification? |
+| Maintenance scheduling | When should recovery, polling, keepalive, or timeout work run? |
+
+Output and settings readiness are group-specific; HIL `runtime_ready` remains a
+session capability observation for candidates.
+
 Confirmed snapshots and requested targets are separate. Pending targets cannot
 authorize another combined output/settings write or a keepalive. Commands in a
 pending group fail closed with `command_unconfirmed`, without automatic queuing.

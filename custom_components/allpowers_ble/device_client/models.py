@@ -105,6 +105,16 @@ DiagnosticTelemetryState = Literal[
 
 
 @dataclass(frozen=True, slots=True)
+class CommandReadiness:
+    """Point-in-time write readiness for one user-facing control."""
+
+    control: str
+    group: Literal["output", "settings"]
+    ready: bool
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class DiagnosticSession:
     """Logical and transport state of the sampled session."""
 
@@ -162,6 +172,7 @@ class DiagnosticSummary:
     telemetry: DiagnosticTelemetry = DiagnosticTelemetry()
     pending_operation: bool = False
     recovery: DiagnosticRecovery = DiagnosticRecovery()
+    command_readiness: tuple[CommandReadiness, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

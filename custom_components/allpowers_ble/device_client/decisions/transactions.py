@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum, StrEnum, auto
 from typing import TYPE_CHECKING, Literal, Protocol
 from typing import Any, Generic, Self, TypeVar, overload
+from .session import telemetry_is_fresh
 
 CONFIRMATION_DEADLINE_NOT_STARTED = float("inf")
 
@@ -179,7 +180,9 @@ def decide_snapshot_readiness(
     if (
         not snapshot_available
         or snapshot_monotonic is None
-        or now - snapshot_monotonic > stale_timeout
+        or not telemetry_is_fresh(
+            snapshot_monotonic, now=now, stale_timeout=stale_timeout
+        )
     ):
         return SnapshotReadinessDecision(SnapshotReadiness.STALE_TELEMETRY)
 

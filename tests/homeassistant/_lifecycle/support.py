@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from time import monotonic
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 import re
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -25,6 +25,7 @@ from custom_components.allpowers_ble.device_client.confirmation import Confirmed
 from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from tests.helpers import snapshot
 from custom_components.allpowers_ble.device_client.models import (
+    CommandReadiness,
     AllpowersSnapshot,
     DiagnosticSummary,
 )
@@ -91,6 +92,14 @@ class StatefulFakeClient:
 
     def diagnostic_summary(self) -> DiagnosticSummary:
         return DiagnosticSummary(sampled_monotonic=monotonic())
+
+    def command_readiness(self, control: str) -> CommandReadiness:
+        group: Literal["output", "settings"] = (
+            "output"
+            if control in {"ac_output", "dc_output", "light_output"}
+            else "settings"
+        )
+        return CommandReadiness(control, group, True)
 
     def set_snapshot(self, value: AllpowersSnapshot) -> None:
         self._snapshot = value

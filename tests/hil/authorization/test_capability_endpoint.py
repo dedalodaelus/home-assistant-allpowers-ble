@@ -15,6 +15,11 @@ from custom_components.allpowers_ble.hil.capabilities import ws_capabilities
 from custom_components.allpowers_ble import coordinator as coordinator_module
 from custom_components.allpowers_ble.coordinator import AllpowersCoordinator
 from custom_components.allpowers_ble.device_client.models import ConnectedRoute
+from custom_components.allpowers_ble.device_client.decisions.transactions import (
+    PendingOutputTransaction,
+    PendingSettingsTransaction,
+    TransactionPhase,
+)
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
 from custom_components.allpowers_ble.protocol import StateUnavailableError
 from tests._client_runtime.support import (
@@ -423,7 +428,16 @@ async def test_capability_endpoint_readiness_uses_live_session_authority(
     )
     current_route = await request()
     assert current_route["observed_route"] == "local_adapter"
-    client._pending_output_transaction = object()  # type: ignore[assignment]
+    client._pending_output_transaction = PendingOutputTransaction(
+        session_generation=1,
+        source_version=client._status_version,
+        target_dc=True,
+        target_ac=True,
+        target_light=True,
+        sent_monotonic=clock[0],
+        confirm_deadline_monotonic=clock[0] + 10,
+        phase=TransactionPhase.AWAITING_CONFIRMATION,
+    )
     pending = await request()
     assert pending["pending_transaction"] is True
     assert pending["status_fresh"] is True
@@ -431,7 +445,15 @@ async def test_capability_endpoint_readiness_uses_live_session_authority(
     assert pending["output_states"]["ac_output"] is not None
 
     client._pending_output_transaction = None
-    client._pending_settings_transaction = object()  # type: ignore[assignment]
+    assert client._settings is not None
+    client._pending_settings_transaction = PendingSettingsTransaction(
+        session_generation=1,
+        source_version=client._settings_version,
+        target=client._settings,
+        sent_monotonic=clock[0],
+        confirm_deadline_monotonic=clock[0] + 10,
+        phase=TransactionPhase.AWAITING_CONFIRMATION,
+    )
     settings_pending = await request()
     assert settings_pending["pending_transaction"] is True
     assert settings_pending["status_fresh"] is True

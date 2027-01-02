@@ -14,7 +14,7 @@ from ..const import DOMAIN
 from ..device_client.model_support import (
     ModelFeature,
     model_feature_capability,
-    resolve_runtime_model_support,
+    resolve_session_model_support,
 )
 from ..protocol.codec import observed_version
 
@@ -68,12 +68,7 @@ async def ws_capabilities(
     )
     hardware = data.session_hardware_version
     raw_hardware = data.session_raw_hardware_version
-    if (
-        hardware is None
-        and raw_hardware is None
-        and settings_fresh
-        and data.settings is not None
-    ):
+    if hardware is None and raw_hardware is None and settings_fresh and data.settings:
         hardware = data.settings.hardware_version
         raw_hardware = data.settings.raw_hardware_version
     firmware = (
@@ -86,10 +81,16 @@ async def ws_capabilities(
         if data.settings is not None and settings_fresh
         else None
     )
-    support = resolve_runtime_model_support(
+    support = resolve_session_model_support(
         data.model_identity,
-        hardware_version=hardware,
-        raw_hardware_version=raw_hardware,
+        session_revision=(
+            (data.session_hardware_version, data.session_raw_hardware_version)
+            if data.session_hardware_version is not None
+            or data.session_raw_hardware_version is not None
+            else None
+        ),
+        settings=data.settings,
+        settings_fresh=settings_fresh,
         identity_conflicted=data.identity_conflicted,
     )
     if connected:

@@ -26,10 +26,12 @@ from custom_components.allpowers_ble.device_client.decisions.transactions import
     TransactionEnd,
 )
 from tests._client_runtime.support import (
+    connect_fake,
     connect_client_with_fake_transport,
     make_client,
 )
 from tests._support.r600_station import R600Station
+from tests.helpers import settings, status
 
 
 async def _connected(
@@ -162,6 +164,288 @@ async def test_confirmed_output_waits_for_current_session_telemetry(
 
     assert await task is ConfirmedOutcome.CONFIRMED
     assert client.has_pending_transaction is False
+
+
+@pytest.mark.asyncio
+async def test_readiness_is_advisory_and_does_not_expire_pending_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+
+    assert client.command_readiness("ac_output").reason is None
+    with pytest.raises(ValueError, match="Unknown command readiness control"):
+        client.command_readiness("not_a_control")
+    await client.async_set_ac(True)
+    pending = client._pending_output_transaction
+    assert pending is not None
+    assert client.command_readiness("ac_output").reason == "confirmation_pending"
+    assert client._pending_output_transaction is pending
+    with pytest.raises(StateUnavailableError) as rejected:
+        await client.async_set_dc(True)
+    assert rejected.value.reason == "confirmation_pending"
+    assert station.received_commands == [bytes.fromhex("a56500b10101000372")]
+
+
+@pytest.mark.asyncio
+async def test_overdue_readiness_is_read_only_until_guard_expires_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+    await client.async_set_ac(True)
+    pending = client._pending_output_transaction
+    assert pending is not None
+    callback_count = [0]
+    client.set_update_callback(
+        lambda: callback_count.__setitem__(0, callback_count[0] + 1)
+    )
+    clock_reads = [0]
+
+    def overdue_time() -> float:
+        clock_reads[0] += 1
+        return pending.confirm_deadline_monotonic + 0.01
+
+    monkeypatch.setattr(client, "_loop_time", overdue_time)
+    for _ in range(3):
+        assert client.command_readiness("ac_output").reason == "confirmation_timed_out"
+    assert clock_reads == [3]
+    assert callback_count == [0]
+    assert client._pending_output_transaction is pending
+    assert len(station.received_commands) == 1
+
+    with pytest.raises(StateUnavailableError) as rejected:
+        await client.async_set_dc(True)
+    assert rejected.value.reason == "confirmation_timed_out"
+    after_timeout = client.command_readiness("ac_output")
+    assert after_timeout.reason == "ambiguous_state"
+    with pytest.raises(StateUnavailableError) as ambiguous:
+        await client.async_set_dc(True)
+    assert ambiguous.value.reason == "ambiguous_state"
+    station.emit_status(0x01)
+    assert client.command_readiness("ac_output").reason is None
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_output_and_settings_readiness_use_independent_freshness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(
+        monkeypatch,
+        station,
+        ConnectionOptions(stale_timeout=5.0, settings_stale_timeout=60.0),
+    )
+    now = client._status_monotonic
+    assert now is not None
+    monkeypatch.setattr(client, "_loop_time", lambda: now + 6.0)
+
+    assert client.command_readiness("ac_output").reason == "stale_telemetry"
+    assert client.command_readiness("eco_mode").reason is None
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_settings_readiness_and_guard_share_pending_and_ambiguous_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station(apply_commands=False)
+    client = await _connected(monkeypatch, station)
+
+    await client.async_set_eco(False)
+    pending = client._pending_settings_transaction
+    assert pending is not None
+    assert client.command_readiness("eco_mode").reason == "confirmation_pending"
+    assert client.command_readiness("ac_output").ready
+    await client.async_set_ac(True)
+    with pytest.raises(StateUnavailableError) as rejected:
+        await client.async_set_work_mode(WorkMode.FAST)
+    assert rejected.value.reason == "confirmation_pending"
+    assert len(station.received_commands) == 2
+
+    monkeypatch.setattr(
+        client,
+        "_loop_time",
+        lambda: pending.confirm_deadline_monotonic + 0.01,
+    )
+    assert client.command_readiness("eco_mode").reason == "confirmation_timed_out"
+    with pytest.raises(StateUnavailableError) as timed_out:
+        await client.async_set_work_mode(WorkMode.FAST)
+    assert timed_out.value.reason == "confirmation_timed_out"
+    assert client.command_readiness("eco_mode").reason == "ambiguous_state"
+    assert len(station.received_commands) == 2
+
+    station.emit_settings()
+    assert client.command_readiness("eco_mode").ready
+
+
+@pytest.mark.asyncio
+async def test_settings_staleness_and_semantics_match_real_command_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(
+        monkeypatch,
+        station,
+        ConnectionOptions(settings_stale_timeout=5.0),
+    )
+    settings_at = client._settings_monotonic
+    assert settings_at is not None
+    clock = [settings_at + 6.0]
+    monkeypatch.setattr(client, "_loop_time", lambda: clock[0])
+
+    assert client.command_readiness("eco_mode").reason == "stale_telemetry"
+    assert client.command_readiness("ac_output").ready
+    with pytest.raises(StateUnavailableError) as stale:
+        await client.async_set_eco(False)
+    assert stale.value.reason == "stale_telemetry"
+    assert station.received_commands == []
+
+    clock[0] = settings_at
+    station.emit_settings()
+    monkeypatch.setattr(
+        client,
+        "_settings_validator",
+        lambda _profile, _settings: ("injected invalid settings",),
+    )
+    assert client.command_readiness("eco_mode").reason == "semantic_validation"
+    with pytest.raises(StateUnavailableError) as invalid:
+        await client.async_set_eco(False)
+    assert invalid.value.reason == "semantic_validation"
+    assert client.command_readiness("ac_output").ready
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_output_semantic_validation_matches_rejection_and_preserves_settings_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(monkeypatch, station)
+    monkeypatch.setattr(
+        client,
+        "_status_validator",
+        lambda _profile, _status: ("injected invalid status",),
+    )
+
+    assert client.command_readiness("ac_output").reason == "semantic_validation"
+    assert client.command_readiness("eco_mode").ready
+    with pytest.raises(StateUnavailableError) as invalid:
+        await client.async_set_ac(True)
+    assert invalid.value.reason == "semantic_validation"
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("identity", "stale_stream"),
+    [("AP S700 V2.0", "status"), ("AP R1500 LITE", "settings")],
+)
+@pytest.mark.parametrize(
+    ("control", "command_name"),
+    [
+        ("light_output", "async_set_light"),
+        ("eco_mode", "async_set_eco"),
+        ("work_mode", "async_set_work_mode"),
+        ("eco_timeout", "async_set_eco_timeout"),
+        ("car_charger", "async_set_car_charger"),
+        ("settings_keepalive", "async_send_settings_keepalive"),
+    ],
+)
+async def test_permanently_unsupported_controls_match_rejections_with_stale_telemetry(
+    identity: str,
+    stale_stream: str,
+    control: str,
+    command_name: str,
+) -> None:
+    options = ConnectionOptions(
+        enable_car_charger=True,
+        settings_keepalive=True,
+        stale_timeout=5.0,
+        settings_stale_timeout=5.0,
+    )
+    client = make_client(options, name=identity)
+    transport = connect_fake(client)
+    now = client._loop_time()
+    client._status = status()
+    client._settings = settings(
+        hardware_version="0.1",
+        raw_hardware_version=0x01,
+        firmware_version="0.6",
+        raw_firmware_version=0x06,
+    )
+    client._status_monotonic = now - (6.0 if stale_stream == "status" else 0.0)
+    client._settings_monotonic = now - (6.0 if stale_stream == "settings" else 0.0)
+    if identity == "AP R1500 LITE":
+        client._session_hardware_revision = ("0.1", 0x01)
+
+    assert client.command_readiness(control).reason == "unsupported_capability"
+    command = getattr(client, command_name)
+    argument = {
+        "light_output": True,
+        "eco_mode": False,
+        "work_mode": WorkMode.FAST,
+        "eco_timeout": 6,
+        "car_charger": True,
+    }.get(control)
+    with pytest.raises(StateUnavailableError) as rejected:
+        if control == "settings_keepalive":
+            await command()
+        else:
+            await command(argument)
+    assert rejected.value.reason == "unsupported_capability"
+    assert transport.writes == []
+
+
+@pytest.mark.asyncio
+async def test_readiness_denials_keep_guarded_writes_off_the_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(monkeypatch, station)
+
+    assert client.command_readiness("car_charger").reason == "unsupported_capability"
+    with pytest.raises(StateUnavailableError) as car_charger:
+        await client.async_set_car_charger(True)
+    assert car_charger.value.reason == "unsupported_capability"
+    assert station.received_commands == []
+
+    station.is_connected = False
+    assert client.command_readiness("ac_output").reason == "disconnected"
+    assert client.command_readiness("eco_mode").reason == "disconnected"
+    with pytest.raises(WriteNotAttemptedError):
+        await client.async_set_eco(False)
+    assert station.received_commands == []
+    station.is_connected = True
+
+    client.revoke_write_authority()
+    assert client.command_readiness("ac_output").reason == "revoked"
+    with pytest.raises(StateUnavailableError) as revoked:
+        await client.async_set_ac(True)
+    assert revoked.value.reason == "revoked"
+    assert station.received_commands == []
+
+
+@pytest.mark.asyncio
+async def test_ready_sample_does_not_authorize_after_state_ages_before_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    station = R600Station()
+    client = await _connected(
+        monkeypatch, station, ConnectionOptions(stale_timeout=5.0)
+    )
+    sampled_at = client._status_monotonic
+    assert sampled_at is not None
+    clock = [sampled_at]
+    monkeypatch.setattr(client, "_loop_time", lambda: clock[0])
+
+    assert client.command_readiness("ac_output").reason is None
+    clock[0] = sampled_at + 6.0
+    with pytest.raises(StateUnavailableError) as rejected:
+        await client.async_set_ac(True)
+    assert rejected.value.reason == "stale_telemetry"
+    assert station.received_commands == []
 
 
 @pytest.mark.asyncio

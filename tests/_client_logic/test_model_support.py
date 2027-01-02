@@ -20,6 +20,7 @@ from custom_components.allpowers_ble.device_client.model_support import (
     identify_model,
     model_feature_capability,
     experimental_control_scope,
+    has_verified_r600_keepalive_candidate,
     resolve_runtime_model_support,
 )
 from custom_components.allpowers_ble.device_client.model_profiles import (
@@ -30,6 +31,23 @@ from custom_components.allpowers_ble.protocol import (
     has_settings_write_contract,
 )
 from tests.helpers import settings
+
+
+@pytest.mark.parametrize(
+    ("identity", "expected"),
+    [
+        ("R600", True),
+        ("VOLIX P1800", True),
+        ("AP R1500 LITE", False),
+        ("AP S700 V2.0", False),
+        ("AP S300", False),
+        (None, False),
+    ],
+)
+def test_verified_r600_keepalive_candidate_uses_revision_capability(
+    identity: str | None, expected: bool
+) -> None:
+    assert has_verified_r600_keepalive_candidate(identity) is expected
 
 
 @pytest.mark.parametrize(

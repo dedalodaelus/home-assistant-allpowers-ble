@@ -396,6 +396,7 @@ def test_failed_old_session_write_preserves_newer_pending_transaction(
         _pending_settings_transaction=None,
         _output_blocked_until_version=None,
         _settings_blocked_until_version=None,
+        _emit_update=lambda: None,
     )
     failed: PendingOutputTransaction | PendingSettingsTransaction
     newer: PendingOutputTransaction | PendingSettingsTransaction

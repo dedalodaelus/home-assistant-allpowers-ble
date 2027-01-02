@@ -15,6 +15,7 @@ from .decisions.maintenance import (
     settings_keepalive_deadline,
     settings_keepalive_recovery_action,
 )
+from .model_support import has_verified_r600_keepalive_candidate
 from .decisions.transactions import TransactionPhase
 from . import transactions as _transactions
 from .decisions.session import freshness_state
@@ -421,6 +422,9 @@ def _settings_keepalive_authorization_pending(
         identity=canonical_model_identity(owner._device_identity),
         identity_conflicted=owner._identity_conflicted,
         session_hardware_revision_present=owner._session_hardware_revision is not None,
+        verified_revision_candidate=has_verified_r600_keepalive_candidate(
+            canonical_model_identity(owner._device_identity)
+        ),
     )
 
 

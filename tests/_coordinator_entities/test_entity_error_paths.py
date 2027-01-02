@@ -191,6 +191,7 @@ def test_identical_state_error_text_maps_by_typed_reason() -> None:
     for reason, expected in (
         ("confirmation_pending", "command_unconfirmed"),
         ("stale_telemetry", "command_stale_state"),
+        ("disconnected", "command_disconnected"),
     ):
         with pytest.raises(HomeAssistantError) as error_info:
             entity.raise_command_error(

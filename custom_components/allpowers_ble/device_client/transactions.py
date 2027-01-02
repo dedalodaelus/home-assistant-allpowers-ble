@@ -6,7 +6,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 from .observer import ClientObserver, ObserverSlot, TransactionObservation
 from .constants import OUTPUT_CONFIRMATION_TIMEOUT, SETTINGS_CONFIRMATION_TIMEOUT
-from .decisions.session import telemetry_is_fresh
 from .decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
@@ -22,7 +21,11 @@ from .model_support import (
     ModelFeature,
     ModelSupport,
     PhysicalPresence,
-    resolve_runtime_model_support,
+)
+from .readiness import (
+    _runtime_model_support as _shared_runtime_model_support,
+    _settings_are_fresh,
+    _status_is_fresh,
 )
 from ..protocol import (
     has_output_write_contract,
@@ -35,6 +38,11 @@ from .models import NotConnectedError
 
 if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
+
+
+def _runtime_model_support(owner: AllpowersDeviceClient) -> ModelSupport:
+    """Keep the established transaction module accessor as a shared delegate."""
+    return _shared_runtime_model_support(owner)
 
 
 def _transaction_observation(
@@ -188,6 +196,7 @@ def _clear_failed_transaction(
             owner._pending_settings_transaction = None
         if same_session:
             owner._settings_blocked_until_version = owner._settings_version + 1
+    owner._emit_update()
 
 
 def output_contract_accepts(owner: AllpowersDeviceClient, status: StatusData) -> bool:
@@ -266,6 +275,7 @@ async def _write_transaction_unlocked(
             observation_id=owner._observer.transaction_id(),
         )
     _publish_transaction(owner, transaction)
+    asyncio.get_running_loop().call_soon(owner._emit_update)
     owner._observe_transaction("transaction_accepted", transaction)
     try:
         await owner._write_frame_unlocked(
@@ -310,6 +320,14 @@ async def _write_transaction_unlocked(
                 confirm_deadline_monotonic,
             ),
         )
+    if (
+        isinstance(transaction, PendingOutputTransaction)
+        and owner._pending_output_transaction is None
+    ) or (
+        isinstance(transaction, PendingSettingsTransaction)
+        and owner._pending_settings_transaction is None
+    ):
+        owner._emit_update()
     return confirm_deadline_monotonic
 
 
@@ -329,6 +347,7 @@ def _expire_transaction(
     else:
         owner._pending_settings_transaction = None
         owner._settings_blocked_until_version = owner._settings_version + 1
+    owner._emit_update()
 
 
 def _expire_confirmation_deadlines(owner: AllpowersDeviceClient, now: float) -> None:
@@ -337,8 +356,14 @@ def _expire_confirmation_deadlines(owner: AllpowersDeviceClient, now: float) -> 
         owner._pending_output_transaction,
         owner._pending_settings_transaction,
     ):
+        current = (
+            owner._pending_output_transaction
+            if isinstance(transaction, PendingOutputTransaction)
+            else owner._pending_settings_transaction
+        )
         if (
-            transaction is not None
+            current is transaction
+            and transaction is not None
             and transaction.phase is TransactionPhase.AWAITING_CONFIRMATION
             and now > transaction.confirm_deadline_monotonic
         ):
@@ -377,18 +402,7 @@ def _require_snapshot_readiness(
 
 def _safe_output_snapshot(owner: AllpowersDeviceClient) -> tuple[bool, bool, bool]:
     status = owner._status
-    connected, disconnecting = owner._connected, owner._disconnect_event.is_set()
-    decision = decide_snapshot_readiness(
-        connected=connected,
-        disconnecting=disconnecting,
-        now=owner._loop_time() if connected and not disconnecting else None,
-        pending_transaction=owner._pending_output_transaction,
-        blocked_until_version=owner._output_blocked_until_version,
-        current_version=owner._status_version,
-        snapshot_available=status is not None,
-        snapshot_monotonic=owner._status_monotonic,
-        stale_timeout=owner._options.stale_timeout,
-    )
+    decision = _snapshot_readiness(owner, group="output")
     owner._require_snapshot_readiness(
         decision,
         control_kind="output",
@@ -414,18 +428,7 @@ def _safe_settings_snapshot(
     owner: AllpowersDeviceClient, *, control_kind: str = "settings"
 ) -> SettingsData:
     settings = owner._settings
-    connected, disconnecting = owner._connected, owner._disconnect_event.is_set()
-    decision = decide_snapshot_readiness(
-        connected=connected,
-        disconnecting=disconnecting,
-        now=owner._loop_time() if connected and not disconnecting else None,
-        pending_transaction=owner._pending_settings_transaction,
-        blocked_until_version=owner._settings_blocked_until_version,
-        current_version=owner._settings_version,
-        snapshot_available=settings is not None,
-        snapshot_monotonic=owner._settings_monotonic,
-        stale_timeout=owner._options.settings_stale_timeout,
-    )
+    decision = _snapshot_readiness(owner, group="settings")
     owner._require_snapshot_readiness(
         decision,
         control_kind=control_kind,
@@ -443,47 +446,37 @@ def _safe_settings_snapshot(
     return settings
 
 
-def _runtime_model_support(owner: AllpowersDeviceClient) -> ModelSupport:
-    """Resolve support from revision evidence received in this GATT session."""
-    revision = owner._session_hardware_revision
-    if revision is None and owner._settings_are_fresh() and owner._settings is not None:
-        revision = (
-            owner._settings.hardware_version,
-            owner._settings.raw_hardware_version,
-        )
-    return resolve_runtime_model_support(
-        owner._device_identity,
-        hardware_version=revision[0] if revision else None,
-        raw_hardware_version=revision[1] if revision else None,
-        identity_conflicted=owner._identity_conflicted,
-    )
-
-
-def _settings_are_fresh(owner: AllpowersDeviceClient) -> bool:
-    return (
-        owner._connected
-        and not owner._disconnect_event.is_set()
-        and owner._settings is not None
-        and owner._settings_monotonic is not None
-        and telemetry_is_fresh(
-            owner._settings_monotonic,
-            now=owner._loop_time(),
-            stale_timeout=owner._options.settings_stale_timeout,
-        )
-    )
-
-
-def _status_is_fresh(owner: AllpowersDeviceClient) -> bool:
-    """Return whether status belongs to the connected, current GATT session."""
-    return (
-        owner._connected
-        and not owner._disconnect_event.is_set()
-        and owner._status is not None
-        and telemetry_is_fresh(
-            owner._status_monotonic,
-            now=owner._loop_time(),
+def _snapshot_readiness(
+    owner: AllpowersDeviceClient,
+    *,
+    group: Literal["output", "settings"],
+) -> SnapshotReadinessDecision:
+    """Use one synchronized snapshot decision for each guarded write group."""
+    connected = owner._connected
+    disconnecting = owner._disconnect_event.is_set()
+    now = owner._loop_time() if connected and not disconnecting else None
+    if group == "output":
+        return decide_snapshot_readiness(
+            connected=connected,
+            disconnecting=disconnecting,
+            now=now,
+            pending_transaction=owner._pending_output_transaction,
+            blocked_until_version=owner._output_blocked_until_version,
+            current_version=owner._status_version,
+            snapshot_available=owner._status is not None,
+            snapshot_monotonic=owner._status_monotonic,
             stale_timeout=owner._options.stale_timeout,
         )
+    return decide_snapshot_readiness(
+        connected=connected,
+        disconnecting=disconnecting,
+        now=now,
+        pending_transaction=owner._pending_settings_transaction,
+        blocked_until_version=owner._settings_blocked_until_version,
+        current_version=owner._settings_version,
+        snapshot_available=owner._settings is not None,
+        snapshot_monotonic=owner._settings_monotonic,
+        stale_timeout=owner._options.settings_stale_timeout,
     )
 
 

@@ -604,11 +604,14 @@ solo aparece después de [activar el control](#controles-experimentales-de-ca-y-
 | La acción termina sin error | Home Assistant ha terminado de procesar la acción. | Que se haya enviado un comando ni que la salida haya cambiado. |
 | El interruptor de CA pasa a encendido | La estación ha comunicado que CA está encendida. | Que haya tensión en la toma. |
 
-Ninguna entidad indica que un comando se vaya a aceptar. La integración comprueba cada
-vez la identidad de la estación, los controles permitidos, la antigüedad de los datos,
-los indicadores de estado desconocidos y los comandos anteriores sin confirmar, y aun
-así puede rechazar el comando. Home Assistant omite un interruptor no disponible, y la
-integración no envía nada si la salida ya tiene el estado solicitado.
+Los controles de salida y ajustes muestran el atributo `command_readiness`. Su valor
+es `ready` o un motivo como `confirmation_pending`, `ambiguous_state` o
+`disconnected`. Es una observación puntual, no una
+reserva: la estación o la conexión puede cambiar antes de ejecutar el comando, y la
+integración vuelve a comprobar sus condiciones de seguridad. El atributo se omite si la entidad no está
+disponible. Un trigger de estado sin filtros `from`, `to` ni `attribute` también se
+activa cuando cambia este atributo. Home Assistant omite un interruptor no disponible,
+y la integración no envía nada si la salida ya tiene el estado solicitado.
 
 No reintentes automáticamente tras un error ni cuando el estado no cambie. Revisa antes
 la estación y espera a tener telemetría actual. Consulta
