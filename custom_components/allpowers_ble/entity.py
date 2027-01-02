@@ -22,7 +22,7 @@ from .device_client.model_support import (
     PhysicalPresence,
     model_feature_capability,
     experimental_control_scope,
-    resolve_runtime_model_support,
+    resolve_session_model_support,
 )
 from .protocol import StateUnavailableError, status_satisfies_output_contract
 from .protocol.codec import observed_version
@@ -49,7 +49,7 @@ def _state_error_key(error: StateUnavailableError) -> str:
         "ambiguous_state": "command_unconfirmed",
         "semantic_validation": "command_unsupported",
         "unsupported_capability": "command_unsupported",
-        "disconnected": "command_stale_state",
+        "disconnected": "command_disconnected",
         "stale_telemetry": "command_stale_state",
     }.get(error.reason or "", "command_stale_state")
 
@@ -86,20 +86,17 @@ def raise_command_error(error: Exception) -> NoReturn:
 def runtime_model_support(coordinator: AllpowersCoordinator) -> ModelSupport:
     """Return model support using the same session and conflict evidence as client."""
     data = coordinator.data
-    hardware_version = data.session_hardware_version
-    raw_hardware_version = data.session_raw_hardware_version
-    if (
-        hardware_version is None
-        and raw_hardware_version is None
-        and coordinator.settings_are_fresh
-    ):
-        settings = data.settings
-        hardware_version = settings.hardware_version if settings else None
-        raw_hardware_version = settings.raw_hardware_version if settings else None
-    return resolve_runtime_model_support(
+    settings_fresh = coordinator.settings_are_fresh
+    return resolve_session_model_support(
         data.model_identity,
-        hardware_version=hardware_version,
-        raw_hardware_version=raw_hardware_version,
+        session_revision=(
+            (data.session_hardware_version, data.session_raw_hardware_version)
+            if data.session_hardware_version is not None
+            or data.session_raw_hardware_version is not None
+            else None
+        ),
+        settings=data.settings,
+        settings_fresh=settings_fresh,
         identity_conflicted=data.identity_conflicted,
     )
 
@@ -251,6 +248,16 @@ class AllpowersOutputControlEntity(AllpowersEntity):
             and self.coordinator.controls_available
         )
 
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Expose advisory write readiness while preserving telemetry availability."""
+        feature = model_feature_for_entity_key(self._key)
+        control = feature.value if feature is not None else self._key
+        readiness = self.coordinator.client.command_readiness(control)
+        return {"command_readiness": readiness.reason or "ready"}
+
+    _unrecorded_attributes = frozenset({"command_readiness"})
+
 
 class AllpowersSettingsControlEntity(AllpowersEntity):
     """Settings control requiring both connection and a fresh settings snapshot."""
@@ -262,3 +269,11 @@ class AllpowersSettingsControlEntity(AllpowersEntity):
             feature_is_production_authorized(self.coordinator, self._key)
             and self.coordinator.settings_controls_available
         )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str]:
+        """Expose advisory write readiness while preserving telemetry availability."""
+        readiness = self.coordinator.client.command_readiness(self._key)
+        return {"command_readiness": readiness.reason or "ready"}
+
+    _unrecorded_attributes = frozenset({"command_readiness"})

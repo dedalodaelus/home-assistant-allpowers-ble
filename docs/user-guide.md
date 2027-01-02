@@ -589,9 +589,13 @@ command. On experimental models, the AC switch appears only after you
 | The action finishes without an error | Home Assistant finished processing the action. | That a command was sent, or that the output changed. |
 | The AC switch changes to on | The station reported AC as on. | That there is power at the socket. |
 
-No entity says that a command will be accepted. The integration checks the station
-identity, the allowed controls, how recent the data is, unknown status flags, and
-earlier unconfirmed commands each time, and it can still reject the command. Home
+Output and settings controls show a `command_readiness` attribute. Its value is
+`ready` or a reason such as `confirmation_pending`, `ambiguous_state`,
+`stale_telemetry`, or `unsupported_capability`. It is a point-in-time observation,
+not a reservation: the station or connection can change before a command runs, and
+the integration checks its guards again. The attribute is omitted while its entity
+is unavailable. A state trigger without `from`, `to`, or `attribute` filters also
+runs when this attribute changes. Home
 Assistant skips a switch that is unavailable, and the integration sends nothing if the
 output already has the requested state.
 

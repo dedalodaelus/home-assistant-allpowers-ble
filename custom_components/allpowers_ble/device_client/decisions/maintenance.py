@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from .session import telemetry_is_fresh
 
 from enum import Enum, auto
 
@@ -53,6 +54,7 @@ def settings_keepalive_recovery_action(
     connected_monotonic: float | None,
     keepalive_interval: float,
     has_settings: bool,
+    settings_fresh: bool | None = None,
     settings_stale_timeout: float,
     has_pending_settings_transaction: bool,
     settings_confirmation_blocked: bool,
@@ -67,7 +69,13 @@ def settings_keepalive_recovery_action(
     settings_are_stale_or_missing = (
         not has_settings
         or settings_monotonic is None
-        or now - settings_monotonic > settings_stale_timeout
+        or not (
+            settings_fresh
+            if settings_fresh is not None
+            else telemetry_is_fresh(
+                settings_monotonic, now=now, stale_timeout=settings_stale_timeout
+            )
+        )
     )
     confirmation_is_unavailable = (
         has_pending_settings_transaction or settings_confirmation_blocked
@@ -91,16 +99,14 @@ def settings_keepalive_authorization_pending(
     identity: str | None,
     identity_conflicted: bool,
     session_hardware_revision_present: bool,
+    verified_revision_candidate: bool,
 ) -> bool:
     """Whether a supported candidate still needs current-session identity."""
     if not supported:
         return False
     if identity_conflicted or identity is None:
         return True
-    return not session_hardware_revision_present and identity in {
-        "R600",
-        "VOLIX P1800",
-    }
+    return not session_hardware_revision_present and verified_revision_candidate
 
 
 def settings_keepalive_deadline(
@@ -126,7 +132,9 @@ def settings_keepalive_deadline(
         initial_keepalive_pending
         and has_settings
         and settings_monotonic is not None
-        and now - settings_monotonic <= settings_stale_timeout
+        and telemetry_is_fresh(
+            settings_monotonic, now=now, stale_timeout=settings_stale_timeout
+        )
     )
     if should_send_initial:
         assert settings_monotonic is not None

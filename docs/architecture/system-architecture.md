@@ -355,8 +355,9 @@ resolve it. Contradictory telemetry, timeout, or submission failure can block
 reuse until a newer valid snapshot. Matching telemetry records observed
 convergence but does not prove the command caused it. Connection/setup readiness,
 telemetry freshness, and command-specific readiness remain separate runtime
-conditions; no new public readiness API is implied. Intended physical effects
-remain distinct from transport and telemetry evidence.
+conditions; the public `command_readiness` sample is advisory and does not reserve
+the command. Intended physical effects remain distinct from transport and
+telemetry evidence.
 
 Snapshot freshness and command confirmation have separate limits. Confirmation
 starts after a successful GATT return: 30 seconds for output commands and 60

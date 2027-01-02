@@ -160,7 +160,9 @@ def load_transactions_module(
         / "decisions"
         / "transactions.py"
     )
-    module_name = "isolated_client_transactions"
+    module_name = (
+        "custom_components.allpowers_ble.device_client.decisions._isolated_transactions"
+    )
     spec = spec_from_file_location(module_name, source)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)

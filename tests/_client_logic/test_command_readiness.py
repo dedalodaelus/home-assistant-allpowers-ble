@@ -1,0 +1,164 @@
+"""Pure precedence and authorization tests for command readiness."""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.allpowers_ble.device_client.decisions.readiness import (
+    FeatureAuthorization,
+    decide_command_readiness,
+    decide_feature_authorization,
+)
+from custom_components.allpowers_ble.device_client.decisions.transactions import (
+    SnapshotReadiness,
+)
+
+
+@pytest.mark.parametrize(
+    ("authorization", "snapshot", "valid", "revoked", "connected", "expected"),
+    [
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.READY,
+            True,
+            True,
+            True,
+            "revoked",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.READY,
+            True,
+            False,
+            False,
+            "disconnected",
+        ),
+        (
+            FeatureAuthorization.UNSUPPORTED,
+            SnapshotReadiness.READY,
+            True,
+            False,
+            True,
+            "unsupported_capability",
+        ),
+        (
+            FeatureAuthorization.EVIDENCE_REQUIRED,
+            SnapshotReadiness.READY,
+            True,
+            False,
+            True,
+            "stale_telemetry",
+        ),
+        (
+            FeatureAuthorization.CONSENT_REQUIRED,
+            SnapshotReadiness.READY,
+            True,
+            False,
+            True,
+            "unsupported_capability",
+        ),
+        (
+            FeatureAuthorization.CONTRACT_MISSING,
+            SnapshotReadiness.READY,
+            True,
+            False,
+            True,
+            "semantic_validation",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.CONFIRMATION_PENDING,
+            True,
+            False,
+            True,
+            "confirmation_pending",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.CONFIRMATION_TIMED_OUT,
+            True,
+            False,
+            True,
+            "confirmation_timed_out",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.AMBIGUOUS_STATE,
+            True,
+            False,
+            True,
+            "ambiguous_state",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.STALE_TELEMETRY,
+            True,
+            False,
+            True,
+            "stale_telemetry",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.READY,
+            False,
+            False,
+            True,
+            "semantic_validation",
+        ),
+        (
+            FeatureAuthorization.AUTHORIZED,
+            SnapshotReadiness.READY,
+            True,
+            False,
+            True,
+            "ready",
+        ),
+    ],
+)
+def test_readiness_reason_precedence(
+    authorization: FeatureAuthorization,
+    snapshot: SnapshotReadiness,
+    valid: bool,
+    revoked: bool,
+    connected: bool,
+    expected: str,
+) -> None:
+    assert (
+        decide_command_readiness(
+            control="ac_output",
+            connected=connected,
+            revoked=revoked,
+            authorization=authorization,
+            group_decision=snapshot,
+            semantically_valid=valid,
+        )
+        == expected
+    )
+
+
+def test_feature_authorization_distinguishes_evidence_consent_and_contract() -> None:
+    assert (
+        decide_feature_authorization(
+            capability_authorized=False,
+            fresh_evidence_required=True,
+            fresh_evidence_available=False,
+            semantic_contract_available=True,
+        )
+        is FeatureAuthorization.EVIDENCE_REQUIRED
+    )
+    assert (
+        decide_feature_authorization(
+            capability_authorized=False,
+            experimental_scope_available=True,
+            consent_matches=False,
+            semantic_contract_available=True,
+        )
+        is FeatureAuthorization.CONSENT_REQUIRED
+    )
+    assert (
+        decide_feature_authorization(
+            capability_authorized=True,
+            semantic_contract_available=False,
+        )
+        is FeatureAuthorization.CONTRACT_MISSING
+    )

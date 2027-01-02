@@ -67,6 +67,7 @@ class _MaintenanceModule(Protocol):
         identity: str | None,
         identity_conflicted: bool,
         session_hardware_revision_present: bool,
+        verified_revision_candidate: bool,
     ) -> bool: ...
 
     def settings_keepalive_deadline(
@@ -203,7 +204,9 @@ def load_maintenance_module(
         / "decisions"
         / "maintenance.py"
     )
-    module_name = "isolated_client_maintenance"
+    module_name = (
+        "custom_components.allpowers_ble.device_client.decisions._isolated_maintenance"
+    )
     spec = spec_from_file_location(module_name, source)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)
@@ -476,6 +479,7 @@ def test_keepalive_authorization_waits_for_current_supported_identity(
             identity=identity,
             identity_conflicted=conflicted,
             session_hardware_revision_present=revision,
+            verified_revision_candidate=identity in {"R600", "VOLIX P1800"},
         )
         is expected
     )

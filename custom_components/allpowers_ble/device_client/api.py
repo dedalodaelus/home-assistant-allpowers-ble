@@ -14,8 +14,11 @@ from .models import (
     DiagnosticSession,
     DiagnosticSummary,
     DiagnosticTelemetry,
+    CommandReadiness,
     NotConnectedError,
 )
+from .readiness import command_readiness as _command_readiness
+from .readiness import command_readiness_values
 from .options import ConnectionOptions
 from ..protocol import StateUnavailableError, encode_status_request
 from .reconnect import observe_retry_route
@@ -255,6 +258,7 @@ def diagnostic_summary(owner: AllpowersDeviceClient) -> DiagnosticSummary:
                 active and owner._functional_health_generation == generation
             ),
         ),
+        command_readiness=command_readiness_values(owner, now=now),
     )
 
 
@@ -440,6 +444,10 @@ class DeviceClientPublicAPI:
 
     def diagnostic_summary(self: Any) -> DiagnosticSummary:
         return diagnostic_summary(self)
+
+    def command_readiness(self: Any, control: str) -> CommandReadiness:
+        """Return a side-effect-free readiness sample for one public control."""
+        return _command_readiness(self, control)
 
     async def async_request_status(
         self: Any,

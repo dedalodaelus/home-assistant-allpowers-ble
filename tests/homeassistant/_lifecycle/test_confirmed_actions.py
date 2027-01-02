@@ -337,3 +337,40 @@ async def test_unload_during_confirmed_action_wait_returns_disconnect_error(
     assert len(station.received_commands) == 1
     assert client._connection_task is None
     assert client._maintenance_task is None
+
+
+@pytest.mark.asyncio
+async def test_switch_publishes_advisory_command_readiness_attribute(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    station = R600Station(apply_commands=False)
+    entry, switch_id, _ = await _setup_r600(hass, monkeypatch, station)
+
+    state = hass.states.get(switch_id)
+    assert state is not None
+    assert state.attributes["command_readiness"] == "ready"
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(switch_id)
+    assert state is not None
+    assert state.attributes["command_readiness"] == "confirmation_pending"
+    assert len(station.received_commands) == 1
+    summary = entry.runtime_data.client.diagnostic_summary()
+    assert len(summary.command_readiness) == 8
+    assert {item.control for item in summary.command_readiness} == {
+        "ac_output",
+        "dc_output",
+        "light_output",
+        "eco_mode",
+        "work_mode",
+        "eco_timeout",
+        "car_charger",
+        "settings_keepalive",
+    }

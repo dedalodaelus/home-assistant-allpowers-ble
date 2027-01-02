@@ -17,6 +17,7 @@ from .const import CONF_REGISTRY_ID, DOMAIN
 from .client import AllpowersBLEClient
 from .device_client.models import AllpowersSnapshot
 from .device_client.options import ConnectionOptions
+from .device_client.decisions.session import telemetry_is_fresh
 from .protocol.codec import observed_version
 
 if TYPE_CHECKING:
@@ -221,4 +222,4 @@ class AllpowersCoordinator(DataUpdateCoordinator[AllpowersSnapshot]):
 
 
 def _is_fresh(timestamp: float | None, timeout: float) -> bool:
-    return timestamp is not None and monotonic() - timestamp <= timeout
+    return telemetry_is_fresh(timestamp, now=monotonic(), stale_timeout=timeout)

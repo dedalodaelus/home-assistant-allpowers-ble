@@ -29,8 +29,9 @@ from .device_client.model_support import (
     MODEL_FEATURE_PROFILES,
     ModelClassification,
     is_public_model_display,
-    resolve_runtime_model_support,
+    resolve_session_model_support,
 )
+
 from .device_client.models import (
     BackendKind,
     DiagnosticRouteState,
@@ -38,6 +39,9 @@ from .device_client.models import (
     Route,
     RouteEvidence,
 )
+
+# Keep the diagnostics resolver patch point stable for sanitizer tests/consumers.
+resolve_runtime_model_support = resolve_session_model_support
 
 TO_REDACT = {
     CONF_ADDRESS,
@@ -72,6 +76,32 @@ _PUBLIC_VOCABULARY = {
     ("runtime", "route", "evidence"): frozenset(get_args(RouteEvidence)),
     ("runtime", "telemetry", "status", "state"): _TELEMETRY_STATES,
     ("runtime", "telemetry", "settings", "state"): _TELEMETRY_STATES,
+    ("runtime", "command_readiness", "[]", "control"): frozenset(
+        {
+            "ac_output",
+            "dc_output",
+            "light_output",
+            "eco_mode",
+            "work_mode",
+            "eco_timeout",
+            "car_charger",
+            "settings_keepalive",
+        }
+    ),
+    ("runtime", "command_readiness", "[]", "group"): frozenset({"output", "settings"}),
+    ("runtime", "command_readiness", "[]", "reason"): frozenset(
+        {
+            "ready",
+            "revoked",
+            "disconnected",
+            "confirmation_pending",
+            "confirmation_timed_out",
+            "ambiguous_state",
+            "stale_telemetry",
+            "semantic_validation",
+            "unsupported_capability",
+        }
+    ),
 }
 
 
@@ -136,20 +166,20 @@ def _diagnostics_payload(
         snapshot = client.snapshot()
         summary = client.diagnostic_summary()
         names.append(snapshot.advertised_name)
-        hardware_version = snapshot.session_hardware_version
-        raw_hardware_version = snapshot.session_raw_hardware_version
-        if (
-            hardware_version is None
-            and raw_hardware_version is None
-            and summary.telemetry.settings.state == "current_session_fresh"
-            and snapshot.settings is not None
-        ):
-            hardware_version = snapshot.settings.hardware_version
-            raw_hardware_version = snapshot.settings.raw_hardware_version
+        settings_fresh = summary.telemetry.settings.state == "current_session_fresh"
         support = resolve_runtime_model_support(
             snapshot.model_identity,
-            hardware_version=hardware_version,
-            raw_hardware_version=raw_hardware_version,
+            session_revision=(
+                (
+                    snapshot.session_hardware_version,
+                    snapshot.session_raw_hardware_version,
+                )
+                if snapshot.session_hardware_version is not None
+                or snapshot.session_raw_hardware_version is not None
+                else None
+            ),
+            settings=snapshot.settings,
+            settings_fresh=settings_fresh,
             identity_conflicted=(
                 snapshot.identity_conflicted
                 or entry.data.get(CONF_DEVICE_IDENTITY_CONFLICT, False)
