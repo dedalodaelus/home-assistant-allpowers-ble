@@ -12,6 +12,7 @@ This guide contains the full setup, operation, safety, and recovery details for 
 - [Entities](#entities)
 - [Safety model](#safety-model)
 - [Experimental AC and DC controls](#experimental-ac-and-dc-controls)
+- [Confirmed actions](#confirmed-actions)
 - [Conservative automation examples](#conservative-automation-examples)
 - [Removal and recovery](#removal-and-recovery)
 - [Communication contract and IoT class](#communication-contract-and-iot-class)
@@ -201,8 +202,10 @@ therefore applies the following invariants:
 Any future write-safety guarantee must be supported by captured evidence from the
 target hardware revision and a matching regression test.
 
-Service completion means transport submission, not physical confirmation. Entity
-state changes only from device telemetry. A matching notification establishes
+Standard switch and select action completion means transport submission, not
+physical confirmation. Confirmed actions return after validated observed
+convergence; this does not prove command causality. Entity state changes only
+from device telemetry. A matching notification establishes
 observed convergence, not command causality: the protocol has no transaction ID.
 Notifications received during the GATT await are tracked, but a failed or canceled
 write still leaves the group blocked until a new safe snapshot is received.
@@ -489,6 +492,62 @@ credentials, network names, locations, personal data, and exact times. Downloade
 diagnostics hide Bluetooth addresses and device names but include connection times.
 Logs can contain the Bluetooth address. Check every file, screenshot, and photo before
 you attach it.
+
+## Confirmed actions
+
+The opt-in `allpowers_ble.set_switch_and_confirm` and
+`allpowers_ble.select_option_and_confirm` actions wait for validated telemetry
+from the current GATT session. The response is per entity:
+`{"outcome": "confirmed"}` after a newer matching state, or
+`{"outcome": "already_satisfied"}` when fresh state already matches and no
+write is needed. A successful GATT return alone never succeeds this action.
+
+Output actions cover AC, DC, and light switches. Settings actions cover ECO,
+car charger, work mode, and ECO timeout controls, subject to the same current
+capability, freshness, semantic, and opt-in guards as ordinary controls. Use one
+target entity per call. AC, DC, and light share one protocol group, so a second
+output command is rejected while the first is pending; separate sequential
+actions work after the first has been observed. Settings controls likewise
+share their settings group.
+
+| Error outcome | Meaning |
+|---|---|
+| `confirmation_timeout` | No matching telemetry arrived within 30 seconds for outputs or 60 seconds for settings. |
+| `confirmation_contradicted` | Valid newer telemetry disagreed; the action still waited until its deadline. |
+| `confirmation_disconnected` | The session ended while the command outcome was uncertain. |
+| `confirmation_send_failed` | GATT submission failed after the command may have reached the station. |
+| Other command errors | A guard rejected the operation before transmission. |
+
+For all four uncertain outcomes, the command may have been applied. Check the
+entity and station state before repeating it. These actions require a response
+variable. Use one target entity per call. If several targets are provided, Home
+Assistant can omit unavailable entities from the response without failing the
+whole call; account for partial responses. With one target, an unavailable
+entity causes an error, so the next automation step does not run.
+
+Observed convergence is not proof that this command caused the state, and it
+does not prove voltage at an outlet. The protocol has no command transaction ID.
+The timeout values are provisional pending physical timing observations on both
+the local adapter and an active ESPHome proxy.
+
+```yaml
+sequence:
+  - action: allpowers_ble.set_switch_and_confirm
+    target:
+      entity_id: switch.replace_me_ac_output
+    data:
+      enabled: true
+    response_variable: ac_result
+  - action: allpowers_ble.set_switch_and_confirm
+    target:
+      entity_id: switch.replace_me_dc_output
+    data:
+      enabled: true
+    response_variable: dc_result
+```
+
+Each call above targets one switch. The second runs only after the AC action
+returns with an observed outcome.
 
 ## Conservative automation examples
 

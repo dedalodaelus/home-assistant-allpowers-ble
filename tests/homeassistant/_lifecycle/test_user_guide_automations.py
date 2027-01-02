@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 import yaml
 from homeassistant.components import persistent_notification
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.script import Script
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import (  # type: ignore[import-untyped]
@@ -19,6 +20,7 @@ from pytest_homeassistant.common import (  # type: ignore[import-untyped]
 )
 
 from custom_components.allpowers_ble.const import DOMAIN
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from custom_components.allpowers_ble.device_client.models import AllpowersSnapshot
 from tests.helpers import snapshot, status
 from tests.homeassistant._lifecycle.support import StatefulFakeClient, _make_entry
@@ -35,10 +37,15 @@ SECTIONS = {
     "docs/user-guide.md": "## Conservative automation examples",
     "docs/user-guide.es.md": "## Ejemplos de automatización conservadora",
 }
+CONFIRMED_SECTIONS = {
+    "docs/user-guide.md": "## Confirmed actions",
+    "docs/user-guide.es.md": "## Acciones confirmadas",
+}
 STATION_ENTITIES = {
     "binary_sensor.replace_me_telemetry_available": "telemetry_available",
     "sensor.replace_me_battery": "battery",
     "switch.replace_me_ac_output": "ac_output",
+    "switch.replace_me_dc_output": "dc_output",
 }
 
 
@@ -55,6 +62,19 @@ def _published_yaml(guide: str) -> list[str]:
     blocks = [part.split("\n```", 1)[0] for part in section.split("```yaml\n")[1:]]
     assert len(blocks) == 2
     return blocks
+
+
+def _published_confirmed_yaml(guide: str) -> list[dict[str, Any]]:
+    """Return the confirmed-action YAML sequence exactly as published."""
+    text = (ROOT / guide).read_text(encoding="utf-8")
+    section = text.split(f"{CONFIRMED_SECTIONS[guide]}\n", 1)[1].split("\n## ", 1)[0]
+    blocks = [part.split("\n```", 1)[0] for part in section.split("```yaml\n")[1:]]
+    assert len(blocks) == 1
+    document = yaml.safe_load(blocks[0])
+    assert isinstance(document, dict)
+    sequence = document.get("sequence")
+    assert isinstance(sequence, list)
+    return sequence
 
 
 def _entity_id(hass: HomeAssistant, placeholder: str) -> str:
@@ -236,3 +256,35 @@ async def test_published_ac_example_requires_a_press_with_ready_telemetry(
     hass.states.async_set(HELPER, pressed_at)
     await hass.async_block_till_done()
     assert _ac_calls() == [True]
+
+
+async def test_published_confirmed_action_example_runs_in_ha_script_engine(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+    guide: str,
+) -> None:
+    """The bilingual confirmed-action example parses and calls each service."""
+    del enable_custom_integrations, bluetooth_callbacks
+    await _setup_station(hass, monkeypatch)
+    ac_id = _entity_id(hass, "switch.replace_me_ac_output")
+    dc_id = _entity_id(hass, "switch.replace_me_dc_output")
+    sequence = _published_confirmed_yaml(guide)
+    for action in sequence:
+        action["target"]["entity_id"] = {
+            "switch.replace_me_ac_output": ac_id,
+            "switch.replace_me_dc_output": dc_id,
+        }[action["target"]["entity_id"]]
+
+    script = Script(hass, sequence, "published confirmed actions", "script")
+    result = await script.async_run(context=Context())
+
+    assert result is not None
+    assert result.variables["ac_result"][ac_id] == {"outcome": "confirmed"}
+    assert result.variables["dc_result"][dc_id] == {"outcome": "confirmed"}
+    client = StatefulFakeClient.instances[-1]
+    assert client.calls[-2:] == [
+        ("execute_confirmed", (ModelFeature.AC_OUTPUT, True)),
+        ("execute_confirmed", (ModelFeature.DC_OUTPUT, True)),
+    ]

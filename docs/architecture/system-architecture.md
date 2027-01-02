@@ -38,6 +38,7 @@ documentation target release is `0.3.1`.
 | Driver | Architectural response |
 |---|---|
 | BLE routes may move between adapters and proxies | Resolve a fresh connectable route before every connection attempt. |
+| Automations may need observed completion without changing standard entity latency | Provide separate bounded switch/select actions that await the existing versioned transaction outcome. |
 | Notifications may be fragmented, concatenated, or noisy | Use a bounded incremental stream decoder with resynchronization. |
 | A connected socket can still carry stale data | Track status, settings, and packet freshness independently. |
 | Several controls share command bytes | Build commands from fresh state, preserve unrelated bits, serialize writes, and observe expected state convergence where supported. |
@@ -70,6 +71,13 @@ flowchart LR
 
 There is no vendor-cloud dependency. Home Assistant is both the user-facing
 control plane and the owner of Bluetooth route selection.
+
+Standard switch and select actions finish after GATT submission. The opt-in
+confirmed actions in the `actions.py` Home Assistant adapter return a per-entity
+response only after the device client reports matching current-session telemetry
+or a fresh no-op. Their confirmation waits do not hold the GATT operation lock;
+uncertain timeout, disconnect, and post-submission failure outcomes stop the
+automation with a translated error.
 
 ## 5. Trust boundaries
 
@@ -554,7 +562,7 @@ loop evidence for a new model or writable command.
 |---|---|
 | Protocol code remains independent from Home Assistant | Protocol modules and protocol-focused tests import pure Python models/codecs rather than HA runtime APIs. |
 | Discovery alone cannot create an entry | Config-flow tests cover active-probe outcomes and unsupported candidates. |
-| Service completion means GATT submission; convergence is observed separately | Client tests cover fresh-state authorization, serialization, transaction versions, disconnect invalidation, and delayed/contradictory telemetry. |
+| Standard service completion means GATT submission; confirmed actions report observed convergence separately | Client and real-HA tests cover fresh-state authorization, serialization, transaction versions, disconnect invalidation, and delayed/contradictory telemetry. |
 | Session callbacks cannot cross reconnect boundaries | Deterministic runtime tests inject old-session callbacks and reconnect interleavings. |
 | Unknown bits are preserved | Protocol vectors and command tests exercise raw flag preservation. |
 | Sensitive identifiers do not leave diagnostics | Diagnostics tests cover recursive redaction and serialization. |

@@ -159,7 +159,9 @@ See the [user guide](docs/user-guide.md) for configuration options.
 
 > **Warning:** Do not rely on this integration as a safety interlock for
 > unattended critical loads. A successful service call means the command was
-> submitted over BLE, not physically confirmed.
+> submitted over BLE, not physically confirmed. The opt-in [confirmed actions](docs/user-guide.md#confirmed-actions)
+> wait for matching telemetry, which still does not prove command causality or
+> voltage at an outlet.
 
 - Controls require verified capabilities, or an exact reviewed experimental
   scope with fresh identity and revision data from the current Bluetooth session.
@@ -169,6 +171,8 @@ See the [user guide](docs/user-guide.md) for configuration options.
 - Entity states come from device telemetry, which may become stale or unavailable.
 - Wait for matching device state before sending dependent commands. Matching
   telemetry does not establish command causality.
+- Automations can opt in to a bounded telemetry wait with the
+  [`allpowers_ble` confirmed actions](docs/user-guide.md#confirmed-actions).
 - Some controls are experimental or disabled by default.
 
 Read the [safety guidelines](docs/user-guide.md#safety-model) before enabling

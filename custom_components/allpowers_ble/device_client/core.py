@@ -247,7 +247,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         dc: bool | None = None,
         ac: bool | None = None,
         light: bool | None = None,
-    ) -> None:
+    ) -> float | None:
         return await _commands._async_set_output(
             self, feature, dc=dc, ac=ac, light=light
         )
@@ -296,7 +296,7 @@ class AllpowersDeviceClient(DeviceClientPublicAPI):
         work_mode: WorkMode | None = None,
         car_charger_enabled: bool | None = None,
         eco_timeout_hours: int | None = None,
-    ) -> None:
+    ) -> float | None:
         return await _commands._async_update_settings(
             self,
             feature,

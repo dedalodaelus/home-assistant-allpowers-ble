@@ -18,6 +18,7 @@ from .entity import (
     raise_command_error,
     feature_is_production_authorized,
     output_control_is_authorized,
+    model_feature_for_entity_key,
 )
 
 
@@ -170,6 +171,19 @@ class _AllpowersSwitchMixin:
     async def _async_set(self, enabled: bool) -> None:
         try:
             await self.entity_description.command_fn(self._entry, enabled)
+        except Exception as ex:
+            raise_command_error(ex)
+
+    async def async_set_and_confirm(self, enabled: bool) -> dict[str, str]:
+        """Set this output and wait for validated current-session telemetry."""
+        feature = model_feature_for_entity_key(self.entity_description.key)
+        if feature is None:
+            raise ValueError("This switch does not expose a confirmed control")
+        try:
+            outcome = await self._entry.runtime_data.client.async_execute_confirmed(
+                feature, enabled
+            )
+            return {"outcome": outcome.value}
         except Exception as ex:
             raise_command_error(ex)
 

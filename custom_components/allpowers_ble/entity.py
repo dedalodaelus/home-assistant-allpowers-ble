@@ -13,6 +13,7 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .client import AllpowersClientError, NotConnectedError
+from .device_client.models import CommandUnconfirmedError
 from .const import CONF_ENTITY_ID_PREFIX, CONF_REGISTRY_ID, DOMAIN, MANUFACTURER
 from .coordinator import AllpowersConfigEntry, AllpowersCoordinator
 from .device_client.model_support import (
@@ -66,7 +67,14 @@ def raise_command_error(error: Exception) -> NoReturn:
         raise error
 
     key = "command_transport"
-    if isinstance(error, NotConnectedError):
+    if isinstance(error, CommandUnconfirmedError):
+        key = {
+            "timeout": "confirmation_timeout",
+            "contradictory": "confirmation_contradicted",
+            "disconnected": "confirmation_disconnected",
+            "send_failed": "confirmation_send_failed",
+        }[error.reason]
+    elif isinstance(error, NotConnectedError):
         key = "command_disconnected"
     elif isinstance(error, TimeoutError):
         key = "command_timeout"
@@ -110,14 +118,21 @@ def feature_is_production_authorized(
     support = runtime_model_support(coordinator)
     if key == "settings_keepalive":
         return support.capabilities.write_settings_keepalive
-    try:
-        feature = ModelFeature.LIGHT_OUTPUT if key == "light" else ModelFeature(key)
-    except ValueError:
+    feature = model_feature_for_entity_key(key)
+    if feature is None:
         return False
     capability = model_feature_capability(support, feature)
     return capability.production_authorized and (
         capability.physical_presence is not PhysicalPresence.ABSENT
     )
+
+
+def model_feature_for_entity_key(key: str) -> ModelFeature | None:
+    """Resolve an entity key to its protocol feature, including legacy light."""
+    try:
+        return ModelFeature.LIGHT_OUTPUT if key == "light" else ModelFeature(key)
+    except ValueError:
+        return None
 
 
 def output_control_is_authorized(coordinator: AllpowersCoordinator, key: str) -> bool:

@@ -20,6 +20,8 @@ from custom_components.allpowers_ble.device_client.models import (
     DiagnosticSummary,
 )
 from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+from custom_components.allpowers_ble.device_client.confirmation import ConfirmedOutcome
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from custom_components.allpowers_ble.protocol import SettingsData, StatusData, WorkMode
 from tests.ha_stubs import ConfigEntry
 
@@ -246,6 +248,14 @@ class FakeIntegrationClient:
     async def async_set_eco_timeout(self, hours: int) -> None:
         self.calls.append(("set_eco_timeout", hours))
         self._raise("set_eco_timeout")
+
+    async def async_execute_confirmed(
+        self, feature: ModelFeature, value: bool | WorkMode | int
+    ) -> ConfirmedOutcome:
+        """Record an explicitly requested confirmed action for entity tests."""
+        self.calls.append(("execute_confirmed", (feature, value)))
+        self._raise("execute_confirmed")
+        return ConfirmedOutcome.CONFIRMED
 
     def _raise(self, name: str) -> None:
         if error := self.errors.get(name):

@@ -1,0 +1,20 @@
+set_switch_and_confirm:
+  target:
+    entity:
+      integration: allpowers_ble
+      domain: switch
+  fields:
+    enabled:
+      required: true
+      selector:
+        boolean:
+select_option_and_confirm:
+  target:
+    entity:
+      integration: allpowers_ble
+      domain: select
+  fields:
+    option:
+      required: true
+      selector:
+        text:

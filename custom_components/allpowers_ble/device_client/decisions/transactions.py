@@ -8,9 +8,9 @@ or synchronously from the maintenance loop.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from enum import Enum, auto
-from typing import TYPE_CHECKING, Literal
+from dataclasses import dataclass, field, replace
+from enum import Enum, StrEnum, auto
+from typing import TYPE_CHECKING, Literal, Protocol
 from typing import Any, Generic, Self, TypeVar, overload
 
 CONFIRMATION_DEADLINE_NOT_STARTED = float("inf")
@@ -46,6 +46,9 @@ class PendingOutputTransaction:
     # Without an issuing profile no telemetry can confirm the command.
     issuing_profile: str | None = None
     candidate_validator: Callable[[str, StatusData], bool] | None = None
+    listener: TransactionListener | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def with_phase(self, phase: TransactionPhase) -> Self:
         """Return this transaction with a new pure decision phase."""
@@ -63,6 +66,9 @@ class PendingSettingsTransaction:
     confirm_deadline_monotonic: float
     phase: TransactionPhase = TransactionPhase.AWAITING_CONFIRMATION
     observation_id: str | None = None
+    listener: TransactionListener | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def with_phase(self, phase: TransactionPhase) -> Self:
         """Return this transaction with a new pure decision phase."""
@@ -70,6 +76,23 @@ class PendingSettingsTransaction:
 
 
 _TransactionT = TypeVar("_TransactionT")
+
+
+class TransactionEnd(StrEnum):
+    """Single terminal result delivered to a command listener."""
+
+    CONFIRMED = "confirmed"
+    TIMED_OUT = "timed_out"
+    SESSION_ENDED = "session_ended"
+    WRITE_FAILED = "write_failed"
+
+
+class TransactionListener(Protocol):
+    """Receive non-owning command completion events from a transaction."""
+
+    def telemetry_contradicted(self) -> None: ...
+
+    def finished(self, end: TransactionEnd) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +103,8 @@ class ConfirmationDecision(Generic[_TransactionT]):
     reason: str | None
     transaction: _TransactionT | None
     timed_out: bool = False
+    end: TransactionEnd | None = None
+    contradicted: bool = False
 
 
 class SnapshotReadiness(Enum):
@@ -214,10 +239,19 @@ def decide_confirmation(
     are explicit inputs so this decision cannot read mutable client state.
     """
     if transaction.session_generation != active_generation:
-        return ConfirmationDecision("transaction_abandoned", "session_changed", None)
+        return ConfirmationDecision(
+            "transaction_abandoned",
+            "session_changed",
+            None,
+            end=TransactionEnd.SESSION_ENDED,
+        )
     if now > transaction.confirm_deadline_monotonic:
         return ConfirmationDecision(
-            "transaction_timed_out", "telemetry_after_deadline", None, timed_out=True
+            "transaction_timed_out",
+            "telemetry_after_deadline",
+            None,
+            timed_out=True,
+            end=TransactionEnd.TIMED_OUT,
         )
 
     if packet_version > transaction.source_version and packet_valid and target_matches:
@@ -229,7 +263,10 @@ def decide_confirmation(
             )
         if transaction.phase is TransactionPhase.AWAITING_CONFIRMATION:
             return ConfirmationDecision(
-                "transaction_confirmed", "matching_validated_telemetry", None
+                "transaction_confirmed",
+                "matching_validated_telemetry",
+                None,
+                end=TransactionEnd.CONFIRMED,
             )
         return ConfirmationDecision(None, None, transaction)
 
@@ -238,7 +275,12 @@ def decide_confirmation(
             "telemetry_mismatch",
             "unconfirmed_or_contradictory",
             transaction.with_phase(TransactionPhase.SENDING),
+            contradicted=packet_version > transaction.source_version and packet_valid,
         )
+    is_contradicted = packet_version > transaction.source_version and packet_valid
     return ConfirmationDecision(
-        "telemetry_mismatch", "unconfirmed_or_contradictory", transaction
+        "telemetry_mismatch",
+        "unconfirmed_or_contradictory",
+        transaction,
+        contradicted=is_contradicted,
     )

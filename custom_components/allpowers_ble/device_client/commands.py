@@ -9,6 +9,7 @@ from .decisions.transactions import (
     CONFIRMATION_DEADLINE_NOT_STARTED,
     PendingOutputTransaction,
     PendingSettingsTransaction,
+    TransactionListener,
     TransactionPhase,
 )
 from .model_support import ModelFeature, PhysicalPresence
@@ -49,7 +50,8 @@ async def _async_set_output(
     dc: bool | None = None,
     ac: bool | None = None,
     light: bool | None = None,
-) -> None:
+    listener: TransactionListener | None = None,
+) -> float | None:
     if feature in {ModelFeature.AC_OUTPUT, ModelFeature.DC_OUTPUT}:
         from .model_support import EXPERIMENTAL_CONTROL_POLICIES
         from .transactions import (
@@ -97,7 +99,7 @@ async def _async_set_output(
             current_ac,
             current_light,
         ):
-            return
+            return None
         frame = owner._encode_output_control(
             dc=target_dc,
             ac=target_ac,
@@ -116,9 +118,11 @@ async def _async_set_output(
             sent_monotonic=now,
             confirm_deadline_monotonic=CONFIRMATION_DEADLINE_NOT_STARTED,
             phase=TransactionPhase.SENDING,
+            listener=listener,
         )
-        await owner._write_transaction_unlocked(frame, transaction)
+        deadline = await owner._write_transaction_unlocked(frame, transaction)
     owner._schedule_status_refresh()
+    return deadline
 
 
 def _preserved_flags_for_status(support: Any, status: StatusData | None) -> int:
@@ -383,7 +387,8 @@ async def _async_update_settings(
     work_mode: WorkMode | None = None,
     car_charger_enabled: bool | None = None,
     eco_timeout_hours: int | None = None,
-) -> None:
+    listener: TransactionListener | None = None,
+) -> float | None:
     async with owner._operation_lock:
         if feature is ModelFeature.CAR_CHARGER:
             _require_car_charger_opt_in(owner)
@@ -405,7 +410,7 @@ async def _async_update_settings(
             owner._observe_rejection("settings", "disconnected")
             raise NotConnectedError("The ALLPOWERS device is not connected")
         if target == current:
-            return
+            return None
         frame = owner._encode_settings_control(target)
         now = owner._loop_time()
         transaction = PendingSettingsTransaction(
@@ -415,10 +420,12 @@ async def _async_update_settings(
             sent_monotonic=now,
             confirm_deadline_monotonic=CONFIRMATION_DEADLINE_NOT_STARTED,
             phase=TransactionPhase.SENDING,
+            listener=listener,
         )
-        await owner._write_transaction_unlocked(frame, transaction)
+        deadline = await owner._write_transaction_unlocked(frame, transaction)
         owner._record_settings_write_activity(now)
     owner._schedule_status_refresh()
+    return deadline
 
 
 async def async_send_settings_keepalive(

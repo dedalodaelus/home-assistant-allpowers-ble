@@ -121,6 +121,12 @@ AC, DC, and light writes require a fresh status snapshot. Wait for telemetry or 
 **Refresh status**. A write is intentionally rejected after reconnect until the new
 session has supplied state.
 
+Ordinary entity actions report that the write was submitted. Automations that
+need a bounded wait for validated state can use the
+[confirmed actions](user-guide.md#confirmed-actions). A timeout, disconnect, or
+send failure may mean the station applied the command; inspect its current state
+before retrying.
+
 ## ECO or work-mode control is unavailable
 
 Settings controls require a fresh settings notification, which may be less frequent
