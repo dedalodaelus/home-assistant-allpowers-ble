@@ -319,8 +319,9 @@ async def test_controlled_profile_uses_shared_experimental_write_path(
         await client.async_set_ac(True)
         assert station.writes == [_LITERAL_OUTPUT_FRAMES[0x22]]
     else:
-        with pytest.raises(StateUnavailableError):
+        with pytest.raises(StateUnavailableError) as error:
             await client.async_set_ac(True)
+        assert error.value.reason == "unsupported_capability"
         assert station.writes == []
 
 

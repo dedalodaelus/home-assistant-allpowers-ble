@@ -315,6 +315,7 @@ async def test_car_charger_disabled_request_is_rejected_before_waiting_for_lock(
         await asyncio.wait_for(command, timeout=1)
 
     assert isinstance(admission_error, client_module.StateUnavailableError)
+    assert admission_error.reason == "unsupported_capability"
     assert fake.writes == []
     assert client._settings is before
     assert client._pending_settings_transaction is None
@@ -430,8 +431,9 @@ async def test_authorized_runtime_profile_without_semantic_contract_blocks_gatt_
     with pytest.raises(
         client_module.StateUnavailableError,
         match=f"no semantic contract is defined for active model profile {profile}",
-    ):
+    ) as error:
         await command()
+    assert error.value.reason == "semantic_validation"
 
     assert fake.writes == []
     assert _pending_output_transaction(client) is None

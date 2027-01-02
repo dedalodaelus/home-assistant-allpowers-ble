@@ -592,6 +592,56 @@ async def test_external_disconnect_has_safe_cause_even_with_private_data() -> No
 
 
 @pytest.mark.asyncio
+async def test_settings_recovery_maintenance_disconnect_emits_guarded_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from custom_components.allpowers_ble.device_client.options import ConnectionOptions
+    from tests._client_runtime.support import connect_fake, make_client
+    from tests.helpers import status
+
+    options = ConnectionOptions(
+        status_interval=10,
+        stale_timeout=120,
+        watchdog_timeout=180,
+        settings_stale_timeout=180,
+        settings_keepalive=True,
+        settings_keepalive_interval=60,
+    )
+    client = make_client(options)
+    fake = connect_fake(client)
+    capture = new_capture()
+    _attach_capture(client, capture)
+    now = [100.0]
+    monkeypatch.setattr(client, "_loop_time", lambda: now[0])
+    monkeypatch.setattr(client, "_schedule_status_refresh", lambda: None)
+    client._status = status()
+    client._status_monotonic = now[0]
+    client._settings_monotonic = now[0]
+    client._connected_monotonic = now[0]
+    client._last_packet_monotonic = now[0]
+    client._last_status_request_monotonic = now[0]
+
+    await client.async_set_eco(False)
+    assert len(fake.writes) == 1
+    now[0] += options.settings_keepalive_interval + 0.1
+
+    async def stop_after_disconnect(timeout: float | None) -> None:
+        del timeout
+        client._stop_event.set()
+
+    monkeypatch.setattr(client, "_wait_for_maintenance_wakeup", stop_after_disconnect)
+    await client._maintenance_loop()
+
+    disconnected = [row for row in capture.events if row["event"] == "disconnected"]
+    assert len(disconnected) == 1
+    assert disconnected[0]["reason_category"] == "settings_recovery"
+    assert disconnected[0]["session_generation"] == 1
+    assert client._active_session_generation is None
+    assert not client._connected
+    assert len(fake.writes) == 1
+
+
+@pytest.mark.asyncio
 async def test_reconnect_unknown_reason_and_settings_recovery_use_safe_categories() -> (
     None
 ):

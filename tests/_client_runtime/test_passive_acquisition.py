@@ -56,8 +56,9 @@ async def test_s700_connection_and_manual_refresh_send_no_status_request(
     assert station.writes == []
     assert client.snapshot().status is not None
     assert client._last_status_request_monotonic is None
-    with pytest.raises(StateUnavailableError, match="passive telemetry"):
+    with pytest.raises(StateUnavailableError, match="passive telemetry") as error:
         await client.async_request_status()
+    assert error.value.reason == "unsupported_capability"
     client._schedule_status_refresh()
     assert station.writes == []
 

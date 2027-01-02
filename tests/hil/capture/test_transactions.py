@@ -460,34 +460,34 @@ async def test_gatt_setup_first_write_failure_preserves_original_generation(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("kind", "case", "reason"),
+    ("kind", "case", "reason", "expected_key"),
     [
-        ("output", "unsupported", "unsupported_capability"),
-        ("settings", "unsupported", "unsupported_capability"),
-        ("keepalive", "unsupported", "unsupported_capability"),
-        ("output", "revoked", "revoked"),
-        ("settings", "revoked", "revoked"),
-        ("keepalive", "revoked", "revoked"),
-        ("output", "stale", "stale_telemetry"),
-        ("settings", "stale", "stale_telemetry"),
-        ("keepalive", "stale", "stale_telemetry"),
-        ("output", "disconnected", "disconnected"),
-        ("settings", "disconnected", "disconnected"),
-        ("keepalive", "disconnected", "disconnected"),
-        ("output", "ambiguous", "ambiguous_state"),
-        ("settings", "ambiguous", "ambiguous_state"),
-        ("output", "pending", "confirmation_pending"),
-        ("settings", "pending", "confirmation_pending"),
-        ("keepalive", "pending", "confirmation_pending"),
-        ("output", "timed_out", "confirmation_timed_out"),
-        ("settings", "timed_out", "confirmation_timed_out"),
-        ("output", "invalid", "semantic_validation"),
-        ("settings", "invalid", "semantic_validation"),
-        ("keepalive", "invalid", "semantic_validation"),
+        ("output", "unsupported", "unsupported_capability", "command_unsupported"),
+        ("settings", "unsupported", "unsupported_capability", "command_unsupported"),
+        ("keepalive", "unsupported", "unsupported_capability", "command_unsupported"),
+        ("output", "revoked", "revoked", "command_runtime_revoked"),
+        ("settings", "revoked", "revoked", "command_runtime_revoked"),
+        ("keepalive", "revoked", "revoked", "command_runtime_revoked"),
+        ("output", "stale", "stale_telemetry", "command_stale_state"),
+        ("settings", "stale", "stale_telemetry", "command_stale_state"),
+        ("keepalive", "stale", "stale_telemetry", "command_stale_state"),
+        ("output", "disconnected", "disconnected", "command_stale_state"),
+        ("settings", "disconnected", "disconnected", "command_stale_state"),
+        ("keepalive", "disconnected", "disconnected", "command_stale_state"),
+        ("output", "ambiguous", "ambiguous_state", "command_unconfirmed"),
+        ("settings", "ambiguous", "ambiguous_state", "command_unconfirmed"),
+        ("output", "pending", "confirmation_pending", "command_unconfirmed"),
+        ("settings", "pending", "confirmation_pending", "command_unconfirmed"),
+        ("keepalive", "pending", "confirmation_pending", "command_unconfirmed"),
+        ("output", "timed_out", "confirmation_timed_out", "command_unconfirmed"),
+        ("settings", "timed_out", "confirmation_timed_out", "command_unconfirmed"),
+        ("output", "invalid", "semantic_validation", "command_unsupported"),
+        ("settings", "invalid", "semantic_validation", "command_unsupported"),
+        ("keepalive", "invalid", "semantic_validation", "command_unsupported"),
     ],
 )
 async def test_pre_gatt_guards_record_safe_rejection_without_writes(
-    monkeypatch: Any, kind: Any, case: Any, reason: Any
+    monkeypatch: Any, kind: Any, case: Any, reason: Any, expected_key: Any
 ) -> None:
     from custom_components.allpowers_ble.client import (
         PendingOutputTransaction,
@@ -495,6 +495,8 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
         TransactionPhase,
     )
     from custom_components.allpowers_ble.protocol import StateUnavailableError
+    from custom_components.allpowers_ble.entity import raise_command_error
+    from homeassistant.exceptions import HomeAssistantError
     from tests._client_runtime.support import connect_fake, make_client
     from tests.helpers import status
 
@@ -574,6 +576,10 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
     with pytest.raises(StateUnavailableError) as error:
         await operation()
     assert error.value.reason == reason
+    with pytest.raises(HomeAssistantError) as translated:
+        raise_command_error(error.value)
+    assert translated.value.translation_key == expected_key
+    assert translated.value.__cause__ is error.value
     rejected = [row for row in capture.events if row["event"] == "control_rejected"]
     assert len(rejected) == 1
     assert rejected[0]["control_kind"] == kind
