@@ -373,7 +373,11 @@ async def test_reentrant_deadline_notification_expires_each_group_once(
         "output",
         "settings",
     }
-    assert not client.has_pending_transaction
+    pending_attributes = (
+        "_pending_output_transaction",
+        "_pending_settings_transaction",
+    )
+    assert tuple(getattr(client, name) for name in pending_attributes) == (None, None)
     assert len(_control_writes(station)) == 2
 
 
