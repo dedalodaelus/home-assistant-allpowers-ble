@@ -636,8 +636,11 @@ Each output and settings control exposes the `command_readiness` state attribute
 (`ready` or an existing state rejection reason). Diagnostics include one entry
 for each of the eight public controls. Readiness is evaluated from one sampled
 runtime instant in this precedence: revoked, disconnected, unsupported or
-unauthorized capability, pending confirmation, timed-out confirmation, ambiguous
-state, stale telemetry, semantic validation, then ready. It has no side effects
+unauthorized capability (including missing experimental consent), stale evidence,
+missing semantic contract, pending confirmation, timed-out confirmation, ambiguous
+state, stale group telemetry, semantic validation, then ready. Capability evidence
+and contract availability are resolved before transaction state; semantic snapshot
+validation follows it. It has no side effects
 and does not authorize or reserve a later write; the synchronized guards above
 remain authoritative. A readiness sample may differ from a guard's rejection
 when multiple causes coexist because guards retain their established order and

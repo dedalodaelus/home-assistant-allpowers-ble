@@ -17,8 +17,13 @@ from homeassistant.helpers import entity_registry as er
 import custom_components.allpowers_ble.client as client_module
 from custom_components.allpowers_ble.const import DOMAIN
 from custom_components.allpowers_ble.device_client.model_support import ModelFeature
+from custom_components.allpowers_ble.device_client.models import CommandReadiness
 from custom_components.allpowers_ble.device_client import transactions
-from custom_components.allpowers_ble.entity import model_feature_for_entity_key
+from custom_components.allpowers_ble.entity import (
+    AllpowersOutputControlEntity,
+    AllpowersSettingsControlEntity,
+    model_feature_for_entity_key,
+)
 from tests._client_runtime.support import Services
 from tests._support.r600_station import R600Station
 from tests.homeassistant._lifecycle.support import _make_entry
@@ -325,7 +330,7 @@ async def test_unload_during_confirmed_action_wait_returns_disconnect_error(
             return_response=True,
         )
     )
-    await station.command_received.wait()
+    await asyncio.wait_for(station.command_received.wait(), timeout=2)
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -349,10 +354,19 @@ async def test_switch_publishes_advisory_command_readiness_attribute(
     del enable_custom_integrations, bluetooth_callbacks
     station = R600Station(apply_commands=False)
     entry, switch_id, _ = await _setup_r600(hass, monkeypatch, station)
+    dc_id = er.async_get(hass).async_get_entity_id(
+        "switch", DOMAIN, "AA:BB:CC:DD:EE:FF_dc_output"
+    )
+    assert dc_id is not None
+    assert "command_readiness" in AllpowersOutputControlEntity._unrecorded_attributes
+    assert "command_readiness" in AllpowersSettingsControlEntity._unrecorded_attributes
 
     state = hass.states.get(switch_id)
     assert state is not None
     assert state.attributes["command_readiness"] == "ready"
+    dc_state = hass.states.get(dc_id)
+    assert dc_state is not None
+    assert dc_state.attributes["command_readiness"] == "ready"
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch_id}, blocking=True
     )
@@ -362,6 +376,25 @@ async def test_switch_publishes_advisory_command_readiness_attribute(
     assert state is not None
     assert state.attributes["command_readiness"] == "confirmation_pending"
     assert len(station.received_commands) == 1
+    client = entry.runtime_data.client
+
+    def distinct_readiness(control: str) -> CommandReadiness:
+        return CommandReadiness(
+            control=control,
+            group="output",
+            ready=control == "dc_output",
+            reason=None if control == "dc_output" else "confirmation_pending",
+        )
+
+    monkeypatch.setattr(client, "command_readiness", distinct_readiness)
+    client._emit_update()
+    await hass.async_block_till_done()
+    state = hass.states.get(switch_id)
+    dc_state = hass.states.get(dc_id)
+    assert state is not None and state.attributes["command_readiness"] == (
+        "confirmation_pending"
+    )
+    assert dc_state is not None and dc_state.attributes["command_readiness"] == "ready"
     summary = entry.runtime_data.client.diagnostic_summary()
     assert len(summary.command_readiness) == 8
     assert {item.control for item in summary.command_readiness} == {
@@ -406,8 +439,8 @@ async def test_failed_write_publishes_ambiguous_readiness_attribute(
             "switch", "turn_on", {"entity_id": switch_id}, blocking=True
         )
     )
-    await station.command_received.wait()
-    await pending_update.wait()
+    await asyncio.wait_for(station.command_received.wait(), timeout=2)
+    await asyncio.wait_for(pending_update.wait(), timeout=2)
     station.write_gate.set()
 
     with pytest.raises(HomeAssistantError):
@@ -447,7 +480,7 @@ async def test_confirmation_timeout_publishes_ambiguous_readiness_attribute(
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch_id}, blocking=True
     )
-    await pending_update.wait()
+    await asyncio.wait_for(pending_update.wait(), timeout=2)
     pending = client._pending_output_transaction
     assert pending is not None
     transactions._expire_confirmation_deadlines(
@@ -492,8 +525,8 @@ async def test_confirmation_during_write_publishes_retired_readiness_attribute(
             "switch", "turn_on", {"entity_id": switch_id}, blocking=True
         )
     )
-    await station.command_received.wait()
-    await confirmed_update.wait()
+    await asyncio.wait_for(station.command_received.wait(), timeout=2)
+    await asyncio.wait_for(confirmed_update.wait(), timeout=2)
     pending = client._pending_output_transaction
     assert pending is not None and pending.phase.name == "CONFIRMED"
     station.write_gate.set()
@@ -505,4 +538,59 @@ async def test_confirmation_during_write_publishes_retired_readiness_attribute(
     assert state is not None
     assert state.attributes["command_readiness"] == "ready"
     assert client._pending_output_transaction is None
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_settings_confirmation_during_write_publishes_entity_state(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    station = R600Station(settings_flags=0xA2, notify_during_write=True)
+    station.write_gate = asyncio.Event()
+    entry, _, _ = await _setup_r600(hass, monkeypatch, station)
+    settings_id = er.async_get(hass).async_get_entity_id(
+        "switch", DOMAIN, "AA:BB:CC:DD:EE:FF_eco_mode"
+    )
+    assert settings_id is not None
+    client = entry.runtime_data.client
+    pending_update = asyncio.Event()
+    confirmed_update = asyncio.Event()
+    original_emit_update = client._emit_update
+
+    def observe_update() -> None:
+        if client.command_readiness("eco_mode").reason == "confirmation_pending":
+            pending_update.set()
+        transaction = client._pending_settings_transaction
+        if transaction is not None and transaction.phase.name == "CONFIRMED":
+            confirmed_update.set()
+        original_emit_update()
+
+    monkeypatch.setattr(client, "_emit_update", observe_update)
+    call = asyncio.create_task(
+        hass.services.async_call(
+            "switch", "turn_on", {"entity_id": settings_id}, blocking=True
+        )
+    )
+    await asyncio.wait_for(station.command_received.wait(), timeout=2)
+    await asyncio.wait_for(pending_update.wait(), timeout=2)
+    await asyncio.wait_for(confirmed_update.wait(), timeout=2)
+
+    pending = client._pending_settings_transaction
+    assert pending is not None and pending.phase.name == "CONFIRMED"
+    state = hass.states.get(settings_id)
+    assert state is not None and state.state == "on"
+    assert state.attributes["command_readiness"] == "confirmation_pending"
+
+    station.write_gate.set()
+    await asyncio.wait_for(call, timeout=2)
+    await hass.async_block_till_done()
+
+    state = hass.states.get(settings_id)
+    assert state is not None and state.state == "on"
+    assert state.attributes["command_readiness"] == "ready"
+    assert client._pending_settings_transaction is None
     assert len(station.received_commands) == 1

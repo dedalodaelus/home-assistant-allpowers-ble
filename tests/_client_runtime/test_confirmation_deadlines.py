@@ -327,6 +327,58 @@ async def test_manual_and_automatic_keepalive_expire_without_resending(
 
 
 @pytest.mark.asyncio
+async def test_reentrant_deadline_notification_expires_each_group_once(
+    monkeypatch: pytest.MonkeyPatch,
+    notification_builder: Callable[[int, bytes], bytes],
+    settings_frame: bytes,
+) -> None:
+    from custom_components.allpowers_ble.device_client import transactions
+
+    clock = [100.0]
+    station = FakeClient()
+    client = await _connected_client(monkeypatch, clock, station)
+    _notify(
+        station,
+        notification_builder(0x01, bytes((0x01, 73, 1, 44, 0, 150, 0, 120))),
+    )
+    _notify(station, settings_frame)
+    capture = new_capture()
+    _attach_capture(client, capture)
+
+    await client.async_set_ac(True)
+    await client.async_set_eco(False)
+    await asyncio.sleep(0)
+    assert client._pending_output_transaction is not None
+    assert client._pending_settings_transaction is not None
+
+    original_emit_update = client._emit_update
+    reentered = False
+
+    def reentrant_emit_update() -> None:
+        nonlocal reentered
+        if not reentered:
+            reentered = True
+            transactions._expire_confirmation_deadlines(client, 200.0)
+        original_emit_update()
+
+    monkeypatch.setattr(client, "_emit_update", reentrant_emit_update)
+    transactions._expire_confirmation_deadlines(client, 200.0)
+
+    timed_out = [
+        row for row in capture.events if row["event"] == "transaction_timed_out"
+    ]
+    assert reentered
+    assert len(timed_out) == 2
+    assert {row["transaction_kind"] for row in timed_out} == {
+        "output",
+        "settings",
+    }
+    assert client._pending_output_transaction is None
+    assert client._pending_settings_transaction is None
+    assert len(_control_writes(station)) == 2
+
+
+@pytest.mark.asyncio
 async def test_valid_status_after_timer_expiry_recovers_base_without_replay(
     monkeypatch: pytest.MonkeyPatch,
     notification_builder: Callable[[int, bytes], bytes],

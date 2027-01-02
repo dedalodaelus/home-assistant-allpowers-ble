@@ -605,8 +605,8 @@ solo aparece después de [activar el control](#controles-experimentales-de-ca-y-
 | El interruptor de CA pasa a encendido | La estación ha comunicado que CA está encendida. | Que haya tensión en la toma. |
 
 Los controles de salida y ajustes muestran el atributo `command_readiness`. Su valor
-es `ready` o un motivo como `confirmation_pending`, `ambiguous_state`,
-`stale_telemetry` o `unsupported_capability`. Es una observación puntual, no una
+es `ready` o un motivo como `confirmation_pending`, `ambiguous_state` o
+`disconnected`. Es una observación puntual, no una
 reserva: la estación o la conexión puede cambiar antes de ejecutar el comando, y la
 integración vuelve a comprobar sus condiciones de seguridad. El atributo se omite si la entidad no está
 disponible. Un trigger de estado sin filtros `from`, `to` ni `attribute` también se

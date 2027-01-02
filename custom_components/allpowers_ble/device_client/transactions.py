@@ -356,8 +356,14 @@ def _expire_confirmation_deadlines(owner: AllpowersDeviceClient, now: float) -> 
         owner._pending_output_transaction,
         owner._pending_settings_transaction,
     ):
+        current = (
+            owner._pending_output_transaction
+            if isinstance(transaction, PendingOutputTransaction)
+            else owner._pending_settings_transaction
+        )
         if (
-            transaction is not None
+            current is transaction
+            and transaction is not None
             and transaction.phase is TransactionPhase.AWAITING_CONFIRMATION
             and now > transaction.confirm_deadline_monotonic
         ):

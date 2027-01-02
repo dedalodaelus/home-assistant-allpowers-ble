@@ -590,8 +590,8 @@ command. On experimental models, the AC switch appears only after you
 | The AC switch changes to on | The station reported AC as on. | That there is power at the socket. |
 
 Output and settings controls show a `command_readiness` attribute. Its value is
-`ready` or a reason such as `confirmation_pending`, `ambiguous_state`,
-`stale_telemetry`, or `unsupported_capability`. It is a point-in-time observation,
+`ready` or a reason such as `confirmation_pending`, `ambiguous_state`, or
+`disconnected`. It is a point-in-time observation,
 not a reservation: the station or connection can change before a command runs, and
 the integration checks its guards again. The attribute is omitted while its entity
 is unavailable. A state trigger without `from`, `to`, or `attribute` filters also
