@@ -625,6 +625,14 @@ async def test_settings_recovery_maintenance_disconnect_emits_guarded_category(
     assert len(fake.writes) == 1
     now[0] += options.settings_keepalive_interval + 0.1
 
+    original_reconnect = client.async_reconnect
+
+    async def reworded_reconnect(reason: str, **kwargs: Any) -> None:
+        del reason
+        await original_reconnect("Reworded maintenance diagnostic", **kwargs)
+
+    monkeypatch.setattr(client, "async_reconnect", reworded_reconnect)
+
     async def stop_after_disconnect(timeout: float | None) -> None:
         del timeout
         client._stop_event.set()
