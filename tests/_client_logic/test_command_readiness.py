@@ -8,7 +8,9 @@ from custom_components.allpowers_ble.device_client.decisions.readiness import (
     FeatureAuthorization,
     decide_command_readiness,
     decide_feature_authorization,
+    feature_for_control,
 )
+from custom_components.allpowers_ble.device_client.model_support import ModelFeature
 from custom_components.allpowers_ble.device_client.decisions.transactions import (
     SnapshotReadiness,
 )
@@ -162,3 +164,9 @@ def test_feature_authorization_distinguishes_evidence_consent_and_contract() -> 
         )
         is FeatureAuthorization.CONTRACT_MISSING
     )
+
+
+def test_feature_for_control_maps_keepalive_and_rejects_unknown_names() -> None:
+    assert feature_for_control("ac_output") is ModelFeature.AC_OUTPUT
+    assert feature_for_control("settings_keepalive") is None
+    assert feature_for_control("unknown") is None

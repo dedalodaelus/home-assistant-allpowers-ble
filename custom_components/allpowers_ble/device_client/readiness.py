@@ -8,6 +8,7 @@ from .decisions.readiness import (
     CONTROL_GROUPS,
     decide_command_readiness,
     decide_feature_authorization,
+    feature_for_control,
 )
 from .decisions.session import telemetry_is_fresh
 from .decisions.transactions import decide_snapshot_readiness
@@ -87,7 +88,7 @@ def command_readiness(
     support = _runtime_model_support(owner, now=sample)
     settings_fresh = _settings_are_fresh(owner, now=sample)
     status_fresh = _status_is_fresh(owner, now=sample)
-    feature = ModelFeature(control) if control != "settings_keepalive" else None
+    feature = feature_for_control(control)
     capability = (
         support.capabilities.write_settings_keepalive
         if feature is None
