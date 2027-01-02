@@ -172,6 +172,8 @@ async def test_readiness_is_advisory_and_does_not_expire_pending_transaction(
     client = await _connected(monkeypatch, station)
 
     assert client.command_readiness("ac_output").reason is None
+    with pytest.raises(ValueError, match="Unknown command readiness control"):
+        client.command_readiness("not_a_control")
     await client.async_set_ac(True)
     pending = client._pending_output_transaction
     assert pending is not None
