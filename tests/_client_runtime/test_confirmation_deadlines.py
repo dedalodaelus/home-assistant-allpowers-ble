@@ -110,8 +110,7 @@ async def test_silence_expires_submitted_command_from_maintenance_deadline(
     assert len(_control_writes(station)) == 1
     assert len(waits) <= 4
     assert waits[0] == pytest.approx(timeout)
-    assert client._pending_output_transaction is None
-    assert client._pending_settings_transaction is None
+    assert not client.has_pending_transaction
     if group == "output":
         assert client._output_blocked_until_version is not None
     else:
