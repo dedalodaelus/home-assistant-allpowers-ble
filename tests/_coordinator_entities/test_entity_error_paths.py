@@ -194,7 +194,7 @@ def test_identical_state_error_text_maps_by_typed_reason() -> None:
     ):
         with pytest.raises(HomeAssistantError) as error_info:
             entity.raise_command_error(
-                StateUnavailableError("same diagnostic", reason=reason)
+                StateUnavailableError("same diagnostic", reason=cast(Any, reason))
             )
         assert getattr(error_info.value, "translation_key", None) == expected
 
