@@ -41,24 +41,17 @@ def _translated_command_error(key: str) -> HomeAssistantError:
 
 
 def _state_error_key(error: StateUnavailableError) -> str:
-    """Map state-guard failures to a stable user-facing translation key."""
-    message = str(error).lower()
-    if "write authority was revoked" in message:
-        return "command_runtime_revoked"
-    if (
-        "confirmation timed out" in message
-        or "confirmation is pending" in message
-        or "state is ambiguous" in message
-    ):
-        return "command_unconfirmed"
-    if (
-        "semantic validation" in message
-        or "unsupported" in message
-        or "disabled in integration options" in message
-        or "reserved" in message
-    ):
-        return "command_unsupported"
-    return "command_stale_state"
+    """Map typed state-guard failures to stable user-facing translation keys."""
+    return {
+        "revoked": "command_runtime_revoked",
+        "confirmation_pending": "command_unconfirmed",
+        "confirmation_timed_out": "command_unconfirmed",
+        "ambiguous_state": "command_unconfirmed",
+        "semantic_validation": "command_unsupported",
+        "unsupported_capability": "command_unsupported",
+        "disconnected": "command_stale_state",
+        "stale_telemetry": "command_stale_state",
+    }.get(error.reason or "", "command_stale_state")
 
 
 def raise_command_error(error: Exception) -> NoReturn:

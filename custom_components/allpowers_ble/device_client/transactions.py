@@ -3,13 +3,14 @@
 from __future__ import annotations
 import asyncio
 from dataclasses import replace
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 from .observer import ClientObserver, ObserverSlot, TransactionObservation
 from .constants import OUTPUT_CONFIRMATION_TIMEOUT, SETTINGS_CONFIRMATION_TIMEOUT
 from .decisions.session import telemetry_is_fresh
 from .decisions.transactions import (
     PendingOutputTransaction,
     PendingSettingsTransaction,
+    SNAPSHOT_REJECTION_REASONS,
     SnapshotReadiness,
     SnapshotReadinessDecision,
     TransactionPhase,
@@ -31,7 +32,6 @@ from ..protocol import (
     StatusData,
 )
 from .models import NotConnectedError
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .core import AllpowersDeviceClient
@@ -257,7 +257,9 @@ async def _write_transaction_unlocked(
             else "settings"
         )
         owner._observe_rejection(kind, "revoked")
-        raise StateUnavailableError("Write authority was revoked for this runtime")
+        raise StateUnavailableError(
+            "Write authority was revoked for this runtime", reason="revoked"
+        )
     if owner._observer is not None:
         transaction = replace(
             transaction,
@@ -281,7 +283,6 @@ async def _write_transaction_unlocked(
         )
         _clear_failed_transaction(owner, transaction)
         raise
-
     confirm_deadline_monotonic = owner._loop_time() + (
         OUTPUT_CONFIRMATION_TIMEOUT
         if isinstance(transaction, PendingOutputTransaction)
@@ -369,8 +370,9 @@ def _require_snapshot_readiness(
             owner._observe_transaction(
                 "transaction_rejected", pending, reason="confirmation_pending"
             )
-    owner._observe_rejection(control_kind, readiness.name.lower())
-    raise StateUnavailableError(message)
+    reason = SNAPSHOT_REJECTION_REASONS[readiness]
+    owner._observe_rejection(control_kind, reason)
+    raise StateUnavailableError(message, reason=reason)
 
 
 def _safe_output_snapshot(owner: AllpowersDeviceClient) -> tuple[bool, bool, bool]:
@@ -393,13 +395,13 @@ def _safe_output_snapshot(owner: AllpowersDeviceClient) -> tuple[bool, bool, boo
         snapshot_kind="output",
     )
     status = cast(StatusData, status)
-
     support = owner._runtime_model_support()
     errors = owner._status_validator(support.profile, status)
     if errors:
         owner._observe_rejection("output", "semantic_validation")
         raise StateUnavailableError(
-            "Output writes are blocked by semantic validation: " + "; ".join(errors)
+            "Output writes are blocked by semantic validation: " + "; ".join(errors),
+            reason="semantic_validation",
         )
     return (
         status.dc_enabled,
@@ -430,13 +432,13 @@ def _safe_settings_snapshot(
         snapshot_kind="settings",
     )
     settings = cast(SettingsData, settings)
-
     support = owner._runtime_model_support()
     errors = owner._settings_validator(support.profile, settings)
     if errors:
         owner._observe_rejection(control_kind, "semantic_validation")
         raise StateUnavailableError(
-            "Settings writes are blocked by semantic validation: " + "; ".join(errors)
+            "Settings writes are blocked by semantic validation: " + "; ".join(errors),
+            reason="semantic_validation",
         )
     return settings
 
@@ -511,14 +513,10 @@ def _require_feature_write_capability_unlocked(
         _require_semantic_contract(owner, group=group, profile=support.profile)
         return
     owner._observe_rejection(group, "unsupported_capability")
-    if group == "output":
-        raise StateUnavailableError(
-            f"Unsupported output command for active model profile: "
-            f"{support.profile} ({feature.value})"
-        )
     raise StateUnavailableError(
-        f"Unsupported settings command for active model profile: "
-        f"{support.profile} ({feature.value})"
+        f"Unsupported {group} command for active model profile: "
+        f"{support.profile} ({feature.value})",
+        reason="unsupported_capability",
     )
 
 
@@ -557,7 +555,8 @@ def _experimental_control_authorized(
     if consent != scope:
         owner._observe_rejection("output", "unsupported_capability")
         raise StateUnavailableError(
-            "Experimental output control is disabled in integration options"
+            "Experimental output control is disabled in integration options",
+            reason="unsupported_capability",
         )
     return True
 
@@ -573,7 +572,8 @@ def _require_settings_keepalive_capability_unlocked(
     owner._observe_rejection("keepalive", "unsupported_capability")
     raise StateUnavailableError(
         "Unsupported settings keepalive command for active model profile: "
-        f"{support.profile}"
+        f"{support.profile}",
+        reason="unsupported_capability",
     )
 
 
@@ -595,5 +595,6 @@ def _require_semantic_contract(
     label = "Output" if group == "output" else "Settings"
     raise StateUnavailableError(
         f"{label} writes are blocked by semantic validation: no semantic contract "
-        f"is defined for active model profile {profile}"
+        f"is defined for active model profile {profile}",
+        reason="semantic_validation",
     )

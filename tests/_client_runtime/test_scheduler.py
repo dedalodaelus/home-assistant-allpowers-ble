@@ -440,7 +440,10 @@ async def test_maintenance_transport_watchdog_uses_any_packet_clock(
 
         reasons: list[str] = []
 
-        async def reconnect(reason: str, *, reasons: list[str] = reasons) -> None:
+        async def reconnect(
+            reason: str, *, category: str = "manual", reasons: list[str] = reasons
+        ) -> None:
+            del category
             reasons.append(reason)
 
         monkeypatch.setattr(client, "async_reconnect", reconnect)
@@ -520,7 +523,8 @@ async def test_recovered_status_prevents_telemetry_watchdog_reconnect(
 
     reasons: list[str] = []
 
-    async def reconnect(reason: str) -> None:
+    async def reconnect(reason: str, *, category: str = "manual") -> None:
+        del category
         reasons.append(reason)
 
     monkeypatch.setattr(client, "async_reconnect", reconnect)

@@ -6,6 +6,7 @@ from typing import Any
 from .decisions.session import freshness_state
 from .models import (
     AllpowersSnapshot,
+    DisconnectReason,
     ConnectedRoute,
     DiagnosticReading,
     DiagnosticRecovery,
@@ -13,10 +14,10 @@ from .models import (
     DiagnosticSession,
     DiagnosticSummary,
     DiagnosticTelemetry,
+    NotConnectedError,
 )
 from .options import ConnectionOptions
 from ..protocol import StateUnavailableError, encode_status_request
-from .models import NotConnectedError
 from .reconnect import observe_retry_route
 from . import acquisition
 from . import transport_release
@@ -293,7 +294,8 @@ async def async_request_status(
     async with owner._operation_lock:
         if acquisition.uses_passive_status(owner):
             raise StateUnavailableError(
-                "Unsupported status request for passive telemetry profile"
+                "Unsupported status request for passive telemetry profile",
+                reason="unsupported_capability",
             )
         if expected_session_generation is not None and (
             not owner._connected
@@ -325,19 +327,14 @@ async def async_reconnect(
     owner: AllpowersDeviceClient,
     reason: str = "Manual reconnect",
     *,
+    category: DisconnectReason = "manual",
     expected_session_generation: int | None = None,
 ) -> None:
     """Disconnect now so the connection loop can establish a fresh route."""
     if expected_session_generation is None:
         owner._last_error = reason
         if owner._disconnect_reason_category is None:
-            owner._disconnect_reason_category = {
-                "Telemetry watchdog expired": "telemetry_watchdog",
-                "Transport watchdog expired": "transport_watchdog",
-                "Settings confirmation unavailable; renewing BLE session": (
-                    "settings_recovery"
-                ),
-            }.get(reason, "manual")
+            owner._disconnect_reason_category = category
         owner._request_disconnect(owner._retry_route_generation)
         owner._wake_maintenance_loop()
         try:
@@ -355,6 +352,7 @@ async def async_reconnect(
             await owner._disconnect_client(
                 expected_session_generation=expected_session_generation,
                 reconnect_reason=reason,
+                reconnect_category=category,
             )
         except Exception:
             connection_task = owner._connection_task
@@ -459,8 +457,12 @@ class DeviceClientPublicAPI:
         self: Any,
         reason: str = "Manual reconnect",
         *,
+        category: DisconnectReason = "manual",
         expected_session_generation: int | None = None,
     ) -> None:
         return await async_reconnect(
-            self, reason, expected_session_generation=expected_session_generation
+            self,
+            reason,
+            category=category,
+            expected_session_generation=expected_session_generation,
         )

@@ -18,6 +18,7 @@ from .errors import (
     InvalidLengthError,
     InvalidPayloadError,
     ProtocolError,
+    StateRejectionReason,
     StateUnavailableError,
 )
 from .models import (
@@ -48,6 +49,7 @@ __all__ = [
     "ProtocolError",
     "ProtocolPacket",
     "SettingsData",
+    "StateRejectionReason",
     "StateUnavailableError",
     "StatusData",
     "UnknownPacket",

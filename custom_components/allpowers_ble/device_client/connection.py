@@ -16,6 +16,7 @@ from .constants import _LOGGER
 from .gatt import _required_characteristics
 from .models import (
     ConnectionFailureOutcome,
+    DisconnectReason,
     DeviceNotFoundError,
     UnsupportedDeviceError,
 )
@@ -357,6 +358,7 @@ async def _disconnect_client(
     failed_generation: int | None = None,
     expected_session_generation: int | None = None,
     reconnect_reason: str | None = None,
+    reconnect_category: DisconnectReason = "manual",
 ) -> None:
     cancelled = False
     async with owner._operation_lock:
@@ -368,14 +370,7 @@ async def _disconnect_client(
         if reconnect_reason is not None:
             owner._last_error = reconnect_reason
             if owner._disconnect_reason_category is None:
-                owner._disconnect_reason_category = {
-                    "Settings confirmation unavailable; renewing BLE session": (
-                        "settings_recovery"
-                    ),
-                    "Status poll found disconnected BLE transport": (
-                        "unsolicited_disconnect"
-                    ),
-                }.get(reconnect_reason, "manual")
+                owner._disconnect_reason_category = reconnect_category
             owner._request_disconnect(owner._retry_route_generation)
         client = owner._client
         was_connected = owner._connected

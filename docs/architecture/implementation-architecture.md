@@ -150,6 +150,16 @@ not acquire locks, inspect HA services, call a scanner, or write GATT.
 The helper raises no HA or transport exceptions; transport errors remain owned
 and translated by the integration.
 
+`StateUnavailableError` carries the `StateRejectionReason` chosen by the
+protocol/client guard; `entity.py` maps that value to an existing translation
+key. Its message is diagnostic text only, and a missing or unknown reason falls
+back to `command_stale_state`. Reconnect diagnostics carry the separate
+`DisconnectReason` selected by maintenance or the caller through the
+generation-guarded disconnect path into the HIL observer. Later command work in
+#388 and #389 should reuse `StateRejectionReason`; persistent no-route consumers
+use the completed `ConnectionFailureOutcome` contract established for #566/#567.
+
+
 The opt-in `allpowers_ble.set_switch_and_confirm` and
 `allpowers_ble.select_option_and_confirm` actions use the platform entity
 methods to call `DeviceClientPublicAPI.async_execute_confirmed`. That API

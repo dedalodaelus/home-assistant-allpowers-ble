@@ -88,6 +88,7 @@ async def _handle_due_settings_keepalive(
             if recovery_action is KeepaliveRecoveryAction.RECONNECT:
                 await owner.async_reconnect(
                     "Settings confirmation unavailable; renewing BLE session",
+                    category="settings_recovery",
                     expected_session_generation=session_generation,
                 )
             elif recovery_action is KeepaliveRecoveryAction.REQUEST_STATUS:
@@ -176,7 +177,9 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
                     owner._statistics.transport_watchdog_resets + 1
                 ),
             )
-            await owner.async_reconnect("Transport watchdog expired")
+            await owner.async_reconnect(
+                "Transport watchdog expired", category="transport_watchdog"
+            )
             action_taken = True
         elif watchdog_kind is WatchdogKind.TELEMETRY:
             owner._statistics = replace(
@@ -186,7 +189,9 @@ async def _maintenance_loop(owner: AllpowersDeviceClient) -> None:
                     owner._statistics.telemetry_watchdog_resets + 1
                 ),
             )
-            await owner.async_reconnect("Telemetry watchdog expired")
+            await owner.async_reconnect(
+                "Telemetry watchdog expired", category="telemetry_watchdog"
+            )
             action_taken = True
 
         if not action_taken:
@@ -269,6 +274,7 @@ async def _handle_due_status_poll(
             ):
                 await owner.async_reconnect(
                     "Status poll found disconnected BLE transport",
+                    category="unsolicited_disconnect",
                     expected_session_generation=generation,
                 )
             else:

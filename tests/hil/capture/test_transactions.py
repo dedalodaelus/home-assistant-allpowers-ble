@@ -558,13 +558,22 @@ async def test_pre_gatt_guards_record_safe_rejection_without_writes(
                 "custom_components.allpowers_ble.client.settings_write_validation_errors",
                 lambda *_: ["private invalid state"],
             )
+    if case == "pending":
+        from custom_components.allpowers_ble.device_client import transactions
+
+        monkeypatch.setattr(
+            transactions,
+            "snapshot_readiness_message",
+            lambda *_args, **_kwargs: "unsupported reserved diagnostic wording",
+        )
     operation = {
         "output": lambda: client.async_set_ac(True),
         "settings": lambda: client.async_set_eco(False),
         "keepalive": client.async_send_settings_keepalive,
     }[kind]
-    with pytest.raises(StateUnavailableError):
+    with pytest.raises(StateUnavailableError) as error:
         await operation()
+    assert error.value.reason == reason
     rejected = [row for row in capture.events if row["event"] == "control_rejected"]
     assert len(rejected) == 1
     assert rejected[0]["control_kind"] == kind

@@ -66,7 +66,8 @@ async def _async_set_output(
             if not _status_is_fresh(owner):
                 owner._observe_rejection("output", "stale_telemetry")
                 raise StateUnavailableError(
-                    "Fresh status is required for experimental output control"
+                    "Fresh status is required for experimental output control",
+                    reason="stale_telemetry",
                 )
         if not owner._model_feature_capability(support, feature).production_authorized:
             if (
@@ -77,7 +78,8 @@ async def _async_set_output(
             ):
                 owner._observe_rejection("output", "stale_telemetry")
                 raise StateUnavailableError(
-                    "Fresh settings are required for experimental output control"
+                    "Fresh settings are required for experimental output control",
+                    reason="stale_telemetry",
                 )
     async with owner._operation_lock:
         owner._require_feature_write_capability_unlocked(feature)
@@ -85,7 +87,9 @@ async def _async_set_output(
         support = owner._runtime_model_support()
         status = owner._status
         if status is None:
-            raise StateUnavailableError("Fresh status is required for output control")
+            raise StateUnavailableError(
+                "Fresh status is required for output control", reason="stale_telemetry"
+            )
         preserved = preserved_output_flags(support.profile, status)
         target_dc = current_dc if dc is None else dc
         target_ac = current_ac if ac is None else ac
@@ -128,7 +132,9 @@ async def _async_set_output(
 def _preserved_flags_for_status(support: Any, status: StatusData | None) -> int:
     """Return profile-specific flags that must survive output writes."""
     if status is None:
-        raise StateUnavailableError("Fresh status is required for output control")
+        raise StateUnavailableError(
+            "Fresh status is required for output control", reason="stale_telemetry"
+        )
     return preserved_output_flags(support.profile, status)
 
 
@@ -167,7 +173,9 @@ async def async_hil_set_output(
         ModelFeature.DC_OUTPUT,
         ModelFeature.LIGHT_OUTPUT,
     }:
-        raise StateUnavailableError("Unsupported experimental output target")
+        raise StateUnavailableError(
+            "Unsupported experimental output target", reason="unsupported_capability"
+        )
 
     async with owner._operation_lock:
         support = owner._runtime_model_support()
@@ -375,7 +383,8 @@ def _require_car_charger_opt_in(owner: AllpowersDeviceClient) -> None:
         return
     owner._observe_rejection("settings", "unsupported_capability")
     raise StateUnavailableError(
-        "Car charger control is disabled in integration options"
+        "Car charger control is disabled in integration options",
+        reason="unsupported_capability",
     )
 
 

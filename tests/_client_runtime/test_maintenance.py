@@ -257,9 +257,12 @@ async def test_obsolete_status_poll_does_not_recover_or_throttle_new_session(
     recoveries: list[int | None] = []
 
     async def record_recovery(
-        reason: str, *, expected_session_generation: int | None = None
+        reason: str,
+        *,
+        category: str = "manual",
+        expected_session_generation: int | None = None,
     ) -> None:
-        del reason
+        del reason, category
         recoveries.append(expected_session_generation)
 
     async def wait_for_wakeup(timeout: float | None) -> None:

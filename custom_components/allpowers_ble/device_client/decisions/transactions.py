@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ...protocol import SettingsData, StatusData
+    from ...protocol.errors import StateRejectionReason
 
 
 class TransactionPhase(Enum):
@@ -116,6 +117,15 @@ class SnapshotReadiness(Enum):
     CONFIRMATION_TIMED_OUT = auto()
     AMBIGUOUS_STATE = auto()
     STALE_TELEMETRY = auto()
+
+
+SNAPSHOT_REJECTION_REASONS: dict[SnapshotReadiness, StateRejectionReason] = {
+    SnapshotReadiness.DISCONNECTED: "disconnected",
+    SnapshotReadiness.CONFIRMATION_PENDING: "confirmation_pending",
+    SnapshotReadiness.CONFIRMATION_TIMED_OUT: "confirmation_timed_out",
+    SnapshotReadiness.AMBIGUOUS_STATE: "ambiguous_state",
+    SnapshotReadiness.STALE_TELEMETRY: "stale_telemetry",
+}
 
 
 @dataclass(frozen=True, slots=True)

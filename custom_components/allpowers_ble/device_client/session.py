@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from bleak.backends.device import BLEDevice
 from .utils import _utcnow
+from .models import DisconnectReason
 from .decisions.transactions import TransactionEnd
 from typing import TYPE_CHECKING
 
@@ -60,7 +61,7 @@ def _drop_session_transactions(owner: AllpowersDeviceClient) -> None:
 def _record_disconnected_session(
     owner: AllpowersDeviceClient,
     generation: int | None,
-    cause: str,
+    cause: DisconnectReason,
 ) -> None:
     """Record logical session termination, separately from transport release."""
     if owner._observer is not None:

@@ -328,6 +328,7 @@ async def test_stale_recovery_calls_cannot_write_or_disconnect_new_session() -> 
         await client.async_send_settings_keepalive(expected_session_generation=1)
     await client.async_reconnect(
         "Settings confirmation unavailable; renewing BLE session",
+        category="settings_recovery",
         expected_session_generation=1,
     )
 
@@ -440,6 +441,7 @@ async def test_guarded_reconnect_preserves_existing_disconnect_reason_category(
 
     await client.async_reconnect(
         "Settings confirmation unavailable; renewing BLE session",
+        category="settings_recovery",
         expected_session_generation=1,
     )
 
