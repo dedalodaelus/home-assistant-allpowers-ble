@@ -54,7 +54,6 @@ def settings_keepalive_recovery_action(
     connected_monotonic: float | None,
     keepalive_interval: float,
     has_settings: bool,
-    settings_fresh: bool | None = None,
     settings_stale_timeout: float,
     has_pending_settings_transaction: bool,
     settings_confirmation_blocked: bool,
@@ -69,12 +68,8 @@ def settings_keepalive_recovery_action(
     settings_are_stale_or_missing = (
         not has_settings
         or settings_monotonic is None
-        or not (
-            settings_fresh
-            if settings_fresh is not None
-            else telemetry_is_fresh(
-                settings_monotonic, now=now, stale_timeout=settings_stale_timeout
-            )
+        or not telemetry_is_fresh(
+            settings_monotonic, now=now, stale_timeout=settings_stale_timeout
         )
     )
     confirmation_is_unavailable = (

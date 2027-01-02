@@ -129,7 +129,7 @@ def command_readiness(
         capability_authorized=capability,
         experimental_scope_available=experimental,
         consent_matches=not experimental or consent_value == experimental_scope,
-        fresh_evidence_required=policy is not None,
+        fresh_evidence_required=(policy is not None and feature in policy.features),
         fresh_evidence_available=(
             status_fresh
             if policy is not None and policy.requires_status_contract

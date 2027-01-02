@@ -78,13 +78,6 @@ async def _handle_due_settings_keepalive(
                 connected_monotonic=owner._connected_monotonic,
                 keepalive_interval=owner._options.settings_keepalive_interval,
                 has_settings=owner._settings is not None,
-                settings_fresh=(
-                    owner._settings is not None
-                    and owner._settings_monotonic is not None
-                    and owner._settings_monotonic <= now
-                    and now - owner._settings_monotonic
-                    <= owner._options.settings_stale_timeout
-                ),
                 settings_stale_timeout=owner._options.settings_stale_timeout,
                 has_pending_settings_transaction=(
                     owner._pending_settings_transaction is not None

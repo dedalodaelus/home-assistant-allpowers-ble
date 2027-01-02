@@ -250,6 +250,28 @@ async def test_ineligible_or_unconsented_state_sends_no_output_frame(case: str) 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("consented", [False, True])
+async def test_experimental_readiness_matches_consent_guard(
+    consented: bool,
+) -> None:
+    client, station = _connected_client(
+        ConnectionOptions(experimental_ac_output_scope=SCOPE if consented else None)
+    )
+
+    readiness = client.command_readiness("ac_output")
+    if consented:
+        assert readiness.ready
+        await client.async_set_ac(True)
+        assert len(station.writes) == 1
+    else:
+        assert readiness.reason == "unsupported_capability"
+        with pytest.raises(StateUnavailableError) as rejected:
+            await client.async_set_ac(True)
+        assert rejected.value.reason == "unsupported_capability"
+        assert station.writes == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["local_adapter", "active_proxy"])
 @pytest.mark.parametrize("consented", [False, True])
 async def test_controlled_profile_uses_shared_experimental_write_path(

@@ -139,7 +139,7 @@ async def test_diagnostics_redact_unknown_values_even_at_public_paths(
     entry, client, _, hass = configured_entry()
     entry.title = "Private site"
     forged_value = f"Private site {ADDRESS}"
-    resolve = diagnostics.resolve_runtime_model_support
+    resolve = diagnostics.resolve_session_model_support
 
     def forged_support(*args: Any, **kwargs: Any) -> Any:
         return replace(
@@ -150,7 +150,7 @@ async def test_diagnostics_redact_unknown_values_even_at_public_paths(
             evidence=forged_value,
         )
 
-    monkeypatch.setattr(diagnostics, "resolve_runtime_model_support", forged_support)
+    monkeypatch.setattr(diagnostics, "resolve_session_model_support", forged_support)
     route = DiagnosticRoute(evidence=cast(Any, forged_value))
     monkeypatch.setattr(
         client, "diagnostic_summary", lambda: DiagnosticSummary(123.0, route=route)

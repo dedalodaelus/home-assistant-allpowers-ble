@@ -374,3 +374,135 @@ async def test_switch_publishes_advisory_command_readiness_attribute(
         "car_charger",
         "settings_keepalive",
     }
+
+
+@pytest.mark.asyncio
+async def test_failed_write_publishes_ambiguous_readiness_attribute(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    station = R600Station(fail_after_receive=True)
+    station.write_gate = asyncio.Event()
+    entry, switch_id, _ = await _setup_r600(hass, monkeypatch, station)
+    client = entry.runtime_data.client
+    pending_update = asyncio.Event()
+    observed_readiness: list[str | None] = []
+    original_emit_update = client._emit_update
+
+    def observe_update() -> None:
+        reason = client.command_readiness("ac_output").reason
+        observed_readiness.append(reason)
+        if reason == "confirmation_pending":
+            pending_update.set()
+        original_emit_update()
+
+    monkeypatch.setattr(client, "_emit_update", observe_update)
+
+    call = asyncio.create_task(
+        hass.services.async_call(
+            "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+        )
+    )
+    await station.command_received.wait()
+    await pending_update.wait()
+    station.write_gate.set()
+
+    with pytest.raises(HomeAssistantError):
+        await call
+    await hass.async_block_till_done()
+
+    state = hass.states.get(switch_id)
+    assert state is not None
+    assert state.attributes["command_readiness"] == "ambiguous_state"
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_confirmation_timeout_publishes_ambiguous_readiness_attribute(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    station = R600Station(apply_commands=False)
+    entry, switch_id, _ = await _setup_r600(hass, monkeypatch, station)
+    client = entry.runtime_data.client
+    observed_readiness: list[str | None] = []
+    pending_update = asyncio.Event()
+    original_emit_update = client._emit_update
+
+    def observe_update() -> None:
+        reason = client.command_readiness("ac_output").reason
+        observed_readiness.append(reason)
+        if reason == "confirmation_pending":
+            pending_update.set()
+        original_emit_update()
+
+    monkeypatch.setattr(client, "_emit_update", observe_update)
+
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+    )
+    await pending_update.wait()
+    pending = client._pending_output_transaction
+    assert pending is not None
+    transactions._expire_confirmation_deadlines(
+        client, pending.confirm_deadline_monotonic + 0.01
+    )
+    await hass.async_block_till_done()
+
+    assert observed_readiness[-1] == "ambiguous_state"
+    state = hass.states.get(switch_id)
+    assert state is not None
+    assert state.attributes["command_readiness"] == "ambiguous_state"
+    assert len(station.received_commands) == 1
+
+
+@pytest.mark.asyncio
+async def test_confirmation_during_write_publishes_retired_readiness_attribute(
+    hass: HomeAssistant,
+    enable_custom_integrations: None,
+    monkeypatch: pytest.MonkeyPatch,
+    bluetooth_callbacks: list[tuple[Any, Any]],
+) -> None:
+    del enable_custom_integrations, bluetooth_callbacks
+    station = R600Station(notify_during_write=True)
+    station.write_gate = asyncio.Event()
+    entry, switch_id, _ = await _setup_r600(hass, monkeypatch, station)
+    client = entry.runtime_data.client
+    observed_readiness: list[str | None] = []
+    confirmed_update = asyncio.Event()
+    original_emit_update = client._emit_update
+
+    def observe_update() -> None:
+        reason = client.command_readiness("ac_output").reason
+        observed_readiness.append(reason)
+        if reason == "confirmation_pending":
+            confirmed_update.set()
+        original_emit_update()
+
+    monkeypatch.setattr(client, "_emit_update", observe_update)
+
+    call = asyncio.create_task(
+        hass.services.async_call(
+            "switch", "turn_on", {"entity_id": switch_id}, blocking=True
+        )
+    )
+    await station.command_received.wait()
+    await confirmed_update.wait()
+    pending = client._pending_output_transaction
+    assert pending is not None and pending.phase.name == "CONFIRMED"
+    station.write_gate.set()
+    await call
+    await hass.async_block_till_done()
+
+    assert observed_readiness[-1] is None
+    state = hass.states.get(switch_id)
+    assert state is not None
+    assert state.attributes["command_readiness"] == "ready"
+    assert client._pending_output_transaction is None
+    assert len(station.received_commands) == 1

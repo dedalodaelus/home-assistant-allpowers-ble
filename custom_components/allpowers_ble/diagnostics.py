@@ -31,6 +31,8 @@ from .device_client.model_support import (
     is_public_model_display,
     resolve_session_model_support,
 )
+from .device_client.decisions.readiness import CONTROL_GROUPS
+from .protocol.errors import StateRejectionReason
 
 from .device_client.models import (
     BackendKind,
@@ -39,9 +41,6 @@ from .device_client.models import (
     Route,
     RouteEvidence,
 )
-
-# Keep the diagnostics resolver patch point stable for sanitizer tests/consumers.
-resolve_runtime_model_support = resolve_session_model_support
 
 TO_REDACT = {
     CONF_ADDRESS,
@@ -76,31 +75,10 @@ _PUBLIC_VOCABULARY = {
     ("runtime", "route", "evidence"): frozenset(get_args(RouteEvidence)),
     ("runtime", "telemetry", "status", "state"): _TELEMETRY_STATES,
     ("runtime", "telemetry", "settings", "state"): _TELEMETRY_STATES,
-    ("runtime", "command_readiness", "[]", "control"): frozenset(
-        {
-            "ac_output",
-            "dc_output",
-            "light_output",
-            "eco_mode",
-            "work_mode",
-            "eco_timeout",
-            "car_charger",
-            "settings_keepalive",
-        }
-    ),
-    ("runtime", "command_readiness", "[]", "group"): frozenset({"output", "settings"}),
+    ("runtime", "command_readiness", "[]", "control"): frozenset(CONTROL_GROUPS),
+    ("runtime", "command_readiness", "[]", "group"): frozenset(CONTROL_GROUPS.values()),
     ("runtime", "command_readiness", "[]", "reason"): frozenset(
-        {
-            "ready",
-            "revoked",
-            "disconnected",
-            "confirmation_pending",
-            "confirmation_timed_out",
-            "ambiguous_state",
-            "stale_telemetry",
-            "semantic_validation",
-            "unsupported_capability",
-        }
+        get_args(StateRejectionReason)
     ),
 }
 
@@ -167,7 +145,7 @@ def _diagnostics_payload(
         summary = client.diagnostic_summary()
         names.append(snapshot.advertised_name)
         settings_fresh = summary.telemetry.settings.state == "current_session_fresh"
-        support = resolve_runtime_model_support(
+        support = resolve_session_model_support(
             snapshot.model_identity,
             session_revision=(
                 (
